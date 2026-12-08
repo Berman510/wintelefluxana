@@ -74,5 +74,5 @@ $state = [ordered]@{ schemaVersion = 1; savedAt = [DateTime]::UtcNow.ToString('o
 # report every item as changed. Only this script and ConfigSnapshot.psm1 ship to the service folder, hence inline.
 $tmpState = "$StatePath.tmp"
 [IO.File]::WriteAllText($tmpState, ($state | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
-if (Test-Path -LiteralPath $StatePath) { [IO.File]::Replace($tmpState, $StatePath, $null) } else { [IO.File]::Move($tmpState, $StatePath) }
+if (Test-Path -LiteralPath $StatePath) { [IO.File]::Replace($tmpState, $StatePath, [NullString]::Value) } else { [IO.File]::Move($tmpState, $StatePath) }
 if (-not $old -and -not $LineProtocol) { Write-Host "Baseline recorded in $StatePath ($($snap.Count) items). Changes are reported from the next run on." }

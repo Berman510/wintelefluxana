@@ -122,7 +122,7 @@ try {
         $cfg = Join-Path $dataDir 'telegraf.conf'
         Assert (Test-AdminOnlyAcl $cfg) 'telegraf.conf is readable by non-administrators'
         Assert ((Get-Content $cfg -Raw) -notmatch '\$\{INFLUX_') 'placeholder left in the installed config'
-        Assert (Test-Path (Join-Path $installDir 'Watch-ConfigChanges.ps1')) 'config watcher not installed'
+        foreach ($sf in 'Watch-ConfigChanges.ps1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Assert (Test-Path (Join-Path $installDir $sf)) "$sf not installed" }
         $m = Read-WtfManifest -Path $manifest
         Assert ($m -and @($m.services | ForEach-Object { $_.name }) -contains $svc) 'manifest missing or without the service'
         "exit $code"

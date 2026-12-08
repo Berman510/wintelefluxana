@@ -107,7 +107,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-8.4 | `spread(metrics_dropped)` not reset-aware | P2 | todo | |
 | R2-8.5 | Temperature thresholds presented as universal; sustained-duration semantics | P2 | todo | |
 | R2-8.6 | Provisioning-file alert path untested | P2 | todo | |
-| R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | todo | |
+| R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | done | `Sync-EventLog.ps1` (inputs.exec, 2 min): record-id state per log, sends events created before the agent started; one shared query definition (EventLog.psm1). Same series and timestamp as win_eventlog verified against real Telegraf 1.40.4 output (37/37 identical; automated test). Unit tests: baseline, continue, cleared log, escaping, agent-start cut-off (real event log). Not yet observed across a real crash/reboot |
 | R2-10.x | Multi-host intervals, thresholds, system drives, dashboard regression when adding a host | P3 | todo | |
 | R2-11.1 | Real secret scanning in CI | P1 | partial | Gitleaks 8.30.1 (pinned SHA-256) in CI: whole git history, the extracted release package and the config generated from it; `--redact` so values never reach logs; `.gitleaks.toml` for narrowly scoped exceptions. Awaiting the first CI run |
 | R2-11.2 | Example sanitisation test | P1 | done | `Repo.Tests`: examples and fixtures use only documentation/loopback/generic-LAN IPs, placeholder host names, no profile/UNC paths, e-mails or serials, credential placeholders in the example config (synthetic checks; generic rules, no list of real identifiers) |
@@ -122,6 +122,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-15 | Dependabot, branch rules, release recovery doc, test summaries, PS 7 leg | P3 | partial | repo settings applied 2026-12-08: fork-PR approval for all outside contributors, 14-day log retention; release recovery procedure documented |
 | R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
 | R2-F1 | Found by CI: a stale NVIDIA profile (GPU swapped, driver removed, profile from another PC) stopped Telegraf from starting (`nvidia_smi` input) | P1 | done | `startup_error_behavior = "ignore"` on that input; reproduced and verified with Telegraf 1.40.4 and nvidia-smi off PATH; regression test runs the real agent. Install failure messages now quote Telegraf's own error |
+| R2-F2 | Found while testing R2-9: `Watch-ConfigChanges.ps1` failed on every run after the first (`File.Replace` given `$null` as backup path, which PowerShell passes as "") | P1 | done | `[NullString]::Value`; regression test runs the watcher twice (fails on the old code) |
 
 ## HWiNFO prerequisites (2026-12-08)
 

@@ -40,6 +40,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'EventLog.psm1') -Force
 $P = Read-HardwareProfile -Path $ProfilePath
 function TomlStr([string]$s) { ConvertTo-TomlString $s }
 function Seconds([string]$d) { if ($d -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($d -match '^(\d+)s$') { [double]$Matches[1] } else { [double]($d -replace 'm$', '') * 60 } }
@@ -224,25 +225,24 @@ if (-not $SkipEventLog) {
     W '[[inputs.win_eventlog]]'
     W '  locale = 1033'
     W "  xpath_query = '''"
-    W '  <QueryList>'
-    W '    <Query Id="0" Path="System">'
-    W '      <Select Path="System">*[System[(Level=1 or Level=2)]]</Select>'
-    W "      <Select Path=""System"">*[System[Provider[@Name='nvlddmkm' or @Name='amdkmdag' or @Name='igfx' or @Name='igfxn' or @Name='Display' or @Name='Microsoft-Windows-WHEA-Logger' or @Name='Microsoft-Windows-Kernel-Power'] and (Level=1 or Level=2 or Level=3)]]</Select>"
-    W "      <Select Path=""System"">*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12 or EventID=13)]]</Select>"
-    W "      <Select Path=""System"">*[System[Provider[@Name='User32'] and EventID=1074]]</Select>"
-    W "      <Select Path=""System"">*[System[Provider[@Name='EventLog'] and (EventID=6005 or EventID=6006 or EventID=6008)]]</Select>"
-    W "      <Suppress Path=""System"">*[System[Provider[@Name='Microsoft-Windows-DistributedCOM']]]</Suppress>"
-    W '    </Query>'
-    W '    <Query Id="1" Path="Application">'
-    W '      <Select Path="Application">*[System[(Level=1 or Level=2)]]</Select>'
-    W '    </Query>'
-    W '  </QueryList>'
+    foreach ($line in ((Get-EventLogQueryXml -Indent '  ') -split "`n")) { W $line }      # shared with Sync-EventLog.ps1
     W "  '''"
     W '  from_beginning = false'
     W '  only_first_line_of_message = true'
     W '  timestamp_from_event = true'
     W '  event_tags = ["Source", "EventID", "Level", "LevelText", "Channel"]'
     W '  event_fields = ["Message", "ProcessName", "Data_*"]'
+    W
+    # The live input only sees events while Telegraf runs. This sends the ones logged in between
+    # (at boot before the service started, or while it was stopped), with the same tags and time.
+    $sync = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Sync-EventLog.ps1'),
+        '-StatePath', (Join-Path $DataDir 'eventlog-state.json'))
+    W '# Events logged while Telegraf was not running (boot, service stopped): sent once it runs.'
+    W '[[inputs.exec]]'
+    W "  commands = [[$(($sync | ForEach-Object { TomlStr $_ }) -join ', ')]]"
+    W '  interval = "2m"'
+    W '  timeout = "1m"'
+    W '  data_format = "influx"'
     W
 }
 if ($P.Gpu.NvidiaSmi) {

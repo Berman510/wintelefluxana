@@ -241,7 +241,7 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'config-state.json', 'family-photos.zip') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
         Get-UnownedEntry -Path $d -Kind DataDir | Should -Be @('family-photos.zip')
         $i = Join-Path $TestDrive 'bin'; New-Item -ItemType Directory -Path $i | Out-Null
-        foreach ($n in 'telegraf.exe', 'hwinfo-telegraf-plugin.exe', 'Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1') { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
+        foreach ($n in 'telegraf.exe', 'hwinfo-telegraf-plugin.exe', 'Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
         Set-Content -LiteralPath (Join-Path $i 'telegraf.conf') -Value x      # belongs in the data folder, not here
         Get-UnownedEntry -Path $i -Kind InstallDir | Should -Be @('telegraf.conf')

@@ -53,6 +53,19 @@ Describe 'InfluxQL string quoting' {
     }
 }
 
+Describe 'Config watcher state across runs (as run by the service every 10 minutes)' {
+    It 'replaces its state file on the second run (regression: File.Replace with a $null backup path)' {
+        $st = Join-Path (New-TestDirectory) 'config-state.json'
+        $w = Join-Path $Repo 'scripts\Watch-ConfigChanges.ps1'
+        @(& $w -LineProtocol -StatePath $st) | Should -BeNullOrEmpty          # first run: baseline only
+        $first = (Get-Item $st).LastWriteTimeUtc
+        Start-Sleep -Milliseconds 50
+        { & $w -LineProtocol -StatePath $st | Out-Null } | Should -Not -Throw
+        (Get-Item $st).LastWriteTimeUtc | Should -BeGreaterThan $first
+        Test-Path "$st.tmp" | Should -BeFalse
+    }
+}
+
 Describe 'Configuration snapshots' {
     BeforeAll {
         $script:Old = [ordered]@{
@@ -372,5 +385,66 @@ Describe 'Generated Telegraf config: optional inputs never stop the agent' {
         $exited = $p.WaitForExit(6000)
         if (-not $exited) { $p.Kill(); $p.WaitForExit() }
         $exited | Should -BeFalse -Because "Telegraf exited: $($err.Result)"
+    }
+}
+
+Describe 'Event log backfill (events logged while Telegraf was not running)' {
+    BeforeAll {
+        Import-Module (Join-Path $Repo 'scripts\EventLog.psm1') -Force
+        $script:sync = Join-Path $Repo 'scripts\Sync-EventLog.ps1'
+        $script:evDir = New-TestDirectory
+    }
+    It 'builds the live query, and a per-channel query that only adds the record-id filter to Selects' {
+        $live = [xml](Get-EventLogQueryXml)
+        @($live.QueryList.Query).Count | Should -Be 2
+        ($live.OuterXml) | Should -Not -Match 'EventRecordID'
+        $q = Get-EventLogQueryXml -AfterRecordId @{ System = 123 } -Channel System
+        $x = [xml]$q
+        @($x.QueryList.Query).Count | Should -Be 1
+        @($x.QueryList.Query.Select).Count | Should -Be 5
+        foreach ($s in $x.QueryList.Query.Select) { $s.'#text' | Should -Match 'and \(EventRecordID > 123\)\]\]$' }
+        $x.QueryList.Query.Suppress.'#text' | Should -Not -Match 'EventRecordID'
+        # Windows accepts it (no events is fine).
+        { try { Get-WinEvent -FilterXml $q -MaxEvents 1 -ErrorAction Stop | Out-Null } catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw } } } | Should -Not -Throw
+    }
+    It 'starts with a baseline, continues after the last record, and restarts after the log was cleared' {
+        (Get-BackfillRange -Last $null -Newest 500).Mode | Should -Be 'baseline'
+        $n = Get-BackfillRange -Last 400 -Newest 500; $n.Mode | Should -Be 'normal'; $n.After | Should -Be 400
+        $c = Get-BackfillRange -Last 900 -Newest 20; $c.Mode | Should -Be 'cleared'; $c.After | Should -Be 0
+    }
+    It 'writes the same series and time as the live input (escaping, first line, English level names)' {
+        $l = ConvertTo-EventLogLine -Source 'Application Error' -EventId 1000 -Level 2 -Channel Application -TimeCreated ([datetime]::new(2026, 12, 8, 21, 14, 5, [DateTimeKind]::Utc).AddTicks(1234567)) `
+            -Message "Faulting application name: game.exe, ""x""`r`nsecond line"
+        $l | Should -BeExactly 'win_eventlog,Channel=Application,EventID=1000,Level=2,LevelText=Error,Source=Application\ Error Message="Faulting application name: game.exe, \"x\"",backfill=true 1796764445123456700'
+        (ConvertTo-EventLogLine -Source EventLog -EventId 6008 -Level 4 -Channel System -TimeCreated (Get-Date) -Message $null) | Should -Match 'LevelText=Information,.*Message="",backfill=true \d+$'
+    }
+    It 'sends nothing on the first run, then only older-than-agent events after the last record' {
+        $st = Join-Path $evDir 'state.json'
+        @(& $sync -StatePath $st -AgentStart (Get-Date)) | Should -BeNullOrEmpty
+        $s = Get-Content $st -Raw | ConvertFrom-Json
+        $sys = [int64]$s.lastRecordId.System
+        $sys | Should -BeGreaterThan 0
+        # Pretend the last 3000 System records were never seen, with an agent that started now.
+        $s.lastRecordId.System = [math]::Max(0, $sys - 3000); [IO.File]::WriteAllText($st, ($s | ConvertTo-Json))
+        $lines = @(& $sync -StatePath $st -AgentStart (Get-Date))
+        foreach ($l in $lines) { $l | Should -Match '^win_eventlog,Channel=(System|Application),EventID=\d+,Level=\d,LevelText=\w+,Source=(?:\\ |[^ ])+ Message=".*",backfill=true \d+$' }
+        [int64](Get-Content $st -Raw | ConvertFrom-Json).lastRecordId.System | Should -BeGreaterOrEqual $sys
+        # An agent that has been running since 2000 saw everything live: nothing to send.
+        $s.lastRecordId.System = [math]::Max(0, $sys - 3000); [IO.File]::WriteAllText($st, ($s | ConvertTo-Json))
+        @(& $sync -StatePath $st -AgentStart ([datetime]'2000-01-01')) | Should -BeNullOrEmpty
+    }
+    It 'matches the points Telegraf''s own win_eventlog input writes for the same events' {
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        $q = "<QueryList><Query Id=""0"" Path=""System""><Select Path=""System"">*[System[Provider[@Name='EventLog'] and (EventID=6005)]]</Select></Query></QueryList>"
+        $out = Join-Path $evDir 'tg.txt'; $conf = Join-Path $evDir 'ev.conf'
+        [IO.File]::WriteAllText($conf, "[agent]`n  omit_hostname = true`n  interval = `"1s`"`n  flush_interval = `"1s`"`n  precision = `"0s`"`n[[inputs.win_eventlog]]`n  locale = 1033`n  xpath_query = '''$q'''`n  from_beginning = true`n  only_first_line_of_message = true`n  timestamp_from_event = true`n  event_tags = [`"Source`", `"EventID`", `"Level`", `"LevelText`", `"Channel`"]`n  event_fields = [`"Message`"]`n[[outputs.file]]`n  files = ['$($out.Replace('\', '\\'))']`n  data_format = `"influx`"`n")
+        $p = Start-Process $script:Telegraf -ArgumentList '--config', "`"$conf`"" -NoNewWindow -PassThru -RedirectStandardError (Join-Path $evDir 'e.txt') -RedirectStandardOutput (Join-Path $evDir 'o.txt')
+        Start-Sleep -Seconds 6; if (-not $p.HasExited) { $p.Kill() }; $p.WaitForExit()
+        $theirs = @(Get-Content $out | Where-Object { $_ -like 'win_eventlog*' } | Sort-Object)
+        # Telegraf rounds every gathered metric (this input and inputs.exec alike) to the agent precision: 1 s here.
+        $round = { param($l) if ($l -match '^(.*),backfill=true (\d+)$') { "$($Matches[1]) $([decimal]::Round([decimal]$Matches[2] / 1e9, [MidpointRounding]::AwayFromZero) * 1e9)" } }
+        $ours = @(Get-WinEvent -FilterXml $q | ForEach-Object { & $round (ConvertTo-EventLogLine -Source $_.ProviderName -EventId $_.Id -Level $_.Level -Channel $_.LogName -TimeCreated $_.TimeCreated -Message $_.Message) } | Sort-Object)
+        $theirs.Count | Should -BeGreaterThan 0
+        (Compare-Object $theirs $ours | Select-Object -First 3 | Out-String) | Should -BeNullOrEmpty
     }
 }

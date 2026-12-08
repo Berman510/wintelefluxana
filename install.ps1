@@ -126,7 +126,7 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
 $LegacyName = 'telegraf'
-$ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1')     # run by the service (inputs.exec); live next to telegraf.exe
+$ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1')     # run by the service (inputs.exec); live next to telegraf.exe
 $script:Actions = New-Object Collections.Generic.List[string]
 
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }

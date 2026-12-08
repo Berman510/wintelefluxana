@@ -44,6 +44,24 @@ Options:
 - `-DiskBuffer`: Telegraf's disk-backed buffer in `C:\ProgramData\wintelefluxana\telegraf\buffer`. Survives restarts; costs some disk writes.
 - `-HwinfoInterval 2s`: halves the data volume (and the buffer needed) at the cost of resolution.
 
+### Windows events while Telegraf is not running
+
+The event log input subscribes to new events and keeps no position across restarts. Events
+logged while Telegraf is not running would therefore be missed: those at boot before the
+delayed-start service runs (Kernel-Power 41, EventLog 6008 after a crash) and those while the
+service was stopped. `Sync-EventLog.ps1`, run by the service every 2 minutes, sends them:
+
+- It keeps the last event record handled per log in `C:\ProgramData\wintelefluxana\telegraf\eventlog-state.json`.
+- It sends collected events (the same selection as the live input) that are newer than that
+  record and that were created before the current Telegraf process started.
+- The points have the same tags and timestamp as the live input's, verified against Telegraf's
+  own output, so an event both saw is stored once. Backfilled points carry `backfill=true`.
+- The first run only records the position. After a log is cleared, it starts again from the
+  oldest event still in the log.
+- At most 2000 events per log and run are sent; any more follow on the next run.
+
+Events that rotated out of the Windows log before Telegraf ran again (a very small or very busy
+log, or a PC off for a long time) cannot be recovered.
 ## Collector health
 
 Telegraf reports on itself (`inputs.internal`): metrics gathered, written and dropped, write errors,
