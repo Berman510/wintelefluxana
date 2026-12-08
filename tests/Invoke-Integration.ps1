@@ -256,6 +256,25 @@ foreach ($v in $Versions) {
         $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
         Assert ($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" })) 'annotation not found'
     }
+    $null = Test-Step "InfluxDB $v.x: install verification counts only this collector's data" {
+        # The fixture PC has HWiNFO data and Telegraf statistics, but not from a wintelefluxana
+        # collector (no wtf_collector tag): like another Telegraf on the same PC. It must not count.
+        $q = Get-DeliveryCheckQuery -HostName $hostName -Seconds 3600
+        $m = Invoke-WtfQuery -Connection $conn -Query $q.Marker
+        Assert (-not ($m.series -and $null -ne $m.series[0].values[0][1])) "another collector's statistics satisfied the check: $($m | ConvertTo-Json -Compress -Depth 5)"
+        $d = Invoke-WtfQuery -Connection $conn -Query $q.Data
+        Assert ([bool]$d.series) 'the fixture HWiNFO data should be visible to the data query'
+        # Our collector: statistics tagged as the generated config tags them.
+        $ours = "IT-VERIFY-$v"
+        Write-WtfPoint -Connection $conn -Lines @(
+            (ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $ours; input = 'execd'; alias = 'hwinfo'; wtf_collector = 'wintelefluxana' }) -Fields @{ metrics_gathered = [long]420 } -Timestamp (Get-Date))
+            (ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $ours; sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU Package'; unit = 'C' }) -Fields @{ temp = 55.0 } -Timestamp (Get-Date)))
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $q2 = Get-DeliveryCheckQuery -HostName $ours -Seconds 600
+        $m2 = Invoke-WtfQuery -Connection $conn -Query $q2.Marker
+        Assert ([bool]$m2.series -and [double]$m2.series[0].values[0][1] -eq 420) "this collector's marker not found: $($m2 | ConvertTo-Json -Compress -Depth 5)"
+        'foreign collector ignored; own marker found'
+    }
 }
 
 # ------------------------------------------------------------------ Grafana (against InfluxDB 1.x)

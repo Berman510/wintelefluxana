@@ -71,6 +71,32 @@ Describe 'Get-TelegrafLogError (install verification reads only the current star
     It 'returns nothing for a missing log' { @(Get-TelegrafLogError -Path (Join-Path $TestDrive 'none.log') -Since (Get-Date)) | Should -HaveCount 0 }
 }
 
+Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)' {
+    It 'lists the inputs of a config once each' {
+        Get-TelegrafInputName "[[inputs.cpu]]`n  percpu = true`n[[inputs.exec]]`n[[inputs.exec]]`n  [inputs.exec.tags]`n[[outputs.influxdb]]`n  [[inputs.win_perf_counters.object]]" | Should -Be @('cpu', 'exec')
+    }
+    It 'finds per-input errors in real Telegraf 1.40 output, gather and start failures alike' {
+        $out = @(
+            '2026-12-08T06:59:25Z I! Loaded inputs: win_perf_counters'
+            '2026-12-08T06:59:25Z W! Outputs are not used in testing mode!'
+            '2026-12-08T06:59:25Z E! [inputs.win_perf_counters] Invalid counterPath "\\NoSuchObject(*)\\x": The specified object was not found on the computer.'
+            '2026-12-08T06:59:26Z E! [agent] Starting input inputs.win_eventlog: subscription of Windows Event Log failed: The specified query is invalid.'
+            '2026-12-08T06:59:26Z E! [inputs.exec::config-watch] Error in plugin: exec: exit status 3'
+            '> cpu,cpu=cpu-total usage_user=1 1796712360000000000'
+        )
+        $e = @(Get-TelegrafTestError $out)
+        $e.Input | Should -Be @('win_perf_counters', 'win_eventlog', 'exec')
+        $e[1].Message | Should -BeLike 'subscription of Windows Event Log failed*'
+        @(Get-TelegrafTestError @('2026-12-08T06:59:25Z W! Outputs are not used in testing mode!', '> mem used=1i 1')) | Should -BeNullOrEmpty
+    }
+    It 'builds a delivery check that requires this collector''s marker' {
+        $q = Get-DeliveryCheckQuery -HostName 'PC/1' -Seconds 95
+        $q.Marker | Should -Match '"wtf_collector" = ''wintelefluxana'' AND "alias" = ''hwinfo'''
+        $q.Marker | Should -Match '/\(\?i\)\^PC\\/1\$/ AND time > now\(\) - 95s'
+        $q.Data | Should -Match '^SELECT count\(\*\) FROM "hwinfo"'
+    }
+}
+
 Describe 'Native command lines (Invoke-Native quoting)' {
     BeforeAll {
         if (-not ('WtfTest.Argv' -as [type])) {

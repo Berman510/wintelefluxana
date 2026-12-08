@@ -138,6 +138,10 @@ W '# gather errors (per output / per input). Feeds the dashboard''s collector-he
 W '[[inputs.internal]]'
 W '  collect_memstats = false'
 W '  namepass = ["internal_agent", "internal_write", "internal_gather"]'
+W '  # Marks this collector''s own statistics: install verification and the health alerts can tell'
+W '  # them from another Telegraf on the same PC. Constant, so it adds no series over time.'
+W '  [inputs.internal.tags]'
+W '    wtf_collector = "wintelefluxana"'
 W
 W '###############################################################################'
 W '#                            DEFAULT SYSTEM INPUTS                            #'

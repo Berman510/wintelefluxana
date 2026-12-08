@@ -400,6 +400,41 @@ function Invoke-Native {
     $out
 }
 
+function Get-TelegrafInputName {
+    <# Input plugin names in a Telegraf config ([[inputs.x]] tables), each once, in order. #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Config)
+    @([regex]::Matches($Config, '(?m)^\s*\[\[inputs\.([A-Za-z0-9_]+)\]\]') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+}
+
+function Get-TelegrafTestError {
+    <#
+    Per-input errors from "telegraf --test" output. --test exits 0 even when inputs fail, so the
+    E! lines are the only signal: "[inputs.x] ..." from a gather and "[agent] Starting input
+    inputs.x: ..." from a service input that could not start. Returns @{ Input; Message } objects.
+    #>
+    param([AllowEmptyCollection()][string[]]$Lines = @())
+    foreach ($l in $Lines) {
+        if ($l -cmatch '\sE!\s+\[inputs\.([A-Za-z0-9_]+)(?:::[^\]]+)?\]\s*(.*)$') { [pscustomobject]@{ Input = $Matches[1]; Message = $Matches[2].Trim() } }
+        elseif ($l -cmatch '\sE!\s+\[agent\]\s+Starting input inputs\.([A-Za-z0-9_]+):\s*(.*)$') { [pscustomobject]@{ Input = $Matches[1]; Message = $Matches[2].Trim() } }
+    }
+}
+
+function Get-DeliveryCheckQuery {
+    <#
+    InfluxQL for install verification. Data alone could come from another collector on the same PC
+    (an existing Telegraf), so delivery counts only when THIS collector's internal statistics -
+    tagged wtf_collector by the generated config - show its HWiNFO plugin gathering, and arrived
+    through the same output. Returns @{ Marker; Data } queries for the last -Seconds.
+    #>
+    param([Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][int]$Seconds, [string]$Collector = 'wintelefluxana')
+    $hostRx = ('^' + [regex]::Escape($HostName) + '$') -replace '/', '\/'
+    $w = """host"" =~ /(?i)$hostRx/ AND time > now() - ${Seconds}s"
+    @{
+        Marker = "SELECT max(""metrics_gathered"") FROM ""internal_gather"" WHERE $w AND ""wtf_collector"" = '$($Collector.Replace("'", "\'"))' AND ""alias"" = 'hwinfo'"
+        Data   = "SELECT count(*) FROM ""hwinfo"" WHERE $w"
+    }
+}
+
 # ------------------------------------------------------------------ dependencies
 function Get-WtfDependency {
     <# Pinned metadata for one dependency from dependencies.json. #>
@@ -590,4 +625,5 @@ function Test-WintelefluxanaConfig {
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
-    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig
+    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
+    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery
