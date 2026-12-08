@@ -4,7 +4,7 @@ BeforeAll {
     # History on master: a <- b <- c <- d (d newest). IsAncestor(x, y): x is an ancestor of y (or equal).
     $script:order = @{ a = 1; b = 2; c = 3; d = 4 }
     $script:anc = { param($x, $y) $script:order[$x] -le $script:order[$y] }
-    $script:assets = @{ 'wintelefluxana-2026.12.08.5.zip' = 'aa'; 'wintelefluxana.zip' = 'aa'; 'wintelefluxana.zip.sha256' = 'bb' }
+    $script:assets = @{ 'wintelefluxana-1.0.5.zip' = 'aa'; 'wintelefluxana.zip' = 'aa'; 'wintelefluxana.zip.sha256' = 'bb' }
     function New-Run {
         param([hashtable]$Override = @{})
         $r = [ordered]@{ repository = @{ full_name = 'o/r' }; head_repository = @{ full_name = 'o/r' }; event = 'push'; head_branch = 'master'
@@ -42,27 +42,28 @@ Describe 'Release trigger trust' {
 Describe 'Release ordering (latest is decided by ancestry, not completion order)' {
     It 'marks the first release latest' { Test-ShouldBeLatest -Sha c -Releases @() -IsAncestor $anc | Should -BeTrue }
     It 'marks a newer commit latest after an older one' {
-        Test-ShouldBeLatest -Sha d -Releases @([pscustomobject]@{ Tag = 'v2026.12.08.3'; Sha = 'c'; IsDraft = $false }) -IsAncestor $anc | Should -BeTrue
+        Test-ShouldBeLatest -Sha d -Releases @([pscustomobject]@{ Tag = 'v1.0.3'; Sha = 'c'; IsDraft = $false }) -IsAncestor $anc | Should -BeTrue
     }
     It 'does not mark an older commit latest when its CI finishes after a newer one' {
-        $rel = @([pscustomobject]@{ Tag = 'v2026.12.08.4'; Sha = 'd'; IsDraft = $false })
+        $rel = @([pscustomobject]@{ Tag = 'v1.0.4'; Sha = 'd'; IsDraft = $false })
         Test-ShouldBeLatest -Sha c -Releases $rel -IsAncestor $anc | Should -BeFalse
     }
     It 'ignores drafts (an unfinished newer release does not block latest)' {
-        $rel = @([pscustomobject]@{ Tag = 'v2026.12.08.4'; Sha = 'd'; IsDraft = $true })
+        $rel = @([pscustomobject]@{ Tag = 'v1.0.4'; Sha = 'd'; IsDraft = $true })
         Test-ShouldBeLatest -Sha c -Releases $rel -IsAncestor $anc | Should -BeTrue
     }
     It 'picks the newest released ancestor as "previous", even with several the same UTC day' {
         $rel = @(
-            [pscustomobject]@{ Tag = 'v2026.12.08.2'; Sha = 'a'; IsDraft = $false }
-            [pscustomobject]@{ Tag = 'v2026.12.08.10'; Sha = 'b'; IsDraft = $false }   # .10 > .2 numerically
-            [pscustomobject]@{ Tag = 'v2026.12.08.12'; Sha = 'd'; IsDraft = $false }   # newer commit: not an ancestor of c
+            [pscustomobject]@{ Tag = 'v1.0.2'; Sha = 'a'; IsDraft = $false }
+            [pscustomobject]@{ Tag = 'v1.0.10'; Sha = 'b'; IsDraft = $false }   # .10 > .2 numerically
+            [pscustomobject]@{ Tag = 'v1.0.12'; Sha = 'd'; IsDraft = $false }   # newer commit: not an ancestor of c
         )
-        (Select-PreviousRelease -Sha c -Releases $rel -IsAncestor $anc).Tag | Should -Be 'v2026.12.08.10'
+        (Select-PreviousRelease -Sha c -Releases $rel -IsAncestor $anc).Tag | Should -Be 'v1.0.10'
     }
     It 'orders versions numerically across days' {
-        (ConvertTo-ReleaseVersion 'v2026.12.09.1') | Should -BeGreaterThan (ConvertTo-ReleaseVersion 'v2026.12.08.99')
-        ConvertTo-ReleaseVersion 'v1.2.3' | Should -BeNullOrEmpty
+        (ConvertTo-ReleaseVersion 'v1.10.0') | Should -BeGreaterThan (ConvertTo-ReleaseVersion 'v1.9.99')
+        (ConvertTo-ReleaseVersion '2.0.0') | Should -BeGreaterThan (ConvertTo-ReleaseVersion 'v1.99.0')
+        foreach ($x in 'v2026.12.08.5', '1.2', '1.2.3-beta', '01.2.3', 'v1.2.3.4', '') { ConvertTo-ReleaseVersion $x | Should -BeNullOrEmpty -Because $x }
     }
 }
 
@@ -74,15 +75,15 @@ Describe 'Release publication is idempotent and recoverable' {
     It 'resumes a draft left by an interrupted attempt, uploading only missing or broken assets' {
         $r = Get-ReleaseAction -Local $assets -Remote @{ IsDraft = $true; Sha = 'c'; Assets = @{ 'wintelefluxana.zip' = 'aa'; 'wintelefluxana.zip.sha256' = 'truncated' } } -Sha c
         $r.Action | Should -Be 'resume'
-        $r.Upload | Should -Be @('wintelefluxana-2026.12.08.5.zip', 'wintelefluxana.zip.sha256')
+        $r.Upload | Should -Be @('wintelefluxana-1.0.5.zip', 'wintelefluxana.zip.sha256')
     }
     It 'does nothing for a retried workflow when the release is complete' {
         (Get-ReleaseAction -Local $assets -Remote @{ IsDraft = $false; Sha = 'c'; Assets = $assets.Clone() } -Sha c).Action | Should -Be 'complete'
     }
     It 'adds missing assets to a published release without replacing existing ones' {
-        $part = @{ 'wintelefluxana-2026.12.08.5.zip' = 'aa' }
+        $part = @{ 'wintelefluxana-1.0.5.zip' = 'aa' }
         $r = Get-ReleaseAction -Local $assets -Remote @{ IsDraft = $false; Sha = 'c'; Assets = $part } -Sha c
-        $r.Action | Should -Be 'repair'; $r.Upload | Should -Not -Contain 'wintelefluxana-2026.12.08.5.zip'
+        $r.Action | Should -Be 'repair'; $r.Upload | Should -Not -Contain 'wintelefluxana-1.0.5.zip'
     }
     It 'refuses to overwrite a published release with different bytes' {
         $diff = $assets.Clone(); $diff['wintelefluxana.zip'] = 'ff'
@@ -97,14 +98,32 @@ Describe 'Release publication is idempotent and recoverable' {
     }
 }
 
+Describe 'VERSION bump check (pull requests)' {
+    It 'accepts <case>' -TestCases @(
+        @{ case = 'no change (merge releases nothing)'; v = '1.2.0'; b = '1.2.0'; tags = @('v1.2.0') }
+        @{ case = 'a minor bump'; v = '1.3.0'; b = '1.2.0'; tags = @('v1.0.0', 'v1.2.0') }
+        @{ case = 'a major bump'; v = '2.0.0'; b = '1.9.4'; tags = @('v1.9.4') }
+        @{ case = 'the first version (no VERSION on the target yet, old calver tags ignored)'; v = '1.0.0'; b = ''; tags = @('v2026.12.08.18') }
+    ) { @(Test-VersionBump -Version $v -BaseVersion $b -Tags $tags) | Should -BeNullOrEmpty }
+    It 'rejects <case>' -TestCases @(
+        @{ case = 'a version that is not semver'; v = '1.3'; b = '1.2.0'; tags = @(); rx = 'not MAJOR.MINOR.PATCH' }
+        @{ case = 'a lower version than the branch'; v = '1.1.0'; b = '1.2.0'; tags = @(); rx = 'not higher than the target' }
+        @{ case = 'a version already released'; v = '1.2.0'; b = '1.1.0'; tags = @('v1.2.0'); rx = 'already released' }
+        @{ case = 'a version below the latest release'; v = '1.2.1'; b = '1.2.0'; tags = @('v1.3.0'); rx = 'latest release v1.3.0' }
+    ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags $tags) -join '; ') | Should -Match $rx }
+    It 'the repository VERSION file is valid semver' {
+        ConvertTo-ReleaseVersion ((Get-Content (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()) | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Release build is reproducible' {
     It 'builds identical ZIP and SBOM bytes twice from the same commit, with the stable asset equal to the versioned one' {
         $o1 = Join-Path $TestDrive 'r1'; $o2 = Join-Path $TestDrive 'r2'
         $build = Join-Path $PSScriptRoot '..\tools\Build-Release.ps1'
-        & $build -BuildNumber 7 -OutDir $o1 3>$null 6>$null | Out-Null
-        & $build -BuildNumber 7 -OutDir $o2 3>$null 6>$null | Out-Null
+        & $build -OutDir $o1 3>$null 6>$null | Out-Null
+        & $build -OutDir $o2 3>$null 6>$null | Out-Null
         $z = @(Get-ChildItem $o1 -Filter 'wintelefluxana-*.zip')[0]
-        $z.Name | Should -Match '^wintelefluxana-\d{4}\.\d{2}\.\d{2}\.7\.zip$'
+        $z.Name | Should -Be "wintelefluxana-$((Get-Content (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()).zip"
         foreach ($n in $z.Name, 'wintelefluxana.zip', ($z.BaseName + '.sbom.cdx.json')) {
             (Get-FileHash (Join-Path $o1 $n)).Hash | Should -Be (Get-FileHash (Join-Path $o2 $n)).Hash -Because $n
         }

@@ -57,7 +57,7 @@ After changing a generator, regenerate the examples and review the diff:
 - **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
   `dependencies.json`.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
-- **package**: `tools/Build-Release.ps1 -BuildNumber <run number> -SmokeTest`, which builds the
+- **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
   same version and bytes the release will have. It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
   (`tests/Test-QuickStart.ps1`) against the built ZIP. The ZIP checksum is kept as the
@@ -80,14 +80,10 @@ Repository settings (Settings > Actions > General):
 Run history is public, as for any public repository. Logs must never contain real host names,
 credentials or user data: tests use synthetic data and per-run random passwords.
 
-Concurrency: one CI run per branch or pull request, `master` included: a new push cancels the run
-still going for the older commit, so only the newest commit is tested. A cancelled run is never
-released; the newest commit (which contains the older ones) is. When several commits are pushed
-at once, only the last one runs.
-
-Docs-only pushes skip CI: changes to Markdown files (README and `docs/` included), `LICENSE`
-or the wiki workflow alone start no run and produce no release; the docs ship with the next
-release. Anything else in the same push runs the full CI. Use **Run workflow** to run it by hand.
+CI runs for pull requests and for `master`; pushes to other branches alone start nothing (open a
+PR, or use **Run workflow**). One run per PR or branch: a new push cancels the run still going for
+the older commit, so only the newest commit is tested. A cancelled `master` run is never
+released; the newer merge, which contains it and its VERSION, is.
 
 Workflows have read-only permissions by default. Third-party actions are pinned to a commit SHA,
 with the version in a comment. To update one, take the new tag's commit:
@@ -95,16 +91,32 @@ with the version in a comment. To update one, take the new tag's commit:
 
 ## Releases
 
-Every push to `master` that passes CI is released automatically by
-`.github/workflows/release.yml`, which runs `tools/Publish-Release.ps1`:
+### Branches, pull requests and versions
+
+`master` only changes through pull requests (branch protection: a PR, with every CI check green).
+Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
+Pull requests are squash-merged, so each PR is one commit on `master`.
+
+The version is the `VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
+should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
+need action (renamed parameters, data, dashboard or config changes that break them). The
+**Version check** job requires a changed VERSION to be semver and higher than `master`'s and than
+every release. A PR that leaves VERSION alone (docs, tests, refactoring) merges without a release;
+its changes ship with the next release.
+
+Changes to Markdown files, `LICENSE` or the wiki workflow alone skip the long CI jobs (reported as
+skipped, so the PR can still merge); the secret scan of the git history always runs.
+
+A merge that bumps VERSION is released automatically by `.github/workflows/release.yml`, which
+runs `tools/Publish-Release.ps1`:
 
 1. **Trust.** Only for a successful `push` CI run on `master` of this repository, from
    `.github/workflows/ci.yml`, at the commit being released, with every required job green. The
    job's `if` checks this before any checked-out code runs; the script checks it again through the
    API.
-2. **Version.** `YYYY.MM.DD.N`: the commit's UTC date and N = the CI run number, tagged
-   `vYYYY.MM.DD.N`. Run numbers are never reused, so a retry computes the same version and
-   deleted tags cannot cause a reused number.
+2. **Version.** From `VERSION`, tagged `v<VERSION>`. When that tag already exists on an older
+   commit, the merge did not bump VERSION and nothing is released (before any other check). A
+   retry computes the same version, so it finishes the release instead of making another.
 3. **Build.** `tools/Build-Release.ps1` is deterministic: the same commit gives the same bytes
    (entry order and timestamps from the commit, SBOM serial derived from commit and version). It
    produces:
@@ -152,7 +164,7 @@ the decision without publishing (it needs `gh` logged in).
 To build the same package locally, without publishing:
 
 ```powershell
-.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-<commit date>.0.zip
+.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-<VERSION>.zip
 .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path output\release).Path).AbsoluteUri   # README steps on it
 ```
 

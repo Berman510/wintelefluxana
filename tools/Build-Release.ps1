@@ -15,19 +15,18 @@ timestamps (the commit time) and the SBOM serial number derive from the commit, 
 same commit produces identical bytes. The release workflow relies on that to verify and recover
 a partially published release.
 
-Versions are YYYY.MM.DD.N: the commit's UTC date and N = the CI run number that validated it
-(unique and never reused, so a retried release computes the same version). Locally the default
-is <commit date>.0 ("local build").
+The version is semver (MAJOR.MINOR.PATCH) from the VERSION file in the repository root, which a
+pull request bumps when its merge should be released. The same commit always builds the same
+version and bytes, so a retried release finishes instead of making a second one.
 
 .EXAMPLE
 .\tools\Build-Release.ps1 -OutDir .\output\release -SmokeTest
-.\tools\Build-Release.ps1 -BuildNumber 412 -OutDir dist      # what CI and the release workflow run
-.\tools\Build-Release.ps1 -Version 2026.12.08.1 -PreviousTag v2026.12.07.3 -OutDir dist -SmokeTest
+.\tools\Build-Release.ps1 -OutDir dist                       # what CI and the release workflow run (version from VERSION)
+.\tools\Build-Release.ps1 -Version 1.1.0 -PreviousTag v1.0.0 -OutDir dist -SmokeTest
 #>
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d{4}\.\d{2}\.\d{2}\.\d+$')][string]$Version,
-    [ValidateRange(1, [int]::MaxValue)][int]$BuildNumber,   # version = <commit UTC date>.<BuildNumber> (CI passes its run number)
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,   # default: the VERSION file (semver MAJOR.MINOR.PATCH)
     [string]$OutDir,
     [string]$PreviousTag,        # release notes = commits since this tag
     [switch]$SmokeTest,
@@ -61,7 +60,12 @@ try {
     $commit = (git rev-parse HEAD).Trim()
     $commitTime = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim(), [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
 } finally { Pop-Location }
-if (-not $Version) { $Version = $commitTime.ToString('yyyy.MM.dd') + '.' + $(if ($BuildNumber) { $BuildNumber } else { 0 }) }
+if (-not $Version) {
+    $vf = Join-Path $repo 'VERSION'
+    if (-not (Test-Path -LiteralPath $vf)) { throw 'No VERSION file in the repository root.' }
+    $Version = ([IO.File]::ReadAllText($vf)).Trim()
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not MAJOR.MINOR.PATCH." }
+}
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
 $unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files })
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
