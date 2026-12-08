@@ -289,4 +289,88 @@ Describe 'Incident analysis' {
         $r | Should -Not -Match 'MYHOST|alice|example\.com|192\.168|12345678'
         $r | Should -Match '<redacted>.*<user>.*<email>.*<ip>.*GPU-<uuid>'
     }
+    It 'leak check finds nothing in redacted text, in its JSON form, or in fixed wording' {
+        $t = 'PC MYHOST user C:\Users\alice\x.dmp mail a.b@example.com ip 192.168.1.5 GPU-12345678-1234-1234-1234-123456789abc SN S1ABC234'
+        $r = Protect-IncidentText $t -Words 'MYHOST', 'S1ABC234'
+        @(Find-UnredactedText $r -Words 'MYHOST', 'S1ABC234') | Should -BeNullOrEmpty
+        @(Find-UnredactedText (@{ m = $r } | ConvertTo-Json) -Words 'MYHOST', 'S1ABC234') | Should -BeNullOrEmpty
+        @(Find-UnredactedText 'Driver 32.0.15.6094, version 2026.12.08.5, 11.35 V' -Words 'MYHOST') | Should -BeNullOrEmpty
+    }
+    It 'leak check catches each kind of leftover, also JSON-escaped paths' {
+        (Find-UnredactedText 'seen on myhost' -Words 'MYHOST') | Should -Be "word 'MYHOST'"
+        (Find-UnredactedText (@{ p = 'C:\Users\alice\x' } | ConvertTo-Json)) | Should -Be 'user path'
+        (Find-UnredactedText 'from 10.1.2.3') | Should -Be 'IP address'
+        (Find-UnredactedText 'to a@b.example') | Should -Be 'e-mail address'
+        (Find-UnredactedText 'GPU-12345678-1234-1234-1234-123456789abc') | Should -Be 'GPU UUID'
+    }
+    It 'reports failed queries as unknown data, never as "no anomaly"' {
+        $f = @(Get-IncidentFindings -QueryFailed 'gpu_temp_max_c', 'events (crash-related)')
+        $f.Title | Should -Contain 'Some data could not be read'
+        $f.Title | Should -Not -Contain 'No anomaly found in the collected data'
+        ($f | Where-Object Title -eq 'Some data could not be read').Evidence | Should -Match 'gpu_temp_max_c, events \(crash-related\)'
+    }
+    It 'reports a row limit that was reached' {
+        $f = @(Get-IncidentFindings -Truncated @{ 'events (other)' = 300 })
+        $f.Title | Should -Contain 'Not all events (other) were read'
+        $f.Title | Should -Not -Contain 'No anomaly found in the collected data'
+    }
+    It 'names the GPU a value came from, and lists coverage per source' {
+        $f = @(Get-IncidentFindings -Metrics @{ gpu_hotspot_max_c = 104.0 } -Attribution @{ gpu_hotspot_max_c = 'GPU [#1]: AMD Radeon RX 7900 XTX' } `
+            -CoveragePct 60 -Coverage 'Windows (Telegraf): 100% of 10 s intervals', 'HWiNFO: 60% of 1 s intervals, largest gap 240 s')
+        ($f | Where-Object Title -like 'GPU hot spot*').Evidence | Should -Match '104 C \(GPU \[#1\]: AMD Radeon RX 7900 XTX\)'
+        ($f | Where-Object Title -eq 'Telemetry is incomplete for this window').Evidence | Should -Contain 'HWiNFO: 60% of 1 s intervals, largest gap 240 s'
+    }
+}
+
+Describe 'Incident coverage from InfluxDB time buckets' {
+    BeforeAll {
+        $script:s = [datetime]::new(2026, 12, 8, 12, 0, 3, [DateTimeKind]::Utc)      # not on a bucket boundary
+        function Get-Buckets([datetime]$From, [int]$Count, [int]$Iv) { $b = [datetime]::new($From.Ticks - $From.Ticks % ([timespan]::FromSeconds($Iv).Ticks), [DateTimeKind]::Utc); @(0..($Count - 1) | ForEach-Object { $b.AddSeconds($_ * $Iv) }) }
+    }
+    It 'is 100% when every epoch-aligned bucket of the window has data' {
+        $c = Get-BucketCoverage -BucketTimes (Get-Buckets $s 61 10) -Start $s -End $s.AddMinutes(10) -IntervalSec 10
+        $c.coverage_pct | Should -Be 100
+        $c.intervals_expected | Should -Be 61
+        $c.largest_gap_s | Should -Be 0
+    }
+    It 'finds a hole and its length' {
+        $b = @(Get-Buckets $s 61 10 | Where-Object { $_ -lt $s.AddSeconds(200) -or $_ -ge $s.AddSeconds(320) })
+        $c = Get-BucketCoverage -BucketTimes $b -Start $s -End $s.AddMinutes(10) -IntervalSec 10
+        $c.largest_gap_s | Should -Be 120
+        $c.coverage_pct | Should -BeLessThan 85
+    }
+    It 'ignores buckets outside the window and handles sub-second intervals' {
+        $c = Get-BucketCoverage -BucketTimes @(Get-Buckets $s.AddHours(-1) 5 1) -Start $s -End $s.AddSeconds(4) -IntervalSec 1
+        $c.intervals_with_data | Should -Be 0
+        (Get-BucketCoverage -BucketTimes @(0..9 | ForEach-Object { $s.AddMilliseconds(500 * $_) }) -Start $s -End $s.AddSeconds(5) -IntervalSec 0.5).coverage_pct | Should -Be 100
+    }
+}
+
+Describe 'Generated Telegraf config: optional inputs never stop the agent' {
+    BeforeAll {
+        $script:cfgDir = New-TestDirectory
+        $script:cfg = Join-Path $cfgDir 'telegraf.conf'
+        & (Join-Path $Repo 'scripts\New-TelegrafConfig.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json') -OutFile $cfg `
+            -InfluxUrl 'http://127.0.0.1:9' -InstallDir $cfgDir -DataDir $cfgDir -SkipEventLog -NoConfigWatch 6>$null | Out-Null
+        $script:body = [IO.File]::ReadAllText($cfg)
+    }
+    It 'marks nvidia_smi startup_error_behavior = "ignore" (a stale NVIDIA profile on a PC without nvidia-smi)' {
+        $block = [regex]::Match($body, '(?s)\[\[inputs\.nvidia_smi\]\].*?(?=\r?\n\[\[|\z)').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Match 'startup_error_behavior = "ignore"'
+    }
+    It 'the real agent keeps running when nvidia-smi cannot be found' {
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        # The nvidia_smi input, pointed at a missing binary, with nvidia-smi off PATH (as on an AMD/Intel PC).
+        $block = [regex]::Match($body, '(?s)\[\[inputs\.nvidia_smi\]\].*?(?=\r?\n\[\[|\z)').Value -replace '(?m)^\s*bin_path = .*$', '  bin_path = ''C:\\no-such-dir\\nvidia-smi.exe'''
+        $conf = Join-Path $cfgDir 'only-nvidia.conf'
+        [IO.File]::WriteAllText($conf, "[agent]`n  interval = `"1s`"`n$block`n[[inputs.mem]]`n[[outputs.discard]]`n")      # mem: a real config always has other inputs
+        $psi = New-Object Diagnostics.ProcessStartInfo $script:Telegraf, "--config `"$conf`""
+        $psi.UseShellExecute = $false; $psi.RedirectStandardError = $true; $psi.RedirectStandardOutput = $true
+        $psi.EnvironmentVariables['PATH'] = Split-Path $script:Telegraf
+        $p = [Diagnostics.Process]::Start($psi); $err = $p.StandardError.ReadToEndAsync(); $null = $p.StandardOutput.ReadToEndAsync()
+        $exited = $p.WaitForExit(6000)
+        if (-not $exited) { $p.Kill(); $p.WaitForExit() }
+        $exited | Should -BeFalse -Because "Telegraf exited: $($err.Result)"
+    }
 }

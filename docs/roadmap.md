@@ -95,12 +95,12 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-6.6 | Frames >= 10 s silently dropped; percentile method undocumented | P2 | done | `-MaxFrameTimeMs` (0 = keep all); `frames_excluded`, `excluded_max_ms`, `frames_invalid` and a note; percentile method and cross-tool caveat in docs/benchmarks.md |
 | R2-6.7 | Interrupted session recovery | P2 | partial | Reboot during a session -> `interrupted`; local record saved atomically before InfluxDB; `synced` flag and `-Resync` (idempotent overwrite); failed telemetry queries listed. Not yet tested end to end with a real reboot/PresentMon crash |
 | R2-6.8 | Dedicated benchmark comparison dashboard | P4 | todo | |
-| R2-7.1 | Failed incident queries look like absent evidence | P2 | todo | |
-| R2-7.2 | Coverage only from `win_system` | P2 | todo | |
-| R2-7.3 | GPU evidence and limits not attributed per GPU | P2 | todo | |
-| R2-7.4 | Event/change limits truncate silently | P2 | todo | |
+| R2-7.1 | Failed incident queries look like absent evidence | P2 | done | Every query is named; failures listed in the report/JSON and as a finding; "no anomaly" is never claimed with failed queries (unit-tested) |
+| R2-7.2 | Coverage only from `win_system` | P2 | done | Per source (Telegraf, HWiNFO) at each polling interval from epoch-aligned `GROUP BY time` buckets, with largest gap; headline = lowest (unit-tested; integration on InfluxDB 1/2/3) |
+| R2-7.3 | GPU evidence and limits not attributed per GPU | P2 | done | GPU values per sensor with attribution in evidence/table/JSON; NVIDIA limit and slowdown used only for a uniquely name-matched GPU; sampled FPS from one app (unit + integration) |
+| R2-7.4 | Event/change limits truncate silently | P2 | done | Crash-related events queried separately (limit 1000) so others cannot crowd them out; others 300, changes 100; reaching a limit is reported as a finding (unit-tested) |
 | R2-7.5 | Minidump metadata | P4 | todo | |
-| R2-7.6 | Redaction consistency across md/json/csv/zip; bundle manifest | P2 | todo | |
+| R2-7.6 | Redaction consistency across md/json/csv/zip; bundle manifest | P2 | done | Same redaction for all outputs (incl. finding titles, GPU attribution, drive serials); leak check over every file before writing (refuses to write); bundle manifest with SHA-256. Integration: synthetic event with host name, user path and IP checked in every bundled file |
 | R2-8.1 | Optional expected-online freshness alerting | P2 | todo | |
 | R2-8.2 | Per-input failure detection | P2 | todo | |
 | R2-8.3 | Remaining proposed alerts | P4 | todo | |
@@ -121,6 +121,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-14 | More hardware fixtures with semantic assertions | P3 | todo | |
 | R2-15 | Dependabot, branch rules, release recovery doc, test summaries, PS 7 leg | P3 | partial | repo settings applied 2026-12-08: fork-PR approval for all outside contributors, 14-day log retention; release recovery procedure documented |
 | R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
+| R2-F1 | Found by CI: a stale NVIDIA profile (GPU swapped, driver removed, profile from another PC) stopped Telegraf from starting (`nvidia_smi` input) | P1 | done | `startup_error_behavior = "ignore"` on that input; reproduced and verified with Telegraf 1.40.4 and nvidia-smi off PATH; regression test runs the real agent. Install failure messages now quote Telegraf's own error |
 
 ## HWiNFO prerequisites (2026-12-08)
 

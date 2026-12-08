@@ -213,8 +213,23 @@ foreach ($v in $Versions) {
     if ($sec) { $common.Token = $sec }
     $null = Test-Step "InfluxDB $v.x: incident report finds the planted events" {
         $out = Join-Path $WorkDir "incident$v"
-        & (Join-Path $repo 'scripts\Get-IncidentReport.ps1') -Start $end.AddMinutes(-20) -End $end -HostName $hostName -OutDir $out -Redact -Bundle @common 6>$null | Out-Null
+        & (Join-Path $repo 'scripts\Get-IncidentReport.ps1') -Start $end.AddMinutes(-20) -End $end -HostName $hostName -OutDir $out -Redact -Bundle `
+            -IntervalSeconds 10 -HwinfoIntervalSeconds 10 @common 6>$null | Out-Null
         $j = Get-ChildItem $out -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
+        Assert (-not @($j.queriesFailed).Count) "queries failed: $($j.queriesFailed -join ', ')"
+        Assert (@($j.coverage).Count -eq 2) "coverage per source: $($j.coverage -join '; ')"
+        Assert ("$($j.attribution.gpu_temp_max_c)" -match '^d?GPU \[#0\]: ') "GPU attribution: '$($j.attribution.gpu_temp_max_c)'"
+        Assert (@($j.events | Where-Object Source -eq 'SampleUpdater').Count -eq 1) 'the ordinary application error is missing'
+        # Every file in the bundle is redacted, and the bundle lists them with matching hashes.
+        $zip = Get-ChildItem $out -Filter *.zip | Select-Object -First 1
+        $x = Join-Path $out 'unzipped'; Expand-Archive -LiteralPath $zip.FullName -DestinationPath $x
+        $bm = Get-ChildItem $x -Filter *-manifest.json | Get-Content -Raw | ConvertFrom-Json
+        Assert (@($bm.files).Count -eq 3 -and $bm.redacted) "bundle manifest: $(@($bm.files).name -join ', ')"
+        foreach ($e in $bm.files) { Assert ((Get-FileHash (Join-Path $x $e.name) -Algorithm SHA256).Hash -ieq $e.sha256) "hash mismatch for $($e.name)" }
+        foreach ($file in Get-ChildItem $x) {
+            $body = Get-Content -LiteralPath $file.FullName -Raw
+            Assert ($body -notmatch [regex]::Escape($hostName) -and $body -notmatch 'fixtureuser|192\.0\.2\.10') "$($file.Name) is not fully redacted"
+        }
         $titles = @($j.findings | ForEach-Object Title)
         foreach ($want in 'GPU driver fault or timeout', 'Hardware errors reported (WHEA)', 'Suspected PCIe link recoveries under load', 'Configuration changed before the incident') {
             Assert ($titles -contains $want) "missing finding '$want' (got: $($titles -join '; '))"

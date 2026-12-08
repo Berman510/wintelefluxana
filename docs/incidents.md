@@ -15,20 +15,41 @@ To find the time, look at the crash markers on the dashboard, or at Windows' Rel
 
 ## What it collects
 
-- **Coverage:** how much of the window has data, and whether Windows restarted (uptime reset).
-  When coverage is low, every conclusion is weaker, and the report says so first.
+- **Coverage, per source:** the share of polling intervals with data for Telegraf's own
+  Windows metrics and for HWiNFO, each at its own interval (from the install; override with
+  `-IntervalSeconds` and `-HwinfoIntervalSeconds`), with the longest gap. The lowest of the two
+  is the headline figure. Also whether Windows restarted (uptime reset). When coverage is low,
+  every conclusion is weaker, and the report says so.
 - **Windows events:** GPU driver faults and timeouts (nvlddmkm, amdkmdag, Display 4101), WHEA
   hardware errors, unexpected restarts (Kernel-Power 41, EventLog 6008), planned shutdowns
   (User32 1074), application crashes and hangs.
 - **Measurements:**
   - peak temperatures: GPU core, hot spot, memory junction, CPU;
-  - peak GPU power and its limit;
+  - peak GPU power and its limit (the limit only when it can be matched to the same GPU);
   - the lowest 12 V readings (motherboard and GPU);
   - commit charge and VRAM;
   - thermal throttling;
   - [PCIe recoveries](dashboard.md);
   - WireView pin currents, when present.
 - **Changes:** [detected changes and your notes](annotations.md) from the 7 days before.
+
+GPU values are read per GPU, and the report names the GPU each peak came from, so a PC with an
+integrated and a dedicated GPU is not reported as "GPU 0". The NVIDIA slowdown temperature and
+power limit are used only for the GPU they belong to (nvidia-smi and HWiNFO number GPUs
+differently, so they are matched by name, and only when the match is unique). Sampled FPS comes
+from one application, as in [benchmarks](benchmarks.md#telemetry-recorded-with-every-session).
+
+## When data is missing
+
+The report separates "nothing happened" from "we could not tell":
+
+- **A failed query** (for example InfluxDB timing out) is listed under "Queries failed" and as a
+  finding. Those values are unknown, and the report never concludes "no anomaly found" while
+  data is unknown.
+- **Row limits:** crash-related events (GPU driver, WHEA, restarts, app crashes) are read
+  separately, up to 1000, so a burst of ordinary errors cannot push them out. Other events are
+  limited to 300 and changes to 100. When a limit is reached, the report says so; narrow the
+  window to see everything.
 
 ## Evidence and inference
 
@@ -61,9 +82,16 @@ The rules are deliberately conservative and documented in `scripts/Incident.psm1
 - the computer name and your user name;
 - user names in file paths;
 - e-mail and IP addresses;
-- GPU UUIDs.
+- GPU UUIDs;
+- drive serial numbers.
 
-`-Bundle` adds a ZIP with the report and a CSV of the events.
+This applies to every output: the Markdown and JSON reports and the events CSV. Before anything
+is written, the redacted output is checked for leftovers (the words above, user paths, e-mail
+and IP addresses, GPU UUIDs). If anything is found, nothing is written and the script stops with
+an error, so a leaking report is never created.
+
+`-Bundle` adds a ZIP with the report, a CSV of the events, and a manifest listing each file with
+its size and SHA-256 hash.
 
 Read the report before posting it anyway: event messages from third-party software can contain
 anything.

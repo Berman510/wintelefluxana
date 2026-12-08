@@ -56,6 +56,10 @@ function New-FixtureTelemetry {
         -Fields ([ordered]@{ Message = 'The description for Event ID 153 from source nvlddmkm (synthetic test event)'; Data_1 = '\Device\Video3' }) -Timestamp $mid))
     $lines.Add((ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $HostName; Source = 'Microsoft-Windows-WHEA-Logger'; EventID = '19'; Level = '3'; LevelText = 'Warning'; Channel = 'System' }) `
         -Fields ([ordered]@{ Message = 'A corrected hardware error has occurred (synthetic test event). Reported by component: Processor Core' }) -Timestamp $mid.AddSeconds(5)))
+    # An ordinary application error whose message holds personal-looking data (synthetic: a fake
+    # user, the host name, a documentation-range IP), to test that -Redact removes it everywhere.
+    $lines.Add((ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $HostName; Source = 'SampleUpdater'; EventID = '1000'; Level = '2'; LevelText = 'Error'; Channel = 'Application' }) `
+        -Fields ([ordered]@{ Message = "Update check from $HostName failed: C:\Users\fixtureuser\AppData\Local\SampleUpdater\log.txt, server 192.0.2.10 (synthetic test event)" }) -Timestamp $mid.AddSeconds(10)))
     $lines.ToArray()
 }
 

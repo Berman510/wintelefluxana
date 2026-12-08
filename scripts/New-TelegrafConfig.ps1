@@ -251,6 +251,9 @@ if ($P.Gpu.NvidiaSmi) {
     W '###############################################################################'
     W '[[inputs.nvidia_smi]]'
     W "  bin_path = $(TomlStr (Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'))"
+    W '  # Without nvidia-smi (GPU swapped, driver removed, profile from another PC) this input would'
+    W '  # stop the whole agent from starting; with "ignore" only this input is dropped (logged).'
+    W '  startup_error_behavior = "ignore"'
     W '  timeout = "5s"'
     W
 }
