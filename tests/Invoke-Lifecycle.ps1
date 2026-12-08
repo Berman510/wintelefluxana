@@ -121,6 +121,8 @@ try {
         Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
         $cfg = Join-Path $dataDir 'telegraf.conf'
         Assert (Test-AdminOnlyAcl $cfg) 'telegraf.conf is readable by non-administrators'
+        $trust = @(Find-ServiceTrustProblem -Path $installDir, $dataDir | Where-Object Scope -eq 'tree')
+        Assert (-not $trust.Count) "files the SYSTEM service uses are changeable by non-administrators: $(($trust | ForEach-Object { "$($_.Path): $($_.Problem)" }) -join '; ')"
         Assert ((Get-Content $cfg -Raw) -notmatch '\$\{INFLUX_') 'placeholder left in the installed config'
         foreach ($sf in 'Watch-ConfigChanges.ps1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Assert (Test-Path (Join-Path $installDir $sf)) "$sf not installed" }
         $m = Read-WtfManifest -Path $manifest

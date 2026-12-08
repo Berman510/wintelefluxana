@@ -470,7 +470,15 @@ try {
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
-        Ok "Installed to $InstallDir; config $installedConf (SYSTEM and Administrators only)"
+        # Copied files are owned by whoever copied them: give them the admin-only ACL and owner.
+        Protect-ServiceFile -Path (@(@('telegraf.exe', 'hwinfo-telegraf-plugin.exe') + $ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($CaCertificate) { $caInstalled }))
+        # Every file the SYSTEM service runs or reads, and the folders above them: a non-administrator
+        # who can change any of them can get code run as SYSTEM.
+        $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
+        $mine = @($trust | Where-Object Scope -eq 'tree')
+        if ($mine.Count) { Fail 4 "Files the SYSTEM service uses can be changed by non-administrators: $(($mine | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')" }
+        foreach ($x in @($trust | Where-Object Scope -eq 'ancestor')) { Write-Warning "$($x.Path): $($x.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses; restrict that folder's permissions." }
+        Ok "Installed to $InstallDir; config $installedConf; $(if ($trust.Count) { "$($trust.Count) permission warning(s)" } else { 'every file the service uses is admin-only' })"
 
         $tgExe = Join-Path $InstallDir 'telegraf.exe'
         $binPath = "`"$tgExe`" --config `"$installedConf`" --service-name $ServiceName"

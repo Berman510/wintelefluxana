@@ -71,6 +71,47 @@ Describe 'Get-TelegrafLogError (install verification reads only the current star
     It 'returns nothing for a missing log' { @(Get-TelegrafLogError -Path (Join-Path $TestDrive 'none.log') -Since (Get-Date)) | Should -HaveCount 0 }
 }
 
+Describe 'Find-ServiceTrustProblem (files the SYSTEM service uses, and the folders above them)' {
+    BeforeAll {
+        # Not elevated here: treat the current user as an administrator, as the elevated installer would.
+        $script:admins = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($s in 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { [void]$admins.Add($s) }
+        $script:users = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+        function Add-Ace([string]$Path, [string]$Rights, [string]$Propagation = 'None', [string]$Inherit = 'None') {
+            $acl = Get-Acl -LiteralPath $Path
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, $Rights, $Inherit, $Propagation, 'Allow')))
+            Set-Acl -LiteralPath $Path -AclObject $acl
+        }
+        function New-Tree { $r = New-TestDirectory; $d = Join-Path $r 'app'; [void][IO.Directory]::CreateDirectory((Join-Path $d 'sub')); Set-Content (Join-Path $d 'sub\run.ps1') 'x'; @{ Root = $r; App = $d } }
+    }
+    It 'accepts a tree only administrators can change' {
+        $t = New-Tree
+        @(Find-ServiceTrustProblem -Path $t.App -AdminSid $admins) | Should -BeNullOrEmpty
+    }
+    It 'reports a script deep in the tree that Users can modify' {
+        $t = New-Tree; Add-Ace (Join-Path $t.App 'sub\run.ps1') 'Modify'
+        $p = @(Find-ServiceTrustProblem -Path $t.App -AdminSid $admins)
+        $p.Count | Should -Be 1
+        $p[0].Path | Should -Be (Join-Path $t.App 'sub\run.ps1'); $p[0].Scope | Should -Be 'tree'; $p[0].Problem | Should -Match 'Modify'
+    }
+    It 'reports a junction instead of following it' {
+        $t = New-Tree; $outside = New-TestDirectory; Add-Ace $outside 'FullControl'
+        $null = cmd /c mklink /J (Join-Path $t.App 'link') $outside
+        $p = @(Find-ServiceTrustProblem -Path $t.App -AdminSid $admins)
+        $p.Problem | Should -Contain 'is a link or junction'
+        $p.Path | Should -Not -Contain $outside
+    }
+    It 'flags a folder above that lets Users delete or replace what is below, but not one where they can only create files' {
+        $t = New-Tree
+        Add-Ace $t.Root 'CreateFiles, AppendData'                                   # like C:\ProgramData: harmless
+        Add-Ace $t.Root 'Modify' -Propagation 'InheritOnly' -Inherit 'ContainerInherit, ObjectInherit'   # applies to new children only
+        @(Find-ServiceTrustProblem -Path $t.App -Ancestors -AdminSid $admins | Where-Object Path -eq $t.Root) | Should -BeNullOrEmpty
+        Add-Ace $t.Root 'DeleteSubdirectoriesAndFiles'
+        $p = @(Find-ServiceTrustProblem -Path $t.App -Ancestors -AdminSid $admins | Where-Object Path -eq $t.Root)
+        $p.Count | Should -Be 1; $p[0].Scope | Should -Be 'ancestor'
+    }
+}
+
 Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)' {
     It 'lists the inputs of a config once each' {
         Get-TelegrafInputName "[[inputs.cpu]]`n  percpu = true`n[[inputs.exec]]`n[[inputs.exec]]`n  [inputs.exec.tags]`n[[outputs.influxdb]]`n  [[inputs.win_perf_counters.object]]" | Should -Be @('cpu', 'exec')

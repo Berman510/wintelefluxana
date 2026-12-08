@@ -229,6 +229,72 @@ function Test-AdminOnlyAcl {
     $true
 }
 
+function Get-AdminEquivalentSid {
+    <# SIDs that are effectively administrators here: SYSTEM, Administrators, TrustedInstaller, direct members of the local Administrators group, and the current user when elevated. #>
+    $s = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($x in @($script:AdminSids) + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') { [void]$s.Add($x) }
+    try { foreach ($m in @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)) { [void]$s.Add($m.SID.Value) } } catch { Write-Verbose "Local Administrators members not listed: $_" }
+    if (Test-WtfElevated) { [void]$s.Add([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) }
+    $s
+}
+
+function Find-ServiceTrustProblem {
+    <#
+    Everything a SYSTEM service runs or reads must be changeable by administrators only, or a user
+    could get code run as SYSTEM (replace a script, edit telegraf.conf's exec commands...).
+    -Path: folders checked with every file and folder in them (owner and write-type entries; links
+    are reported, never followed). -Ancestors: also the folders above them, where only rights that
+    allow replacing what is below count (delete, delete-child, change permissions, take ownership,
+    owner): creating new files in C:\ProgramData, say, is normal and harmless.
+    Returns @{ Path; Problem; Scope = 'tree' | 'ancestor' } objects; none means OK.
+    #>
+    param([Parameter(Mandatory)][string[]]$Path, [switch]$Ancestors, $AdminSid = (Get-AdminEquivalentSid))
+    $admins = $AdminSid
+    $sidOf = { param($id) try { $id.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$id" } }
+    $treeRights = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData, DeleteSubdirectoriesAndFiles'
+    $ancRights = [Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    $check = {
+        param([string]$p, $rights, [string]$scope)
+        $acl = Get-Acl -LiteralPath $p
+        $owner = & $sidOf (New-Object Security.Principal.NTAccount $acl.Owner)
+        if (-not $admins.Contains($owner)) { [pscustomobject]@{ Path = $p; Problem = "owned by $($acl.Owner)"; Scope = $scope } }
+        foreach ($r in $acl.Access) {
+            if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+            $sid = & $sidOf $r.IdentityReference
+            if ($admins.Contains($sid) -or $sid -eq 'S-1-3-0') { continue }        # CREATOR OWNER: new children only
+            if (($r.FileSystemRights -band $rights) -ne 0) { [pscustomobject]@{ Path = $p; Problem = "$($r.IdentityReference) has $($r.FileSystemRights)"; Scope = $scope } }
+        }
+    }
+    $seen = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
+    foreach ($root in $Path) {
+        $full = [IO.Path]::GetFullPath($root).TrimEnd('\')
+        if (Test-Path -LiteralPath $full) {
+            $stack = New-Object System.Collections.Generic.Stack[string]; $stack.Push($full)
+            while ($stack.Count) {
+                $p = $stack.Pop()
+                if (-not $seen.Add($p)) { continue }
+                $item = Get-Item -LiteralPath $p -Force
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [pscustomobject]@{ Path = $p; Problem = 'is a link or junction'; Scope = 'tree' }; continue }
+                & $check $p $treeRights 'tree'
+                if ($item.PSIsContainer) { foreach ($c in [IO.Directory]::EnumerateFileSystemEntries($p)) { $stack.Push($c) } }
+            }
+        }
+        if ($Ancestors) {
+            $a = Split-Path -Parent $full
+            while ($a) {
+                if ($seen.Add($a) -and (Test-Path -LiteralPath $a)) { & $check $a $ancRights 'ancestor' }
+                $next = Split-Path -Parent $a; if ($next -eq $a) { break }; $a = $next
+            }
+        }
+    }
+}
+
+function Protect-ServiceFile {
+    <# Gives files the admin-only ACL with Administrators as owner (a copied file is owned by whoever copied it). #>
+    param([Parameter(Mandatory)][string[]]$Path)
+    foreach ($p in $Path) { if (Test-Path -LiteralPath $p -PathType Leaf) { Set-Acl -LiteralPath $p -AclObject (New-AdminOnlySecurity) } }
+}
+
 function New-ProtectedInstallDirectory {
     <#
     Creates $Path and any missing parents with the admin-only ACL (never inheriting, e.g. the
@@ -626,4 +692,4 @@ Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, Con
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
-    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery
+    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile

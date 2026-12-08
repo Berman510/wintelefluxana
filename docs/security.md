@@ -49,11 +49,19 @@ the signature.
 
 | Path | Contents | Access |
 |---|---|---|
-| `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin | Administrators/SYSTEM write, users read (checked before use) |
+| `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin, the PowerShell helpers the service runs | SYSTEM + Administrators only (checked before use) |
 | `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
 | `output\` (next to the scripts) | generated files, no secrets | the user's |
+
+Before the service is started, every file and folder in both `telegraf` folders is checked: owner
+and permissions must leave changes to administrators only, and links are refused, because the
+service runs as SYSTEM and anything it runs or reads (`telegraf.conf` can start programs) must not
+be changeable by a user. A problem there stops the install and rolls it back. The folders above them
+(`C:\Program Files`, `C:\ProgramData`, the drive root) are checked for rights that would let a
+user delete or replace what is below; creating new files there, as `C:\ProgramData` allows, is
+harmless. Problems there are shown as warnings, because those folders belong to Windows or to you.
 
 Deletions (uninstall, rollback, cleanup) only touch paths recorded in the manifest and pass a
 safety check first (no drive roots, system or profile folders or their parents, UNC paths or
