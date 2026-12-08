@@ -1,18 +1,31 @@
 name: CI
 
+# Changes that cannot affect what is tested or built skip CI: Markdown docs (README too), the
+# license and the wiki workflow. A push that also touches anything else runs the full CI; a
+# skipped push produces no release (its docs ship with the next one). Run it by hand with
+# "Run workflow" (workflow_dispatch) if needed.
 on:
   push:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.github/workflows/wiki.yml'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.github/workflows/wiki.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Branches/PRs: a new push cancels the older run. master: every commit gets its own group, so no
-# run is cancelled or replaced while pending; each validated commit reaches the Release workflow.
+# One run per branch/PR: a new push cancels the run still going for the older commit, so only the
+# newest commit is tested. On master a cancelled run is never released (the Release workflow only
+# takes successful runs); the newest commit, which contains the older ones, is.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/master' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:

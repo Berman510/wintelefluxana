@@ -80,8 +80,14 @@ Repository settings (Settings > Actions > General):
 Run history is public, as for any public repository. Logs must never contain real host names,
 credentials or user data: tests use synthetic data and per-run random passwords.
 
-Concurrency: on branches and pull requests a new push cancels the older run; on `master` every
-commit has its own group, so no validated commit is cancelled or replaced before it can be released.
+Concurrency: one CI run per branch or pull request, `master` included: a new push cancels the run
+still going for the older commit, so only the newest commit is tested. A cancelled run is never
+released; the newest commit (which contains the older ones) is. When several commits are pushed
+at once, only the last one runs.
+
+Docs-only pushes skip CI: changes to Markdown files (README and `docs/` included), `LICENSE`
+or the wiki workflow alone start no run and produce no release; the docs ship with the next
+release. Anything else in the same push runs the full CI. Use **Run workflow** to run it by hand.
 
 Workflows have read-only permissions by default. Third-party actions are pinned to a commit SHA,
 with the version in a comment. To update one, take the new tag's commit:
