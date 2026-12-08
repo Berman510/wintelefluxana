@@ -4,7 +4,7 @@
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\HWiNFO.Setup.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\HWiNFO.Setup.psm1') -Force
     $script:M = 'HWiNFO.Setup'
 
     function New-Inst([string]$Dir, [string]$Version = '8.61-6135', [string]$Edition = 'installed', [bool]$Signed = $true) {
@@ -282,13 +282,13 @@ Describe 'Installer prerequisite step' {
 
 Describe 'Installer and uninstaller boundaries' {
     It 'install.ps1 -GenerateOnly with -ProfilePath does not need HWiNFO (offline generation)' {
-        $src = Get-Content (Join-Path $script:Repo 'install.ps1') -Raw
+        $src = Get-Content (Join-Path $script:Repo 'src\install.ps1') -Raw
         $src | Should -Match '\$needHwinfo = -not \$ProfilePath -and -not \$Validate'
         $src | Should -Match '-ReadOnly:\$GenerateOnly'
         $src | Should -Match '-Plan:\$Plan'
     }
     It 'uninstall.ps1 never removes HWiNFO, its settings or license' {
-        $src = Get-Content (Join-Path $script:Repo 'uninstall.ps1') -Raw
+        $src = Get-Content (Join-Path $script:Repo 'src\uninstall.ps1') -Raw
         $src | Should -Not -Match '(?i)winget'
         $src | Should -Not -Match '(?i)HWiNFO64\.(exe|INI)|HWiNFO64_KEY|unins000'
     }

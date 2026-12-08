@@ -35,7 +35,7 @@ function Invoke-TelegrafOnce {
 function Invoke-PcieScenario {
     <# Feeds a line-protocol fixture through the real pcie_health.star processor; returns gpu_pcie_health metrics. #>
     param([Parameter(Mandatory)][string]$Telegraf, [Parameter(Mandatory)][string]$LineProtocolFile, [double]$LoadThreshold = 50)
-    $star = Get-Content (Join-Path $script:Repo 'scripts\pcie_health.star') -Raw
+    $star = Get-Content (Join-Path $script:Repo 'src\scripts\pcie_health.star') -Raw
     $body = @"
 [agent]
   omit_hostname = true

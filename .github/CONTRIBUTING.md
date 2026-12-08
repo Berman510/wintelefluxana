@@ -24,7 +24,7 @@ Never attach the installed `telegraf.conf`, tokens, passwords, or screenshots sh
 .\tests\Invoke-Integration.ps1         # InfluxDB 1/2/3 + Grafana integration tests (downloads pinned servers)
 ```
 
-More in [docs/development.md](docs/development.md).
+More in [docs/development.md](../docs/development.md).
 
 ## Changes
 
@@ -32,10 +32,10 @@ More in [docs/development.md](docs/development.md).
 - New behaviour needs tests. Telemetry logic (classifiers, queries) needs a synthetic scenario or fixture; no real serial numbers, host names or credentials in fixtures.
 - Dashboard changes go into `scripts/New-Dashboard.ps1` (not the JSON) and must keep every query valid: CI checks the generated dashboard.
 - Installer changes must keep `-WhatIf` side-effect free and never touch services, files or tasks the manifest doesn't record.
-- Dependency updates: see [updating a dependency](docs/development.md#updating-a-dependency).
-- Update `docs/` and [docs/roadmap.md](docs/roadmap.md) in the same PR.
+- Dependency updates: see [updating a dependency](../docs/development.md#updating-a-dependency).
+- Update `docs/` and [docs/roadmap.md](../docs/roadmap.md) in the same PR.
 
-`master` only changes through pull requests with green CI (squash-merged). To release your change, bump the `VERSION` file in the PR ([semver](https://semver.org): PATCH for fixes, MINOR for features, MAJOR when existing setups need action); the merge then publishes that version. Without a bump the change ships with the next release. Details: [branches, pull requests and versions](docs/development.md#branches-pull-requests-and-versions).
+`master` only changes through pull requests with green CI (squash-merged). To release your change, bump `src/VERSION` in the PR ([semver](https://semver.org): PATCH for fixes, MINOR for features, MAJOR when existing setups need action); the merge then publishes that version. Without a bump the change ships with the next release. Details: [branches, pull requests and versions](../docs/development.md#branches-pull-requests-and-versions).
 
 ## Code style
 

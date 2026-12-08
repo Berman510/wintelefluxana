@@ -101,7 +101,7 @@ flowchart LR
 | [Security](docs/security.md) | Privileges, credentials, downloads, privacy |
 | [Performance](docs/performance.md) | Measured overhead and how to measure it |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
-| [Development](docs/development.md) | Tests, linting, dependencies, releases; see also [CONTRIBUTING](CONTRIBUTING.md) |
+| [Development](docs/development.md) | Tests, linting, dependencies, releases; see also [CONTRIBUTING](.github/CONTRIBUTING.md) |
 | [Roadmap](docs/roadmap.md) | What is next and ideas for later |
 
 ## License and credits

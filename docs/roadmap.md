@@ -72,7 +72,7 @@ Requested 2026-12-08 (maintainer):
 | Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
 | Guided dashboard customization ([details](#guided-dashboard-customization)) | Choose what is shown, which discovered hardware is used and where panels go, without editing JSON. |
 | Graphical installer (MSI) and tray app ([details](#graphical-installer-and-tray-app)) | A normal Windows install and a place to change settings later; silent installs with flags stay. |
-| Case display dashboard ([details](#case-display-dashboard)) | Always-on stats on a small monitor inside the PC case (or a wall tablet); a natural use for HWiNFO Pro and `-Local`. |
+| Case display / kiosk dashboard ([details](#case-display-dashboard)) | A separate small-screen dashboard next to the full one, for a monitor inside the PC case, a wall tablet or a kiosk; a natural use for HWiNFO Pro, `-Local` and `-GrafanaAnonymous`. |
 | VictoriaMetrics as an optional `-Local` backend ([details](#victoriametrics-as-an-optional-local-backend)) | Possibly lighter local installs; only if measurement shows the database matters. |
 | Linux support, including immutable distros such as SteamOS ([details](#linux-support)) | Linux gaming PCs and Steam Decks; the kernel exposes most sensors, so no HWiNFO. Needs research first. |
 | Lighter `-Local` defaults | 2 s HWiNFO interval, skip readings no panel uses, optional downsampling for long retention: cheaper than a new database. |
@@ -109,12 +109,20 @@ Today the dashboard is generated from the hardware profile with a few switches (
 
 ### Case display dashboard
 
-Small monitors inside PC cases (8.8" bar screens, 5" panels) and wall tablets can show an
-always-on view of the PC. Proposed:
+Small monitors inside PC cases (8.8" bar screens, 5" panels), wall tablets and kiosk screens can
+show an always-on view of the PC. Proposed (requested 2026-12-08):
 
+- **A separate dashboard**, not a mode of the full one: the full dashboard stays as it is for
+  investigating, and the kiosk dashboard is generated next to it (its own uid, e.g.
+  `wintelefluxana-kiosk`), provisioned into the same Grafana and kept by `-Upgrade`.
 - `New-Dashboard.ps1 -Layout CaseDisplay` with presets for common shapes (1920x480, 480x1920,
   800x480, 1024x600): a few large stat/gauge panels (CPU and GPU temperature and load, FPS, GPU
   power, a fan or the power connector), dark, no legends, 5 s refresh, readable from a distance.
+- **Customizable on its own**: which tiles, their order and thresholds are chosen separately from
+  the full dashboard, through the same `dashboard-settings.json` (one section per dashboard) and
+  the [guided customization](#guided-dashboard-customization).
+- With `-GrafanaAnonymous` it opens without signing in; the installer can make it the home page
+  for that screen.
 - Shown with a browser in kiosk mode on that monitor (`--kiosk --app=<dashboard URL>&kiosk`),
   started at logon as a normal user task (never SYSTEM), optionally created by the installer.
 - Works for screens Windows sees as a normal monitor; vendor LCDs driven only by their own
@@ -296,6 +304,7 @@ never uninstalled by our uninstaller.
 |---|---|---|
 | Interactive console UI (TUI) for install.ps1 / uninstall.ps1 / setup-influxdb.ps1; flags pre-populate the selections | done | `scripts/Wtf.Tui.psm1` (arrow keys / Space / number keys / Esc; numbered fallback for ISE and hosts without cursor control). Starts with `-Interactive`, or automatically when the required flags are missing and someone is at the console; `-NonInteractive` (install) / redirected input never prompts. Key handling and the install wizard are unit-tested through the fallback; the arrow-key rendering itself still needs a manual check in a real console |
 | `-Local` without having to sign in to Grafana (kiosk displays, no password to remember) | done (1.1.0) | `-GrafanaAnonymous` / wizard question "Signing in to Grafana": Grafana's anonymous Viewer role (read-only), a random admin password saved to an admin-only file, `http://127.0.0.1:3000` opens the PC dashboard. Kept by `-Upgrade`. Tested for real by `tests/Invoke-LocalStackTest.ps1` (anonymous viewer can search but not list datasources; sign-in mode answers 401) |
+| Tidy repository root: only README, LICENSE, .gitignore and folders | done (1.1.1) | shipped files in `src/` (the release ZIP layout is unchanged: the build maps `src/` to the package top and rewrites Markdown links); CONTRIBUTING, SECURITY and the Gitleaks config in `.github/`; analyzer settings in `tests/` |
 
 ## 2. Security hardening
 

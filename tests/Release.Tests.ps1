@@ -112,7 +112,7 @@ Describe 'VERSION bump check (pull requests)' {
         @{ case = 'a version below the latest release'; v = '1.2.1'; b = '1.2.0'; tags = @('v1.3.0'); rx = 'latest release v1.3.0' }
     ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags $tags) -join '; ') | Should -Match $rx }
     It 'the repository VERSION file is valid semver' {
-        ConvertTo-ReleaseVersion ((Get-Content (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()) | Should -Not -BeNullOrEmpty
+        ConvertTo-ReleaseVersion ((Get-Content (Join-Path $PSScriptRoot '..\src\VERSION') -Raw).Trim()) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -123,7 +123,7 @@ Describe 'Release build is reproducible' {
         & $build -OutDir $o1 3>$null 6>$null | Out-Null
         & $build -OutDir $o2 3>$null 6>$null | Out-Null
         $z = @(Get-ChildItem $o1 -Filter 'wintelefluxana-*.zip')[0]
-        $z.Name | Should -Be "wintelefluxana-$((Get-Content (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()).zip"
+        $z.Name | Should -Be "wintelefluxana-$((Get-Content (Join-Path $PSScriptRoot '..\src\VERSION') -Raw).Trim()).zip"
         foreach ($n in $z.Name, 'wintelefluxana.zip', ($z.BaseName + '.sbom.cdx.json')) {
             (Get-FileHash (Join-Path $o1 $n)).Hash | Should -Be (Get-FileHash (Join-Path $o2 $n)).Hash -Because $n
         }

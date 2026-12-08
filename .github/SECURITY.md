@@ -22,9 +22,9 @@ Only the latest release is supported. Upgrade with `.\install.ps1 -Upgrade`.
 In scope: the scripts in this repository, the generated Telegraf configuration and dashboard, the
 release ZIP and how it is built. Third-party components (Telegraf, the HWiNFO plugin, HWiNFO,
 InfluxDB, Grafana) should be reported to their projects; tell us too if our pinned version is
-affected, so we can update [`dependencies.json`](dependencies.json).
+affected, so we can update [`dependencies.json`](../src/dependencies.json).
 
-How the project handles privileges, credentials and downloads: [docs/security.md](docs/security.md).
+How the project handles privileges, credentials and downloads: [docs/security.md](../docs/security.md).
 
 ## Never post secrets
 

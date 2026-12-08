@@ -45,7 +45,7 @@ function Invoke-GitQuiet {
 
 # ------------------------------------------------------------------ 0. was VERSION bumped?
 $sha = (& git -C $repo rev-parse HEAD).Trim()
-$version = ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim()
+$version = ([IO.File]::ReadAllText((Join-Path $repo 'src\VERSION'))).Trim()
 if (-not (ConvertTo-ReleaseVersion $version)) { throw "VERSION '$version' is not MAJOR.MINOR.PATCH." }
 $tag = "v$version"
 $null = Invoke-GitQuiet fetch --tags --force --quiet origin

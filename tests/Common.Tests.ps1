@@ -1,8 +1,8 @@
 # Unit tests for scripts/Wtf.Common.psm1 and scripts/HardwareProfile.psm1 (no admin, no network).
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
-    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\HardwareProfile.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\HardwareProfile.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $script:Telegraf = Get-TestTelegraf
 }
@@ -114,7 +114,7 @@ Describe 'Find-ServiceTrustProblem (files the SYSTEM service uses, and the folde
 
 Describe 'Local stack transaction (install.ps1 -Local rolls InfluxDB/Grafana back with the rest)' {
     BeforeAll {
-        Import-Module (Join-Path $script:Repo 'scripts\LocalStack.psm1') -Force
+        Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force
         # An upgrade of an existing InfluxDB plus a first install of Grafana, done the way Install-LocalStack.ps1 does it.
         function New-Upgrade {
             $r = New-TestDirectory; $inst = Join-Path $r 'Program Files\wtf'; $data = Join-Path $r 'ProgramData\wtf'

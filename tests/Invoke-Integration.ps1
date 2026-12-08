@@ -33,11 +33,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\Benchmark.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\HardwareProfile.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -98,10 +98,10 @@ function New-ItFixture {
 }
 New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
-& (Join-Path $repo 'scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
+& (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
 $dash = Get-Content -LiteralPath $dashPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $alertPath = Join-Path $WorkDir 'alerts.yaml'
-& (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView -ExpectOnline 6>$null | Out-Null
+& (Join-Path $repo 'src\scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView -ExpectOnline 6>$null | Out-Null
 $alertRules = @(((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n" | ConvertFrom-Json).groups[0].rules)
 Write-Host "Alert rules: $($alertRules.Count)"
 $targets = foreach ($p in @($dash.panels) + @($dash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
@@ -218,7 +218,7 @@ foreach ($v in $Versions) {
     if ($sec) { $common.Token = $sec }
     $null = Test-Step "InfluxDB $v.x: incident report finds the planted events" {
         $out = Join-Path $WorkDir "incident$v"
-        & (Join-Path $repo 'scripts\Get-IncidentReport.ps1') -Start $end.AddMinutes(-20) -End $end -HostName $hostName -OutDir $out -Redact -Bundle `
+        & (Join-Path $repo 'src\scripts\Get-IncidentReport.ps1') -Start $end.AddMinutes(-20) -End $end -HostName $hostName -OutDir $out -Redact -Bundle `
             -IntervalSeconds 10 -HwinfoIntervalSeconds 10 @common 6>$null | Out-Null
         $j = Get-ChildItem $out -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
         Assert (-not @($j.queriesFailed).Count) "queries failed: $($j.queriesFailed -join ', ')"
@@ -256,7 +256,7 @@ foreach ($v in $Versions) {
         "$($t.Count) values, $($t['samples']) samples, coverage $($t['coverage_pct'])% at 10 s, GPU $($t['gpu_index']) ($($t['gpu_selection']))"
     }
     $null = Test-Step "InfluxDB $v.x: Add-Annotation writes a readable marker" {
-        & (Join-Path $repo 'scripts\Add-Annotation.ps1') "IT note $v" -Text 'integration' -Category fix -HostName $hostName @common 6>$null | Out-Null
+        & (Join-Path $repo 'src\scripts\Add-Annotation.ps1') "IT note $v" -Text 'integration' -Category fix -HostName $hostName @common 6>$null | Out-Null
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
         $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
         Assert ($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" })) 'annotation not found'
@@ -356,7 +356,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
                 ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $bad; input = 'win_perf_counters' }) -Fields @{ metrics_gathered = [long]100; errors = [long](100 - $k) } -Timestamp $ts
             }) + @(foreach ($k in 40..60) { ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $bad } -Fields @{ metrics_gathered = [long](1000 * (60 - $k)) } -Timestamp $now.AddMinutes(-$k) })
         Write-WtfPoint -Connection $conns['1'].Conn -Lines $planted
-        & (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView -ExpectOnline 6>$null | Out-Null
+        & (Join-Path $repo 'src\scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView -ExpectOnline 6>$null | Out-Null
         $want = [ordered]@{ 'GPU driver fault or timeout' = $hostName; 'HWiNFO data stopped' = $bad; 'Telegraf input failing' = $bad; 'Collector offline' = $bad }
         $active = { param($rule) @($rule.alerts | Where-Object { $_.state -match '^(Alerting|Pending|firing|pending)' } | ForEach-Object { $_.labels.host }) }
         $deadline = (Get-Date).AddSeconds(180); $rules = @(); $fileRules = @()
