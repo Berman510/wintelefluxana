@@ -53,6 +53,22 @@ Describe 'InfluxQL string quoting' {
     }
 }
 
+Describe 'InfluxQL result columns' {
+    It 'reads SHOW DATABASES on a fresh server with no databases (regression: -Local failed with "Cannot index into a null array")' {
+        # What InfluxDB 1.x answers when there are no databases (internal monitoring off): results[0] has no series.
+        $fresh = ('{"results":[{"statement_id":0}]}' | ConvertFrom-Json).results[0]
+        @(Get-InfluxQLColumn $fresh).Count | Should -Be 0
+        @(Get-InfluxQLColumn $null).Count | Should -Be 0
+    }
+    It 'returns the first column of every row' {
+        $r = ('{"results":[{"statement_id":0,"series":[{"name":"databases","columns":["name"],"values":[["_internal"],["pcmetrics"]]}]}]}' | ConvertFrom-Json).results[0]
+        @(Get-InfluxQLColumn $r) | Should -Be @('_internal', 'pcmetrics')
+    }
+    It 'the local stack uses it for SHOW DATABASES' {
+        Get-Content (Join-Path $Repo 'scripts\Install-LocalStack.ps1') -Raw | Should -Not -Match '\)\.series\[0\]'
+    }
+}
+
 Describe 'Config watcher state across runs (as run by the service every 10 minutes)' {
     It 'replaces its state file on the second run (regression: File.Replace with a $null backup path)' {
         $st = Join-Path (New-TestDirectory) 'config-state.json'

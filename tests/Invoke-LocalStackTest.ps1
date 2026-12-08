@@ -1,0 +1,100 @@
+<#
+.SYNOPSIS
+Local stack test: really downloads, installs and starts InfluxDB and Grafana (install.ps1 -Local's
+part), checks them, and rolls back. For CI runners; needs an elevated shell.
+
+.DESCRIPTION
+Everything goes to throw-away folders under %TEMP%, on other ports (18086, 13000) and with its own
+task prefix, so it never touches a real -Local install. Steps:
+1. fresh install inside a transaction: InfluxDB answers, the database is created with the
+   retention asked for (regression: a fresh InfluxDB has no databases at all, which crashed the
+   install), a written point reads back, Grafana is healthy, the admin password works and the
+   provisioned datasource reaches InfluxDB;
+2. Undo-LocalStack (what install.ps1 does when a later step fails): tasks and folders gone;
+3. fresh install again, committed (Complete-LocalStack), then a second run over it (database
+   exists, programs kept) that keeps everything working;
+4. teardown.
+#>
+[CmdletBinding()]
+param([switch]$AllowOnThisMachine, [string]$ResultPath)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This test registers scheduled tasks and starts InfluxDB and Grafana. It runs in CI; pass -AllowOnThisMachine to run it here anyway (it uses its own folders, ports and task names).' }
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) { throw 'Run from an elevated shell.' }
+$repo = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\LocalStack.psm1') -Force
+
+$prefix = 'wtf-localtest'
+$work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-ls-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$args0 = @{ InstallRoot = (Join-Path $work 'program'); DataRoot = (Join-Path $work 'data'); InfluxPort = 18086; GrafanaPort = 13000
+    TaskPrefix = $prefix; RetentionDays = 7; Database = 'pcmetrics' }
+$influx = 'http://127.0.0.1:18086'; $grafana = 'http://127.0.0.1:13000'
+$pw = 'Lt-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+$tasks = "$prefix InfluxDB", "$prefix Grafana"
+foreach ($t in $tasks) { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { throw "Task '$t' already exists; not touching it." } }
+
+$results = New-Object Collections.Generic.List[object]
+function Test-Step([string]$Name, [scriptblock]$Body) {
+    try { $d = & $Body; $ok = $true } catch { $ok = $false; $d = "$_ $($_.ScriptStackTrace)" }
+    $results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$d" })
+    if (-not $ok -and $env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Local stack $($Name.Replace(':', ' '))::$("$d".Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }
+    Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
+}
+function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
+function Install-Stack {
+    $tx = @{}
+    $a = $args0.Clone(); $a.GrafanaAdminPassword = (ConvertTo-SecureString $pw -AsPlainText -Force); $a.Transaction = $tx
+    $null = & (Join-Path $repo 'scripts\Install-LocalStack.ps1') @a
+    $tx.Tx
+}
+function Test-Stack {
+    $null = Invoke-WebRequest -UseBasicParsing -Uri "$influx/ping" -TimeoutSec 10
+    $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Query 'SHOW DATABASES'))
+    Assert ($dbs -contains 'pcmetrics') "database missing (have: $($dbs -join ', '))"
+    $rp = Invoke-InfluxQL -Url $influx -Query 'SHOW RETENTION POLICIES ON "pcmetrics"'
+    $dur = @($rp.series[0].values | Where-Object { $_[0] -eq 'autogen' } | ForEach-Object { $_[1] })
+    Assert ($dur -contains '168h0m0s') "retention is $($dur -join ', '), expected 7 days"
+    $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    Invoke-InfluxWrite -Url $influx -Major 1 -Database 'pcmetrics' -Lines "wtf_localtest,host=ci value=$stamp"
+    $back = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SELECT last("value") FROM "wtf_localtest"') 1)
+    Assert ($back.Count -and [double]$back[0] -eq $stamp) "written point not read back ($back)"
+    $h = Invoke-RestMethod -Uri "$grafana/api/health" -TimeoutSec 10
+    Assert ($h.database -eq 'ok') "Grafana health: $($h | ConvertTo-Json -Compress)"
+    $hdr = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$pw")) }
+    $null = Invoke-RestMethod "$grafana/api/user" -Headers $hdr -TimeoutSec 10
+    $ds = Invoke-RestMethod "$grafana/api/datasources/uid/wintelefluxana-pc-metrics/health" -Headers $hdr -TimeoutSec 30
+    Assert ($ds.status -eq 'OK') "datasource health: $($ds | ConvertTo-Json -Compress)"
+    "InfluxDB db+retention+write ok, Grafana healthy, datasource $($ds.status)"
+}
+function Get-Leftover {
+    @(@($tasks | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue } | ForEach-Object { "task $_" }) +
+      @('program\influxdb', 'program\grafana', 'data\influxdb', 'data\grafana' | Where-Object { Test-Path (Join-Path $work $_) } | ForEach-Object { "folder $_" }) +
+      @(Get-Process influxd, grafana -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($work, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "process $($_.Name)" }))
+}
+
+try {
+    $tx = $null
+    Test-Step '1. fresh install (transaction)' { $script:tx = Install-Stack; Assert ($null -ne $script:tx) 'no transaction returned'; Test-Stack }
+    Test-Step '2. rollback removes everything it created' {
+        $e = @(Undo-LocalStack $script:tx); Assert (-not $e.Count) "undo errors: $($e -join '; ')"
+        $l = Get-Leftover; Assert (-not $l.Count) "left behind: $($l -join ', ')"; 'nothing left'
+    }
+    Test-Step '3a. fresh install, committed' { $t = Install-Stack; Complete-LocalStack $t; Test-Stack }
+    Test-Step '3b. second run over it (database exists, programs kept)' {
+        $t = Install-Stack; Complete-LocalStack $t
+        $prev = @(Get-ChildItem (Join-Path $work 'program'), (Join-Path $work 'data') -Recurse -Filter '*.previous' -ErrorAction SilentlyContinue)
+        Assert (-not $prev.Count) "kept-aside copies left: $($prev.FullName -join ', ')"
+        Test-Stack
+    }
+} finally {
+    foreach ($t in $tasks) { try { Stop-StackTask $t @($work); if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { Write-Warning "teardown $t : $_" } }
+    Start-Sleep -Seconds 2
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    Test-Step '4. teardown' { $l = Get-Leftover; Assert (-not $l.Count) "left behind: $($l -join ', ')"; Assert (-not (Test-Path $work)) "$work still exists" }
+}
+if ($ResultPath) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($ResultPath), (ConvertTo-Json -InputObject ([object[]]$results.ToArray()) -Depth 3), (New-Object Text.UTF8Encoding $false)) }
+$failed = @($results | Where-Object { -not $_.Passed })
+Write-Host "$($results.Count - $failed.Count)/$($results.Count) steps passed"
+exit $(if ($failed.Count) { 1 } else { 0 })

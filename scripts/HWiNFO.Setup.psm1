@@ -208,7 +208,7 @@ function Get-HwinfoStatus {
     if (-not $main) { $main = $inst | Select-Object -First 1 }
     $ini = if ($main) { Read-HwinfoIni -Path $main.IniPath } else { [ordered]@{} }
     $sm = Get-HwinfoSharedMemoryState -FreshSeconds $FreshSeconds
-    $smSetting = if ($ini.Contains('SensorsSM')) { "$($ini['SensorsSM'])" } elseif ($main -and (Test-Path -LiteralPath $main.IniPath)) { '' } else { '?' }
+    $smSetting = if ($ini.Contains('SensorsSM')) { "$($ini['SensorsSM'])" } elseif ($main) { '' } else { '?' }   # no INI yet (first run after installing) = HWiNFO's defaults: shared memory off
     $state = Get-HwinfoHealthState -Installations $inst.Count -Running ([bool]$proc.Count) -SharedMemory $sm.State -SensorsSM $smSetting -UserLoggedIn $ctx.UserLoggedIn
     [pscustomobject]@{ State = $state; Installations = $inst; Main = $main; Processes = $proc; Ini = $ini; SharedMemory = $sm; Session = $ctx
         Autostart = (Test-HwinfoAutostart); PresentMon = $(if ($sm.State -eq 'fresh') { Get-PresentMonState -SensorNames $sm.SensorNames } else { 'unknown' })

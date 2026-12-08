@@ -24,6 +24,7 @@ at runtime. Run every script from a clone; nothing needs building except a relea
 | `.\tests\Invoke-Tests.ps1 -Analyze` | Unit tests (Pester 5) and PSScriptAnalyzer | Pester 5.5+, PSScriptAnalyzer; `telegraf.exe` for the Telegraf-backed tests (`$env:WTF_TELEGRAF`) |
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
+| `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
 
 Install the test tools once:
 
@@ -56,6 +57,7 @@ After changing a generator, regenerate the examples and review the diff:
   Telegraf downloaded and verified like the installer does.
 - **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
   `dependencies.json`.
+- **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
 - **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
   same version and bytes the release will have. It checks the allowlist, runs the package from a

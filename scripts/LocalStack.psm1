@@ -11,10 +11,25 @@ function Stop-StackTask {
     param([string]$Name, [string[]]$Roots)
     if (Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue }
     $r = @($Roots | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' })
+    # Repeat until none is left: a plugin can be started by Grafana while it shuts down, and a
+    # stopped process keeps its exe locked until it has really exited (seen: rollback could not
+    # delete gpx_grafana_influxdb_datasource_windows_amd64.exe).
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $left = @(Get-StackProcess -Roots $r)
+        foreach ($p in $left) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        foreach ($p in $left) { Wait-Process -Id $p.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+        if ($left.Count) { Start-Sleep -Milliseconds 500 }
+    } while ($left.Count -and [DateTime]::UtcNow -lt $deadline)
+    $still = @(Get-StackProcess -Roots $r)
+    if ($still.Count) { throw "Could not stop $(@($still | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) -join ', ')." }
+}
+
+function Get-StackProcess {
+    param([string[]]$Roots)
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $p = $_.ExecutablePath; $p -and @($r | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
-    } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 2
+        $p = $_.ExecutablePath; $p -and @($Roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+    }
 }
 
 function New-LocalStackTransaction {
@@ -74,6 +89,12 @@ function Undo-LocalStack {
     try {
         if ($t.FirewallRule -and -not $t.Existed.FirewallRule) { Get-NetFirewallRule -DisplayName $t.FirewallRule -ErrorAction SilentlyContinue | ForEach-Object { Remove-NetFirewallRule -Name $_.Name } }
     } catch { $errs.Add("firewall rule: $_") }
+    # Root folders this run created, if nothing else is in them now (the Telegraf part may share them).
+    foreach ($k in 'InstallRoot', 'DataRoot') {
+        $root = $t[$k]
+        try { if (-not $t.Existed[$k] -and (Test-Path -LiteralPath $root) -and -not @(Get-ChildItem -LiteralPath $root -Force).Count) { Remove-Item -LiteralPath $root -Force } }
+        catch { $errs.Add("${k}: $_") }
+    }
     @($errs)
 }
 

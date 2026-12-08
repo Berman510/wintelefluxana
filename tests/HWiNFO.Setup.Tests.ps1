@@ -75,6 +75,19 @@ Describe 'Discovery' {
     }
 }
 
+Describe 'Status right after installing (no HWiNFO64.INI yet)' {
+    It 'running with no INI = HWiNFO defaults = shared memory off, not "could not be read" (regression)' {
+        $script:fresh = New-Inst (New-TestDirectory 'hwinfo-fresh')
+        Mock -ModuleName $M Find-HwinfoInstallation { $script:fresh }
+        Mock -ModuleName $M Get-HwinfoProcess { [pscustomobject]@{ ProcessId = 42; Path = $script:fresh.Path; SessionId = 1 } }
+        Mock -ModuleName $M Get-HwinfoSharedMemoryState { [pscustomobject]@{ State = 'missing'; AgeSeconds = $null; Readings = 0; SensorNames = @(); Message = 'not found' } }
+        Mock -ModuleName $M Get-HwinfoSessionContext { [pscustomobject]@{ ConsoleUser = 'PC\gamer'; UserLoggedIn = $true; CanLaunch = $true } }
+        Mock -ModuleName $M Test-HwinfoAutostart { $false }
+        Mock -ModuleName $M Test-WingetAvailable { $true }
+        (Get-HwinfoStatus).State | Should -Be 'shm-disabled'
+    }
+}
+
 Describe 'HWiNFO64.INI changes keep everything else' {
     It 'changes only the given keys, keeps other keys, sections, comments and order, and backs up' {
         $d = New-TestDirectory 'ini'; $ini = Join-Path $d 'HWiNFO64.INI'
