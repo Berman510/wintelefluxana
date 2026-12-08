@@ -81,9 +81,10 @@ Run history is public, as for any public repository. Logs must never contain rea
 credentials or user data: tests use synthetic data and per-run random passwords.
 
 CI runs for pull requests and for `master`; pushes to other branches alone start nothing (open a
-PR, or use **Run workflow**). One run per PR or branch: a new push cancels the run still going for
-the older commit, so only the newest commit is tested. A cancelled `master` run is never
-released; the newer merge, which contains it and its VERSION, is.
+PR, or use **Run workflow**). On a PR, a new push cancels the run still going for the older
+commit, so only the newest commit is tested. Runs on `master` are never cancelled: each merge's
+run decides its own release, and a later docs-only merge (long jobs skipped) cannot release a
+version, so cancelling could lose the release of a VERSION bump.
 
 Workflows have read-only permissions by default. Third-party actions are pinned to a commit SHA,
 with the version in a comment. To update one, take the new tag's commit:
