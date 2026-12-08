@@ -4,6 +4,10 @@ A benchmark session is a named, timed run with its results stored. "Did the new 
 or "did the undervolt cost performance?" then becomes a comparison of two sessions instead of a
 guess. Use a game's built-in benchmark or a fixed route.
 
+This works well with HWiNFO Free: a before/after comparison fits easily in one HWiNFO session
+(up to 12 hours). Start HWiNFO before the first run; see
+[HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
+
 ## Running one
 
 ```powershell

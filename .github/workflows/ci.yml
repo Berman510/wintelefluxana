@@ -11,12 +11,13 @@ on:
 permissions:
   contents: read
 
-# One run per PR / branch: a new push cancels the run still going for the older commit, so only the
-# newest commit is tested. A cancelled master run is never released; the newer merge, which contains
-# it (and its VERSION), is.
+# Pull requests: a new push cancels the run still going for the older commit, so only the newest
+# commit is tested. master: runs queue and always finish. A merge's run decides its release, and a
+# later docs-only merge (long jobs skipped) cannot release a version, so cancelling a master run
+# could lose the release of a VERSION bump.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Changes that cannot affect what is tested or built (Markdown, LICENSE, the wiki workflow) skip
   # the long jobs. They still report (as skipped), so required checks on master pass.

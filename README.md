@@ -25,7 +25,7 @@ It is also a good everyday health and performance dashboard; it just doesn't sto
 
 ## Download and install
 
-1. Download, check and extract the **[latest release](https://github.com/Berman510/wintelefluxana/releases/latest)** (every tested change to `master` is released automatically). In PowerShell, in an empty folder such as `C:\Tools`:
+1. Download, check and extract the **[latest release](https://github.com/Berman510/wintelefluxana/releases/latest)** (each new version is released automatically when it is merged). In PowerShell, in an empty folder such as `C:\Tools`:
 
    <!-- quickstart:begin (tests/Test-QuickStart.ps1 runs these exact lines) -->
    ```powershell
@@ -124,3 +124,9 @@ Users are responsible for complying with the applicable HWiNFO license terms. HW
 - [HWiNFO EULA](https://www.hwinfo.com/files/license.pdf)
 
 This project is independently developed and is not affiliated with or endorsed by REALiX.
+
+**Do I need HWiNFO Pro?** No. The free version is a good fit for "what just happened?" sessions:
+start HWiNFO, reproduce the crash, stutter or throttling, and investigate (up to 12 hours of
+sensor data per session). Pro adds always-on observability: history for problems you cannot
+predict, long-term trends, alerts, and always-on displays. See
+[HWiNFO Free or Pro](docs/installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).

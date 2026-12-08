@@ -13,6 +13,12 @@ recorded around that time and writes a report:
 To find the time, look at the crash markers on the dashboard, or at Windows' Reliability Monitor
 (`perfmon /rel`). The report goes to `output\incidents\` as Markdown and JSON.
 
+**A quick session with HWiNFO Free.** You do not need always-on collection to use this: start
+HWiNFO (sensors window), reproduce the problem within the session (up to 12 hours with the free
+version), then run the report for that time. Without HWiNFO data the report still has the Windows
+events, counters and NVIDIA data, and says which sources were missing. See
+[HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
+
 ## What it collects
 
 - **Coverage, per source:** the share of polling intervals with data for Telegraf's own
