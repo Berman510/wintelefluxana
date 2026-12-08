@@ -1,60 +1,60 @@
 <#
 .SYNOPSIS
 Generates the "Game Crash Troubleshooting" Grafana dashboard (classic JSON model,
-Grafana 10+) tailored to a hardware profile from Get-HardwareProfile.ps1.
+Grafana 10+) from one or more hardware profiles (Get-HardwareProfile.ps1).
 
 .DESCRIPTION
-Every HWiNFO query is checked against the readings in the profile; queries for
-readings this machine does not have are dropped, and panels left without
-queries are removed. The dashboard has two variables:
-  $ds   - the InfluxDB (InfluxQL) datasource, picked at import/view time
-  $host - the Telegraf host tag, so several PCs can share one database
+The dashboard is hardware-independent: queries match sensors by generic
+HWiNFO name patterns (e.g. "^d?GPU \[#n\]:", "^CPU \[#0\]:") instead of exact
+model names, and everything is filtered by the selected host. One dashboard
+therefore serves every PC that reports to the database.
+
+Profiles are only used to decide which panels/queries to keep: a query is kept
+if ANY of the given profiles has a matching reading. Pass the profiles of all
+your PCs (or -NoPrune) so a panel needed by one PC is not dropped because
+another PC lacks it.
+
+Variables:
+  $ds   - the InfluxDB (InfluxQL) datasource
+  $host - the Telegraf host tag (every PC reporting HWiNFO data)
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ProfilePath,
+    [Parameter(Mandatory)][string[]]$ProfilePath,
     [Parameter(Mandatory)][string]$OutFile,
     [string]$Title = 'Game Crash Troubleshooting',
-    [string]$Uid   = 'wintelefluxana-gaming'
+    [string]$Uid   = 'wintelefluxana-gaming',
+    [switch]$NoPrune
 )
 $ErrorActionPreference = 'Stop'
-$P = Get-Content $ProfilePath -Raw | ConvertFrom-Json
+$Profiles = @($ProfilePath | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json })
+$P = $Profiles[0]
 
-# ------------------------------------------------------------------ discovery-backed helpers
-$script:Readings = @($P.Readings)
-function Sel($selector) {
-    # -> @{ Influx = InfluxQL sensor clause; Rx = .NET regex } or $null when the hardware is absent
-    if (-not $selector -or -not $selector.Regex) { return $null }
-    @{ Influx = '"sensorName" =~ /' + $selector.Regex + '/'; Rx = $selector.Regex }
-}
-function SelName([string]$name) {
-    if (-not $name) { return $null }
-    $lit = [regex]::Replace($name, '[\\.+*?()|\[\]{}^$/]', { param($m) '\' + $m.Value })
-    @{ Influx = '"sensorName" = ''' + ($name -replace "'", "\'") + ''''; Rx = '^' + $lit + '$' }
-}
+# ------------------------------------------------------------------ generic sensor selectors
+$script:Readings = @($Profiles | ForEach-Object { $_.Readings })
+function Gen([string]$rx) { @{ Influx = '"sensorName" =~ /' + $rx + '/'; Rx = $rx } }
 function Has($sel, [string]$readingRx, [string]$field) {
+    if ($NoPrune) { return $true }
     if (-not $sel) { return $false }
     [bool]($script:Readings | Where-Object { $_.Sensor -match $sel.Rx -and $_.Reading -match $readingRx -and (-not $field -or $_.Field -eq $field) } | Select-Object -First 1)
 }
+function AnyProfile([scriptblock]$test) { $NoPrune -or [bool]($Profiles | Where-Object $test | Select-Object -First 1) }
 
-$GPU   = SelName $P.Gpu.Sensor
-$CPU   = Sel $P.Cpu.Sensors
-$MB    = Sel $P.Board
-$SYS   = Sel $P.System
-$MEMT  = Sel $P.MemTimings
-$DIMM  = Sel $P.Dimms
-$SMART = Sel $P.Smart
-$DRIVE = Sel $P.Drives
-$NV    = [bool]$P.Gpu.NvidiaSmi
-$PCIE  = [bool]$P.Gpu.HasPcieCounters
-$PM    = [bool]$P.PresentMon.Enabled
-$EXC   = ($P.PresentMon.Exclude -join '|')
+$GPU   = Gen '^d?GPU \[#\d+\]: '                     # discrete GPU ("dGPU" when an iGPU is also present); iGPUs excluded
+$CPU   = Gen '^CPU \[#0\]: '
+$MB    = Gen '\((Nuvoton|ITE|Fintek|NCT\d|IT\d{4}|F\d{5})'   # motherboard Super I/O chip
+$SYS   = Gen '^System: '
+$MEMT  = Gen '^Memory Timings$'
+$DIMM  = Gen '^DDR\d DIMM '
+$SMART = Gen '^S\.M\.A\.R\.T\.: '
+$NV    = AnyProfile { $_.Gpu.NvidiaSmi }
+$PCIE  = AnyProfile { $_.Gpu.HasPcieCounters }
+$PM    = AnyProfile { $_.PresentMon.Enabled }
+$EXC   = (@($Profiles | ForEach-Object { $_.PresentMon.Exclude }) | Select-Object -Unique) -join '|'
 $GAME  = '"sensorName" =~ /^PresentMon \[.+\.exe\]$/ AND "sensorName" !~ /^PresentMon \[(' + $EXC + ')\.exe\]$/'
-$VRAM  = if ($P.Gpu.VramMB) { [int]$P.Gpu.VramMB } else { $null }
-$GPUW  = if ($P.Gpu.PowerLimitW) { [int]$P.Gpu.PowerLimitW } else { $null }
 $SYSDRIVE = if ($P.SystemDrive) { $P.SystemDrive } else { 'C:' }
-$CPUHOT = if ($P.Cpu.Vendor -eq 'Intel') { 100 } else { 95 }
-
+$CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -eq 0) { 100 } else { 95 }
+$GPUW = $null; $VRAM = $null                         # per-card limits differ between hosts: no fixed maxima
 $TF = '$timeFilter AND "host" =~ /^$host$/'
 $GB = 'GROUP BY time($__interval), "readingName" fill(null)'
 $CRASHSRC = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
@@ -146,8 +146,8 @@ function StateP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [st
 $RIGHT_V = @{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' }
 $OKBAD_MAP = @([ordered]@{ type = 'value'; options = [ordered]@{ '0' = [ordered]@{ text = 'OK'; color = 'green'; index = 0 } } },
                [ordered]@{ type = 'range'; options = [ordered]@{ from = 0.5; to = 1000000000; result = [ordered]@{ text = 'FAIL'; color = 'red'; index = 1 } } })
-$gpuTitle = if ($P.Gpu.ShortName) { "GPU - $($P.Gpu.ShortName)" } else { 'GPU' }
-$cpuTitle = if ($P.Cpu.ShortName) { "CPU - $($P.Cpu.ShortName)" } else { 'CPU' }
+$gpuTitle = 'GPU'
+$cpuTitle = 'CPU'
 
 # Reading-name regexes that cover both AMD and Intel naming where HWiNFO differs
 $RX_CPU_TEMP_MAIN = '^CPU \(Tctl\/Tdie\)$|^CPU Package$'
@@ -210,9 +210,9 @@ BarP 110 'Time spent limited / throttling (range)' 'Percent of the range each li
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Core Thermal Throttling'" 'CPU core thermal throttling' (Has $CPU '^Core Thermal Throttling$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Package/Ring Thermal Throttling'" 'CPU package thermal throttling' (Has $CPU '^Package\/Ring Thermal Throttling$' 'other')
 ) 'percent' 0 100 'green:0,orange:1,red:10'
-GaugeP 111 'Peak VRAM used' 'Highest dedicated VRAM in use. Near the top = VRAM exhaustion, which causes stutter and can crash games.' @(
-    HV 'max' 'other' $GPU '^GPU D3D Memory Dedicated$' 'VRAM'
-) 'decmbytes' 0 $VRAM $(if ($VRAM) { "green:0,orange:$([int]($VRAM * 0.8)),red:$([int]($VRAM * 0.95))" } else { 'green:0' })
+GaugeP 111 'Peak VRAM used' 'Highest share of the GPU''s memory in use. Near 100% = VRAM exhaustion, which causes stutter and can crash games.' @(
+    HV 'max' 'usage' $GPU '^GPU Memory Usage$' 'VRAM'
+) 'percent' 0 100 'green:0,orange:80,red:95'
 GaugeP 112 'Peak commit charge' 'Highest Windows commit charge as % of the commit limit (RAM + page file). At ~100% Windows refuses new allocations and games crash with out-of-memory errors - enlarge the page file or close background apps.' @(
     HV 'max' 'other' $SYS '^Virtual Memory Load$' 'Commit'
 ) 'percent' 0 100 'green:0,orange:80,red:90'
@@ -252,7 +252,7 @@ TS 303 'GPU clocks & core voltage' 'Core/memory clocks (MHz, left) and core volt
 TS 304 'GPU utilization' 'Core load, memory-controller load, PCIe bus load and D3D usage. Core load well below 100% while FPS is low = CPU-bound or engine-limited.' @(
     HQ 'mean' 'usage' $GPU '^GPU Core Load$|^GPU Memory Controller Load$|^GPU Bus Load$|^GPU D3D Usage$|^GPU Utilization$'
 ) 'percent' 0 100 'green:0'
-TS 305 'VRAM in use' 'Dedicated VRAM in use vs the card''s total (peak per interval). Approaching the top = VRAM exhaustion (stutter, texture pop-in, possible crash).' @(
+TS 305 'VRAM in use' 'Dedicated VRAM in use (peak per interval). Getting close to the card''s total memory = VRAM exhaustion (stutter, texture pop-in, possible crash); see the Peak VRAM gauge for the percentage.' @(
     HQ 'max' 'other' $GPU '^GPU D3D Memory Dedicated$|^GPU Memory Allocated$'
 ) 'decmbytes' 0 $VRAM $(if ($VRAM) { "green:0,red:$([int]($VRAM * 0.95))" } else { 'green:0' })
 BarP 306 'VRAM module temps (peak in range)' 'Peak temperature of each memory module. One module much hotter than the rest = thermal pad/contact problem.' @(
@@ -419,7 +419,7 @@ $dash = [ordered]@{
             [ordered]@{ datasource = $DSREF; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
                 query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
                 textColumn = 'Message'; tagsColumn = 'Source,EventID' }) }
-    description = 'HWiNFO64 + Telegraf + InfluxDB gaming troubleshooting dashboard. Generated by wintelefluxana for ' + $P.ComputerName + ' on ' + $P.GeneratedAt
+    description = 'HWiNFO64 + Telegraf + InfluxDB gaming troubleshooting dashboard (wintelefluxana). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', ')
     editable = $true; fiscalYearStartMonth = 0; graphTooltip = 1; links = @(); liveNow = $false
     panels = $out
     refresh = '10s'; schemaVersion = 39; tags = @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana')

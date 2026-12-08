@@ -15,7 +15,7 @@ for one job: **figuring out why a game stuttered, crashed or the PC rebooted.**
 The installer:
 
 - reads the sensors HWiNFO exposes on **your** PC,
-- generates a Telegraf config and a Grafana dashboard tailored to that hardware,
+- generates a Telegraf config for that hardware, and a Grafana dashboard that only shows panels your hardware supports (one dashboard serves all your PCs: pick one in its **Host** dropdown),
 - installs Telegraf as a Windows service that starts at boot.
 
 > [!IMPORTANT]
@@ -33,6 +33,7 @@ The installer:
 - [Quick start](#quick-start)
 - [What the installer does](#what-the-installer-does)
 - [The dashboard](#the-dashboard)
+- [Multiple PCs](#multiple-pcs)
 - [Customizing](#customizing)
 - [Data reference](#data-reference)
 - [Performance overhead](#performance-overhead)
@@ -137,7 +138,7 @@ PC in the **Host** dropdown. Several PCs can share one database, and the dashboa
 | Preflight | Checks for admin rights and that HWiNFO is running, and warns if HWiNFO isn't set to start with Windows. |
 | Discover hardware | [`scripts/Get-HardwareProfile.ps1`](scripts/Get-HardwareProfile.ps1) reads HWiNFO's shared memory directly ([`scripts/HWiNFO.psm1`](scripts/HWiNFO.psm1)). It writes `output\hardware-profile.json` with the GPU, CPU, motherboard, DIMM and drive sensors, VRAM size, GPU power limit, and every available reading. |
 | Generate Telegraf config | [`scripts/New-TelegrafConfig.ps1`](scripts/New-TelegrafConfig.ps1) → `output\telegraf.conf`. The NVIDIA input and the PCIe-health processor are only included when the hardware supports them. The password is a placeholder in this copy. |
-| Generate dashboard | [`scripts/New-Dashboard.ps1`](scripts/New-Dashboard.ps1) → `output\dashboard.json`. Every HWiNFO query is checked against the readings your PC has: queries that would be empty are dropped, and panels left with nothing are removed. Thresholds use your VRAM size and GPU power limit. |
+| Generate dashboard | [`scripts/New-Dashboard.ps1`](scripts/New-Dashboard.ps1) → `output\dashboard.json`. Queries match sensors by generic HWiNFO name patterns (for example `^d?GPU \[#0\]:`, `^CPU \[#0\]:`), not exact model names, so the same dashboard works for any PC. Each query is checked against the readings in the profile(s): queries that would always be empty are dropped, and panels left with nothing are removed. |
 | Test InfluxDB | Pings the server and writes one test point (measurement `wintelefluxana_install`) to confirm the credentials and permissions. |
 | Download | **Telegraf**: the official zip from `dl.influxdata.com`. The installer refuses it unless `telegraf.exe` carries a **valid InfluxData Authenticode signature**. **hwinfo-telegraf-plugin** v1.2.0 from [GitHub releases](https://github.com/zachstence/hwinfo-telegraf-plugin/releases): the binary is unsigned, so it's **checked against a pinned SHA-256** and rejected if it doesn't match. |
 | Install | Copies to `C:\Program Files\Telegraf`. The installed `telegraf.conf` contains the real password and is **readable only by SYSTEM and Administrators**. Registers the `telegraf` service (LocalSystem, delayed auto-start, restarts on failure) and starts it. |
@@ -148,6 +149,7 @@ Useful `install.ps1` parameters:
 | Parameter | Purpose |
 |---|---|
 | `-ProfilePath` | Reuse a hardware profile you edited by hand instead of detecting again. |
+| `-ExtraProfiles` | `hardware-profile.json` files from your other PCs, so the shared dashboard keeps panels they need. See [Multiple PCs](#multiple-pcs). |
 | `-Interval` | Collection interval (default `10s`). |
 | `-Services` | Windows services to monitor. |
 | `-TelegrafVersion` | Telegraf version to download (default `1.40.4`). |
@@ -200,6 +202,33 @@ graph.
 
 </details>
 
+## Multiple PCs
+
+Every PC writes to the same database with its own `host` tag (the Windows computer name), so data
+never mixes. Choose the PC in the dashboard's **Host** dropdown. Old hosts from earlier Windows
+installs also appear there for as long as their data is kept.
+
+The dashboard isn't tied to one machine: its queries use generic sensor patterns, and per-card
+limits such as VRAM size or GPU power limit are shown as percentages instead of hard-coded maxima.
+The only per-machine step is **which panels are kept**: a PC without DDR5 PMIC sensors, for
+example, produces a dashboard without that panel. Since every PC generates the same dashboard ID,
+the last import wins. To keep panels for all your PCs:
+
+1. Run `install.ps1` on each PC. Each one writes `output\hardware-profile.json`.
+2. Copy those profiles to one PC and generate the dashboard from all of them:
+
+   ```powershell
+   .\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json, .\pc2-hardware-profile.json -OutFile .\output\dashboard.json
+   ```
+
+   Or pass `-ExtraProfiles .\pc2-hardware-profile.json` to `install.ps1`.
+3. Import that dashboard once. Panels for hardware the selected host doesn't have simply show no data.
+
+Use `-NoPrune` with `New-Dashboard.ps1` to keep every panel regardless of hardware.
+
+The Telegraf config **is** per machine: it's generated on each PC with that PC's exact GPU sensor
+name, for the PCIe-health processor.
+
 ## Customizing
 
 Treat `examples/` as a working reference: they show **how** the pieces fit together, but the
@@ -227,9 +256,8 @@ Edit `output\hardware-profile.json` and regenerate with `-ProfilePath` (or run t
 
 | Key | What to change |
 |---|---|
-| `Gpu.Sensor` | The exact HWiNFO sensor name of your discrete GPU, if the wrong GPU was picked. |
-| `Gpu.VramMB`, `Gpu.PowerLimitW` | Gauge maximums and thresholds. |
-| `Cpu.Sensors`, `Board`, `Dimms`, `Smart`, `System`, `MemTimings` | `Names` lists the sensors; `Regex` is the InfluxQL filter used in queries. |
+| `Gpu.Sensor` | The exact HWiNFO sensor name of your discrete GPU, if the wrong GPU was picked. The Telegraf PCIe-health processor uses it. |
+| `Readings` | Everything HWiNFO exposed when the profile was made. Used to decide which dashboard panels to keep. |
 | `PresentMon.Exclude` | Apps that draw frames but aren't games (browsers, launchers, overlays). They're excluded from the FPS panels. If an app shows up as a "game", add its exe name here **without `.exe`**. Regex rules apply, so escape dots: `Battle\.net`. |
 
 ### Find sensor and reading names
@@ -250,8 +278,11 @@ WHERE $timeFilter AND "host" =~ /^$host$/
 GROUP BY time($__interval)
 ```
 
-If you **rename a sensor or reading in HWiNFO**, the new name is what gets stored. Regenerate the
-dashboard after renaming.
+If you **rename a sensor or reading in HWiNFO**, the new name is what gets stored. The dashboard
+matches sensors by HWiNFO's default name patterns (`GPU [#0]: …`, `CPU [#0]: …`, `DDR5 DIMM …`,
+`S.M.A.R.T.: …`, `System: …`, and the motherboard's `(Nuvoton …)`/`(ITE …)` chip), so renaming a
+sensor can hide it from the dashboard. Renaming readings is safer. The generic patterns are at the
+top of `New-Dashboard.ps1`.
 
 ### Add or change panels
 
@@ -325,6 +356,10 @@ The event log input is event-driven: it doesn't poll, so it costs nothing until 
 ```
 
 Data in InfluxDB and the Grafana dashboard aren't touched.
+
+## License
+
+[MIT](LICENSE).
 
 ## Credits
 

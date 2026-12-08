@@ -41,6 +41,7 @@ param(
     [string]$TelegrafVersion = '1.40.4',
     [string]$OutputDir = (Join-Path $PSScriptRoot 'output'),
     [string]$ProfilePath,                         # reuse an (edited) hardware-profile.json instead of re-detecting
+    [string[]]$ExtraProfiles,                     # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
     [string]$Interval = '10s',
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$DashboardTitle = 'Game Crash Troubleshooting',
@@ -97,7 +98,7 @@ Step 'Generating Telegraf config and Grafana dashboard'
 $genConf = Join-Path $OutputDir 'telegraf.conf'
 & (Join-Path $Scripts 'New-TelegrafConfig.ps1') -ProfilePath $profileFile -OutFile $genConf -InfluxUrl $InfluxUrl -Database $Database `
     -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
-& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $profileFile -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid
+& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid
 
 # ------------------------------------------------------------------ InfluxDB connectivity
 Step "Checking InfluxDB at $InfluxUrl"
