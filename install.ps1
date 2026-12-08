@@ -64,6 +64,19 @@ $Scripts       = Join-Path $PSScriptRoot 'scripts'
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
+# Runs a native program. Windows PowerShell 5.1 turns anything a program writes to stderr into an
+# error record, which $ErrorActionPreference = 'Stop' makes fatal - and Telegraf writes normal
+# warnings ("W! ...") to stderr. So run with 'Continue', capture everything, and judge by exit code.
+function Invoke-Native([string]$exe, [string[]]$arguments, [string]$what) {
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $eap }
+    if ($code -ne 0) {
+        $out | Where-Object { $_ -match '\S' } | Select-Object -Last 15 | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+        throw "$what failed (exit code $code)."
+    }
+    $out
+}
 function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
 function Invoke-Influx([string]$path, [string]$method = 'GET', [string]$body = $null) {
     $h = @{}
@@ -175,18 +188,19 @@ try {
     Set-Acl $installedConf $acl
     Ok 'telegraf.conf installed (readable only by SYSTEM and Administrators)'
 
-    & (Join-Path $InstallDir 'telegraf.exe') --config $installedConf --test --input-filter cpu *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'telegraf rejected the generated config (telegraf --test failed).' }
+    $tgInstalled = Join-Path $InstallDir 'telegraf.exe'
+    $null = Invoke-Native $tgInstalled @('--config', $installedConf, '--test', '--input-filter', 'cpu') 'Validating telegraf.conf (telegraf --test)'
+    Ok 'Telegraf accepted the config'
 
     if (-not (Get-Service telegraf -ErrorAction SilentlyContinue)) {
-        & (Join-Path $InstallDir 'telegraf.exe') --service install --service-name telegraf --config $installedConf | Out-Null
+        $null = Invoke-Native $tgInstalled @('--service', 'install', '--service-name', 'telegraf', '--config', $installedConf) 'Registering the telegraf service'
         Info 'Registered telegraf service'
     } else {
         # make sure the existing service points at this install
-        & sc.exe config telegraf binPath= "`"$(Join-Path $InstallDir 'telegraf.exe')`" --config `"$installedConf`" --service-name telegraf" | Out-Null
+        $null = Invoke-Native 'sc.exe' @('config', 'telegraf', 'binPath=', "`"$tgInstalled`" --config `"$installedConf`" --service-name telegraf") 'Updating the telegraf service path'
     }
-    & sc.exe config telegraf start= delayed-auto | Out-Null
-    & sc.exe failure telegraf reset= 86400 actions= restart/10000/restart/10000/restart/60000 | Out-Null
+    $null = Invoke-Native 'sc.exe' @('config', 'telegraf', 'start=', 'delayed-auto') 'Setting delayed auto-start'
+    $null = Invoke-Native 'sc.exe' @('failure', 'telegraf', 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
     Start-Service telegraf
     Ok 'telegraf service started (delayed auto-start, restarts on failure)'
 } finally {
