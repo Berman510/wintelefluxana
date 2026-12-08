@@ -169,6 +169,7 @@ graph.
 | **Overview** | Game FPS / 1% low; counts of GPU driver faults, WHEA hardware errors and app crashes / power loss; PCIe recoveries under load; PCIe link generation and width; peak GPU and CPU power. Peak-temperature and "% of time limited or throttling" bar charts. Gauges for peak VRAM, commit charge, RAM and CPU power-limit use. |
 | **Gaming** | FPS and frame time **per game**, and a **CPU-bound vs GPU-bound** view from PresentMon busy/wait times. |
 | **GPU** | Temperatures, power (watts and % of the power limit), clocks with core voltage, utilization, VRAM against the card's total, VRAM module temps, a **limit-reason timeline**, and **PCIe link health**. |
+| **GPU power connector (WireView)** | Only with a [Thermal Grizzly WireView Pro II](https://www.thermal-grizzly.com/en/wireview-pro-ii-gpu/s-tg-wv-p2-h19n): current on each of the six 12V-2x6 pins, the spread between the highest and lowest pin, total power and current, connector temperatures and pin voltages. A **Peak pin current** tile joins the Overview. |
 | **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, and a throttling timeline. |
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, and memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
 | **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
@@ -240,6 +241,26 @@ name, for the PCIe-health processor.
 
 Treat `examples/` as a working reference: they show **how** the pieces fit together, but the
 sensor names in them are specific to one machine.
+
+### Thermal Grizzly WireView Pro II
+
+HWiNFO64 reads the WireView Pro II over USB with no extra setup, and Telegraf already sends every
+HWiNFO sensor, so its data starts flowing as soon as HWiNFO sees it. Close the Thermal Grizzly
+WireView app (and anything else that talks to the WireView's COM port), because only one program
+can hold the device at a time. HWiNFO's WireView readings stop updating while another program has it.
+
+The dashboard adds the **GPU power connector (WireView)** row automatically once a hardware profile
+contains a WireView sensor. To add those panels before the device arrives, or before you re-run the
+installer, pass `-WireView`:
+
+```powershell
+.\install.ps1 -InfluxUrl ... -WireView -Force
+.\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json -OutFile .\output\dashboard.json -WireView
+```
+
+The panels look for a sensor with "WireView" in its name, then select readings by type: currents,
+voltages and power with "Pin" or "Total" in the name, plus every temperature. If your readings are
+named differently, adjust the `3b. GPU POWER CONNECTOR` section of `scripts/New-Dashboard.ps1`.
 
 ### Regenerate after hardware or HWiNFO changes
 

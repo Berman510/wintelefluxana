@@ -239,6 +239,8 @@ W "  command = [$(TomlStr $pluginExe)]"
 W '  signal = "none"'
 W '  restart_delay = "10s"'
 W '  data_format = "influx"'
+W '  # Every HWiNFO sensor is sent, including add-on devices such as a Thermal Grizzly'
+W '  # WireView Pro II: nothing to configure here when you add one.'
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 [IO.File]::WriteAllText($OutFile, $sb.ToString(), (New-Object Text.UTF8Encoding $false))

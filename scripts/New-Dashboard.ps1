@@ -24,7 +24,8 @@ param(
     [Parameter(Mandatory)][string]$OutFile,
     [string]$Title = 'Game Crash Troubleshooting',
     [string]$Uid   = 'wintelefluxana-gaming',
-    [switch]$NoPrune
+    [switch]$NoPrune,
+    [switch]$WireView        # keep the WireView panels even if no profile has seen one yet
 )
 $ErrorActionPreference = 'Stop'
 $Profiles = @($ProfilePath | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json })
@@ -36,6 +37,7 @@ function Gen([string]$rx) { @{ Influx = '"sensorName" =~ /' + $rx + '/'; Rx = $r
 function Has($sel, [string]$readingRx, [string]$field) {
     if ($NoPrune) { return $true }
     if (-not $sel) { return $false }
+    if ($sel.Force) { return $true }
     [bool]($script:Readings | Where-Object { $_.Sensor -match $sel.Rx -and $_.Reading -match $readingRx -and (-not $field -or $_.Field -eq $field) } | Select-Object -First 1)
 }
 function AnyProfile([scriptblock]$test) { $NoPrune -or [bool]($Profiles | Where-Object $test | Select-Object -First 1) }
@@ -49,6 +51,8 @@ $DIMM  = Gen '^DDR\d DIMM '                          # DDR5 per-DIMM sensors (SP
 $DIMMT = Gen '^DIMM Temperature Sensor$'            # DDR4 modules with a thermal sensor
 $RX_DIMMT = '^DIMM\[\d+\] Temperature'
 $SMART = Gen '^S\.M\.A\.R\.T\.: '
+$WV    = Gen '(?i)wireview'                         # Thermal Grizzly WireView Pro II (12V-2x6 per-pin meter)
+$WV.Force = [bool]$WireView
 $NV    = AnyProfile { $_.Gpu.NvidiaSmi }
 $PCIE  = AnyProfile { $_.Gpu.HasPcieCounters }
 $PM    = AnyProfile { $_.PresentMon.Enabled }
@@ -197,7 +201,9 @@ BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature ov
     HV 'max' 'temp' $DIMMT $RX_DIMMT 'DIMM (hottest)'
     HV 'max' 'temp' $MB '^VRM$|^VRM MOS$|^MOS$' 'Motherboard VRM'
     HV 'max' 'temp' $SMART '^Drive Temperature$' 'SSD (hottest)'
+    HV 'max' 'temp' $WV '.' 'GPU power connector'
 ) 'celsius' 0 110 'green:0,orange:80,red:90' @(
+    (Ov 'byName' 'GPU power connector' @{ 'thresholds' = (Th 'green:0,orange:60,red:80') })
     (Ov 'byRegexp' '/mem junction|VRAM/' @{ 'thresholds' = (Th 'green:0,orange:90,red:100') })
     (Ov 'byName' 'CPU' @{ 'thresholds' = (Th "green:0,orange:$($CPUHOT - 10),red:$CPUHOT") })
     (Ov 'byName' 'DIMM (hottest)' @{ 'thresholds' = (Th 'green:0,orange:60,red:75') })
@@ -225,6 +231,10 @@ GaugeP 113 'Peak RAM used' 'Highest physical memory load in the range.' @(
 GaugeP 114 'Peak CPU limit use' 'Highest of PPT / TDC / EDC as % of their limits (AMD). 100% = the CPU is held back by a power/current limit.' @(
     HV 'max' 'usage' $CPU '^CPU (PPT|TDC|EDC) Limit$' 'Limit'
 ) 'percent' 0 100 'green:0,orange:90,red:99'
+
+StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the range (Thermal Grizzly WireView). The connector is rated about 9.2 A per pin; one pin near or above that while the others are lower means an uneven load - check the cable and connector seating.' @(
+    HV 'max' 'current' $WV '(?i)pin' 'Peak pin'
+) 'amp' 'green:0,orange:8.5,red:9.2' 'lastNotNull' 'n/a'
 
 # ======================================================================== 2. GAMING
 $gameTs = TSCustom 'line' 10 'none' 15000 'auto'
@@ -277,6 +287,32 @@ TS 308 'GPU PCIe link health' 'Bars: PCIe link recoveries per interval, split in
     (Ov 'byName' 'PCIe errors (all counters)' @{ 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'orange' } })
     (Ov 'byName' 'Link speed' @{ 'custom.drawStyle' = 'line'; 'custom.fillOpacity' = 0; 'custom.axisPlacement' = 'right'; 'unit' = 'suffix: GT/s'; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'blue' } })
 ) (TSCustom 'bars' 80)
+
+# ======================================================================== 3b. GPU POWER CONNECTOR (Thermal Grizzly WireView Pro II)
+# Reading names as HWiNFO shows them for the WireView Pro II: "Pin 1 Current" .. "Pin 6 Current",
+# "Pin N Voltage", "Total Current", "Total Power", "Average Pin Voltage", "Temperature In/Out".
+# Queries match loosely (field type + "pin"/"total") so small naming differences still work.
+# The imbalance query compares pins within 10 s buckets (the default collection interval).
+$WVSPREAD = "SELECT max(""spread"") FROM (SELECT max(""current"") - min(""current"") AS ""spread"" FROM ""hwinfo"" WHERE $TF AND $($WV.Influx) AND ""readingName"" =~ /(?i)pin/ GROUP BY time(10s)) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)"
+$wvCustom = TSCustom; $wvCustom.thresholdsStyle = [ordered]@{ mode = 'dashed' }
+TS 361 'Pin currents (12V-2x6)' 'Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.' @(
+    HQ 'max' 'current' $WV '(?i)pin'
+) 'amp' 0 $null 'green:0,orange:8.5,red:9.2' @() $wvCustom
+TS 362 'Pin current imbalance' 'Highest minus lowest pin current at the same moment (worst per interval). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' @(
+    Q $WVSPREAD 'Max - min pin current' (Has $WV '(?i)pin' 'current')
+) 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
+TS 363 'Connector power & current' 'Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU''s own board power reading.' @(
+    HQ 'max' 'power' $WV '(?i)total'
+    HQ 'max' 'current' $WV '(?i)total'
+) 'watt' 0 $null 'green:0' @(
+    (Ov 'byRegexp' '/Current/' @{ 'unit' = 'amp'; 'custom.axisPlacement' = 'right' })
+)
+TS 364 'Connector temperatures' 'WireView temperature sensors (peak per interval). A steady climb at constant load, or a big gap between sensors, points to a hot pin or poor contact.' @(
+    HQ 'max' 'temp' $WV '.'
+) 'celsius' 0 $null 'green:0,orange:60,red:80' @() $wvCustom
+TS 365 'Pin voltages' 'Voltage at each 12V pin (lowest per interval). Should stay close to 12 V; sagging below ~11.4 V under load means a weak PSU rail, cable or connector.' @(
+    HQ 'min' 'volt' $WV '(?i)pin'
+) 'volt' $null $null 'red:0,orange:11.4,green:11.7' @() $wvCustom
 
 # ======================================================================== 4. CPU
 TS 401 'CPU temperatures' "Control temperature, die/package and per-core temps (peak per interval). This CPU throttles around $CPUHOT C." @(
@@ -382,9 +418,10 @@ Add-Panel 801 'Windows Event Log (errors, GPU/hardware/power warnings)' 'System 
 $layout = @(
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
             @(@(101, 3, 4), @(102, 3, 4), @(103, 3, 4), @(104, 3, 4), @(105, 3, 4), @(106, 3, 4), @(107, 3, 4), @(108, 3, 4)),
-            @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9))) }
+            @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = $gpuTitle; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(306, 12, 8)), @(@(307, 12, 7), @(308, 12, 7))) }
+    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 12, 8), @(362, 12, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8))) }
     @{ Title = $cpuTitle; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }

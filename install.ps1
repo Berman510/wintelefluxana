@@ -48,6 +48,7 @@ param(
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [string]$GrafanaUrl,
     [securestring]$GrafanaToken,
+    [switch]$WireView,                            # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$GenerateOnly,
     [switch]$Force                                # replace an existing telegraf service/config (a backup is kept)
 )
@@ -111,7 +112,7 @@ Step 'Generating Telegraf config and Grafana dashboard'
 $genConf = Join-Path $OutputDir 'telegraf.conf'
 & (Join-Path $Scripts 'New-TelegrafConfig.ps1') -ProfilePath $profileFile -OutFile $genConf -InfluxUrl $InfluxUrl -Database $Database `
     -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
-& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid
+& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid -WireView:$WireView
 
 # ------------------------------------------------------------------ InfluxDB connectivity
 Step "Checking InfluxDB at $InfluxUrl"

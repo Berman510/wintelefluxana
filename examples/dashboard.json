@@ -789,6 +789,17 @@
                                            "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^S\\.M\\.A\\.R\\.T\\.: / AND \"readingName\" =~ /^Drive Temperature$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "J",
+                                           "alias":  "GPU power connector",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /./",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
                                        }
                                    ],
                        "fieldConfig":  {
@@ -818,6 +829,34 @@
                                                                       }
                                                         },
                                            "overrides":  [
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "GPU power connector"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "thresholds",
+                                                                                        "value":  {
+                                                                                                      "mode":  "absolute",
+                                                                                                      "steps":  [
+                                                                                                                    {
+                                                                                                                        "color":  "green",
+                                                                                                                        "value":  null
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "orange",
+                                                                                                                        "value":  60
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "red",
+                                                                                                                        "value":  80
+                                                                                                                    }
+                                                                                                                ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             },
                                                              {
                                                                  "matcher":  {
                                                                                  "id":  "byRegexp",
@@ -951,7 +990,7 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  6,
+                                       "w":  5,
                                        "x":  0,
                                        "y":  5
                                    }
@@ -1082,8 +1121,8 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  6,
-                                       "x":  6,
+                                       "w":  5,
+                                       "x":  5,
                                        "y":  5
                                    }
                    },
@@ -1154,8 +1193,8 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  3,
-                                       "x":  12,
+                                       "w":  2,
+                                       "x":  10,
                                        "y":  5
                                    }
                    },
@@ -1226,8 +1265,8 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  3,
-                                       "x":  15,
+                                       "w":  2,
+                                       "x":  12,
                                        "y":  5
                                    }
                    },
@@ -1298,8 +1337,8 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  3,
-                                       "x":  18,
+                                       "w":  2,
+                                       "x":  14,
                                        "y":  5
                                    }
                    },
@@ -1370,8 +1409,85 @@
                                    },
                        "gridPos":  {
                                        "h":  9,
-                                       "w":  3,
-                                       "x":  21,
+                                       "w":  2,
+                                       "x":  16,
+                                       "y":  5
+                                   }
+                   },
+                   {
+                       "id":  115,
+                       "type":  "stat",
+                       "title":  "Peak pin current",
+                       "description":  "Highest current on any single 12V-2x6 pin in the range (Thermal Grizzly WireView). The connector is rated about 9.2 A per pin; one pin near or above that while the others are lower means an uneven load - check the cable and connector seating.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Peak pin",
+                                           "query":  "SELECT max(\"current\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)pin/",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "amp",
+                                                            "noValue":  "n/a",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  8.5
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  9.2
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "auto",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  9,
+                                       "w":  6,
+                                       "x":  18,
                                        "y":  5
                                    }
                    },
@@ -2681,7 +2797,7 @@
                    {
                        "id":  904,
                        "type":  "row",
-                       "title":  "CPU",
+                       "title":  "GPU power connector (WireView)",
                        "collapsed":  false,
                        "panels":  [
 
@@ -2691,6 +2807,573 @@
                                        "w":  24,
                                        "x":  0,
                                        "y":  64
+                                   }
+                   },
+                   {
+                       "id":  361,
+                       "type":  "timeseries",
+                       "title":  "Pin currents (12V-2x6)",
+                       "description":  "Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT max(\"current\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)pin/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "amp",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  8.5
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  9.2
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "dashed"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  12,
+                                       "x":  0,
+                                       "y":  65
+                                   }
+                   },
+                   {
+                       "id":  362,
+                       "type":  "timeseries",
+                       "title":  "Pin current imbalance",
+                       "description":  "Highest minus lowest pin current at the same moment (worst per interval). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Max - min pin current",
+                                           "query":  "SELECT max(\"spread\") FROM (SELECT max(\"current\") - min(\"current\") AS \"spread\" FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)pin/ GROUP BY time(10s)) WHERE $timeFilter GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "amp",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  3
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  5
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "dashed"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  12,
+                                       "x":  12,
+                                       "y":  65
+                                   }
+                   },
+                   {
+                       "id":  363,
+                       "type":  "timeseries",
+                       "title":  "Connector power \u0026 current",
+                       "description":  "Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU\u0027s own board power reading.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)total/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT max(\"current\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)total/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "watt",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Current/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "unit",
+                                                                                        "value":  "amp"
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.axisPlacement",
+                                                                                        "value":  "right"
+                                                                                    }
+                                                                                ]
+                                                             }
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  8,
+                                       "x":  0,
+                                       "y":  73
+                                   }
+                   },
+                   {
+                       "id":  364,
+                       "type":  "timeseries",
+                       "title":  "Connector temperatures",
+                       "description":  "WireView temperature sensors (peak per interval). A steady climb at constant load, or a big gap between sensors, points to a hot pin or poor contact.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /./ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "celsius",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  60
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  80
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "dashed"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  8,
+                                       "x":  8,
+                                       "y":  73
+                                   }
+                   },
+                   {
+                       "id":  365,
+                       "type":  "timeseries",
+                       "title":  "Pin voltages",
+                       "description":  "Voltage at each 12V pin (lowest per interval). Should stay close to 12 V; sagging below ~11.4 V under load means a weak PSU rail, cable or connector.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT min(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)pin/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "volt",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  11.4
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  11.7
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "dashed"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  8,
+                                       "x":  16,
+                                       "y":  73
+                                   }
+                   },
+                   {
+                       "id":  905,
+                       "type":  "row",
+                       "title":  "CPU",
+                       "collapsed":  false,
+                       "panels":  [
+
+                                  ],
+                       "gridPos":  {
+                                       "h":  1,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  81
                                    }
                    },
                    {
@@ -2797,7 +3480,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  65
+                                       "y":  82
                                    }
                    },
                    {
@@ -2896,7 +3579,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  65
+                                       "y":  82
                                    }
                    },
                    {
@@ -3004,7 +3687,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  73
+                                       "y":  90
                                    }
                    },
                    {
@@ -3115,7 +3798,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  73
+                                       "y":  90
                                    }
                    },
                    {
@@ -3238,7 +3921,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  81
+                                       "y":  98
                                    }
                    },
                    {
@@ -3354,11 +4037,11 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  81
+                                       "y":  98
                                    }
                    },
                    {
-                       "id":  905,
+                       "id":  906,
                        "type":  "row",
                        "title":  "System memory \u0026 DRAM",
                        "collapsed":  false,
@@ -3369,7 +4052,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  89
+                                       "y":  106
                                    }
                    },
                    {
@@ -3500,7 +4183,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  90
+                                       "y":  107
                                    }
                    },
                    {
@@ -3636,7 +4319,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  90
+                                       "y":  107
                                    }
                    },
                    {
@@ -3743,7 +4426,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  98
+                                       "y":  115
                                    }
                    },
                    {
@@ -3841,7 +4524,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  98
+                                       "y":  115
                                    }
                    },
                    {
@@ -3957,7 +4640,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  98
+                                       "y":  115
                                    }
                    },
                    {
@@ -4070,11 +4753,11 @@
                                        "h":  4,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  106
+                                       "y":  123
                                    }
                    },
                    {
-                       "id":  906,
+                       "id":  907,
                        "type":  "row",
                        "title":  "Power delivery, motherboard \u0026 cooling",
                        "collapsed":  false,
@@ -4085,7 +4768,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  110
+                                       "y":  127
                                    }
                    },
                    {
@@ -4204,7 +4887,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  111
+                                       "y":  128
                                    }
                    },
                    {
@@ -4313,7 +4996,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  111
+                                       "y":  128
                                    }
                    },
                    {
@@ -4411,7 +5094,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  119
+                                       "y":  136
                                    }
                    },
                    {
@@ -4518,7 +5201,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  119
+                                       "y":  136
                                    }
                    },
                    {
@@ -4617,11 +5300,11 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  119
+                                       "y":  136
                                    }
                    },
                    {
-                       "id":  907,
+                       "id":  908,
                        "type":  "row",
                        "title":  "Storage",
                        "collapsed":  false,
@@ -4632,7 +5315,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  127
+                                       "y":  144
                                    }
                    },
                    {
@@ -4739,7 +5422,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  128
+                                       "y":  145
                                    }
                    },
                    {
@@ -4849,7 +5532,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  128
+                                       "y":  145
                                    }
                    },
                    {
@@ -4991,11 +5674,11 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  128
+                                       "y":  145
                                    }
                    },
                    {
-                       "id":  908,
+                       "id":  909,
                        "type":  "row",
                        "title":  "Windows Event Log",
                        "collapsed":  false,
@@ -5006,7 +5689,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  135
+                                       "y":  152
                                    }
                    },
                    {
@@ -5133,7 +5816,7 @@
                                        "h":  11,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  136
+                                       "y":  153
                                    }
                    }
                ],
