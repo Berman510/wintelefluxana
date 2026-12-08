@@ -7,6 +7,7 @@
 - [InfluxDB versions](#influxdb-versions)
 - [HWiNFO64 settings](#hwinfo64-settings)
 - [HWiNFO setup by the installer](#hwinfo-setup-by-the-installer)
+- [HWiNFO Free or Pro: two ways to use wintelefluxana](#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana)
 - [1. Get the files](#1-get-the-files)
 - [2. Create the database and credentials (optional)](#2-create-the-database-and-credentials-optional)
 - [3. Install](#3-install)
@@ -28,7 +29,7 @@ but `install.ps1 -Local` can install them on the PC itself.
 | Component | Requirement |
 |---|---|
 | **Windows 10/11** | Windows PowerShell 5.1 (built in). Administrator rights to install the service. |
-| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required**, running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version turns shared memory off after 12 hours, so for continuous collection you need a **Pro license**; you are responsible for your HWiNFO license. |
+| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required**, running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version publishes shared memory for up to 12 hours per session: enough for troubleshooting, while always-on collection needs **Pro** ([which one?](#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana)). You are responsible for your HWiNFO license. |
 | **InfluxDB 1.x, 2.x or 3.x** | Reachable from the PC, or installed locally with `-Local`. `setup-influxdb.ps1` can create the database/bucket and credentials. |
 | **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically. `-Local` sets this up for you. |
 
@@ -137,6 +138,40 @@ installer window still opens for the license, so someone must be at the PC), and
 need HWiNFO at all.
 
 Check HWiNFO any time with `.\scripts\Get-HwinfoStatus.ps1` (read-only).
+
+## HWiNFO Free or Pro: two ways to use wintelefluxana
+
+HWiNFO Pro is **not required**. It decides how long one session of sensor data can be, and so
+which of two ways of working fits. Check [HWiNFO's licensing page](https://www.hwinfo.com/licenses/)
+for which license applies to you (for example for commercial use).
+
+**HWiNFO Free: "what just happened?" sessions.** The free version publishes sensor data through
+shared memory for up to 12 hours per HWiNFO session: plenty for an evening of gaming or a test
+day. Start HWiNFO when you want to look at something:
+
+- **Crash or stutter hunting:** reproduce it, then run an [incident report](incidents.md) for the
+  temperatures, clocks, voltages and Windows events around it.
+- **Before/after:** a driver, BIOS, undervolt or fan-curve change, measured with
+  [benchmark sessions](benchmarks.md).
+- **New build or upgrade:** a burn-in day to see that the new GPU or RAM is stable and not throttling.
+- **One question:** "does my GPU throttle in this game?", "why does it stutter after an hour?".
+
+What to expect: when the session ends, HWiNFO stops publishing. The dashboard's collector health
+shows HWiNFO as stale, and the "HWiNFO data stopped" alert (if installed) fires. That is the
+free version working as designed, not a fault. Windows counters, NVIDIA data and the Windows
+event log keep being collected, because they do not come from HWiNFO.
+
+**HWiNFO Pro: always-on observability.** No session limit, so the data is there when you did not
+know you would need it:
+
+- **Intermittent problems:** "it crashed on Tuesday at 23:10" can be answered afterwards, because
+  everything before it was already recorded.
+- **Long-term trends:** temperatures creeping up from dust or drying thermal paste, SSD wear, a
+  fan getting slower. These only show over weeks.
+- **Alerts:** overheating, power-connector and "collector offline" alerts need continuous data.
+- **Always-on displays:** a wall tablet, Home Assistant, or a small monitor inside the PC case
+  showing live stats (a compact dashboard for those is on the [roadmap](roadmap.md#future-ideas)).
+- **Several PCs** in one Grafana, compared over time.
 
 ## 1. Get the files
 

@@ -51,6 +51,10 @@ An empty panel can mean "nothing happened" or "no data was collected". This row 
 | **Output buffer fill** | near 0% | Rises during an outage. At 100% the oldest metrics are dropped. |
 | **HWiNFO samples per interval** | steady bars | Zero = a gap in HWiNFO data. |
 
+With HWiNFO Free, HWiNFO goes stale when its session ends (up to 12 hours) while Telegraf and
+Windows counters stay fresh: expected, see
+[HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
+
 How long an outage the buffer covers, and the optional disk buffer, are described in
 [operations](operations.md#durability-and-buffering).
 

@@ -62,6 +62,42 @@ Also still open from before: screenshots (maintainer), a real PresentMon capture
 | Flux / SQL variants of the dashboard | InfluxQL works everywhere today, but 3.x is SQL-first. |
 | Home Assistant sensors/alerts from the same data | Many users already run HA next to InfluxDB. |
 | Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
+| Case display dashboard ([details](#case-display-dashboard)) | Always-on stats on a small monitor inside the PC case (or a wall tablet); a natural use for HWiNFO Pro and `-Local`. |
+| VictoriaMetrics as an optional `-Local` backend ([details](#victoriametrics-as-an-optional-local-backend)) | Possibly lighter local installs; only if measurement shows the database matters. |
+| Lighter `-Local` defaults | 2 s HWiNFO interval, skip readings no panel uses, optional downsampling for long retention: cheaper than a new database. |
+
+### Case display dashboard
+
+Small monitors inside PC cases (8.8" bar screens, 5" panels) and wall tablets can show an
+always-on view of the PC. Proposed:
+
+- `New-Dashboard.ps1 -Layout CaseDisplay` with presets for common shapes (1920x480, 480x1920,
+  800x480, 1024x600): a few large stat/gauge panels (CPU and GPU temperature and load, FPS, GPU
+  power, a fan or the power connector), dark, no legends, 5 s refresh, readable from a distance.
+- Shown with a browser in kiosk mode on that monitor (`--kiosk --app=<dashboard URL>&kiosk`),
+  started at logon as a normal user task (never SYSTEM), optionally created by the installer.
+- Works for screens Windows sees as a normal monitor; vendor LCDs driven only by their own
+  software cannot show a browser. Best with `-Local` (Grafana on the same PC) and HWiNFO Pro
+  (with Free the display freezes when the session ends).
+- A screenshot for the README.
+
+### VictoriaMetrics as an optional local backend
+
+**Gate: measure first** (R2-13). The `-Local` stack's real CPU, RAM and disk use (InfluxDB 1.x
+about 100-150 MB RAM, Grafana about 300 MB) is measured on a real PC before anything changes. A
+second database only pays off if InfluxDB turns out to be a significant part of the overhead.
+
+Why VictoriaMetrics: a single binary with Windows builds, low RAM, very compact storage, and it
+accepts InfluxDB line protocol on `/write`, so Telegraf and the whole collector side stay as they
+are. The cost is the read side: everything that queries uses InfluxQL today (dashboard
+generator, alert rules, incident reports, benchmark summaries, coverage), and VictoriaMetrics
+answers MetricsQL (PromQL-like). Each needs a second, tested variant.
+
+If it goes ahead: `-LocalBackend VictoriaMetrics` as an option, InfluxDB stays the default (it
+is what Home Assistant users run, and remote installs keep supporting InfluxDB 1.x/2.x/3.x).
+InfluxDB 1.x open source is in maintenance mode, so this also hedges against its end of life.
+Considered and not pursued: Prometheus (pull model, heavier), SQLite (poor fit for about 400
+readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and QuestDB (heavier).
 
 ## Second review (2026-12-08)
 
@@ -117,7 +153,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-12.2 | Badges | P3 | todo | |
 | R2-12.3 | Document the interactive installer | P3 | todo | |
 | R2-12.4 | README claims vs validation | P3 | todo | |
-| R2-13 | Real-world performance and outage testing | P3 | blocked | needs the maintainer's PC and games |
+| R2-13 | Real-world performance and outage testing | P3 | todo | Unblocked 2026-12-08: the maintainer's PC is available for a clean ``-Local`` install. Measure the local stack's CPU, RAM and disk (InfluxDB vs Grafana vs Telegraf) over a gaming session: the gate for [VictoriaMetrics](#victoriametrics-as-an-optional-local-backend) |
 | R2-14 | More hardware fixtures with semantic assertions | P3 | todo | |
 | R2-15 | Dependabot, branch rules, release recovery doc, test summaries, PS 7 leg | P3 | partial | repo settings applied 2026-12-08: fork-PR approval for all outside contributors, 14-day log retention; release recovery procedure documented |
 | R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
