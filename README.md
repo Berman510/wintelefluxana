@@ -42,7 +42,7 @@ It is also a good everyday health and performance dashboard; it just doesn't sto
 
    Or download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) in the browser; it extracts to a `wintelefluxana` folder. Each release also has the same file under a versioned name, with its checksum, SBOM and notes.
 
-2. Start **[HWiNFO64](https://www.hwinfo.com/download/)** in sensors mode with **Shared Memory Support** on ([settings](docs/installation.md#hwinfo64-settings)).
+2. **HWiNFO64** collects the sensor readings. If it is not installed or not set up, the installer offers to install it through WinGet (HWiNFO's own installer opens, so you review its license), turn on **Shared Memory Support** and start it, asking before every change ([details](docs/installation.md#hwinfo-setup-by-the-installer)). HWiNFO is separate software with its own license: see [HWiNFO licensing](#hwinfo-licensing).
 3. In an **elevated** PowerShell in the `wintelefluxana` folder:
 
    ```powershell
@@ -104,9 +104,23 @@ flowchart LR
 
 ## License and credits
 
-[MIT](LICENSE). Built on:
+[MIT](LICENSE) for this project's own code and documentation. HWiNFO is **not** covered by it (see below). Built on:
 
 - [Telegraf](https://github.com/influxdata/telegraf) by InfluxData (MIT)
 - [hwinfo-telegraf-plugin](https://github.com/zachstence/hwinfo-telegraf-plugin) by zachstence (MIT)
-- [HWiNFO](https://www.hwinfo.com/) by Martin Malík (REALiX)
+- [HWiNFO](https://www.hwinfo.com/) by Martin Malík (REALiX): proprietary, separately licensed, not included
 - [InfluxDB](https://github.com/influxdata/influxdb) (MIT / Apache-2.0) and [Grafana](https://github.com/grafana/grafana) (AGPL-3.0) for the local stack
+
+### HWiNFO licensing
+
+HWiNFO is proprietary software developed by REALiX and is not distributed as part of this project.
+
+Our installer can optionally assist users with installing HWiNFO through Windows Package Manager (WinGet) and configuring it for hardware telemetry collection. This integration approach has been confirmed as permissible by the HWiNFO developer.
+
+Users are responsible for complying with the applicable HWiNFO license terms. HWiNFO Pro is required for uninterrupted shared-memory monitoring beyond the free version's 12-hour limitation.
+
+- [Official HWiNFO website](https://www.hwinfo.com/)
+- [HWiNFO licensing](https://www.hwinfo.com/licenses/)
+- [HWiNFO EULA](https://www.hwinfo.com/files/license.pdf)
+
+This project is independently developed and is not affiliated with or endorsed by REALiX.

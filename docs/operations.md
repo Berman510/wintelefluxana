@@ -78,12 +78,17 @@ row distinguishes:
 
 Details per panel: [dashboard guide](dashboard.md#collector-health-can-i-trust-what-i-see).
 
+On the PC itself, `.\scripts\Get-HwinfoStatus.ps1` (read-only) tells the HWiNFO side apart: missing,
+not running, waiting for login, shared memory off, shared memory possibly expired (the free
+version's 12-hour limit; never stated as certain), stale, or healthy, plus whether PresentMon
+sensors are published. It never restarts HWiNFO or re-enables shared memory.
+
 ## Supported setups
 
 | | Supported | Notes |
 |---|---|---|
 | Windows | 10 and 11, x64 | Windows PowerShell 5.1 (PowerShell 7 works for the scripts; the installer is tested on 5.1). Windows counters are configured with English counter names: see limitations. |
-| HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. |
+| HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi and PCIe classification), AMD and Intel (HWiNFO readings only) | |
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
 | Grafana | 10+ | Tested: 13.3.2. Classic JSON dashboard model. |

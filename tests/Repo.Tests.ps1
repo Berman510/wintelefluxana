@@ -156,6 +156,7 @@ Describe 'Install options survive upgrade and repair' {
             ProfilePath = 'repair reuses the installed profile; upgrade re-detects hardware'; ExtraProfiles = 'dashboard merge input this run'
             TelegrafVersion = 'recorded, not restored: upgrade moves to the pinned version'; AllowUnpinnedTelegraf = 'goes with -TelegrafVersion'
             CaCertificate = 'restored from the installed copy (special case)'; Local = 'restored from the manifest mode'
+            HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value

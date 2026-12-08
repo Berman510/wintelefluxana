@@ -1,0 +1,286 @@
+# Unit tests for scripts/HWiNFO.Setup.psm1: HWiNFO discovery, settings and the installer's
+# prerequisite step. Everything that would install, start or read HWiNFO is mocked: no test ever
+# installs or starts HWiNFO (also not on CI), and INI changes only touch temporary files.
+BeforeAll {
+    $script:Repo = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\HWiNFO.Setup.psm1') -Force
+    $script:M = 'HWiNFO.Setup'
+
+    function New-Inst([string]$Dir, [string]$Version = '8.61-6135', [string]$Edition = 'installed', [bool]$Signed = $true) {
+        [pscustomobject]@{ Path = (Join-Path $Dir 'HWiNFO64.exe'); Directory = $Dir; Edition = $Edition; FoundBy = 'registry'; Version = $Version
+            Signed = $Signed; Signer = 'CN=REALiX'; IniPath = (Join-Path $Dir 'HWiNFO64.INI') }
+    }
+    function New-Status([string]$State, $Inst = $null, [hashtable]$Ini = @{}, [bool]$CanLaunch = $true, [string]$PresentMon = 'unknown') {
+        $ini2 = [ordered]@{}; foreach ($k in $Ini.Keys) { $ini2[$k] = $Ini[$k] }
+        [pscustomobject]@{ State = $State; Installations = @($Inst | Where-Object { $_ }); Main = $Inst; Processes = @(); Ini = $ini2
+            SharedMemory = [pscustomobject]@{ State = 'missing'; AgeSeconds = 3; Readings = 400; SensorNames = @(); Message = '' }
+            Session = [pscustomobject]@{ ConsoleUser = 'PC\gamer'; UserLoggedIn = $true; CanLaunch = $CanLaunch }
+            Autostart = $false; PresentMon = $PresentMon; Winget = $true }
+    }
+    # Feeds Get-HwinfoStatus a sequence of states (one per round); the last one repeats.
+    function Set-StatusSequence([object[]]$Seq) {
+        $script:seq = $Seq; $script:round = 0
+        Mock -ModuleName $M Get-HwinfoStatus { $s = $script:seq[[Math]::Min($script:round, $script:seq.Count - 1)]; $script:round++; $s }
+    }
+}
+
+Describe 'Health state (what is wrong with HWiNFO)' {
+    It '<want>' -TestCases @(
+        @{ want = 'healthy'; i = 1; r = $true; sm = 'fresh'; ssm = '1'; u = $true }
+        @{ want = 'missing'; i = 0; r = $false; sm = 'missing'; ssm = '?'; u = $true }
+        @{ want = 'not-running'; i = 1; r = $false; sm = 'missing'; ssm = '1'; u = $true }
+        @{ want = 'waiting-for-login'; i = 1; r = $false; sm = 'missing'; ssm = '1'; u = $false }
+        @{ want = 'shm-disabled'; i = 1; r = $true; sm = 'missing'; ssm = '0'; u = $true }
+        @{ want = 'shm-disabled'; i = 1; r = $true; sm = 'missing'; ssm = ''; u = $true }
+        @{ want = 'shm-possibly-expired'; i = 1; r = $true; sm = 'dead'; ssm = '1'; u = $true }
+        @{ want = 'shm-possibly-expired'; i = 1; r = $true; sm = 'missing'; ssm = '1'; u = $true }
+        @{ want = 'shm-stale'; i = 1; r = $true; sm = 'stale'; ssm = '1'; u = $true }
+        @{ want = 'shm-unavailable'; i = 1; r = $true; sm = 'unreadable'; ssm = '1'; u = $true }
+    ) {
+        Get-HwinfoHealthState -Installations $i -Running $r -SharedMemory $sm -SensorsSM $ssm -UserLoggedIn $u | Should -Be $want
+    }
+    It 'never states the 12-hour limit as the certain cause' {
+        $m = Get-HwinfoStateMessage -Status (New-Status 'shm-possibly-expired' (New-Inst 'C:\X'))
+        $m | Should -Match '12 hours'; $m | Should -Match 'can also mean'; $m | Should -Match 'does not restart HWiNFO or re-enable'
+    }
+}
+
+Describe 'Discovery' {
+    BeforeEach {
+        $script:dir = New-TestDirectory 'hwinfo'
+        Mock -ModuleName $M Get-HwinfoFileInfo { [pscustomobject]@{ Version = '8.10-5000'; Signed = $true; Signer = 'CN=REALiX'; SignatureStatus = 'Valid' } }
+        Mock -ModuleName $M Get-HwinfoProcess { }
+        Mock -ModuleName $M Get-HwinfoUninstallEntry { }
+    }
+    It 'finds a portable copy given with -Path (folder or exe)' {
+        Set-Content (Join-Path $dir 'HWiNFO64.exe') 'x'
+        foreach ($p in $dir, (Join-Path $dir 'HWiNFO64.exe')) {
+            $f = @(Find-HwinfoInstallation -Path $p | Where-Object Directory -eq $dir)
+            $f.Count | Should -Be 1; $f[0].Edition | Should -Be 'portable'; $f[0].IniPath | Should -Be (Join-Path $dir 'HWiNFO64.INI')
+        }
+    }
+    It 'marks a copy in an uninstall-registry folder as installed' {
+        Set-Content (Join-Path $dir 'HWiNFO64.exe') 'x'
+        Mock -ModuleName $M Get-HwinfoUninstallEntry { [pscustomobject]@{ DisplayName = 'HWiNFO 64'; Version = '8.10'; InstallLocation = "$dir\" } }
+        $f = @(Find-HwinfoInstallation | Where-Object Directory -eq $dir)
+        $f[0].Edition | Should -Be 'installed'; $f[0].FoundBy | Should -Be 'registry'; $f[0].Version | Should -Be '8.10-5000'
+    }
+    It 'rejects a -Path without HWiNFO64.exe' {
+        { Find-HwinfoInstallation -Path $dir } | Should -Throw '*HWiNFO64.exe not found*'
+    }
+    It 'reports winget missing' {
+        Mock -ModuleName $M Get-Command { $null } -ParameterFilter { $Name -eq 'winget.exe' }
+        Test-WingetAvailable | Should -BeFalse
+    }
+}
+
+Describe 'HWiNFO64.INI changes keep everything else' {
+    It 'changes only the given keys, keeps other keys, sections, comments and order, and backs up' {
+        $d = New-TestDirectory 'ini'; $ini = Join-Path $d 'HWiNFO64.INI'
+        $orig = "[Settings]`r`n; my comment`r`nSensorsSM=0`r`nTheme=3`r`nSensorInterval=500`r`n`r`n[LicenseInfo]`r`nSomething=keep-me`r`n"
+        [IO.File]::WriteAllText($ini, $orig, [Text.Encoding]::Default)
+        $b = Set-HwinfoIniValue -Path $ini -Values ([ordered]@{ SensorsSM = '1'; Autorun = '1' })
+        [IO.File]::ReadAllText($b, [Text.Encoding]::Default) | Should -Be $orig
+        $lines = [IO.File]::ReadAllLines($ini, [Text.Encoding]::Default)
+        $lines | Should -Be @('[Settings]', '; my comment', 'SensorsSM=1', 'Theme=3', 'SensorInterval=500', 'Autorun=1', '', '[LicenseInfo]', 'Something=keep-me')
+        $r = Read-HwinfoIni -Path $ini
+        $r['SensorsSM'] | Should -Be '1'; $r['Theme'] | Should -Be '3'; $r.Contains('Something') | Should -BeFalse
+    }
+    It 'creates the [Settings] section when there is no INI yet' {
+        $ini = Join-Path (New-TestDirectory 'ini') 'HWiNFO64.INI'
+        Set-HwinfoIniValue -Path $ini -Values @{ SensorsSM = '1' } | Should -BeNullOrEmpty
+        [IO.File]::ReadAllLines($ini) | Should -Be @('[Settings]', 'SensorsSM=1')
+    }
+    It 'proposes only settings that differ, and only keys HWiNFO itself writes' {
+        $c = @(Get-HwinfoConfigChange -Ini ([ordered]@{ SensorsSM = '1'; SensorsOnly = '1'; Autorun = '1'; ShowWelcomeAndProgress = '1' }))
+        $c.Name | Should -Be @('Autostart', 'Minimized')
+        $c[0].Keys.Keys | Should -Be @('ShowWelcomeAndProgress')
+        $all = @(Get-HwinfoConfigChange -Ini ([ordered]@{})) | ForEach-Object { $_.Keys.Keys }
+        $all | Sort-Object | Should -Be (@('Autorun', 'MinimalizeSensors', 'SensorsOnly', 'SensorsSM', 'ShowWelcomeAndProgress') | Sort-Object)
+    }
+}
+
+Describe 'WinGet install' {
+    BeforeEach { Mock -ModuleName $M Test-WingetAvailable { $true } }
+    It 'uses the exact official package, interactively, without accepting the license for the user' {
+        Mock -ModuleName $M Invoke-HwinfoWinget { 0 }
+        (Install-HwinfoPackage).Ok | Should -BeTrue
+        Should -Invoke -ModuleName $M Invoke-HwinfoWinget -Times 1 -ParameterFilter {
+            ($Arguments -join ' ') -eq 'install --id REALiX.HWiNFO --exact --source winget --interactive' -and -not ($Arguments -match 'accept|silent|--force')
+        }
+    }
+    It 'never upgrades or reinstalls an existing (older) HWiNFO' {
+        Mock -ModuleName $M Invoke-HwinfoWinget { 0 }
+        { Install-HwinfoPackage -Existing @(New-Inst 'C:\HW' '7.20-4000') } | Should -Throw '*never upgrades*'
+        Should -Invoke -ModuleName $M Invoke-HwinfoWinget -Times 0
+    }
+    It 'explains a missing winget' {
+        Mock -ModuleName $M Test-WingetAvailable { $false }
+        Mock -ModuleName $M Invoke-HwinfoWinget { 0 }
+        $r = Install-HwinfoPackage
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match 'hwinfo.com/download'
+        Should -Invoke -ModuleName $M Invoke-HwinfoWinget -Times 0
+    }
+    It 'reports <what>' -TestCases @(
+        @{ what = 'a failure or cancel'; code = -1978335226; ok = $false; rx = 'cancelled or failed' }
+        @{ what = 'a package missing from the source'; code = -1978335212; ok = $false; rx = 'could not find' }
+        @{ what = 'a required restart'; code = 3010; ok = $true; rx = 'restart' }
+    ) {
+        Mock -ModuleName $M Invoke-HwinfoWinget { $code }
+        $r = Install-HwinfoPackage
+        $r.Ok | Should -Be $ok; $r.Message | Should -Match $rx
+    }
+}
+
+Describe 'Installer prerequisite step' {
+    BeforeEach {
+        $script:dir = New-TestDirectory 'hwinfo'
+        $script:inst = New-Inst $dir
+        Mock -ModuleName $M Install-HwinfoPackage { [pscustomobject]@{ Ok = $true; RebootRequired = $false; Message = 'ok' } }
+        Mock -ModuleName $M Start-HwinfoProcess { }
+        Mock -ModuleName $M Wait-HwinfoReading { }
+        Mock -ModuleName $M Wait-HwinfoExit { $true }
+        Mock -ModuleName $M Get-HwinfoStateMessage { "state message" }
+        Mock -ModuleName $M Read-TuiMenu { throw 'unexpected prompt' }
+        Mock -ModuleName $M Read-TuiConfirm { throw 'unexpected prompt' }
+        Mock -ModuleName $M Start-Process { }
+    }
+    It 'continues without changing anything when HWiNFO already publishes fresh readings' {
+        Set-StatusSequence @(New-Status 'healthy' $inst)
+        $r = Invoke-HwinfoPrerequisite -AllowInstall -AllowConfigure
+        $r.Ok | Should -BeTrue; $r.Changes | Should -BeNullOrEmpty
+        Should -Invoke -ModuleName $M Install-HwinfoPackage -Times 0; Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'missing, no console and no -InstallHWiNFO: installs nothing and says how' {
+        Set-StatusSequence @(New-Status 'missing')
+        $r = Invoke-HwinfoPrerequisite
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match 'InstallHWiNFO'
+        Should -Invoke -ModuleName $M Install-HwinfoPackage -Times 0
+    }
+    It 'missing with -InstallHWiNFO: installs, then configures (with -ConfigureHWiNFO) and starts it' {
+        Set-StatusSequence @((New-Status 'missing'), (New-Status 'not-running' $inst), (New-Status 'healthy' $inst))
+        $r = Invoke-HwinfoPrerequisite -AllowInstall -AllowConfigure
+        $r.Ok | Should -BeTrue
+        $r.Changes[0] | Should -Match 'WinGet'
+        (Read-HwinfoIni -Path $inst.IniPath)['SensorsSM'] | Should -Be '1'
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 1
+    }
+    It 'stops when winget fails (no console)' {
+        Mock -ModuleName $M Install-HwinfoPackage { [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = 'WinGet exited with code 0x8A150006' } }
+        Set-StatusSequence @(New-Status 'missing')
+        $r = Invoke-HwinfoPrerequisite -AllowInstall
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match '0x8A150006'
+    }
+    It 'the user declines installing (Exit)' {
+        Mock -ModuleName $M Read-TuiMenu { 3 }
+        Set-StatusSequence @(New-Status 'missing')
+        (Invoke-HwinfoPrerequisite -CanPrompt).Ok | Should -BeFalse
+        Should -Invoke -ModuleName $M Install-HwinfoPackage -Times 0
+    }
+    It 'the user picks the official download page' {
+        Mock -ModuleName $M Read-TuiMenu { 2 }
+        Mock -ModuleName $M Read-TuiConfirm { $true }
+        Set-StatusSequence @((New-Status 'missing'), (New-Status 'healthy' $inst))
+        (Invoke-HwinfoPrerequisite -CanPrompt).Ok | Should -BeTrue
+        Should -Invoke -ModuleName $M Start-Process -Times 1 -ParameterFilter { $FilePath -eq 'https://www.hwinfo.com/download/' }
+    }
+    It 'installed but not running, no console, no consent: neither changes settings nor starts it' {
+        Set-StatusSequence @(New-Status 'not-running' $inst)
+        $r = Invoke-HwinfoPrerequisite
+        $r.Ok | Should -BeFalse
+        Test-Path $inst.IniPath | Should -BeFalse
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'the user declines the settings: the INI is untouched and HWiNFO is not started' {
+        [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($false, $false, $false, $false) } -ParameterFilter { $Multi }
+        Set-StatusSequence @(New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' })
+        $r = Invoke-HwinfoPrerequisite -CanPrompt
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match 'Shared Memory Support must be on'
+        [IO.File]::ReadAllText($inst.IniPath) | Should -Be "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n"
+        @(Get-ChildItem $dir -Filter '*.bak').Count | Should -Be 0
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'the user accepts only shared memory: other settings stay as they were' {
+        [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $false, $false, $false) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiConfirm { $true }
+        Set-StatusSequence @((New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' }), (New-Status 'healthy' $inst))
+        $r = Invoke-HwinfoPrerequisite -CanPrompt
+        $r.Ok | Should -BeTrue; $r.Backup | Should -Not -BeNullOrEmpty
+        $ini = Read-HwinfoIni -Path $inst.IniPath
+        $ini['SensorsSM'] | Should -Be '1'; $ini['Theme'] | Should -Be '3'; $ini.Contains('SensorsOnly') | Should -BeFalse
+    }
+    It 'does not start HWiNFO from another session than the console user''s' {
+        Set-StatusSequence @(New-Status 'not-running' $inst @{ SensorsSM = '1' } -CanLaunch $false)
+        $r = Invoke-HwinfoPrerequisite -AllowConfigure
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match 'another session'
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'does not start an HWiNFO64.exe that is not signed by REALiX' {
+        Mock -ModuleName $M Get-HwinfoFileInfo { [pscustomobject]@{ SignatureStatus = 'NotSigned' } }
+        Set-StatusSequence @(New-Status 'not-running' (New-Inst $dir -Signed $false) @{ SensorsSM = '1' })
+        (Invoke-HwinfoPrerequisite -AllowConfigure).Message | Should -Match 'not signed by REALiX'
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'nobody logged in: waits for login, starts nothing' {
+        Set-StatusSequence @(New-Status 'waiting-for-login' $inst)
+        (Invoke-HwinfoPrerequisite -AllowConfigure -AllowInstall).Ok | Should -BeFalse
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It '<state>: never restarts HWiNFO or changes its settings' -TestCases @(@{ state = 'shm-possibly-expired' }, @{ state = 'shm-stale' }, @{ state = 'shm-unavailable' }) {
+        [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=1`r`n")
+        Set-StatusSequence @(New-Status $state $inst @{ SensorsSM = '1' })
+        (Invoke-HwinfoPrerequisite -AllowConfigure -AllowInstall).Ok | Should -BeFalse
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0; Should -Invoke -ModuleName $M Wait-HwinfoExit -Times 0
+        [IO.File]::ReadAllText($inst.IniPath) | Should -Be "[Settings]`r`nSensorsSM=1`r`n"
+    }
+    It 'shared memory off while running: no console means no change, with instructions' {
+        Set-StatusSequence @(New-Status 'shm-disabled' $inst @{ SensorsSM = '0' })
+        (Invoke-HwinfoPrerequisite -AllowConfigure).Message | Should -Match 'Close HWiNFO'
+        Should -Invoke -ModuleName $M Wait-HwinfoExit -Times 0
+    }
+    It 'shared memory off while running: the user closes HWiNFO, accepts the change, and it is started again' {
+        [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`n")
+        Mock -ModuleName $M Read-TuiMenu { 0 } -ParameterFilter { -not $Multi }
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $true, $true, $true) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiConfirm { $true }
+        Set-StatusSequence @((New-Status 'shm-disabled' $inst @{ SensorsSM = '0' }), (New-Status 'not-running' $inst @{ SensorsSM = '0' }), (New-Status 'healthy' $inst))
+        $r = Invoke-HwinfoPrerequisite -CanPrompt
+        $r.Ok | Should -BeTrue
+        Should -Invoke -ModuleName $M Wait-HwinfoExit -Times 1; Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 1
+        (Read-HwinfoIni -Path $inst.IniPath)['SensorsOnly'] | Should -Be '1'
+    }
+    It '-WhatIf (<state>) only plans: nothing is installed, started or written' -TestCases @(@{ state = 'missing' }, @{ state = 'not-running' }, @{ state = 'shm-disabled' }) {
+        Set-StatusSequence @(New-Status $state $inst @{ SensorsSM = '0' })
+        $r = Invoke-HwinfoPrerequisite -Plan -AllowInstall -AllowConfigure
+        $r.Ok | Should -BeFalse; @($r.Planned).Count | Should -BeGreaterThan 0
+        Should -Invoke -ModuleName $M Install-HwinfoPackage -Times 0; Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+        Test-Path $inst.IniPath | Should -BeFalse
+    }
+    It '-GenerateOnly without HWiNFO: reports, changes nothing' {
+        Set-StatusSequence @(New-Status 'missing')
+        $r = Invoke-HwinfoPrerequisite -ReadOnly -AllowInstall -AllowConfigure
+        $r.Ok | Should -BeFalse
+        Should -Invoke -ModuleName $M Install-HwinfoPackage -Times 0
+    }
+}
+
+Describe 'Installer and uninstaller boundaries' {
+    It 'install.ps1 -GenerateOnly with -ProfilePath does not need HWiNFO (offline generation)' {
+        $src = Get-Content (Join-Path $script:Repo 'install.ps1') -Raw
+        $src | Should -Match '\$needHwinfo = -not \$ProfilePath -and -not \$Validate'
+        $src | Should -Match '-ReadOnly:\$GenerateOnly'
+        $src | Should -Match '-Plan:\$Plan'
+    }
+    It 'uninstall.ps1 never removes HWiNFO, its settings or license' {
+        $src = Get-Content (Join-Path $script:Repo 'uninstall.ps1') -Raw
+        $src | Should -Not -Match '(?i)winget'
+        $src | Should -Not -Match '(?i)HWiNFO64\.(exe|INI)|HWiNFO64_KEY|unins000'
+    }
+    It 'no HWiNFO binaries, installers or keys are tracked in the repository' {
+        $files = @(git -C $script:Repo ls-files)
+        @($files | Where-Object { $_ -match '(?i)hwinfo[^/]*\.(exe|msi|zip|7z)$|HWiNFO64_KEY|\.key$' }) | Should -BeNullOrEmpty
+    }
+}

@@ -40,6 +40,13 @@ URL, SHA-256 and license. Downloads fail closed:
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
 | hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
+| HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
+
+HWiNFO is proprietary software by REALiX ([licensing](../README.md#hwinfo-licensing)). This
+project never bundles or redistributes it, its installers or license keys; never reads or changes
+its license files; never upgrades or uninstalls it; and never works around the free version's
+12-hour shared-memory limit. The only third-party settings it can change are the HWiNFO64.INI keys
+listed in [installation](installation.md#hwinfo-setup-by-the-installer), after asking (backup first).
 
 Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
 `-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires

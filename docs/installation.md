@@ -6,6 +6,7 @@
 - [Where to run InfluxDB and Grafana](#where-to-run-influxdb-and-grafana)
 - [InfluxDB versions](#influxdb-versions)
 - [HWiNFO64 settings](#hwinfo64-settings)
+- [HWiNFO setup by the installer](#hwinfo-setup-by-the-installer)
 - [1. Get the files](#1-get-the-files)
 - [2. Create the database and credentials (optional)](#2-create-the-database-and-credentials-optional)
 - [3. Install](#3-install)
@@ -21,13 +22,13 @@
 
 ## Prerequisites
 
-This project does **not** install HWiNFO. InfluxDB and Grafana are best run on another machine,
+HWiNFO is separate, proprietary software by REALiX and is never included in this project ([HWiNFO licensing](../README.md#hwinfo-licensing)); the installer can install and set it up for you, asking first ([how](#hwinfo-setup-by-the-installer)). InfluxDB and Grafana are best run on another machine,
 but `install.ps1 -Local` can install them on the PC itself.
 
 | Component | Requirement |
 |---|---|
 | **Windows 10/11** | Windows PowerShell 5.1 (built in). Administrator rights to install the service. |
-| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required**, running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The free version turns shared memory off after 12 hours, so for continuous collection you need a **Pro license**. |
+| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required**, running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version turns shared memory off after 12 hours, so for continuous collection you need a **Pro license**; you are responsible for your HWiNFO license. |
 | **InfluxDB 1.x, 2.x or 3.x** | Reachable from the PC, or installed locally with `-Local`. `setup-influxdb.ps1` can create the database/bucket and credentials. |
 | **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically. `-Local` sets this up for you. |
 
@@ -80,6 +81,62 @@ In HWiNFO64, open **Settings**:
 - **Minimize Sensors on Startup**: optional.
 - **Polling period** (sensor window settings): 1000-2000 ms is plenty.
 - **For the FPS and frame-time panels:** enable HWiNFO's **PresentMon** support (sensor settings). It adds a `PresentMon [game.exe]` sensor per app that draws frames.
+
+## HWiNFO setup by the installer
+
+HWiNFO is proprietary software by REALiX, licensed separately from this project
+([HWiNFO licensing](../README.md#hwinfo-licensing)). The HWiNFO developer confirmed that this kind
+of assisted install and setup is permissible; that confirmation covers this integration only, and
+it is not an endorsement. You remain responsible for your own HWiNFO license.
+
+In the preflight step the installer looks for HWiNFO in the uninstall registry, among running
+programs and in `Program Files`, plus a portable copy given with `-HWiNFOPath` (the exe or its
+folder; the disk is never searched). It then checks that shared memory publishes **fresh**
+readings. What happens next depends on what it finds:
+
+| Found | What the installer does |
+|---|---|
+| Running, fresh readings | Continues; changes nothing. |
+| Not installed | Offers: install with WinGet, use a portable copy, open the official download page, or exit. |
+| Installed, not running | Offers the settings below (HWiNFO is closed, so its INI can be changed safely), then to start it, then waits for readings. Only an `HWiNFO64.exe` with a valid REALiX signature is started, and only in the console user's session. |
+| Running, Shared Memory Support off | Asks you to close HWiNFO (it saves its settings on exit, so it must be closed first), then continues as above. Or you turn the setting on yourself and it checks again. |
+| Running, setting on, but no readings | Explains: the free version stops shared memory after 12 hours, or the sensors window was closed. Nothing is restarted or re-enabled; HWiNFO Pro has no limit. |
+| Readings not updating | Explains (sensors window closed or HWiNFO not responding) and lets you check again. |
+| Nobody logged in at the console | Stops: HWiNFO runs in the gaming user's session, not as a service. |
+
+**Installing** runs `winget install --id REALiX.HWiNFO --exact --source winget --interactive`:
+the official package, with HWiNFO's own installer window, so you see and accept its license
+yourself. WinGet checks the installer against the hash in its package manifest. An HWiNFO that
+is already installed is never upgraded or reinstalled (a newer version may be outside your Pro
+license's update period). If WinGet is missing, the installer points to the download page.
+
+**Settings** are only changed after you choose them (all are preselected; Shared Memory Support is
+required). They are written to `HWiNFO64.INI` next to `HWiNFO64.exe` (installed and portable
+editions alike), only these keys, which HWiNFO itself writes there:
+
+| Setting | INI keys |
+|---|---|
+| Shared Memory Support (required) | `SensorsSM=1` |
+| Sensors-only mode | `SensorsOnly=1` |
+| Auto Start at logon, without the welcome dialog | `Autorun=1`, `ShowWelcomeAndProgress=0` |
+| Start the sensors window minimized | `MinimalizeSensors=1` |
+
+Every other line of the INI is kept. A backup is written next to it first
+(`HWiNFO64.INI.wintelefluxana-<date>-<time>.bak`), and the result is read back to check it.
+Auto Start is HWiNFO's own mechanism (HWiNFO registers it when it starts with the setting on); if
+it does not appear, the installer keeps warning, and you can turn it on in HWiNFO's settings.
+PresentMon support has no documented INI key, so it is only explained, never changed.
+License files are never read or touched. What was changed is printed and recorded in the
+install manifest (`hwinfoChanges`, `hwinfoSettingsBackup`).
+
+**Without a console** (`-NonInteractive`, scheduled or remote runs) nothing is installed, changed
+or started unless you allow it: `-InstallHWiNFO` installs it through WinGet if missing (its
+installer window still opens for the license, so someone must be at the PC), and
+`-ConfigureHWiNFO` applies all the settings above and starts HWiNFO. `-WhatIf` and
+`-GenerateOnly` only report what they find and would do; `-GenerateOnly -ProfilePath` does not
+need HWiNFO at all.
+
+Check HWiNFO any time with `.\scripts\Get-HwinfoStatus.ps1` (read-only).
 
 ## 1. Get the files
 
@@ -226,7 +283,7 @@ It asks for a password for Grafana's `admin` user, then installs:
 
 | Step | Details |
 |---|---|
-| Preflight | Admin rights (unless `-GenerateOnly`/`-Validate`/`-WhatIf`), HWiNFO running, HWiNFO auto-start, and ownership of existing services: a service it did not create is never touched without `-Force`. |
+| Preflight | Admin rights (unless `-GenerateOnly`/`-Validate`/`-WhatIf`), HWiNFO found and publishing fresh readings (or, after asking, installed/configured/started: [details](#hwinfo-setup-by-the-installer)), HWiNFO auto-start, and ownership of existing services: a service it did not create is never touched without `-Force`. |
 | Check InfluxDB | Detects the version, then writes one test point (measurement `wintelefluxana_install`) to confirm the credentials. On 3.x it first checks that the database exists. Skipped by `-GenerateOnly`. |
 | Discover hardware | Reads HWiNFO's shared memory directly and writes `output\hardware-profile.json` (schema-versioned, validated). Refuses stale data (HWiNFO hung or window closed). |
 | Generate | `output\telegraf.conf` (password/token as a `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholder) and `output\dashboard.json`. Panels whose sensors no profile has are dropped. |
@@ -260,6 +317,8 @@ Other useful parameters:
 | `-ReadUsername`/`-ReadPassword`, `-ReadToken` | Optional read credentials for the delivery check. |
 | `-CaCertificate` | PEM file of a private CA for an `https://` InfluxDB. Certificate validation is never turned off. |
 | `-ProfilePath`, `-ExtraProfiles` | Re-use an edited profile; add other PCs' profiles to the shared dashboard. |
+| `-HWiNFOPath` | A portable or non-standard `HWiNFO64.exe` (or its folder). |
+| `-InstallHWiNFO`, `-ConfigureHWiNFO` | Without a console: allow installing HWiNFO through WinGet, and changing its settings and starting it ([details](#hwinfo-setup-by-the-installer)). |
 | `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
@@ -327,3 +386,7 @@ Run `.\uninstall.ps1` with no arguments to see what is installed and choose, or:
 Only what the manifest records is removed, and only if it still matches (a service is removed only
 if it still runs the recorded program). The Telegraf config with the credentials is always deleted.
 Data in a remote InfluxDB and dashboards in a remote Grafana are never touched.
+
+HWiNFO is never uninstalled, even if the installer installed it: other programs (fan control,
+Rainmeter, RTSS) often use it too. Its settings, license and the INI backup stay as they are;
+the manifest lists any HWiNFO settings the installer changed, so you can change them back in HWiNFO.

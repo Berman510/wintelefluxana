@@ -7,6 +7,16 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 
 | Symptom | Fix |
 |---|---|
+| Is HWiNFO set up? | `.\scripts\Get-HwinfoStatus.ps1` shows the state (read-only): `missing`, `not-running`, `waiting-for-login`, `shm-disabled`, `shm-possibly-expired`, `shm-stale`, `shm-unavailable` or `healthy`, with what to do. |
+| Installer: `HWiNFO64 was not found` | Let the installer install it (WinGet), or pass `-HWiNFOPath` for a portable copy. Without a console, add `-InstallHWiNFO`. |
+| Installer: `WinGet (App Installer) is not available` | Install HWiNFO from https://www.hwinfo.com/download/ (or install App Installer from the Microsoft Store), then run the installer again. |
+| Installer: `WinGet could not find the package REALiX.HWiNFO` | `winget source update`, then try again; or install from the download page. |
+| Installer: `WinGet exited with code 0x...` | The install was cancelled in HWiNFO's installer, or failed. Nothing else changed. Run the installer again, or install HWiNFO yourself. |
+| Installer: `installed ... but not running` and nothing happens without a console | Start HWiNFO yourself, or pass `-ConfigureHWiNFO` to let the installer start it. |
+| Installer: `runs in another session than the console user` | HWiNFO is started only in the session of the user at the screen. Run the installer there, or start HWiNFO yourself. |
+| Installer: `not signed by REALiX` | The HWiNFO64.exe found has no valid REALiX signature, so it is not started. Get HWiNFO from the official site. |
+| Installer: `Shared Memory Support is on, but it is not publishing readings` | The free version of HWiNFO stops shared memory after 12 hours (HWiNFO Pro has no limit); or the sensors window was closed. wintelefluxana does not restart HWiNFO or re-enable it for you. |
+| HWiNFO settings changed by the installer | Listed in its output and in the manifest (`hwinfoChanges`); the previous INI is next to it as `HWiNFO64.INI.wintelefluxana-<date>-<time>.bak`. Close HWiNFO and copy it back to undo. |
 | Installer: `HWiNFO64 is not running` / `shared memory not found` | Start HWiNFO in sensors mode with **Shared Memory Support** on. Shared memory only exists while the sensors window runs (it can be minimized). |
 | Installer: `HWiNFO's shared memory was last updated N s ago` | HWiNFO is running but not polling (sensors window closed, hung, or the free version's 12-hour shared-memory limit). Open the sensors window or restart HWiNFO. |
 | Exit code 2 and "no interactive console: pass -X" | You ran it from a script or remote session; pass that flag. |

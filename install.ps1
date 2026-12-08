@@ -5,8 +5,14 @@ that ships hardware/gaming metrics to InfluxDB (1.x, 2.x or 3.x), and generates 
 dashboard tailored to this PC.
 
 .DESCRIPTION
-Prerequisites (not installed by this script):
-  * HWiNFO64 running with "Shared Memory Support" enabled (HWiNFO Pro: no 12-hour limit)
+Prerequisites:
+  * HWiNFO64 running with "Shared Memory Support" enabled (HWiNFO Pro: no 12-hour limit).
+    HWiNFO is proprietary software by REALiX, not part of this project. The installer finds an
+    installed or portable copy (-HWiNFOPath) and checks that it publishes fresh readings; if not, it
+    offers to install it through WinGet (HWiNFO's own installer opens, so you review its license),
+    to start it, and to turn on the settings collection needs (the INI is backed up first). It asks
+    before every change; without a console, -InstallHWiNFO / -ConfigureHWiNFO allow them. An existing
+    HWiNFO is never upgraded or uninstalled, and the free version's 12-hour limit is never worked around.
   * InfluxDB reachable from this PC (see setup-influxdb.ps1), or -Local to install one here:
       1.x: a database and a user that can WRITE to it (-Username / -Password)
       2.x: a bucket and an API token that can write to it (-Token, -Organization)
@@ -52,6 +58,11 @@ incomplete (manual action needed) | 6 conflict with an existing installation (no
 
 .EXAMPLE
 .\install.ps1 -GenerateOnly -InfluxUrl http://influx:8086 -InfluxVersion 1 -ProfilePath .\my-profile.json
+
+.EXAMPLE
+# Unattended: install HWiNFO through WinGet if it is missing (its installer still opens for its
+# license), turn on shared memory, sensors-only mode and Auto Start, and start it
+.\install.ps1 -InfluxUrl http://influx:8086 -NonInteractive -InstallHWiNFO -ConfigureHWiNFO
 
 .EXAMPLE
 # No server: install InfluxDB + Grafana on this PC as well
@@ -106,6 +117,9 @@ param(
     [switch]$SkipVerify,
     [switch]$Interactive,                           # always ask (the setup wizard); flags pre-fill the answers
     [switch]$NonInteractive,                        # never ask: fail with exit code 2 if something required is missing
+    [string]$HWiNFOPath,                            # HWiNFO64.exe (or its folder) of a portable or non-standard copy
+    [switch]$InstallHWiNFO,                         # without a console: allow installing HWiNFO through WinGet if it is missing (interactive installer)
+    [switch]$ConfigureHWiNFO,                       # without a console: allow changing HWiNFO's settings (backed up) and starting it
     [switch]$Force                                  # take over an existing service named -ServiceName that is not recorded as wintelefluxana's
 )
 $ErrorActionPreference = 'Stop'
@@ -118,6 +132,7 @@ Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
 Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
+Import-Module (Join-Path $Scripts 'HWiNFO.Setup.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -223,14 +238,21 @@ try {
     $installing = -not ($GenerateOnly -or $Validate -or $Plan)
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
     $needHwinfo = -not $ProfilePath -and -not $Validate
-    if ($needHwinfo -and -not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue)) { Fail 2 'HWiNFO64 is not running. Start it (sensors window) with Shared Memory Support enabled, or pass -ProfilePath.' }
-    if ($needHwinfo) { Ok 'HWiNFO64 is running' }
-    if ($installing -or $Plan) {
-        $hwTask = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and ($_.Actions.Execute -match 'HWiNFO') }
-        $hwRun  = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
-                  ForEach-Object { $_.PSObject.Properties.Value } | Where-Object { "$_" -match 'HWiNFO' }
-        if (-not $hwTask -and -not $hwRun) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
+    $hwinfoSetup = $null
+    if ($needHwinfo) {
+        # Found, running and publishing fresh readings; otherwise offers (asks before) install, settings and start.
+        # -WhatIf and -GenerateOnly only report. Everything changed is listed and recorded in the manifest.
+        if ($HWiNFOPath -and -not (Test-Path -LiteralPath $HWiNFOPath)) { Fail 2 "-HWiNFOPath '$HWiNFOPath' does not exist." }
+        $hwinfoSetup = Invoke-HwinfoPrerequisite -Path $HWiNFOPath -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) `
+            -AllowInstall:$InstallHWiNFO -AllowConfigure:$ConfigureHWiNFO -Plan:$Plan -ReadOnly:$GenerateOnly
+        foreach ($a in $hwinfoSetup.Planned) { Planned "HWiNFO: $a" }
+        foreach ($c in $hwinfoSetup.Changes) { Info "Changed: $c" }
+        if ($hwinfoSetup.Backup) { Info "HWiNFO settings backup: $($hwinfoSetup.Backup)" }
+        if (-not $hwinfoSetup.Ok) { Fail 2 "$($hwinfoSetup.Message) Or pass -ProfilePath to generate from a saved hardware profile." }
+        Ok $hwinfoSetup.Message
+        if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
+    if (($installing -or $Plan) -and -not (Test-HwinfoAutostart)) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
 
     # ---- ownership: the target service, and the pre-manifest "telegraf" service
     $current = Get-ServiceInfo $ServiceName
@@ -545,6 +567,7 @@ try {
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
             retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }

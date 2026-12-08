@@ -1,0 +1,411 @@
+# HWiNFO64 as an external prerequisite: find it, check that its shared memory publishes fresh
+# readings, and - only with the user's consent - install it through WinGet, start it, or change the
+# few settings collection needs.
+#
+# HWiNFO is proprietary software by REALiX, with its own license (not this project's MIT license).
+# wintelefluxana never bundles or redistributes HWiNFO, its installers or license keys; it installs
+# the official WinGet package interactively (HWiNFO's own installer and license terms are shown),
+# never upgrades or uninstalls an existing HWiNFO, never reads or touches license files, and never
+# works around the free version's 12-hour shared-memory limit (no automatic restarts, no
+# re-enabling of shared memory that stopped). The HWiNFO developer confirmed this kind of assisted
+# install and setup is permissible; each user is responsible for their own HWiNFO license.
+Set-StrictMode -Version 2
+Import-Module (Join-Path $PSScriptRoot 'HWiNFO.psm1')
+Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
+
+$script:WingetId = 'REALiX.HWiNFO'
+$script:DownloadUrl = 'https://www.hwinfo.com/download/'
+$script:LicenseUrl = 'https://www.hwinfo.com/licenses/'
+
+# The only HWiNFO64.INI [Settings] keys wintelefluxana ever writes. Each one was seen in an
+# HWiNFO64.INI written by HWiNFO 8.x itself (not guessed); HWiNFO has no key for PresentMon here,
+# so that is only explained, never changed.
+$script:IniSettings = [ordered]@{
+    SharedMemory = @{ Keys = [ordered]@{ SensorsSM = '1' }; Label = 'Shared Memory Support (required: this is how readings reach Telegraf)'; Required = $true }
+    SensorsOnly  = @{ Keys = [ordered]@{ SensorsOnly = '1' }; Label = 'Sensors-only mode (opens just the sensors window; less to load)'; Required = $false }
+    Autostart    = @{ Keys = [ordered]@{ Autorun = '1'; ShowWelcomeAndProgress = '0' }; Label = 'Auto Start at logon, without the welcome dialog (metrics resume after a reboot)'; Required = $false }
+    Minimized    = @{ Keys = [ordered]@{ MinimalizeSensors = '1' }; Label = 'Start the sensors window minimized'; Required = $false }
+}
+
+if (-not ('WTF.ConsoleSession' -as [type])) {
+    Add-Type -Namespace WTF -Name ConsoleSession -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();'
+}
+
+# ------------------------------------------------------------------ discovery (read-only)
+function Get-HwinfoUninstallEntry {
+    <# HWiNFO entries in the uninstall registry (machine and user; no Win32_Product, which triggers MSI repairs). #>
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    foreach ($k in $keys) {
+        Get-ItemProperty -Path $k -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and "$($_.DisplayName)" -match '^HWiNFO' } |
+            ForEach-Object { [pscustomobject]@{ DisplayName = "$($_.DisplayName)"; Version = "$(if ($_.PSObject.Properties['DisplayVersion']) { $_.DisplayVersion })"
+                InstallLocation = "$(if ($_.PSObject.Properties['InstallLocation']) { $_.InstallLocation })" } }
+    }
+}
+
+function Get-HwinfoProcess {
+    <# Running HWiNFO64 processes: Id, SessionId, Path (Path is empty when HWiNFO runs elevated and we do not). #>
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'HWiNFO64.exe'" -ErrorAction SilentlyContinue)) {
+        [pscustomobject]@{ Id = [int]$p.ProcessId; SessionId = [int]$p.SessionId; Path = "$($p.ExecutablePath)" }
+    }
+}
+
+function Get-HwinfoFileInfo {
+    <# Version and Authenticode signature of an HWiNFO64.exe. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $v = (Get-Item -LiteralPath $Path).VersionInfo
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+    [pscustomobject]@{ Version = "$($v.ProductVersion)".Trim(); Signed = ($sig.Status -eq 'Valid' -and $signer -match 'REALiX'); Signer = $signer; SignatureStatus = "$($sig.Status)" }
+}
+
+function Find-HwinfoInstallation {
+    <#
+    Every HWiNFO64.exe that can be found without crawling the disk: -Path (file or folder, for
+    portable or unusual installs), uninstall-registry install folders, running processes and the
+    standard Program Files folders. Edition is 'installed' when an uninstall entry points to the
+    folder, otherwise 'portable'. The INI lives next to the exe for both editions.
+    #>
+    param([string]$Path)
+    $found = [ordered]@{}
+    $add = { param([string]$p, [string]$how) if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { $f = [IO.Path]::GetFullPath($p); if (-not $found.Contains($f)) { $found[$f] = $how } } }
+    if ($Path) {
+        $p = if (Test-Path -LiteralPath $Path -PathType Container) { Join-Path $Path 'HWiNFO64.exe' } else { $Path }
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or (Split-Path -Leaf $p) -notmatch '^HWiNFO64\.exe$') { throw "HWiNFO64.exe not found at '$Path'. Give the path of HWiNFO64.exe or of the folder that contains it." }
+        & $add $p 'path'
+    }
+    $installDirs = @(foreach ($e in @(Get-HwinfoUninstallEntry)) {
+        if ($e.InstallLocation) { $d = [IO.Path]::GetFullPath($e.InstallLocation).TrimEnd('\'); & $add (Join-Path $d 'HWiNFO64.exe') 'registry'; $d }
+    })
+    foreach ($pr in @(Get-HwinfoProcess)) { & $add $pr.Path 'running' }
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) { & $add (Join-Path $root 'HWiNFO64\HWiNFO64.exe') 'standard location' }
+    foreach ($exe in @($found.Keys)) {
+        $dir = Split-Path -Parent $exe
+        $info = Get-HwinfoFileInfo -Path $exe
+        [pscustomobject]@{ Path = $exe; Directory = $dir; Edition = $(if ($installDirs -contains $dir) { 'installed' } else { 'portable' }); FoundBy = $found[$exe]
+            Version = $info.Version; Signed = $info.Signed; Signer = $info.Signer; IniPath = (Join-Path $dir 'HWiNFO64.INI') }
+    }
+}
+
+function Read-HwinfoIni {
+    <# The [Settings] values of an HWiNFO64.INI (empty when there is no file yet). #>
+    param([Parameter(Mandatory)][string]$Path)
+    $r = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $r }
+    $sec = ''
+    foreach ($l in [IO.File]::ReadAllLines($Path, [Text.Encoding]::Default)) {
+        if ($l -match '^\s*\[(.+?)\]\s*$') { $sec = $Matches[1]; continue }
+        if ($sec -eq 'Settings' -and $l -match '^\s*([^=;\s][^=]*?)\s*=(.*)$') { $r[$Matches[1]] = $Matches[2].Trim() }
+    }
+    $r
+}
+
+function Set-HwinfoIniValue {
+    <#
+    Sets the given [Settings] keys and changes nothing else: other keys, sections, comments and
+    their order are kept. A backup is written next to the file first (returned; $null if there was
+    no file), and put back if writing fails. HWiNFO must not be running (it rewrites the INI on exit).
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][System.Collections.IDictionary]$Values)
+    $enc = [Text.Encoding]::Default
+    $lines = New-Object System.Collections.Generic.List[string]
+    $backup = $null
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $lines.AddRange([string[]][IO.File]::ReadAllLines($Path, $enc))
+        $backup = "$Path.wintelefluxana-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss')).bak"
+        Copy-Item -LiteralPath $Path $backup
+    }
+    $pending = [ordered]@{}; foreach ($k in $Values.Keys) { $pending[$k] = "$($Values[$k])" }
+    $sec = ''; $end = -1; $has = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[(.+?)\]\s*$') { if ($sec -eq 'Settings') { $end = $i }; $sec = $Matches[1]; if ($sec -eq 'Settings') { $has = $true }; continue }
+        if ($sec -eq 'Settings' -and $lines[$i] -match '^\s*([^=;\s][^=]*?)\s*=' -and $pending.Contains($Matches[1])) {
+            $k = $Matches[1]; $lines[$i] = "$k=$($pending[$k])"; $pending.Remove($k)
+        }
+    }
+    if ($sec -eq 'Settings') { $end = $lines.Count }
+    if ($pending.Count) {
+        $new = [string[]]@($pending.Keys | ForEach-Object { "$_=$($pending[$_])" })
+        if ($has) { $at = $end; while ($at -gt 0 -and $lines[$at - 1].Trim() -eq '') { $at-- }; $lines.InsertRange($at, $new) }
+        else { $lines.InsertRange(0, [string[]](@('[Settings]') + $new + @(if ($lines.Count) { '' }))) }
+    }
+    try { [IO.File]::WriteAllLines($Path, $lines.ToArray(), $enc) }
+    catch { if ($backup) { Copy-Item -LiteralPath $backup $Path -Force }; throw }
+    $backup
+}
+
+function Get-HwinfoSharedMemoryState {
+    <#
+    fresh / stale (published, but not updated within -FreshSeconds) / dead (HWiNFO closed it: exited,
+    or the free version's 12-hour limit) / missing (not published) / unreadable. Reuses HWiNFO.psm1.
+    #>
+    param([int]$FreshSeconds = 15)
+    try { $s = Get-HwinfoSnapshot }
+    catch {
+        $m = "$($_.Exception.Message)"
+        $state = if ($m -match 'DEAD') { 'dead' } elseif ($m -match 'not found') { 'missing' } else { 'unreadable' }
+        return [pscustomobject]@{ State = $state; AgeSeconds = $null; Readings = 0; SensorNames = @(); Message = $m }
+    }
+    $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $s.PollTime
+    [pscustomobject]@{ State = $(if ($age -le $FreshSeconds -and $s.Readings.Count) { 'fresh' } else { 'stale' }); AgeSeconds = $age; Readings = $s.Readings.Count
+        SensorNames = @($s.Readings | Select-Object -ExpandProperty SensorName -Unique); Message = '' }
+}
+
+function Get-HwinfoSessionContext {
+    <#
+    Who is at the console, and whether this process runs in that session. HWiNFO is a desktop app of
+    the logged-in user: it is only started from the console session, never as SYSTEM or in session 0.
+    #>
+    $console = [WTF.ConsoleSession]::WTSGetActiveConsoleSessionId()
+    $mine = (Get-Process -Id $PID).SessionId
+    $user = "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
+    [pscustomobject]@{ ConsoleSession = $(if ($console -eq [uint32]::MaxValue) { $null } else { [int]$console }); CurrentSession = $mine
+        ConsoleUser = $user; CurrentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        UserLoggedIn = [bool]$user; CanLaunch = ([bool]$user -and $console -ne [uint32]::MaxValue -and $mine -ne 0 -and [int]$console -eq $mine) }
+}
+
+function Test-HwinfoAutostart {
+    <# HWiNFO's own Auto Start (it registers a scheduled task), or a Run entry. #>
+    $task = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and (@($_.Actions | ForEach-Object { if ($_.PSObject.Properties['Execute']) { "$($_.Execute)" } }) -match 'HWiNFO').Count })
+    $run = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { "$($_.Value)" } } | Where-Object { $_ -match 'HWiNFO' })
+    [bool]($task.Count -or $run.Count)
+}
+
+function Test-WingetAvailable { [bool](Get-Command winget.exe -ErrorAction SilentlyContinue) }
+
+function Get-HwinfoHealthState {
+    <#
+    One state from the facts (pure, unit-tested):
+    missing, waiting-for-login, not-running, shm-disabled, shm-possibly-expired, shm-stale, shm-unavailable, healthy.
+    "possibly expired" is never stated as certain: closed shared memory with the setting on is also
+    what a crash of the sensors window looks like.
+    #>
+    param([int]$Installations, [bool]$Running, [string]$SharedMemory, [string]$SensorsSM, [bool]$UserLoggedIn)
+    if ($SharedMemory -eq 'fresh') { return 'healthy' }
+    if (-not $Running) {
+        if (-not $Installations) { return 'missing' }
+        if (-not $UserLoggedIn) { return 'waiting-for-login' }
+        return 'not-running'
+    }
+    switch ($SharedMemory) {
+        'stale' { 'shm-stale' }
+        'unreadable' { 'shm-unavailable' }
+        default { if ($SensorsSM -eq '1') { 'shm-possibly-expired' } elseif ($SensorsSM -eq '0' -or $SensorsSM -eq '') { 'shm-disabled' } else { 'shm-unavailable' } }
+    }
+}
+
+function Get-HwinfoStatus {
+    <# Everything known about HWiNFO on this PC, read-only. #>
+    param([string]$Path, [int]$FreshSeconds = 15)
+    $inst = @(Find-HwinfoInstallation -Path $Path)
+    $proc = @(Get-HwinfoProcess)
+    $ctx = Get-HwinfoSessionContext
+    # The INI of the running copy if we can see its path, else the first one found.
+    $main = $null
+    foreach ($p in $proc) { if ($p.Path) { $main = $inst | Where-Object { $_.Path -ieq $p.Path } | Select-Object -First 1 } }
+    if (-not $main) { $main = $inst | Select-Object -First 1 }
+    $ini = if ($main) { Read-HwinfoIni -Path $main.IniPath } else { [ordered]@{} }
+    $sm = Get-HwinfoSharedMemoryState -FreshSeconds $FreshSeconds
+    $smSetting = if ($ini.Contains('SensorsSM')) { "$($ini['SensorsSM'])" } elseif ($main -and (Test-Path -LiteralPath $main.IniPath)) { '' } else { '?' }
+    $state = Get-HwinfoHealthState -Installations $inst.Count -Running ([bool]$proc.Count) -SharedMemory $sm.State -SensorsSM $smSetting -UserLoggedIn $ctx.UserLoggedIn
+    [pscustomobject]@{ State = $state; Installations = $inst; Main = $main; Processes = $proc; Ini = $ini; SharedMemory = $sm; Session = $ctx
+        Autostart = (Test-HwinfoAutostart); PresentMon = $(if ($sm.State -eq 'fresh') { Get-PresentMonState -SensorNames $sm.SensorNames } else { 'unknown' })
+        Winget = (Test-WingetAvailable) }
+}
+
+function Get-HwinfoStateMessage {
+    <# What a state means and what to do, in plain words. #>
+    param([Parameter(Mandatory)]$Status)
+    $v = if ($Status.Main) { " $($Status.Main.Version)" } else { '' }
+    switch ($Status.State) {
+        'healthy' { "HWiNFO$v publishes fresh readings through shared memory ($($Status.SharedMemory.Readings) readings, updated $($Status.SharedMemory.AgeSeconds) s ago)" }
+        'missing' { "HWiNFO64 was not found (looked in the uninstall registry, running processes and Program Files). Install it, or pass -HWiNFOPath for a portable copy. Download: $script:DownloadUrl" }
+        'waiting-for-login' { 'HWiNFO is installed but nobody is logged in at the console. HWiNFO runs in the gaming user''s session: log in (with HWiNFO Auto Start on) and collection begins.' }
+        'not-running' { "HWiNFO$v is installed ($($Status.Main.Path)) but not running. Start it (with Shared Memory Support on)." }
+        'shm-disabled' { "HWiNFO$v is running but Shared Memory Support is off. Turn it on in HWiNFO: Settings > Shared Memory Support (or close HWiNFO and let the installer change the setting)." }
+        'shm-possibly-expired' { ("HWiNFO$v is running and Shared Memory Support is on, but it is not publishing readings. The free version of HWiNFO stops shared memory after 12 hours; " +
+            "HWiNFO Pro has no limit ($script:LicenseUrl). It can also mean the sensors window was closed. wintelefluxana does not restart HWiNFO or re-enable shared memory for you.") }
+        'shm-stale' { "HWiNFO's shared memory has not been updated for $($Status.SharedMemory.AgeSeconds) s. Is the sensors window open and HWiNFO responding?" }
+        default { "HWiNFO's shared memory could not be read: $($Status.SharedMemory.Message)" }
+    }
+}
+
+# ------------------------------------------------------------------ changes (only with consent)
+function Get-HwinfoConfigChange {
+    <# Settings (from $script:IniSettings) whose values differ from -Ini: Name, Label, Required, Keys. #>
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Ini, [string[]]$Include = @($script:IniSettings.Keys))
+    foreach ($name in $script:IniSettings.Keys) {
+        if ($name -notin $Include) { continue }
+        $s = $script:IniSettings[$name]
+        $diff = [ordered]@{}
+        foreach ($k in $s.Keys.Keys) { if ("$(if ($Ini.Contains($k)) { $Ini[$k] })" -ne $s.Keys[$k]) { $diff[$k] = $s.Keys[$k] } }
+        if ($diff.Count) { [pscustomobject]@{ Name = $name; Label = $s.Label; Required = $s.Required; Keys = $diff } }
+    }
+}
+
+function Install-HwinfoPackage {
+    <#
+    Installs HWiNFO from the official WinGet package, interactively: HWiNFO's own installer opens so
+    the user reviews and accepts its license (no --accept-package-agreements, no silent install).
+    Refuses when any HWiNFO is already present: an existing copy is never upgraded or reinstalled.
+    #>
+    param([object[]]$Existing = @())
+    if (@($Existing).Count) { throw "HWiNFO is already present ($(@($Existing)[0].Path)); wintelefluxana never upgrades or reinstalls it." }
+    if (-not (Test-WingetAvailable)) {
+        return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet (App Installer) is not available on this PC. Install HWiNFO from $script:DownloadUrl, then run the installer again." }
+    }
+    $code = Invoke-HwinfoWinget -Arguments @('install', '--id', $script:WingetId, '--exact', '--source', 'winget', '--interactive')
+    switch ($code) {
+        0 { return [pscustomobject]@{ Ok = $true; RebootRequired = $false; Message = 'HWiNFO installed through WinGet' } }
+        { $_ -in 3010, 1641 } { return [pscustomobject]@{ Ok = $true; RebootRequired = $true; Message = 'HWiNFO installed; Windows asks for a restart to finish' } }
+        -1978335212 { return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet could not find the package $script:WingetId in the winget source (source unavailable or out of date: try 'winget source update'). Or install from $script:DownloadUrl." } }
+        default { return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet exited with code 0x$('{0:X8}' -f $code): the install was cancelled or failed. Nothing else was changed. You can install from $script:DownloadUrl instead." } }
+    }
+}
+
+function Invoke-HwinfoWinget {
+    <# Runs winget with its output on screen; returns the exit code. #>
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $ErrorActionPreference = 'Continue'
+    & winget.exe @Arguments | Out-Host
+    [int]$LASTEXITCODE
+}
+
+function Start-HwinfoProcess {
+    param([Parameter(Mandatory)][string]$Path)
+    Start-Process -FilePath $Path -WorkingDirectory (Split-Path -Parent $Path) | Out-Null
+}
+
+function Wait-HwinfoReading {
+    <# Polls shared memory until it is fresh, up to -TimeoutSec. Returns the last state. #>
+    param([int]$TimeoutSec = 90, [int]$FreshSeconds = 15)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    do {
+        $s = Get-HwinfoSharedMemoryState -FreshSeconds $FreshSeconds
+        if ($s.State -eq 'fresh') { return $s }
+        Start-Sleep -Seconds 2
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $s
+}
+
+function Wait-HwinfoExit {
+    param([int]$TimeoutSec = 180)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    while (@(Get-HwinfoProcess).Count) { if ([DateTime]::UtcNow -ge $deadline) { return $false }; Start-Sleep -Seconds 2 }
+    $true
+}
+
+# ------------------------------------------------------------------ the installer's prerequisite step
+function Invoke-HwinfoPrerequisite {
+    <#
+    Makes sure HWiNFO publishes fresh readings, asking before every change. Returns
+    @{ Ok; State; Message; Planned (what -WhatIf would do); Changes (what was done); Backup; Status }.
+    -CanPrompt: a person answers (TUI). Without it, changes need -AllowInstall (WinGet install, still
+    interactive) or -AllowConfigure (settings + starting HWiNFO). -Plan (-WhatIf) and -ReadOnly
+    (-GenerateOnly) never install, start or change anything.
+    #>
+    param([string]$Path, [switch]$CanPrompt, [switch]$AllowInstall, [switch]$AllowConfigure, [switch]$Plan, [switch]$ReadOnly,
+          [int]$TimeoutSec = 90, [int]$FreshSeconds = 15, [int]$MaxRounds = 6)
+    $planned = New-Object System.Collections.Generic.List[string]
+    $changes = New-Object System.Collections.Generic.List[string]
+    $backup = $null
+    $done = { param($ok, $st, [string]$msg) [pscustomobject]@{ Ok = [bool]$ok; State = $st.State; Message = $msg; Planned = @($planned); Changes = @($changes); Backup = $backup; Status = $st } }
+    $passive = $Plan -or $ReadOnly
+    $st = $null
+    for ($round = 1; $round -le $MaxRounds; $round++) {
+        $st = Get-HwinfoStatus -Path $Path -FreshSeconds $FreshSeconds
+        $msg = Get-HwinfoStateMessage -Status $st
+        if ($st.State -eq 'healthy') { return (& $done $true $st $msg) }
+        Write-Host "    $msg" -ForegroundColor Yellow
+        if ($passive) {
+            switch ($st.State) {
+                'missing' { $planned.Add("install HWiNFO with WinGet ($script:WingetId, interactive), if you agree or pass -InstallHWiNFO") }
+                'not-running' { $planned.Add('start HWiNFO (after asking, or with -ConfigureHWiNFO)'); foreach ($c in @(Get-HwinfoConfigChange -Ini $st.Ini)) { $planned.Add("set HWiNFO $($c.Label): $(($c.Keys.Keys | ForEach-Object { "$_=$($c.Keys[$_])" }) -join ', ')") } }
+                'shm-disabled' { $planned.Add('ask you to close HWiNFO, turn on Shared Memory Support (SensorsSM=1, INI backed up) and start it again') }
+            }
+            return (& $done $false $st $msg)
+        }
+        switch ($st.State) {
+            'missing' {
+                $choice = if ($CanPrompt) {
+                    Write-Host "    HWiNFO is proprietary software by REALiX with its own license; it is not part of wintelefluxana. HWiNFO Pro is needed for shared memory beyond the free version's 12 hours ($script:LicenseUrl)." -ForegroundColor DarkGray
+                    $i = Read-TuiMenu -Title 'HWiNFO64 is needed' -Options @(
+                        [pscustomobject]@{ Label = 'Install it with WinGet'; Description = "Official package $script:WingetId; HWiNFO's installer opens so you can review its license" }
+                        [pscustomobject]@{ Label = 'Use a portable HWiNFO64.exe'; Description = 'Enter the path of HWiNFO64.exe or its folder' }
+                        [pscustomobject]@{ Label = 'Open the official download page'; Description = "$script:DownloadUrl; then check again" }
+                        [pscustomobject]@{ Label = 'Exit'; Description = 'Nothing is changed' })
+                    @('install', 'locate', 'download', 'exit')[$(if ($null -eq $i) { 3 } else { $i })]
+                } elseif ($AllowInstall) { 'install' } else { 'exit' }
+                switch ($choice) {
+                    'install' {
+                        $r = Install-HwinfoPackage -Existing $st.Installations
+                        if (-not $r.Ok) { if ($CanPrompt) { Write-Host "    $($r.Message)" -ForegroundColor Yellow; continue } else { return (& $done $false $st $r.Message) } }
+                        $changes.Add("installed HWiNFO with WinGet ($script:WingetId)")
+                        if ($r.RebootRequired) { return (& $done $false $st "$($r.Message). Restart Windows, then run the installer again.") }
+                    }
+                    'locate' { $Path = Read-TuiText -Prompt 'Path of HWiNFO64.exe (or its folder)' -Validate { param($v) if (-not (Test-Path -LiteralPath $v)) { 'Not found.' } } }
+                    'download' { Start-Process $script:DownloadUrl; $null = Read-TuiConfirm 'Check again once HWiNFO is installed and running?' }
+                    default { return (& $done $false $st "$msg (-InstallHWiNFO installs it through WinGet without asking first.)") }
+                }
+            }
+            'waiting-for-login' { return (& $done $false $st $msg) }
+            'not-running' {
+                $exe = $st.Main
+                if (-not $exe.Signed) { return (& $done $false $st "$($exe.Path) is not signed by REALiX (signature: $(Get-HwinfoFileInfo -Path $exe.Path | ForEach-Object SignatureStatus)); wintelefluxana will not start it. Start HWiNFO yourself if you trust it.") }
+                if (-not $st.Session.CanLaunch) {
+                    return (& $done $false $st "$msg This installer runs in another session than the console user ($($st.Session.ConsoleUser)); start HWiNFO in that user's session.")
+                }
+                # HWiNFO is closed, so its INI can be changed safely now (it rewrites the file on exit).
+                $todo = @(Get-HwinfoConfigChange -Ini $st.Ini)
+                if ($todo.Count) {
+                    $pick = @(if ($CanPrompt) {
+                        Write-Host "    Proposed HWiNFO settings ($($exe.IniPath); a backup is made, nothing else is changed):" -ForegroundColor DarkGray
+                        $sel = Read-TuiMenu -Title 'Change these HWiNFO settings?' -Multi -Options @($todo | ForEach-Object { $c = $_; [pscustomobject]@{ Label = $c.Label; Description = (@($c.Keys.Keys | ForEach-Object { "$_=$($c.Keys[$_])" }) -join ', ') } }) -Selected ([bool[]]@($todo | ForEach-Object { $true }))
+                        if ($null -eq $sel) { @() } else { @(for ($k = 0; $k -lt $todo.Count; $k++) { if ($sel[$k]) { $todo[$k] } }) }
+                    } elseif ($AllowConfigure) { $todo })
+                    if ($pick.Count) {
+                        $vals = [ordered]@{}; foreach ($c in $pick) { foreach ($k in $c.Keys.Keys) { $vals[$k] = $c.Keys[$k] } }
+                        $b = Set-HwinfoIniValue -Path $exe.IniPath -Values $vals
+                        if ($b -and -not $backup) { $backup = $b }
+                        $check = Read-HwinfoIni -Path $exe.IniPath
+                        $bad = @($vals.Keys | Where-Object { "$(if ($check.Contains($_)) { $check[$_] })" -ne $vals[$_] })
+                        if ($bad.Count) { return (& $done $false $st "Could not set $($bad -join ', ') in $($exe.IniPath).") }
+                        foreach ($c in $pick) { $changes.Add("HWiNFO setting: $($c.Label) ($(($c.Keys.Keys | ForEach-Object { "$_=$($c.Keys[$_])" }) -join ', '))") }
+                    }
+                    if (@($todo | Where-Object Required).Count -and -not @($pick | Where-Object Required).Count) {
+                        return (& $done $false $st 'Shared Memory Support must be on for collection. Turn it on in HWiNFO (Settings > Shared Memory Support), or run the installer again and accept the change.')
+                    }
+                }
+                $go = if ($CanPrompt) { Read-TuiConfirm "Start HWiNFO now ($($exe.Path))?" } else { [bool]$AllowConfigure }
+                if (-not $go) { return (& $done $false $st "$msg (-ConfigureHWiNFO starts it without asking.)") }
+                Start-HwinfoProcess -Path $exe.Path
+                $changes.Add("started $($exe.Path)")
+                Write-Host "    Waiting up to $TimeoutSec s for HWiNFO's readings (answer any HWiNFO dialog that opens)..."
+                $null = Wait-HwinfoReading -TimeoutSec $TimeoutSec -FreshSeconds $FreshSeconds
+            }
+            'shm-disabled' {
+                if (-not $CanPrompt) { return (& $done $false $st "$msg Close HWiNFO and run the installer again with -ConfigureHWiNFO to have the setting changed.") }
+                $i = Read-TuiMenu -Title 'Shared Memory Support is off' -Options @(
+                    [pscustomobject]@{ Label = 'I will close HWiNFO now; then change the setting and start it'; Description = 'HWiNFO saves its settings when it exits, so it must be closed first' }
+                    [pscustomobject]@{ Label = 'I turned it on in HWiNFO myself; check again'; Description = 'Settings > Shared Memory Support' }
+                    [pscustomobject]@{ Label = 'Exit'; Description = 'Nothing is changed' })
+                if ($i -eq 0) {
+                    Write-Host '    Close HWiNFO (File > Exit, or right-click its tray icon > Exit). Waiting up to 3 minutes...'
+                    if (-not (Wait-HwinfoExit -TimeoutSec 180)) { return (& $done $false $st 'HWiNFO is still running; nothing was changed.') }
+                } elseif ($i -ne 1) { return (& $done $false $st $msg) }
+            }
+            default {
+                # possibly expired / stale / unreadable: never restarted or re-enabled automatically.
+                if (-not $CanPrompt -or -not (Read-TuiConfirm 'Check again (after you have looked at HWiNFO)?')) { return (& $done $false $st $msg) }
+            }
+        }
+    }
+    & $done $false $st "HWiNFO is still not publishing readings ($($st.State)). $(Get-HwinfoStateMessage -Status $st)"
+}
+
+Export-ModuleMember -Function Get-HwinfoUninstallEntry, Get-HwinfoProcess, Get-HwinfoFileInfo, Find-HwinfoInstallation, Read-HwinfoIni, Set-HwinfoIniValue,
+    Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-HwinfoAutostart, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
+    Get-HwinfoStateMessage, Get-HwinfoConfigChange, Install-HwinfoPackage, Invoke-HwinfoWinget, Start-HwinfoProcess, Wait-HwinfoReading, Wait-HwinfoExit,
+    Invoke-HwinfoPrerequisite

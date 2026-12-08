@@ -42,7 +42,7 @@ P2: telemetry and diagnostic correctness
 14. R2-9: Windows event log durability across collector downtime and reboots.
 15. R2-8.x: optional expected-online freshness alerting, per-input failure detection, reset-aware counter deltas, threshold wording, provisioning-file integration test.
 
-HWiNFO prerequisites: **unblocked** (the HWiNFO author confirmed assisted install and setup is OK); next after the remaining P1 item; see [HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08).
+HWiNFO prerequisites: **implemented** (H-1 to H-10); still to do on real PCs: a WinGet install on a PC without HWiNFO, and an INI change + Auto Start on a PC with it ([HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08)).
 
 P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
 
@@ -137,16 +137,16 @@ never uninstalled by our uninstaller.
 
 | ID | Item | Status | Notes |
 |---|---|---|---|
-| H-1 | Discovery module (`scripts/HWiNFO.Setup.psm1`): uninstall registry, running process path, standard locations, `-HWiNFOPath`, version, signature, shared memory present and fresh, WinGet present; no Win32_Product, no filesystem crawl, reuse the existing shared-memory reader | todo | |
-| H-2 | Wizard integration: launch if not running, explain shared memory, offer locate / official download page / exit; re-check after | todo | |
-| H-3 | `winget install --id REALiX.HWiNFO --exact --source winget --interactive`; never auto-upgrade | todo | permission confirmed by the HWiNFO author 2026-12-08 (see above) |
-| H-4 | Configuration assistance: only validated keys (`[Settings] SensorsSM=1` documented by the developer); show, consent, back up, change only that, verify, restore on failure; never re-enable expired shared memory | todo | other keys (autostart, sensors-only, polling) must be validated against real HWiNFO versions first |
-| H-5 | Correct user context (elevated admin != gaming user, no/multiple logged-in users, boot before login); no SYSTEM HWiNFO service/task | todo | |
-| H-6 | Non-interactive switches (`-ConfigureHWiNFO`, `-HWiNFOPath`, later `-InstallHWiNFO`); never change third-party apps without explicit consent; `-WhatIf`/`-GenerateOnly` touch nothing | todo | |
-| H-7 | Collector health states: missing, not running, waiting for login, shared memory unavailable/possibly expired/stale, healthy, PresentMon inactive; never claim license expiry as certain | todo | |
-| H-8 | Uninstall leaves HWiNFO, its license and settings untouched; document changes made | todo | already true today (uninstall never touches HWiNFO); needs a test |
-| H-9 | Pester coverage with mocks for every scenario in the plan; no HWiNFO install on public CI | todo | |
-| H-10 | Docs: HWiNFO as an external proprietary prerequisite, links to download/license/EULA, 12-hour limit and Pro | todo | |
+| H-1 | Discovery module (`scripts/HWiNFO.Setup.psm1`): uninstall registry, running process path, standard locations, `-HWiNFOPath`, version, signature, shared memory present and fresh, WinGet present; no Win32_Product, no filesystem crawl, reuse the existing shared-memory reader | done | Real run on the author's PC (HWiNFO 8.61, installed edition, signed, healthy, INI byte-identical afterwards); unit tests with mocks and temp folders |
+| H-2 | Wizard integration: launch if not running, explain shared memory, offer locate / official download page / exit; re-check after | done | Preflight `Invoke-HwinfoPrerequisite`, up to 6 rounds of check -> offer -> re-check; unit tests per path (mocked prompts). Not yet run on a PC without HWiNFO |
+| H-3 | `winget install --id REALiX.HWiNFO --exact --source winget --interactive`; never auto-upgrade | done | Permission confirmed by the HWiNFO author 2026-12-08 (see above). Interactive only (no license acceptance on the user's behalf); refused when any HWiNFO exists; winget missing / not found / failure / reboot handled. Arguments unit-tested; the real WinGet install has not been run (needs a PC without HWiNFO) |
+| H-4 | Configuration assistance: only validated keys (`[Settings] SensorsSM=1` documented by the developer); show, consent, back up, change only that, verify, restore on failure; never re-enable expired shared memory | done | Keys limited to ones HWiNFO 8.x itself wrote on the author's PC (`SensorsSM`, `SensorsOnly`, `Autorun`, `ShowWelcomeAndProgress`, `MinimalizeSensors`); hwinfo.com blocks automated reads, so no official key list could be quoted. Only while HWiNFO is closed; preserved-lines, backup and read-back tested. PresentMon: no known key, guidance only. Real INI change + Auto Start registration not yet run on a PC |
+| H-5 | Correct user context (elevated admin != gaming user, no/multiple logged-in users, boot before login); no SYSTEM HWiNFO service/task | done | Started only when this process runs in the active console session (`WTSGetActiveConsoleSessionId`); no console user = `waiting-for-login`; HWiNFO's own Auto Start, never a task of ours |
+| H-6 | Non-interactive switches (`-ConfigureHWiNFO`, `-HWiNFOPath`, later `-InstallHWiNFO`); never change third-party apps without explicit consent; `-WhatIf`/`-GenerateOnly` touch nothing | done | `-HWiNFOPath`, `-InstallHWiNFO`, `-ConfigureHWiNFO`; `-WhatIf` plans, `-GenerateOnly` reports (verified on the author's PC: INI unchanged) |
+| H-7 | Collector health states: missing, not running, waiting for login, shared memory unavailable/possibly expired/stale, healthy, PresentMon inactive; never claim license expiry as certain | done | `scripts/Get-HwinfoStatus.ps1` (local, read-only) + installer messages; classifier unit-tested |
+| H-8 | Uninstall leaves HWiNFO, its license and settings untouched; document changes made | done | Test: uninstall.ps1 references no WinGet/HWiNFO files; changes printed and recorded in the manifest |
+| H-9 | Pester coverage with mocks for every scenario in the plan; no HWiNFO install on public CI | done | `tests/HWiNFO.Setup.Tests.ps1` (48 tests); nothing installs or starts HWiNFO |
+| H-10 | Docs: HWiNFO as an external proprietary prerequisite, links to download/license/EULA, 12-hour limit and Pro | done | README "HWiNFO licensing", installation, security, troubleshooting, operations |
 ## Findings from inspecting the repo (before changes)
 
 - Passwords/tokens containing `$` were silently corrupted: Telegraf expands `$VAR`/`${VAR}` and turns `$$` into `$`.
