@@ -154,6 +154,17 @@ Describe 'Local stack transaction (install.ps1 -Local rolls InfluxDB/Grafana bac
         @(Undo-LocalStack $u.Tx) | Should -BeNullOrEmpty
         Test-Path "$($p.InfluxHome)\new.exe" | Should -BeTrue    # undo after complete changes nothing
     }
+    It 'undo of a first install also removes the empty root folders it created, but not ones that were there or are in use' {
+        $r = New-TestDirectory; $inst = Join-Path $r 'Program Files\wtf'; $data = Join-Path $r 'ProgramData\wtf'
+        $p = @{ InfluxHome = "$inst\influxdb"; GrafanaHome = "$inst\grafana"; InfluxData = "$data\influxdb"; GrafanaData = "$data\grafana" }
+        $tasks = @{ Influx = "wtf-test-$([guid]::NewGuid())"; Grafana = "wtf-test-$([guid]::NewGuid())" }
+        $tx = New-LocalStackTransaction -InstallRoot $inst -DataRoot $data -Paths $p -Tasks $tasks
+        foreach ($d in $p.Values) { [void][IO.Directory]::CreateDirectory($d); Set-Content "$d\f" 'x' }
+        Set-Content "$data\telegraf-part.txt" 'not ours'                       # e.g. the Telegraf part's files
+        @(Undo-LocalStack $tx) | Should -BeNullOrEmpty
+        Test-Path $inst | Should -BeFalse
+        Test-Path "$data\telegraf-part.txt" | Should -BeTrue
+    }
 }
 
 Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)' {

@@ -63,6 +63,15 @@ function Invoke-InfluxQL {
     $res
 }
 
+function Get-InfluxQLColumn {
+    <# One column of the first series of an Invoke-InfluxQL result; nothing when the result has no series (e.g. SHOW DATABASES on a fresh server). #>
+    param($Result, [int]$Column = 0)
+    if ($null -eq $Result -or -not $Result.PSObject.Properties['series'] -or -not $Result.series) { return }
+    $s = @($Result.series)[0]
+    if (-not $s.PSObject.Properties['values'] -or -not $s.values) { return }
+    foreach ($row in $s.values) { $row[$Column] }
+}
+
 function Invoke-InfluxWrite {
     <# Writes line protocol the same way Telegraf will for this version (v1 /write or v2 /api/v2/write). #>
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][int]$Major, [Parameter(Mandatory)][string]$Database,
@@ -207,5 +216,5 @@ function ConvertFrom-InfluxSeries {
     }
 }
 
-Export-ModuleMember -Function Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Invoke-InfluxWrite, Get-HttpErrorText,
+Export-ModuleMember -Function Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Get-InfluxQLColumn, Invoke-InfluxWrite, Get-HttpErrorText,
     ConvertTo-InfluxQLString, ConvertTo-LineProtocol, Connect-WtfInflux, Invoke-WtfQuery, Write-WtfPoint, ConvertFrom-InfluxSeries

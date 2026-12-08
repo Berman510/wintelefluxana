@@ -320,7 +320,8 @@ if ($influxPrev -and -not $tx) { Remove-SafePath -Path $influxPrev -Under @($Ins
 Ok "InfluxDB running at $influxUrl (task '$influxTask')"
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
-$dbs = @((Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES').series[0].values | ForEach-Object { $_[0] })
+# A fresh server has no databases at all (internal monitoring is off, so no _internal either): no 'series'.
+$dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES'))
 if ($dbs -notcontains $Database) {
     $null = Invoke-InfluxQL -Url $influxUrl -Post -Query ("CREATE DATABASE $dbq" + $(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d SHARD DURATION 1d" }))
     Ok "Created database '$Database' (keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"

@@ -42,7 +42,7 @@ P2: telemetry and diagnostic correctness
 14. R2-9: Windows event log durability across collector downtime and reboots.
 15. R2-8.x: optional expected-online freshness alerting, per-input failure detection, reset-aware counter deltas, threshold wording, provisioning-file integration test.
 
-HWiNFO prerequisites: **implemented** (H-1 to H-10); still to do on real PCs: a WinGet install on a PC without HWiNFO, and an INI change + Auto Start on a PC with it ([HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08)).
+HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08: WinGet install on a PC without HWiNFO, INI changes and start verified (fresh readings). Found and fixed: right after installing, HWiNFO (started by its own installer) has no INI yet, which was reported as "could not be read" instead of "Shared Memory Support off". Still to do: Auto Start surviving a reboot ([HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08)).
 
 P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
 
@@ -64,6 +64,7 @@ Also still open from before: screenshots (maintainer), a real PresentMon capture
 | Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
 | Case display dashboard ([details](#case-display-dashboard)) | Always-on stats on a small monitor inside the PC case (or a wall tablet); a natural use for HWiNFO Pro and `-Local`. |
 | VictoriaMetrics as an optional `-Local` backend ([details](#victoriametrics-as-an-optional-local-backend)) | Possibly lighter local installs; only if measurement shows the database matters. |
+| Linux support, including immutable distros such as SteamOS ([details](#linux-support)) | Linux gaming PCs and Steam Decks; the kernel exposes most sensors, so no HWiNFO. Needs research first. |
 | Lighter `-Local` defaults | 2 s HWiNFO interval, skip readings no panel uses, optional downsampling for long retention: cheaper than a new database. |
 
 ### Case display dashboard
@@ -80,6 +81,38 @@ always-on view of the PC. Proposed:
   software cannot show a browser. Best with `-Local` (Grafana on the same PC) and HWiNFO Pro
   (with Free the display freezes when the session ends).
 - A screenshot for the README.
+
+### Linux support
+
+Status: idea, not researched. Linux gaming PCs (regular distros) and immutable ones such as
+SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
+
+What likely replaces HWiNFO (to verify per vendor):
+
+- Sensors from the kernel: hwmon in `/sys/class/hwmon` (CPU `k10temp`/`coretemp`, motherboard
+  Super I/O chips, NVMe, fans), read by Telegraf's `sensors` input or directly.
+- GPUs: `amdgpu` sysfs (clocks, power, temperature, load), NVIDIA through `nvidia-smi` (Telegraf
+  already has `nvidia_smi`; `amd_rocm_smi` exists but ROCm is rarely installed on gaming PCs).
+- Drive health: `smart` input (needs root and smartmontools).
+- PCIe health: AER error counters in `/sys/bus/pci/devices/*/aer_dev_*`, a close match for the
+  Windows WHEA panels.
+- FPS and frame times: MangoHud logging, the usual PresentMon counterpart on Linux (ships with SteamOS).
+- Events: the systemd journal and kernel log (MCE, GPU resets, OOM kills) instead of the
+  Windows event log.
+
+Open questions:
+
+- **Hardware discovery:** an equivalent of the hardware profile from hwmon chip names, `lspci`,
+  `/sys/class/drm`, DMI (`/sys/class/dmi/id`) and `lsblk`, without root where possible. The
+  same `wtf_*` measurement names, or a mapping layer, so the dashboard generator can be reused.
+- **Install on immutable systems:** SteamOS has a read-only root file system, and changes there
+  are lost on updates. Telegraf (a static binary) in the user's home with a systemd user unit, or
+  a container (Podman/Distrobox) on Bazzite and similar. Some sensors may need root.
+- **Installer:** a shell script or a cross-platform PowerShell 7 script.
+- Which panels have no Linux source (Windows counters, WHEA) and which only exist there.
+
+First step: a research spike on a SteamOS device and one regular distro, listing which readings
+are available without root and how they map to the current dashboard.
 
 ### VictoriaMetrics as an optional local backend
 
@@ -112,7 +145,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-2.4 | Stable `wintelefluxana.zip` asset name | P0 | done | Built with identical bytes and its own `.sha256`; README links `releases/latest/download/wintelefluxana.zip`. Real release v2026.12.08.10 (2026-12-08) of c286f02:  `wintelefluxana.zip` (254176 bytes, same as the versioned ZIP) and `.sha256` published; the README quick-start step passed against releases/latest |
 | R2-2.5 | Release payload is a rebuild, not the CI-validated artifact | P3 | partial | Kept the rebuild (no untrusted artifact consumed with write permissions), but the build is deterministic and the release refuses to publish unless its ZIP hash equals the CI package job's tested one. Attestations not added |
 | R2-2.6 | `workflow_run` trust checks | P0 | done | Job `if` checks event, branch, head repository and conclusion before checkout; `Publish-Release.ps1` re-checks repo, head repo, event, branch, SHA, workflow file and every required job via the API (unit-tested); inputs passed through env, checkout without persisted credentials; ran for real on the workflow_run trigger |
-| R2-3.1 | Local stack installed outside the Telegraf transaction | P1 | done | `LocalStack.psm1`: Install-LocalStack.ps1 records what existed and keeps replaced program folders/configs aside instead of deleting them; install.ps1 completes them at commit or undoes the stack on any failure (restore, remove what was new, restart old tasks; data kept). Unit tests on real folders (synthetic, no tasks). Not exercised end to end: CI and lifecycle do not run `-Local` (500 MB Grafana download); needs a real-PC run |
+| R2-3.1 | Local stack installed outside the Telegraf transaction | P1 | done | `LocalStack.psm1`: Install-LocalStack.ps1 records what existed and keeps replaced program folders/configs aside instead of deleting them; install.ps1 completes them at commit or undoes the stack on any failure (restore, remove what was new, restart old tasks; data kept). Unit tests on real folders (synthetic, no tasks). End to end since 1.0.1: `tests/Invoke-LocalStackTest.ps1` (CI job "Local stack") really starts InfluxDB and Grafana, checks them and rolls back. The first real-PC run (2026-12-08, v1.0.0) found two bugs no mocked test could: a fresh InfluxDB has no databases (internal monitoring off) and `SHOW DATABASES` crashed the install; and rollback could not delete Grafana while its plugin process still held its exe. Both fixed with regression tests |
 | R2-3.2 | Manifest written after commit | P1 | partial | Manifest now written inside the transaction (previous kept as `.previous`; restored on rollback only if this run wrote it). A journal (`install-transaction.json`) is written before anything changes and removed on commit or clean rollback; the next run warns about a leftover one. Legacy cleanup, backup pruning and dashboard provisioning after commit only warn. Lifecycle test checks manifest unchanged and no journal after a failed upgrade (CI). Failure injection at each point: todo |
 | R2-3.3 | Rollback does not restore service account, description, recovery actions, profile | P1 | partial | Previous service captured fully (binary, start mode, delayed start, account, description, recovery actions decoded from the registry; decoder unit-tested against real services' values) and restored with `sc`, then re-read: any remaining difference makes the rollback report incomplete (exit 5). A service under a custom account is refused before any change. Hardware profile backed up; files the failed run added are removed. Lifecycle test sets a distinctive description and recovery actions and checks they come back (CI) |
 | R2-3.4 | `Write-RestrictedFile` deletes before writing (not atomic) | P1 | done | `Write-AtomicBytes`: temp file in the same folder (admin-only ACL from creation), flushed write-through, `MoveFileEx` replace; optional backup. Used by `Write-RestrictedFile` (manifest, telegraf.conf) and `Write-Utf8File` (benchmark sessions, profiles); the config-watch state uses `File.Replace` inline. Unit tests: replace, failed replace keeps old content, no temp leftovers, backup (synthetic) |
