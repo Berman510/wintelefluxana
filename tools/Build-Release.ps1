@@ -43,7 +43,7 @@ $allow = @(
     '^(install|uninstall|setup-influxdb|import-dashboard)\.ps1$'
     '^(README|SECURITY|CONTRIBUTING)\.md$', '^LICENSE$', '^dependencies\.json$'
     '^scripts/[^/]+\.(ps1|psm1|star)$'
-    '^docs/[^/]+\.md$'
+    '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'
     '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json)$'
     '^deploy/README\.md$'
     '^deploy/influxdb[123]/(docker-compose\.yml|\.env\.example)$'

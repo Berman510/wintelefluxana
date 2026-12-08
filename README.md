@@ -11,7 +11,9 @@ out afterwards:
 
 It is also a good everyday health and performance dashboard; it just doesn't stop at "the GPU is at 70 C".
 
-> Screenshots: coming soon (see [docs/screenshots.md](docs/screenshots.md)).
+![Overview row over a 3DMark session: FPS, error counts, PCIe link, peak power, peak temperatures, time spent limited, memory gauges](docs/images/dashboard-overview.png)
+
+More screenshots in the [dashboard guide](docs/dashboard.md).
 
 ## Features
 

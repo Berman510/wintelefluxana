@@ -23,6 +23,8 @@ Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration chang
 
 ## Layout
 
+![Overview row: what happened in the selected range](images/dashboard-overview.png)
+
 | Row | What's in it |
 |---|---|
 | **Overview** | Game FPS / 1% low (sampled); counts of GPU driver faults, WHEA hardware errors, app crashes / power loss; suspected PCIe recoveries under load; best PCIe link per GPU; peak power with the GPU power limit. Peak-temperature and "% of time limited or throttling" bars. Gauges for peak VRAM, commit charge, RAM, CPU limit use, peak WireView pin current. |
@@ -39,6 +41,15 @@ Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration chang
 ## Collector health: can I trust what I see?
 
 An empty panel can mean "nothing happened" or "no data was collected". This row tells them apart.
+
+![Collector health across a 3-minute InfluxDB outage: write errors, the output buffer filling and draining, no gap in the HWiNFO samples](images/collector-health.png)
+
+Above, InfluxDB was stopped for 3 minutes at 15:25:
+- Telegraf kept the readings in its buffer, and the buffer fill rose to about 60%.
+- The failed attempts show as write errors.
+- Once InfluxDB was back, the buffer was written in one burst: the spike in "Written /s".
+
+No samples are missing: the HWiNFO bars have no gap, and coverage stays near 100%.
 
 | Panel | Healthy | What else it can say |
 |---|---|---|
@@ -75,7 +86,15 @@ How long an outage the buffer covers, and the optional disk buffer, are describe
 `scripts/Get-IncidentReport.ps1` collects all of this into a report for a time window, separating
 evidence (what was measured) from inference (what it might mean). See [incidents](incidents.md).
 
+## Gaming and GPU rows
+
+![Gaming row: FPS, frame time and CPU vs GPU bound per game, from HWiNFO's PresentMon support](images/gaming.png)
+
+![GPU row: temperatures, power against the limit, clocks and voltage, utilization, VRAM](images/gpu.png)
+
 ## PCIe recoveries
+
+![PCIe link health: the link drops speed to save power at idle and returns to full speed under load; every recovery is classified as low load or a speed change, none as suspected](images/pcie-health.png)
 
 HWiNFO's **PCIe Recovery Count** (NVIDIA GPUs) counts link retrains since boot. It also goes up when
 the link changes speed for power saving and when the driver resets the GPU, so a raw count is not a
