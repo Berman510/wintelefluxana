@@ -6,6 +6,10 @@
 #         (2.x creates the database->bucket (DBRP) mapping automatically for a bucket of that name)
 #   3.x : API token; data in a database. InfluxQL via /query?db=<database>
 
+# Connect-WtfInflux uses the manifest/secret helpers and the console check.
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
+
 function Get-InfluxVersion {
     <# Returns @{ Major = 1|2|3|0; Version = '...'; Product = '...' }. Major 0 = could not tell. #>
     param([Parameter(Mandatory)][string]$Url, [hashtable]$Headers = @{})
@@ -69,7 +73,8 @@ function Invoke-InfluxWrite {
         3       { "/api/v2/write?bucket=$db&precision=ns" }
         default { "/write?db=$db" }
     }
-    $null = Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($Url.TrimEnd('/') + $path) -Headers $Headers -Body $Lines -TimeoutSec 15
+    # Send bytes: Windows PowerShell 5.1 would otherwise encode a string body as ISO-8859-1.
+    $null = Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($Url.TrimEnd('/') + $path) -Headers $Headers -ContentType 'text/plain; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($Lines)) -TimeoutSec 15
 }
 
 function Get-HttpErrorText($err) {
@@ -80,4 +85,127 @@ function Get-HttpErrorText($err) {
     @{ Code = $code; Message = $(if ($msg) { $msg } else { $err.Exception.Message }) }
 }
 
-Export-ModuleMember -Function Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Invoke-InfluxWrite, Get-HttpErrorText
+function ConvertTo-InfluxQLString {
+    <# Quotes a value as an InfluxQL string literal: 'it''s' -> 'it\'s'. #>
+    param([AllowEmptyString()][string]$Value)
+    "'" + $Value.Replace('\', '\\').Replace("'", "\'") + "'"
+}
+
+function ConvertTo-LineProtocol {
+    <#
+    .SYNOPSIS
+    One line of InfluxDB line protocol. Tags and fields are escaped as the protocol requires;
+    empty tag values are left out (InfluxDB rejects them). Integers get the "i" suffix, booleans
+    become true/false, strings are quoted. Timestamp: DateTime (UTC is used) or omitted (= server time).
+    #>
+    param([Parameter(Mandatory)][string]$Measurement, [System.Collections.IDictionary]$Tags = @{},
+          [Parameter(Mandatory)][System.Collections.IDictionary]$Fields, $Timestamp)
+    $escM = { param($s) ($s -replace '([, ])', '\$1') }
+    $escK = { param($s) ($s -replace '([,= ])', '\$1') }
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append((& $escM $Measurement))
+    foreach ($k in ($Tags.Keys | Sort-Object)) {
+        $v = "$($Tags[$k])"; if ($v -eq '') { continue }
+        $v = $v -replace "[\r\n]+", ' '
+        [void]$sb.Append(',').Append((& $escK $k)).Append('=').Append((& $escK $v))
+    }
+    $parts = foreach ($k in ($Fields.Keys | Sort-Object)) {
+        $v = $Fields[$k]
+        if ($null -eq $v) { continue }
+        $val = if ($v -is [bool]) { if ($v) { 'true' } else { 'false' } }
+               elseif ($v -is [int] -or $v -is [long] -or $v -is [int16] -or $v -is [byte]) { "$($v)i" }
+               elseif ($v -is [double] -or $v -is [single] -or $v -is [decimal]) {
+                   if ([double]::IsNaN([double]$v) -or [double]::IsInfinity([double]$v)) { continue }
+                   ([double]$v).ToString('R', [Globalization.CultureInfo]::InvariantCulture) }
+               else { '"' + ("$v".Replace('\', '\\').Replace('"', '\"')) + '"' }
+        (& $escK $k) + '=' + $val
+    }
+    if (-not @($parts).Count) { throw "Line protocol for $Measurement needs at least one field." }
+    [void]$sb.Append(' ').Append((@($parts) -join ','))
+    if ($null -ne $Timestamp) {
+        $utc = ([datetime]$Timestamp).ToUniversalTime()
+        $ns = ($utc.Ticks - 621355968000000000) * 100     # ticks since 1970-01-01 UTC, in ns
+        [void]$sb.Append(' ').Append($ns)
+    }
+    $sb.ToString()
+}
+
+function Connect-WtfInflux {
+    <#
+    .SYNOPSIS
+    Resolves how to reach the InfluxDB this PC reports to. Anything not passed comes from the install
+    manifest; the credential from the installed telegraf.conf (needs an elevated shell), else a prompt
+    when someone is at the console. Returns @{ Url; Major; Database; Organization; Headers; Host }.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '')]
+    param([string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
+          [string]$Username, [securestring]$Password, [securestring]$Token, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    $m = $null
+    try { $m = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot) } catch { Write-Verbose "No readable install manifest: $_" }
+    $s = if ($m) { $m.settings } else { $null }
+    if (-not $InfluxUrl) {
+        if ($s -and $s.influxUrl) { $InfluxUrl = $s.influxUrl }
+        elseif ($m -and $m.mode -eq 'local') { $InfluxUrl = 'http://127.0.0.1:8086' }
+        else { throw 'Pass -InfluxUrl (no wintelefluxana install found on this PC to take it from).' }
+    }
+    $InfluxUrl = Protect-Url $InfluxUrl
+    if (-not $Database) { $Database = if ($s -and $s.database) { $s.database } else { 'pcmetrics' } }
+    if (-not $Organization -and $s -and $s.organization) { $Organization = $s.organization }
+    $major = 0
+    if ($InfluxVersion -ne 'auto') { $major = [int]$InfluxVersion }
+    elseif ($s -and "$($s.influxVersion)" -match '^[123]$') { $major = [int]$s.influxVersion }
+    else { $major = (Get-InfluxVersion -Url $InfluxUrl).Major; if (-not $major) { throw "Could not detect the InfluxDB version at $InfluxUrl; pass -InfluxVersion." } }
+    $plainPw = ''; $plainTk = ''
+    if ($Password) { $plainPw = ConvertFrom-SecureStringPlain $Password }
+    if ($Token) { $plainTk = ConvertFrom-SecureStringPlain $Token }
+    if (-not $plainPw -and -not $plainTk -and $m -and $m.paths -and $m.paths.dataDir) {
+        $conf = Join-Path $m.paths.dataDir 'telegraf.conf'
+        try { $sec = Get-TelegrafSecret -ConfigPath $conf; if ($sec) { if ($sec.Kind -eq 'token') { $plainTk = $sec.Value } else { $plainPw = $sec.Value } } }
+        catch { Write-Verbose "Cannot read $conf (run elevated to re-use the installed credential): $_" }
+    }
+    if ($major -eq 1 -and -not $Username -and $s -and $s.username -and ($plainPw -or $Password)) { $Username = $s.username }
+    $local = $InfluxUrl -match '^https?://(127\.0\.0\.1|localhost)[:/]'
+    if ($major -ge 2 -and -not $plainTk) {
+        if (-not (Test-TuiAvailable)) { throw 'Pass -Token (or run elevated to re-use the installed token).' }
+        $plainTk = ConvertFrom-SecureStringPlain (Read-Host "InfluxDB $major.x token" -AsSecureString)
+    }
+    if ($major -eq 1 -and -not $plainPw -and -not $local) {
+        if (-not $Username -and $s) { $Username = $s.username }
+        if ($Username) {
+            if (-not (Test-TuiAvailable)) { throw "Pass -Password for '$Username' (or run elevated to re-use the installed password)." }
+            $plainPw = ConvertFrom-SecureStringPlain (Read-Host "InfluxDB password for '$Username'" -AsSecureString)
+        }
+    }
+    $h = if ($major -ge 2) { New-InfluxHeaders -Major $major -Token $plainTk } else { New-InfluxHeaders -Major 1 -Username $Username -Password $plainPw }
+    [pscustomobject]@{ Url = $InfluxUrl; Major = $major; Database = $Database; Organization = $Organization; Headers = $h; Host = $env:COMPUTERNAME }
+}
+
+function Invoke-WtfQuery {
+    <# InfluxQL against a Connect-WtfInflux connection; returns results[0]. #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$Query)
+    Invoke-InfluxQL -Url $Connection.Url -Database $Connection.Database -Query $Query -Headers $Connection.Headers
+}
+
+function Write-WtfPoint {
+    <# Writes line protocol through a Connect-WtfInflux connection. #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string[]]$Lines)
+    Invoke-InfluxWrite -Url $Connection.Url -Major $Connection.Major -Database $Connection.Database -Organization $Connection.Organization `
+        -Headers $Connection.Headers -Lines ($Lines -join "`n")
+}
+
+function ConvertFrom-InfluxSeries {
+    <# Flattens an InfluxQL result into objects: one per row, with the series' tags as properties. #>
+    param($Result)
+    foreach ($s in @($Result.series)) {
+        if (-not $s) { continue }
+        foreach ($row in @($s.values)) {
+            $o = [ordered]@{}
+            if ($s.tags) { foreach ($p in $s.tags.PSObject.Properties) { $o[$p.Name] = $p.Value } }
+            for ($i = 0; $i -lt $s.columns.Count; $i++) { $o[$s.columns[$i]] = $row[$i] }
+            [pscustomobject]$o
+        }
+    }
+}
+
+Export-ModuleMember -Function Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Invoke-InfluxWrite, Get-HttpErrorText,
+    ConvertTo-InfluxQLString, ConvertTo-LineProtocol, Connect-WtfInflux, Invoke-WtfQuery, Write-WtfPoint, ConvertFrom-InfluxSeries

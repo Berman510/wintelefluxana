@@ -1,0 +1,48 @@
+name: Hardware compatibility
+description: Panels are empty or wrong for your CPU, GPU, motherboard or device
+labels: [hardware]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! A **redacted** profile lets us support your hardware without owning it:
+
+        ```powershell
+        .\scripts\Get-HardwareProfile.ps1 -Redact -OutFile .\profile-redacted.json
+        ```
+
+        `-Redact` replaces drive serial numbers and the computer name. Please still look through the file before attaching it.
+        Do not attach `telegraf.conf` or anything containing passwords or tokens.
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      placeholder: e.g. Ryzen 9 7950X, Radeon RX 7900 XTX, MSI X670E, DDR5, WireView Pro II
+    validations:
+      required: true
+  - type: textarea
+    id: panels
+    attributes:
+      label: Which panels are empty or wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Redacted hardware profile
+      description: Attach profile-redacted.json (drag the file here).
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: HWiNFO, GPU driver and Windows versions
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I checked that nothing I attached contains passwords, tokens, serial numbers or other personal data.
+          required: true

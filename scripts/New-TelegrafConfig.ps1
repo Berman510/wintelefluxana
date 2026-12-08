@@ -34,7 +34,8 @@ param(
     [ValidateRange(1, 100)][double]$PcieLoadThreshold = 50,
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$CaCertificate,                           # PEM file of a private CA for https:// InfluxDB (TLS validation stays on)
-    [switch]$SkipEventLog
+    [switch]$SkipEventLog,
+    [switch]$NoConfigWatch                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
@@ -261,6 +262,20 @@ W '# running with Shared Memory Support enabled. Telegraf starts this once and'
 W '# restarts it if it exits. The plugin sends every reading each poll_interval,'
 W '# independently of [agent] interval; HWiNFO''s own polling period (Settings >'
 W '# Scan interval, default 2000 ms) limits how often the values actually change.'
+if (-not $NoConfigWatch) {
+    # Array form (Telegraf 1.39+): each argument passed as is, no shell-style splitting.
+    $cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Watch-ConfigChanges.ps1'),
+        '-LineProtocol', '-StatePath', (Join-Path $DataDir 'config-state.json'), '-TelegrafExe', (Join-Path $InstallDir 'telegraf.exe'))
+    W ''
+    W '# Configuration change markers: GPU driver, BIOS, Windows build, GPU power limit, memory, power plan...'
+    W '# Prints a wtf_annotation point for every change since the previous run (first run = baseline only).'
+    W '[[inputs.exec]]'
+    W "  commands = [[$(($cmd | ForEach-Object { TomlStr $_ }) -join ', ')]]"
+    W '  interval = "10m"'
+    W '  timeout = "2m"'
+    W '  data_format = "influx"'
+}
+W ''
 W '[[inputs.execd]]'
 W "  command = [$(TomlStr $pluginExe), ""-poll_interval"", $(TomlStr $HwinfoInterval)]"
 W '  signal = "none"'

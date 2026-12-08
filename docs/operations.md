@@ -1,0 +1,108 @@
+# Operations
+
+[Back to the README](../README.md)
+
+- [Durability and buffering](#durability-and-buffering)
+- [Collector health](#collector-health)
+- [Supported setups](#supported-setups)
+- [What has been verified, and how](#what-has-been-verified-and-how)
+- [Known limitations](#known-limitations)
+- [Releases and versioning](#releases-and-versioning)
+
+Installation, upgrades, repair, rollback, legacy migration, credential rotation, backup/restore,
+retention and uninstalling are in [installation](installation.md).
+
+## Durability and buffering
+
+Telegraf collects into an in-memory **output buffer** and writes to InfluxDB in batches. While
+InfluxDB or the network is unreachable, the buffer fills; when it is full, the **oldest** metrics
+are dropped.
+
+The HWiNFO plugin sends every reading **every second** (`-HwinfoInterval`, default `1s`),
+independently of Telegraf's `-Interval`. A typical gaming PC with HWiNFO reports 300-500 readings,
+so it produces 300-500 metrics per second. The installer therefore sizes the buffer from the
+hardware profile:
+
+```
+rate   = HWiNFO readings / HWiNFO interval + (120 + 2 x CPU threads) / Telegraf interval   [metrics/s]
+buffer = rate x 60 x OutageMinutes, rounded up to 10 000 (minimum 20 000, maximum 1 000 000)
+```
+
+with `OutageMinutes` = 5. On the author's PC that is ~437 metrics/s and 140 000 metrics (~5.3 minutes). The generated
+`telegraf.conf` states the number and the outage it covers in a comment.
+
+| Situation | Without `-DiskBuffer` | With `-DiskBuffer` |
+|---|---|---|
+| InfluxDB down < ~5 min | nothing lost | nothing lost |
+| InfluxDB down longer | oldest data dropped, shown in **Dropped / failed writes** | kept on disk (bounded by `-BufferLimit` too) |
+| Telegraf restarted / PC rebooted during an outage | buffered data lost | kept, sent after the restart |
+| PC off / asleep | nothing is collected (shown as a coverage gap) | same |
+
+Options:
+
+- `-BufferLimit <n>`: set the buffer size directly. Memory use grows with it (budget roughly 1 KB per buffered metric when full; [measure it](performance.md) on your PC before raising it a lot).
+- `-DiskBuffer`: Telegraf's disk-backed buffer in `C:\ProgramData\wintelefluxana\telegraf\buffer`. Survives restarts; costs some disk writes.
+- `-HwinfoInterval 2s`: halves the data volume (and the buffer needed) at the cost of resolution.
+
+## Collector health
+
+Telegraf reports on itself (`inputs.internal`): metrics gathered, written and dropped, write errors,
+buffer size. Together with "last seen" timestamps, the dashboard's **Collector & pipeline health**
+row distinguishes:
+
+| State | How it shows |
+|---|---|
+| Healthy | Pipeline status OK, coverage ~100%, no drops |
+| Stale | NO RECENT DATA for one source while others are fresh (e.g. HWiNFO closed) |
+| Missing | Nothing fresh at all; "Last seen" says how long ago |
+| Degraded | Drops, write errors, buffer filling |
+| Not supported | "not collected": the PC's collector predates self-monitoring |
+
+Details per panel: [dashboard guide](dashboard.md#collector-health-can-i-trust-what-i-see).
+
+## Supported setups
+
+| | Supported | Notes |
+|---|---|---|
+| Windows | 10 and 11, x64 | Windows PowerShell 5.1 (PowerShell 7 works for the scripts; the installer is tested on 5.1). Windows counters are configured with English counter names: see limitations. |
+| HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. |
+| GPUs | NVIDIA (full, incl. nvidia-smi and PCIe classification), AMD and Intel (HWiNFO readings only) | |
+| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
+| Grafana | 10+ | Tested: 13.3.2. Classic JSON dashboard model. |
+| Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
+| Deployment | remote server (recommended), local stack, Docker Compose server ([`deploy/`](../deploy/)) | |
+
+## What has been verified, and how
+
+| Capability | Verified on real hardware | Verified with synthetic data / tests |
+|---|---|---|
+| Hardware discovery (AMD CPU + NVIDIA RTX 5090 / RTX 3080, DDR5/DDR4, WireView absent) | yes (two PCs) | profile fixtures, migration tests |
+| Generated Telegraf config accepted by Telegraf 1.40.4 | yes | `telegraf --test` in tests |
+| Dashboard queries | yes: every query run against a real InfluxDB 1.13 for two hosts | dashboard structure tests |
+| PCIe classification | live data on an RTX 5090 | 11 synthetic scenarios through the real Telegraf |
+| Secret escaping (`$`, quotes, backslashes, Unicode) | | through the real Telegraf parser |
+| Install / upgrade / rollback / uninstall | plan (`-WhatIf`) and generate-only on a real PC | full lifecycle: CI on a clean Windows runner |
+| InfluxDB 2.x / 3.x | | integration tests against temporary servers |
+| WireView Pro II panels | **no** (no device available) | names from documentation; queries match loosely |
+| AMD / Intel GPUs, Intel CPUs | **no** | sensor patterns from HWiNFO naming conventions |
+| Interactive menus | numbered fallback | key handling and wizard flows in unit tests |
+
+## Known limitations
+
+- **HWiNFO free version:** shared memory switches off after 12 hours; collection stops (shown as stale HWiNFO data).
+- **Localized Windows:** `inputs.win_perf_counters` uses English counter names; on non-English Windows those panels may be empty. Not tested on a non-English Windows.
+- **Sampled PresentMon statistics:** FPS lows are HWiNFO's short-window values, not session-wide percentiles ([details](dashboard.md#sampled-statistics)).
+- **PCIe classification** is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
+- **Sensor renames** in HWiNFO can hide sensors from the dashboard ([details](customization.md#find-sensor-and-reading-names)).
+- **InfluxDB 3 Core** tokens are always admin tokens.
+- **Local stack** stops collecting when the PC is off, and its history is lost with the PC unless backed up.
+
+## Releases and versioning
+
+Every push to `master` that passes the tests produces a GitHub Release automatically:
+
+- Version: `YYYY.MM.DD.N` (CalVer: date of the build, N = build number that day), also written to the `VERSION` file in the ZIP and shown by the installer and in generated files.
+- Assets: `wintelefluxana-<version>.zip` (only the files needed to run it), its `.sha256`, and `dependencies.json` (every third-party component with version, URL, hash and license).
+- Release notes: the commits since the previous release.
+
+The workflow is described in [development](development.md#releases).

@@ -1,10 +1,42 @@
-# Roadmap implementation status
+# Roadmap
 
-Tracks the production-readiness roadmap (`wintelefluxana_roadmap.txt`, 2026-12-07) section by section.
-Legend: **done** (implemented and tested), **partial** (implemented, not fully validated, or a reduced scope;
-see the note), **todo** (not started), **blocked** (needs something this environment does not have; see the note).
+The working plan for wintelefluxana: what is next, what is done, and ideas for later. Work from
+**Next up** top to bottom; when something lands, update its row below and move it out of Next up.
+New ideas go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
+It started from the production-readiness review of 2026-12-07 (sections 1-18 below follow that
+review's numbering). Legend: **done** (implemented and tested), **partial** (implemented, not fully
+validated, or reduced scope; see the note), **todo**, **blocked** (needs something not available,
+see the note).
+
+Last updated: 2026-12-08
+
+## Next up
+
+1. Optional Grafana alert provisioning (section 7).
+2. Integration tests against InfluxDB 1/2/3 and Grafana (section 11): temporary servers, synthetic telemetry (`tests/Fixtures.psm1`), every dashboard query, the scripts that read InfluxDB.
+3. Docker Compose examples for the server side (section 13).
+4. CI (tests, lint, artifact validation, install lifecycle on a Windows runner) and automatic CalVer releases (sections 11-12); `docs/development.md`.
+5. Doc link check in the test suite.
+6. Screenshots from a running Grafana (needs the maintainer, see [screenshots](screenshots.md)).
+7. Performance measurement on real hardware with the current defaults ([procedure](performance.md)).
+8. Try a benchmark session with a real PresentMon capture (`-PresentMonPath`); only the sampled path and synthetic CSVs are tested so far.
+
+## Future ideas
+
+| Idea | Why |
+|---|---|
+| Run Telegraf as a virtual service account instead of LocalSystem | Least privilege; needs testing that HWiNFO shared memory and counters stay readable. |
+| Verify the WireView panels with a real device | Reading names are from documentation, not observed. |
+| Test on AMD and Intel GPUs and an Intel CPU | Patterns follow HWiNFO naming, never seen live. |
+| Locale-independent Windows counters (`UseWildcardsExpansion`/counter IDs) | Non-English Windows shows empty Windows-counter panels. |
+| Detect hardware/HWiNFO changes automatically and offer `-Upgrade` | Profiles go stale after a GPU swap or HWiNFO update. |
+| Sign the release ZIP / scripts (Authenticode) | Lets users verify origin, not only integrity. |
+| winget / Scoop package | Easier installs and updates. |
+| PowerShell 7 test leg in CI | Scripts mostly work on 7; not tested there. |
+| Flux / SQL variants of the dashboard | InfluxQL works everywhere today, but 3.x is SQL-first. |
+| Home Assistant sensors/alerts from the same data | Many users already run HA next to InfluxDB. |
+| Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
 
 ## Findings from inspecting the repo (before changes)
 
@@ -55,9 +87,9 @@ Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
 | Secrets never in error messages / manifest / generated files | done | installer scrubs messages; generated config only has `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholders |
 | HTTPS / private CA / warn on plaintext HTTP | done | `-CaCertificate` -> `tls_ca`; warning on http to a non-local host; TLS validation never disabled |
 | Credentials in URLs rejected | done | `Protect-Url` (tested) |
-| Privilege model review + docs | todo | |
+| Privilege model review + docs | done | [security](security.md) |
 | Centralised dependency metadata (`dependencies.json`), fail-closed verification | done | SHA-256 for every download, Authenticode for signed ones; `-AllowUnpinnedTelegraf` is explicit |
-| Dependency update process doc | todo | |
+| Dependency update process doc | todo | goes in `docs/development.md` |
 
 ## 3. Collector health
 
@@ -66,7 +98,7 @@ Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
 | `inputs.internal` (agent/write/gather), field names verified on 1.40.4 | done | |
 | Buffer sizing from sensor count + disk-buffer option | done | `-BufferLimit`, `-OutageMinutes`, `-DiskBuffer`, `-HwinfoInterval` |
 | Dashboard health row (fresh / stale / missing, last seen, coverage, drops, buffer fill, gaps, uptime) | done | queries validated against a real InfluxDB 1.13; reads "not collected" on PCs whose collector predates `inputs.internal` |
-| Durability documentation | todo | |
+| Durability documentation | done | [operations](operations.md) |
 | Install verification: verified vs unverified, optional read credential, timeout | partial | implemented; not run end-to-end here |
 
 ## 4. Hardware discovery and dashboards
@@ -96,15 +128,15 @@ Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
 | 6 Query correctness review | partial | sampled lows labelled; every query run against a real InfluxDB for two hosts (0 errors); fill(0) only on the gap panel |
 | 6.4 WireView wording/safety disclaimers | done | |
 | 7 Optional Grafana alert provisioning | todo | |
-| 8 Benchmark sessions + comparison dashboard + exports | todo | dashboard already shows `wtf_benchmark` annotations |
-| 9 Config change tracking + Add-Annotation | todo | dashboard already shows `wtf_annotation` table + markers |
-| 10 Incident reports, evidence vs inference, redaction, bundle | todo | |
+| 8 Benchmark sessions + comparison dashboard + exports | partial | `Start-/Stop-/Get-/Compare-Benchmark.ps1`, `scripts/Benchmark.psm1`; exact statistics from a PresentMon CSV (unit-tested with synthetic captures), sampled values from HWiNFO; telemetry summary queried from a real InfluxDB; config snapshot per session; exports csv/json/md; "Benchmark sessions" table on the dashboard. Not yet run with a real PresentMon capture |
+| 9 Config change tracking + Add-Annotation | done | `Watch-ConfigChanges.ps1` runs as a Telegraf `inputs.exec` every 10 min (verified through Telegraf 1.40.4); `Add-Annotation.ps1`; snapshot comparison and line protocol unit-tested; [docs](annotations.md) |
+| 10 Incident reports, evidence vs inference, redaction, bundle | done | `Get-IncidentReport.ps1` + rules in `scripts/Incident.psm1` (unit-tested); run against a real InfluxDB with `-Redact -Bundle`; [docs](incidents.md) |
 
 ## 11-12. Tests, CI, releases
 
 | Item | Status | Notes |
 |---|---|---|
-| Pester suite + fixtures | partial | `tests/Invoke-Tests.ps1`; 54 passing (PCIe classifier, TOML through Telegraf, safe paths, manifest, profiles, redaction, determinism). Dashboard structure and generation tests todo |
+| Pester suite + fixtures | partial | `tests/Invoke-Tests.ps1`; 101 passing (PCIe classifier, TOML and line protocol through Telegraf, safe paths, manifest, profiles, redaction, TUI, snapshots, frame-time statistics, incident rules). Dashboard structure and generation tests todo |
 | PSScriptAnalyzer | done | `PSScriptAnalyzerSettings.psd1` (exclusions explained); 0 errors, 2 known false-positive warnings |
 | JSON/TOML/YAML validation | todo | |
 | Integration tests (InfluxDB 1/2/3, Grafana) | todo | |
@@ -116,7 +148,7 @@ Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
 | Item | Status | Notes |
 |---|---|---|
 | Docker Compose examples | todo | image tags already pinned in `dependencies.json` |
-| Performance measurement procedure | todo | |
-| README restructure, release download instructions, architecture diagram | todo | |
-| CONTRIBUTING / SECURITY / templates | todo | |
-| Screenshots | todo | need the user's Grafana; list of needed shots will go here |
+| Performance measurement procedure | done | [performance](performance.md); the measurement itself is in Next up |
+| README restructure, release download instructions, architecture diagram | done | README is an overview; details in `docs/` |
+| CONTRIBUTING / SECURITY / templates | done | issue forms: bug, hardware compatibility, feature |
+| Screenshots | blocked | need the maintainer's Grafana; list in [screenshots](screenshots.md) |

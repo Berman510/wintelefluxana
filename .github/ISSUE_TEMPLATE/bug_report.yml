@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste** the installed `telegraf.conf`, passwords, tokens, or unredacted hardware profiles.
+        Use `-Redact` on `Get-HardwareProfile.ps1` / `Get-IncidentReport.ps1`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Command and steps
+      description: The exact command (without secrets) and what you did before.
+      render: powershell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output / exit code
+      description: Installer output, or the relevant lines of C:\ProgramData\wintelefluxana\telegraf\logs\telegraf.log.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: wintelefluxana version
+      description: VERSION file in the release ZIP, or the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: influx
+    attributes:
+      label: InfluxDB
+      options: ['1.x', '2.x', '3.x Core', '3.x Enterprise', 'local stack (-Local)']
+  - type: input
+    id: env
+    attributes:
+      label: Windows version, PowerShell version, HWiNFO version

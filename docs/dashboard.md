@@ -1,0 +1,131 @@
+# Dashboard guide
+
+[Back to the README](../README.md)
+
+- [Layout](#layout)
+- [Collector health: can I trust what I see?](#collector-health-can-i-trust-what-i-see)
+- [Investigating a crash, stutter or reboot](#investigating-a-crash-stutter-or-reboot)
+- [PCIe recoveries](#pcie-recoveries)
+- [Sampled statistics](#sampled-statistics)
+- [Multiple PCs and GPUs](#multiple-pcs-and-gpus)
+- [Data reference](#data-reference)
+
+The dashboard (**Gaming PC Health & Performance**) is for everyday monitoring and for working out,
+afterwards, what happened. Every panel has an **(i)** tooltip saying how to read it and what "bad"
+looks like.
+
+Variables at the top: **InfluxDB** (the Grafana datasource), **Host** (the PC) and **GPU** (for PCs
+with more than one).
+
+Markers on every graph: **red** = crash-relevant Windows events (GPU driver faults, TDRs, WHEA,
+Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes,
+**purple** = benchmark sessions.
+
+## Layout
+
+| Row | What's in it |
+|---|---|
+| **Overview** | Game FPS / 1% low (sampled); counts of GPU driver faults, WHEA hardware errors, app crashes / power loss; suspected PCIe recoveries under load; best PCIe link per GPU; peak power with the GPU power limit. Peak-temperature and "% of time limited or throttling" bars. Gauges for peak VRAM, commit charge, RAM, CPU limit use, peak WireView pin current. |
+| **Collector & pipeline health** | See [below](#collector-health-can-i-trust-what-i-see). |
+| **Gaming** | FPS and frame time **per game**, and **CPU-bound vs GPU-bound** from PresentMon busy/wait times. |
+| **GPU** | Temperatures with the driver's slowdown threshold, power with the enforced power limit, clocks and core voltage, utilization, VRAM against the card's total, VRAM module temps, a **limit-reason timeline**, and **PCIe link health**. |
+| **GPU power connector (WireView)** | Only with a Thermal Grizzly WireView Pro II: per-pin current, pin imbalance, total power and current against the cable's advertised rating, all temperature sensors, pin voltages, fault flags and fan duty. Informational only: it does not replace the WireView's own protection. |
+| **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, a throttling timeline. |
+| **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
+| **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
+| **Storage** | Drive temperatures, system-drive I/O, SMART health. |
+| **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
+
+## Collector health: can I trust what I see?
+
+An empty panel can mean "nothing happened" or "no data was collected". This row tells them apart.
+
+| Panel | Healthy | What else it can say |
+|---|---|---|
+| **Pipeline status (last 3 min)** | OK for HWiNFO sensors, Telegraf collector and Windows counters | **NO RECENT DATA** for one source: Telegraf fresh + HWiNFO stale = HWiNFO closed or its shared memory expired; everything stale = Telegraf, the PC or the network is down. |
+| **Last seen** | a few seconds ago | How long ago each source last reported (up to 30 days back). Windows events are naturally sparse. |
+| **Telemetry coverage (range)** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
+| **Dropped / failed writes** | 0 | Metrics lost because the buffer overflowed, failed writes, failed collections. "not collected" = this PC's collector predates self-monitoring: run `install.ps1 -Upgrade`. |
+| **Windows uptime** | | A reset you did not cause = an unexpected reboot. |
+| **Collector throughput** | gathered ≈ written | Written dropping to 0 while gathered continues = InfluxDB or network problem; data is buffered until the buffer is full. |
+| **Output buffer fill** | near 0% | Rises during an outage. At 100% the oldest metrics are dropped. |
+| **HWiNFO samples per interval** | steady bars | Zero = a gap in HWiNFO data. |
+
+How long an outage the buffer covers, and the optional disk buffer, are described in
+[operations](operations.md#durability-and-buffering).
+
+## Investigating a crash, stutter or reboot
+
+1. Check **Collector health** for the time of the problem: if there was no data, the dashboard cannot tell you what happened then.
+2. Set the time picker to the few minutes around it. The red markers show when it happened.
+3. **Overview:** any non-zero error tile tells you where to look first.
+   - **GPU driver faults** (`nvlddmkm` / `amdkmdag` / Display): the GPU hung. With a GPU overclock or undervolt, go back to stock and test again. At stock, **at the same spot in a game every time**, it is most likely a game or driver bug.
+   - **WHEA errors:** CPU, RAM or Infinity Fabric instability (EXPO/XMP, PBO/Curve Optimizer, FCLK) are common causes; a single corrected error is not proof.
+   - **Kernel-Power 41 with nothing else logged:** an instant power loss, a hard hang, or a forced power-off; the event alone does not say which. Check the 12 V rails and GPU power transients.
+   - **Suspected PCIe recoveries under load:** a lead worth checking (seating, riser, PCIe generation), not proof of a hardware fault.
+4. **Peak temperatures** and **time limited/throttling:** was anything hot or throttling?
+5. **Commit charge** near 100% means the game ran out of memory: enlarge the page file.
+6. Check the subsystem rows for the exact moment: clocks collapsing, voltages dipping, fans stopping.
+7. Check the blue markers: did something change just before the problem started?
+
+`scripts/Get-IncidentReport.ps1` collects all of this into a report for a time window, separating
+evidence (what was measured) from inference (what it might mean). See [incidents](incidents.md).
+
+## PCIe recoveries
+
+HWiNFO's **PCIe Recovery Count** (NVIDIA GPUs) counts link retrains since boot. It also goes up when
+the link changes speed for power saving and when the driver resets the GPU, so a raw count is not a
+fault indicator. A Telegraf processor classifies every increase, per GPU, from fresh readings only:
+
+| Category | Meaning |
+|---|---|
+| **Suspected (under load)** | GPU at or above the load threshold (default 50%) and the link steady at the highest speed seen for that GPU. Worth investigating. |
+| **Link speed change / reset** | The link speed changed around the recovery: power saving, or a driver reset. |
+| **Low load** | Below the load threshold. Usually power management. |
+| **Unclassified** | Not enough fresh evidence: right after a restart, after a data gap, or without a load reading. |
+
+The first value after Telegraf starts is only used as a baseline, a counter that goes down (reboot,
+driver reload) is recorded as a reset, not as recoveries, and points arriving out of order are
+ignored. The rules are tested with synthetic scenarios in `tests/fixtures/pcie`.
+
+## Sampled statistics
+
+HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
+the last few seconds). The dashboard averages those samples, so **"1% low (sampled)" is an
+approximation, not the true 1% low of the selected range**. Exact session values need every frame:
+use a [benchmark session](benchmarks.md) with a PresentMon capture.
+
+"Reliability Voltage" in the GPU limit timeline is reported as active **all the time** by modern
+NVIDIA cards, even at idle; it is drawn in blue and is not a problem.
+
+## Multiple PCs and GPUs
+
+Every PC writes with its own `host` tag (the Windows computer name), so data never mixes. Pick the
+PC in the **Host** dropdown and, on PCs with several GPUs, the GPU in the **GPU** dropdown.
+
+The dashboard uses generic sensor patterns, so one dashboard serves every PC. Only **which panels
+are kept** depends on hardware: a panel is kept if any of the profiles it was generated from has
+the readings it needs. Build it from all your PCs:
+
+```powershell
+# profiles for every PC that has sent data in the last 30 minutes, straight from InfluxDB
+.\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -AllHosts -OutDir .\output\profiles
+.\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
+```
+
+Or pass `-ExtraProfiles pc2.json` to `install.ps1`, or use `-NoPrune` to keep every panel.
+`-Redact` on the profile scripts replaces drive serial numbers and computer names, for sharing.
+
+## Data reference
+
+| Measurement | Source | Tags | Fields |
+|---|---|---|---|
+| `hwinfo` | HWiNFO via plugin (every second) | `host`, `sensorName`, `readingName`, `unit`, `sensorType`, ... | one of `temp`, `volt`, `fan`, `current`, `power`, `clock`, `usage`, `other`, `none` |
+| `gpu_pcie_health` | PCIe classifier (only when a counter increases) | `host`, `gpu` | `recoveries`, `recoveries_under_load`, `recoveries_link_transition`, `recoveries_low_load`, `recoveries_unclassified`, `recoveries_other`, `counter_reset`, `classification`, `gpu_load`, `link_speed_gts`, `link_reference_gts` |
+| `internal_agent`, `internal_write`, `internal_gather` | Telegraf self-monitoring | `host`, `output`/`input` | gathered/written/dropped counts, errors, buffer size and limit |
+| `win_eventlog` | Event Log subscription | `Source`, `EventID`, `Level`, `LevelText`, `Channel`, `host` | `Message`, `Data_*` |
+| `nvidia_smi` | nvidia-smi (NVIDIA only) | `name`, `index`, `uuid`, `pstate`, ... | clocks, power and `power_limit`, temps and `temperature_slow_threshold`, `memory_total`, PCIe link, `driver_version`, ... |
+| `wtf_annotation` | `Add-Annotation.ps1`, `Watch-ConfigChanges.ps1` | `host`, `kind`, `category` | `title`, `text` |
+| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `status` | `text`, session values |
+| `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | | |
+| `win_services` | service state | `service_name` | `state`, `startup_mode` |

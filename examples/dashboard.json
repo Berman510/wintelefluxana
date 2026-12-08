@@ -7151,6 +7151,81 @@
                                        "x":  0,
                                        "y":  182
                                    }
+                   },
+                   {
+                       "id":  911,
+                       "type":  "row",
+                       "title":  "Benchmark sessions",
+                       "collapsed":  false,
+                       "panels":  [
+
+                                  ],
+                       "gridPos":  {
+                                       "h":  1,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  189
+                                   }
+                   },
+                   {
+                       "id":  803,
+                       "type":  "table",
+                       "title":  "Benchmark sessions",
+                       "description":  "Completed runs from Start-/Stop-Benchmark.ps1, newest first: compare before/after a change. \"exact\" values come from a PresentMon capture of every frame; \"sampled\" from HWiNFO (approximate); do not mix them. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "query":  "SELECT \"benchmark\" AS \"Benchmark\", \"session\" AS \"Session\", \"fps_avg\" AS \"FPS avg (exact)\", \"fps_1pct_low\" AS \"1% low (exact)\", \"sampled_fps_avg\" AS \"FPS avg (sampled)\", \"sampled_fps_1pct_low\" AS \"1% low (sampled)\", \"frametime_p99_ms\" AS \"Frame time p99 ms\", \"stutters\" AS \"Stutters\", \"gpu_temp_max_c\" AS \"GPU max C\", \"gpu_power_avg_w\" AS \"GPU W avg\", \"cpu_temp_max_c\" AS \"CPU max C\", \"coverage_pct\" AS \"Coverage %\" FROM \"wtf_benchmark\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"status\" = \u0027completed\u0027 ORDER BY time DESC LIMIT 100",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "custom":  {
+                                                                           "align":  "auto",
+                                                                           "cellOptions":  {
+                                                                                               "type":  "auto"
+                                                                                           },
+                                                                           "inspect":  true
+                                                                       }
+                                                        },
+                                           "overrides":  [
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "Time"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "custom.width",
+                                                                                        "value":  160
+                                                                                    }
+                                                                                ]
+                                                             }
+                                                         ]
+                                       },
+                       "options":  {
+                                       "showHeader":  true,
+                                       "cellHeight":  "sm",
+                                       "footer":  {
+                                                      "show":  false
+                                                  }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  190
+                                   }
                    }
                ],
     "refresh":  "10s",

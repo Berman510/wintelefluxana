@@ -124,6 +124,7 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
 $LegacyName = 'telegraf'
+$ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1')     # run by the service (inputs.exec); live next to telegraf.exe
 $script:Actions = New-Object Collections.Generic.List[string]
 
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
@@ -392,6 +393,7 @@ try {
         $bin = Join-Path $stage 'bin'; [void][IO.Directory]::CreateDirectory($bin)
         Copy-Item -LiteralPath $tg.Executable (Join-Path $bin 'telegraf.exe')
         Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe')
+        foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $Scripts $sf) (Join-Path $bin $sf) }
 
         $conf = Get-Content -LiteralPath $genConf -Raw
         $conf = $conf.Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only', "password = $(ConvertTo-TomlString $plainPw)")
@@ -406,7 +408,8 @@ try {
         # ========================================================== transaction
         Step "Installing service '$ServiceName'"
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false }
-        $existingFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem')) |
+        $existingFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem')) +
+            @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ }) |
             Where-Object { Test-Path -LiteralPath $_ }
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
@@ -421,6 +424,7 @@ try {
         if (-not (Test-AdminOnlyAcl $InstallDir)) { Fail 4 "$InstallDir can be modified by non-administrators; the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
         Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
         Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
+        foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
@@ -487,7 +491,7 @@ try {
             try {
                 if ($transaction.Backup) {
                     foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {
-                        $dest = if ($f.Name -like '*.exe') { Join-Path $InstallDir $f.Name } else { Join-Path $DataDir $f.Name }
+                        $dest = if ($f.Name -like '*.exe' -or $f.Name -in $ServiceScripts) { Join-Path $InstallDir $f.Name } else { Join-Path $DataDir $f.Name }
                         if ($f.Name -eq 'telegraf.conf') { Write-RestrictedFile -Path $dest -Content ([IO.File]::ReadAllText($f.FullName)) } else { Copy-Item -LiteralPath $f.FullName $dest -Force }
                     }
                     Info "Restored files from $($transaction.Backup)"

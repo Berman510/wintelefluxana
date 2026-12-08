@@ -1,0 +1,67 @@
+# Security model
+
+[Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../SECURITY.md)
+
+## What runs with which privileges
+
+| Component | Runs as | Why |
+|---|---|---|
+| `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
+| Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
+| hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
+| Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). |
+
+LocalSystem was kept rather than a virtual service account because the HWiNFO shared memory and
+some performance counters are not reliably readable from a restricted account; this is a candidate
+for future hardening (see the [roadmap](roadmap.md)).
+
+## Credentials
+
+- The InfluxDB password or token is only written to the **installed** `telegraf.conf` in `C:\ProgramData\wintelefluxana\telegraf`, which gets an ACL allowing **only SYSTEM and Administrators** at creation (no window where it is readable by others), and to backups in the same protected folder.
+- Generated files in `output\` contain the placeholder `${INFLUX_PASSWORD}` / `${INFLUX_TOKEN}`, never the value.
+- Values are escaped for TOML **and** for Telegraf's environment-variable expansion (a `$` becomes `$$`), tested through Telegraf's own parser.
+- SecureStrings are converted only at the point of use and the unmanaged copy is zeroed (`ZeroFreeBSTR`).
+- Error messages are scrubbed of the secret before printing; the install manifest refuses credential fields.
+- URLs with embedded credentials (`http://user:pw@host`) are rejected.
+- The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start.
+
+## Network
+
+- Plain `http://` to a non-local InfluxDB works but prints a warning: credentials and metrics cross the network unencrypted. Prefer `https://`.
+- Private certificate authorities: `-CaCertificate ca.pem` (copied next to the config, used as `tls_ca`). Certificate validation is **never** disabled by these scripts.
+
+## Downloads and supply chain
+
+All third-party components are listed in [`dependencies.json`](../dependencies.json) with version,
+URL, SHA-256 and license. Downloads fail closed:
+
+| Component | Verification |
+|---|---|
+| Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
+| hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
+| InfluxDB, Grafana (`-Local`) | SHA-256 |
+
+Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
+`-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires
+the signature.
+
+## Files and folders
+
+| Path | Contents | Access |
+|---|---|---|
+| `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin | Administrators/SYSTEM write, users read (checked before use) |
+| `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer | SYSTEM + Administrators only |
+| `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
+| `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
+| `output\` (next to the scripts) | generated files, no secrets | the user's |
+
+Deletions (uninstall, rollback, cleanup) only touch paths recorded in the manifest and pass a
+safety check first (no drive roots, system or profile folders or their parents, UNC paths or
+wildcards, and the path must lie inside the recorded root).
+
+## Privacy
+
+Telemetry stays in your InfluxDB. It includes the computer name (`host` tag), hardware model
+names, drive serial numbers (in HWiNFO sensor names), the GPU serial and UUID (nvidia-smi) and
+Windows event messages, which can contain user and file names. Use `-Redact` on the profile scripts
+and incident reports before sharing them.

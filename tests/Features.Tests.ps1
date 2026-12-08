@@ -1,0 +1,203 @@
+# Unit tests for change tracking, benchmarks and incident reports (no admin, no network).
+BeforeAll {
+    $script:Repo = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $script:Repo 'scripts\Influx.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\ConfigSnapshot.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\Benchmark.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\Incident.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    $script:Telegraf = Get-TestTelegraf
+}
+
+Describe 'Line protocol' {
+    It 'escapes measurement, tags and string fields' {
+        $l = ConvertTo-LineProtocol -Measurement 'my m,x' -Tags ([ordered]@{ b = 'v 1'; a = 'k=v,w' }) -Fields @{ t = 'say "hi" \ ok' }
+        $l | Should -BeExactly 'my\ m\,x,a=k\=v\,w,b=v\ 1 t="say \"hi\" \\ ok"'
+    }
+    It 'types fields: int suffix, float invariant, bool' {
+        $l = ConvertTo-LineProtocol -Measurement m -Fields ([ordered]@{ i = 5; d = 1.5; b = $true; l = [long]7 })
+        $l | Should -BeExactly 'm b=true,d=1.5,i=5i,l=7i'
+    }
+    It 'drops empty tags, null and NaN fields' {
+        ConvertTo-LineProtocol -Measurement m -Tags @{ e = ''; k = 'v' } -Fields @{ a = 1.0; n = $null; x = [double]::NaN } | Should -BeExactly 'm,k=v a=1'
+    }
+    It 'flattens newlines in tag values' {
+        ConvertTo-LineProtocol -Measurement m -Tags @{ k = "a`nb" } -Fields @{ a = 1 } | Should -BeExactly 'm,k=a\ b a=1i'
+    }
+    It 'throws without fields' {
+        { ConvertTo-LineProtocol -Measurement m -Fields @{ n = $null } } | Should -Throw
+    }
+    It 'writes nanosecond UTC timestamps' {
+        $t = [datetime]::new(2026, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+        (ConvertTo-LineProtocol -Measurement m -Fields @{ a = 1 } -Timestamp $t).Split(' ')[-1] | Should -BeExactly '1767323045000000000'
+    }
+    It 'is accepted by Telegraf''s parser' {
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        $l = ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ category = 'driver'; kind = 'detected' }) -Fields ([ordered]@{ title = 'GPU "driver" changed'; text = '591.44 -> 596.02 C:\x' })
+        $dir = New-TestDirectory
+        $lp = Join-Path $dir 'in.lp'; [IO.File]::WriteAllText($lp, "$l`n")
+        $body = "[agent]`n  omit_hostname = true`n[[inputs.file]]`n  files = [$(ConvertTo-TomlString $lp)]`n  data_format = ""influx""`n"
+        $m = @(Invoke-TelegrafOnce -Telegraf $script:Telegraf -ConfigBody $body)
+        $m[0].fields.title | Should -BeExactly 'GPU "driver" changed'
+        $m[0].fields.text | Should -BeExactly '591.44 -> 596.02 C:\x'
+        $m[0].tags.category | Should -BeExactly 'driver'
+    }
+}
+
+Describe 'InfluxQL string quoting' {
+    It 'quotes and escapes <V>' -TestCases @(@{ V = "it's"; E = "'it\'s'" }, @{ V = 'a\b'; E = "'a\\b'" }, @{ V = 'plain'; E = "'plain'" }) {
+        param($V, $E)
+        ConvertTo-InfluxQLString $V | Should -BeExactly $E
+    }
+}
+
+Describe 'Configuration snapshots' {
+    BeforeAll {
+        $script:Old = [ordered]@{
+            'gpu.0.driver' = [ordered]@{ Category = 'driver'; Label = 'GPU 0 driver'; Value = '591.44' }
+            'bios.version' = [ordered]@{ Category = 'bios'; Label = 'BIOS version'; Value = '1.0' }
+            'tools.hwinfo' = [ordered]@{ Category = 'tools'; Label = 'HWiNFO'; Value = '8.30' }
+        }
+        $script:New = [ordered]@{
+            'gpu.0.driver' = [ordered]@{ Category = 'driver'; Label = 'GPU 0 driver'; Value = '596.02' }
+            'bios.version' = [ordered]@{ Category = 'bios'; Label = 'BIOS version'; Value = '1.0' }
+            'windows.hags' = [ordered]@{ Category = 'windows'; Label = 'HAGS'; Value = 'on' }
+        }
+    }
+    It 'reports changed, added and removed items' {
+        $d = @(Compare-ConfigSnapshot -Old $script:Old -New $script:New)
+        $d.Count | Should -Be 3
+        ($d | Where-Object Key -EQ 'gpu.0.driver').Kind | Should -Be 'changed'
+        ($d | Where-Object Key -EQ 'gpu.0.driver').Old | Should -Be '591.44'
+        ($d | Where-Object Key -EQ 'windows.hags').Kind | Should -Be 'added'
+        ($d | Where-Object Key -EQ 'tools.hwinfo').Kind | Should -Be 'removed'
+    }
+    It 'works on snapshots read back from JSON' {
+        $o = $script:Old | ConvertTo-Json | ConvertFrom-Json; $n = $script:New | ConvertTo-Json | ConvertFrom-Json
+        @(Compare-ConfigSnapshot -Old $o -New $n).Count | Should -Be 3
+    }
+    It 'reports nothing for identical snapshots and treats a missing old snapshot as all added' {
+        @(Compare-ConfigSnapshot -Old $script:Old -New $script:Old).Count | Should -Be 0
+        @(Compare-ConfigSnapshot -Old $null -New $script:New | Where-Object Kind -EQ 'added').Count | Should -Be 3
+    }
+    It 'takes a live snapshot without serials or user names' {
+        $s = Get-ConfigSnapshot -NvidiaSmi 'no-such-nvidia-smi.exe'
+        $s.Count | Should -BeGreaterThan 0
+        $json = $s | ConvertTo-Json -Depth 4
+        if ($env:USERNAME) { $json | Should -Not -Match ([regex]::Escape($env:USERNAME)) }
+        $json | Should -Not -Match ([regex]::Escape($env:COMPUTERNAME))
+    }
+}
+
+Describe 'Frame-time statistics' {
+    It 'computes exact values for a constant 10 ms series' {
+        $s = Get-FrameTimeStats -FrameTimesMs (@(10.0) * 1000)
+        $s.fps_avg | Should -Be 100
+        $s.fps_1pct_low | Should -Be 100
+        $s.stutters | Should -Be 0
+        $s.frames | Should -Be 1000
+    }
+    It 'reflects a 1% tail in the 1% low and stutters' {
+        $ft = [double[]](@(10.0) * 980 + @(50.0) * 20)
+        $s = Get-FrameTimeStats -FrameTimesMs $ft
+        $s.stutters | Should -Be 20
+        $s.fps_1pct_low | Should -Be 20
+        $s.fps_avg | Should -BeLessThan 100
+        $s.frametime_max_ms | Should -Be 50
+    }
+    It 'returns nothing for fewer than 2 valid frames' {
+        Get-FrameTimeStats -FrameTimesMs @(0.0, -1, 10) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'PresentMon CSV' {
+    BeforeAll { $script:Dir = New-TestDirectory }
+    It 'reads PresentMon 2.x FrameTime and keeps the busiest application' {
+        $p = Join-Path $script:Dir 'pm2.csv'
+        $rows = @('Application,ProcessID,FrameTime') + (1..50 | ForEach-Object { 'game.exe,1,16.5' }) + (1..5 | ForEach-Object { 'other.exe,2,5' })
+        [IO.File]::WriteAllLines($p, $rows)
+        $ft = Read-PresentMonCsv -Path $p
+        $ft.Count | Should -Be 50
+        $ft[0] | Should -Be 16.5
+    }
+    It 'reads PresentMon 1.x MsBetweenPresents for a named process' {
+        $p = Join-Path $script:Dir 'pm1.csv'
+        [IO.File]::WriteAllLines($p, @('Application,MsBetweenPresents', 'a.exe,10', 'b.exe,20', 'b.exe,30'))
+        (Read-PresentMonCsv -Path $p -ProcessName 'b').Count | Should -Be 2
+    }
+    It 'rejects a CSV without a frame-time column' {
+        $p = Join-Path $script:Dir 'bad.csv'
+        [IO.File]::WriteAllLines($p, @('Application,Foo', 'a.exe,1'))
+        { Read-PresentMonCsv -Path $p } | Should -Throw '*frame-time column*'
+    }
+}
+
+Describe 'Benchmark sessions' {
+    BeforeAll { $script:Root = New-TestDirectory }
+    It 'builds a sortable, file-safe id' {
+        New-BenchmarkSessionId -Name 'Cyberpunk: RT Overdrive!' -Start ([datetime]'2026-12-08 21:14:05') | Should -BeExactly '20261208-211405-cyberpunk-rt-overdrive'
+    }
+    It 'saves and finds sessions by id prefix, name, status and latest' {
+        $a = [ordered]@{ id = '20261201-100000-a'; name = 'A run'; status = 'completed'; start = '2026-12-01T10:00:00.0000000Z'; results = @{ fps_avg = 100 } }
+        $b = [ordered]@{ id = '20261202-100000-b'; name = 'B run'; status = 'running'; start = '2026-12-02T10:00:00.0000000Z'; results = $null }
+        $null = Save-BenchmarkSession -Session $a -Root $script:Root; $null = Save-BenchmarkSession -Session $b -Root $script:Root
+        @(Get-BenchmarkSession -Root $script:Root).Count | Should -Be 2
+        (Get-BenchmarkSession -Root $script:Root -Id latest).id | Should -Be '20261202-100000-b'
+        (Get-BenchmarkSession -Root $script:Root -Id '20261201').name | Should -Be 'A run'
+        (Get-BenchmarkSession -Root $script:Root -Active).id | Should -Be '20261202-100000-b'
+        (Get-BenchmarkSession -Root $script:Root -Name 'A*').id | Should -Be '20261201-100000-a'
+        (ConvertTo-LocalTime (Get-BenchmarkSession -Root $script:Root -Id latest).start).ToUniversalTime().Day | Should -Be 2
+    }
+    It 'compares results with direction and noise threshold' {
+        $r = @(Compare-BenchmarkResult -Baseline @{ fps_avg = 100.0; frametime_p99_ms = 20.0; gpu_temp_max_c = 80.0; samples = 60; exact = $true } `
+                                       -Candidate @{ fps_avg = 110.0; frametime_p99_ms = 25.0; gpu_temp_max_c = 80.5; samples = 62; exact = $true })
+        ($r | Where-Object Metric -EQ fps_avg).Verdict | Should -Be 'better'
+        ($r | Where-Object Metric -EQ fps_avg).DeltaPct | Should -Be 10
+        ($r | Where-Object Metric -EQ frametime_p99_ms).Verdict | Should -Be 'worse'
+        ($r | Where-Object Metric -EQ gpu_temp_max_c).Verdict | Should -Be 'same (within noise)'
+        ($r | Where-Object Metric -EQ samples).Verdict | Should -Be ''
+        @($r | Where-Object Metric -EQ exact).Count | Should -Be 0
+    }
+}
+
+Describe 'Incident analysis' {
+    It 'categorises <S> <I> as <C>' -TestCases @(
+        @{ S = 'nvlddmkm'; I = '153'; C = 'gpu-driver' }, @{ S = 'Display'; I = '4101'; C = 'gpu-timeout' }
+        @{ S = 'Microsoft-Windows-WHEA-Logger'; I = '19'; C = 'hardware-error' }, @{ S = 'Microsoft-Windows-Kernel-Power'; I = '41'; C = 'unexpected-restart' }
+        @{ S = 'EventLog'; I = '6008'; C = 'unexpected-restart' }, @{ S = 'User32'; I = '1074'; C = 'planned-shutdown' }
+        @{ S = 'Application Error'; I = '1000'; C = 'app-crash' }, @{ S = 'Something'; I = '1'; C = 'other' }) {
+        param($S, $I, $C)
+        Get-IncidentEventCategory -Source $S -EventId $I | Should -Be $C
+    }
+    It 'reports no anomaly for clean data' {
+        $f = @(Get-IncidentFindings -Metrics @{ gpu_temp_max_c = 70.0; board_12v_min_v = 12.0 } -CoveragePct 100)
+        $f.Count | Should -Be 1
+        $f[0].Severity | Should -Be 'info'
+    }
+    It 'separates evidence and inference and never claims a cause' {
+        $ev = @([pscustomobject]@{ Time = Get-Date; Source = 'nvlddmkm'; EventID = '153'; Category = 'gpu-driver'; Message = 'reset' })
+        $f = @(Get-IncidentFindings -Events $ev -Metrics @{ board_12v_min_v = 11.2; commit_max_pct = 98.0 } -CoveragePct 50 -Restarted $true)
+        $f[0].Severity | Should -Be 'high'
+        $f.Title | Should -Contain 'GPU driver fault or timeout'
+        $f.Title | Should -Contain '12 V rail below the ATX limit'
+        $f.Title | Should -Contain 'Unexpected restart'
+        $f.Title | Should -Contain 'Memory (commit charge) nearly exhausted'
+        $f.Title | Should -Contain 'Telemetry is incomplete for this window'
+        foreach ($x in $f) { @($x.Evidence).Count | Should -BeGreaterThan 0; $x.Inference | Should -Not -Match '\b(caused by|the cause is|definitely)\b' }
+    }
+    It 'treats a requested restart as planned' {
+        $ev = @([pscustomobject]@{ Time = Get-Date; Source = 'User32'; EventID = '1074'; Category = 'planned-shutdown'; Message = 'restart for update' })
+        $f = @(Get-IncidentFindings -Events $ev -Restarted $true)
+        $f.Title | Should -Contain 'Planned restart or shutdown'
+        $f.Title | Should -Not -Contain 'Unexpected restart'
+    }
+    It 'ignores 12 V readings that are clearly not a rail (0 V)' {
+        @(Get-IncidentFindings -Metrics @{ board_12v_min_v = 0.0 }).Title | Should -Not -Contain '12 V rail below the ATX limit'
+    }
+    It 'redacts host, user paths, e-mail, IP and GPU UUID' {
+        $t = 'PC MYHOST user C:\Users\alice\x.dmp mail a.b@example.com ip 192.168.1.5 GPU-12345678-1234-1234-1234-123456789abc'
+        $r = Protect-IncidentText $t -Words 'MYHOST'
+        $r | Should -Not -Match 'MYHOST|alice|example\.com|192\.168|12345678'
+        $r | Should -Match '<redacted>.*<user>.*<email>.*<ip>.*GPU-<uuid>'
+    }
+}

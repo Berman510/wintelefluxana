@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "_comment": "Pinned third-party downloads. install.ps1 and scripts/Install-LocalStack.ps1 read this file; see docs/dependencies.md for how to update an entry. Verification is fail-closed: a download whose SHA-256 or signature does not match is rejected.",
+  "_comment": "Pinned third-party downloads. install.ps1 and scripts/Install-LocalStack.ps1 read this file; see docs/development.md#updating-a-dependency for how to update an entry. Verification is fail-closed: a download whose SHA-256 or signature does not match is rejected.",
   "dependencies": {
     "telegraf": {
       "version": "1.40.4",
@@ -49,10 +49,33 @@
       "architecture": "windows-amd64",
       "homepage": "https://github.com/grafana/grafana",
       "usedBy": ["scripts/Install-LocalStack.ps1"]
+    },
+    "influxdb2-test": {
+      "version": "2.10.1",
+      "url": "https://dl.influxdata.com/influxdb/releases/influxdb2-2.10.1-windows_amd64.zip",
+      "sha256": "56D4A62B78C5BAF1553F2D5ED47C5389FB429F0E4412761554019C7F80540CFD",
+      "archive": "zip",
+      "executable": "influxd.exe",
+      "signature": { "required": false, "publisher": null, "_note": "Test server only (tests/Invoke-Integration.ps1); never installed." },
+      "license": "MIT",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/influxdata/influxdb",
+      "usedBy": ["tests/Invoke-Integration.ps1"]
+    },
+    "influxdb3-test": {
+      "version": "3.12.3",
+      "url": "https://dl.influxdata.com/influxdb/releases/influxdb3-core-3.12.3-windows_amd64.zip",
+      "sha256": "878027BBDAEECA5EA76B48BD6231699BB64276A8CB58E921B5BF2C023CD827E8",
+      "archive": "zip",
+      "executable": "influxdb3.exe",
+      "signature": { "required": false, "publisher": null, "_note": "Test server only (tests/Invoke-Integration.ps1); never installed." },
+      "license": "MIT OR Apache-2.0",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/influxdata/influxdb",
+      "usedBy": ["tests/Invoke-Integration.ps1"]
     }
   },
-  "containerImages": {
-    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer).",
+  "containerImages": {    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer).",
     "influxdb1": "influxdb:1.13.2-alpine",
     "influxdb2": "influxdb:2.10.1-alpine",
     "influxdb3": "influxdb:3.12.3-core",

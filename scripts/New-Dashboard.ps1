@@ -390,6 +390,10 @@ TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.p
     Q "SELECT ""title"" AS ""Change"", ""text"" AS ""Details"", ""kind"" AS ""Kind"", ""category"" AS ""Category"" FROM ""wtf_annotation"" WHERE $TF ORDER BY time DESC LIMIT 200" '' $true 'table'
 )
 
+TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1, newest first: compare before/after a change. "exact" values come from a PresentMon capture of every frame; "sampled" from HWiNFO (approximate); do not mix them. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.' @(
+    Q "SELECT ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
+) @((Ov 'byName' 'Time' @{ 'custom.width' = 160 }))
+
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 $layout = @(
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
@@ -406,6 +410,7 @@ $layout = @(
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }
     @{ Title = 'Storage'; Lines = @(, @(@(701, 8, 7), @(702, 8, 7), @(703, 8, 7))) }
     @{ Title = 'Windows Event Log & configuration changes'; Lines = @(@(, @(801, 24, 11)), @(, @(802, 24, 7))) }
+    @{ Title = 'Benchmark sessions'; Lines = @(, @(, @(803, 24, 8))) }
 )
 $panels = New-DashboardLayout -Layout $layout
 
