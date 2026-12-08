@@ -28,6 +28,8 @@ param(
     [string]$PresentMonPath,
     [ValidateRange(5, 7200)][int]$DurationSeconds,
     [ValidateRange(0, 600)][int]$DelaySeconds = 0,   # time to switch to the game before the session starts
+    [ValidateRange(-1, 15)][int]$Gpu = -1,             # GPU index for the telemetry summary (default: the busiest, flagged if ambiguous)
+    [ValidateRange(0.1, 600)][double]$HwinfoIntervalSec, # HWiNFO polling interval (default: from the install, else 1 s)
     [switch]$NoInflux,                      # local session only
     [string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
     [string]$Username, [securestring]$Password, [securestring]$Token
@@ -52,13 +54,22 @@ if (-not $NoInflux) {
 }
 if ($DelaySeconds) { Write-Host "Starting in $DelaySeconds s: switch to the game now."; Start-Sleep -Seconds $DelaySeconds }
 
+# The polling interval decides how many samples a fully covered session has.
+$intervalSource = 'parameter'
+if (-not $HwinfoIntervalSec) {
+    $HwinfoIntervalSec = 1; $intervalSource = 'assumed (pass -HwinfoIntervalSec if HWiNFO does not poll every second)'
+    try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.hwinfoInterval) { $HwinfoIntervalSec = ConvertTo-IntervalSeconds $mf.settings.hwinfoInterval; $intervalSource = 'install manifest' } }
+    catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
+}
+
 $start = Get-Date
 $id = New-BenchmarkSessionId -Name $Name -Start $start
 $session = [ordered]@{
-    schemaVersion = 1; id = $id; name = $Name; notes = $Notes; host = $env:COMPUTERNAME
+    schemaVersion = 2; id = $id; name = $Name; notes = $Notes; host = $env:COMPUTERNAME
     game = $(if ($Game) { $Game -replace '\.exe$', '' } else { $null }); status = 'running'
     start = $start.ToUniversalTime().ToString('o'); end = $null
-    presentMon = $null; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn
+    presentMon = $null; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false
+    gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource
 }
 $dir = Save-BenchmarkSession -Session $session
 if ($PresentMonPath) {
@@ -66,7 +77,8 @@ if ($PresentMonPath) {
     $pmArgs = @('--process_name', "$($session.game).exe", '--output_file', $csv, '--session_name', "wtf_$($id -replace '-', '_')", '--stop_existing_session', '--no_console_stats')
     if ($DurationSeconds) { $pmArgs += @('--timed', "$DurationSeconds", '--terminate_after_timed') }
     $p = Start-Process -FilePath $PresentMonPath -ArgumentList $pmArgs -PassThru -WindowStyle Hidden
-    $session.presentMon = [ordered]@{ path = $PresentMonPath; pid = $p.Id; csv = $csv; sessionName = "wtf_$($id -replace '-', '_')" }
+    # Path and start time identify this process later: Stop-Benchmark never kills a reused process id.
+    $session.presentMon = [ordered]@{ path = [IO.Path]::GetFullPath($PresentMonPath); pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); csv = $csv; sessionName = "wtf_$($id -replace '-', '_')" }
     $dir = Save-BenchmarkSession -Session $session
 }
 if ($conn) {

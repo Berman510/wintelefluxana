@@ -226,9 +226,14 @@ foreach ($v in $Versions) {
         "$($titles.Count) findings, coverage $($j.coveragePct)%"
     }
     $null = Test-Step "InfluxDB $v.x: benchmark telemetry summary" {
-        $t = Get-BenchmarkTelemetry -Connection $conn -HostName $hostName -Start $end.AddMinutes(-10) -End $end
-        foreach ($k in 'gpu_temp_max_c', 'gpu_power_avg_w', 'cpu_temp_max_c', 'samples') { Assert ($t.Contains($k)) "missing $k (got: $($t.Keys -join ', '))" }
-        "$($t.Count) values, $($t['samples']) samples"
+        # The fixture polls every 10 s: coverage must be computed against that, and be (near) complete.
+        $t = Get-BenchmarkTelemetry -Connection $conn -HostName $hostName -Start $end.AddMinutes(-10) -End $end -IntervalSec 10 -ExcludePattern ((Get-DefaultPresentMonExclude) -join '|')
+        foreach ($k in 'gpu_temp_max_c', 'gpu_power_avg_w', 'cpu_temp_max_c', 'samples', 'coverage_pct', 'gpu_index') { Assert ($t.Contains($k)) "missing $k (got: $($t.Keys -join ', '))" }
+        Assert (-not $t.Contains('telemetry_failed')) "queries failed: $($t['telemetry_failed'])"
+        Assert ($t['coverage_pct'] -ge 95) "coverage $($t['coverage_pct'])% for a complete fixture"
+        Assert ($t['gpu_index'] -eq 0 -and $t['gpu_selection'] -in 'only', 'busiest') "GPU $($t['gpu_index']) ($($t['gpu_selection']))"
+        Assert ($t['gpu_temp_max_c'] -gt 20 -and $t['gpu_temp_max_c'] -lt 120) "implausible GPU max temperature $($t['gpu_temp_max_c'])"
+        "$($t.Count) values, $($t['samples']) samples, coverage $($t['coverage_pct'])% at 10 s, GPU $($t['gpu_index']) ($($t['gpu_selection']))"
     }
     $null = Test-Step "InfluxDB $v.x: Add-Annotation writes a readable marker" {
         & (Join-Path $repo 'scripts\Add-Annotation.ps1') "IT note $v" -Text 'integration' -Category fix -HostName $hostName @common 6>$null | Out-Null

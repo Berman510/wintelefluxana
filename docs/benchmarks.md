@@ -50,7 +50,18 @@ Definitions, from per-frame times:
 
 - **fps_avg:** frames divided by total time. This is not the average of per-frame FPS.
 - **fps_1pct_low:** 1000 / the 99th-percentile frame time. **fps_01pct_low** uses the 99.9th.
+  Percentiles use linear interpolation between the closest ranks. Other tools define "1% low"
+  differently (some average the slowest 1% of frames), so compare these values with other
+  sessions of this tool, not with another tool's numbers.
 - **stutters:** frames longer than 2.5 times the median and longer than 25 ms.
+- **Very long frames:** frames longer than 10 s (loading screens, alt-tab, a paused game) are left
+  out of the FPS statistics. They are not dropped silently: `frames_excluded` counts them,
+  `excluded_max_ms` gives the longest, and the result notes say so. A hang therefore stays visible.
+  Change the limit with `Stop-Benchmark.ps1 -MaxFrameTimeMs <ms>`, or keep every frame with
+  `-MaxFrameTimeMs 0`. `frames_invalid` counts frame times of zero or less.
+- **capture_duration_s:** the time covered by the frames used. **session_duration_s:** wall-clock
+  time from start to stop. They differ, for example when the game was not presenting frames for a
+  while, and neither is substituted for the other.
 
 ## Telemetry recorded with every session
 
@@ -60,9 +71,41 @@ These come from InfluxDB for the session window:
 - CPU temperature and power;
 - peak memory use.
 
-`coverage_pct` shows how much of the window had data. Below 90%, the session is flagged, because
-its averages may be misleading.
+**Which GPU.** `gpu_index` and `gpu_selection` record it. With `-Gpu <n>` the choice is explicit;
+otherwise the GPU with the highest load during the session is used. If two GPUs were both busy, or
+none was, `gpu_selection` is `ambiguous` and a note says to pass `-Gpu`; the busiest is still used
+rather than a silent GPU 0.
 
+**Which game, for sampled FPS.** Only one application's PresentMon samples are used, never an
+average across applications: `-Game` if given, otherwise the application with the most samples
+after removing desktop apps, browsers and launchers (the dashboard's exclusion list).
+`sampled_fps_app` names it, and `sampled_fps_apps` counts the applications that were presenting.
+
+**Coverage.** `coverage_pct` is the share of HWiNFO polling intervals in the window that hold at
+least one sample. It uses the interval recorded at start: `-HwinfoIntervalSec`, else the installed
+`-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. Counting by interval
+means duplicate samples cannot hide a gap. `largest_gap_s` shows the longest stretch without data,
+for example a collector restart. Below 90%, the session is flagged, because its averages may be
+misleading. CPU temperature is the reference reading, so integrated-GPU-only PCs and GPUs without
+a temperature sensor are covered too.
+
+**Failed queries.** If a telemetry query fails (for example during an InfluxDB problem), it is
+listed in `telemetry_failed` and in the notes. A missing value then means "unknown", not "no such
+sensor".
+
+## Interrupted sessions
+
+The session file in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json` is the record of
+truth. It is written atomically, before anything is sent to InfluxDB.
+
+- **Windows restarted during the session:** `Stop-Benchmark.ps1` marks it `interrupted` (unless
+  you pass `-Status`) and notes the restart time.
+- **PresentMon crashed or was closed:** the capture so far is used. A process is stopped only if
+  its path and start time match the PresentMon this session started, so a reused process id never
+  gets an unrelated program killed.
+- **InfluxDB unreachable at stop:** the result is kept locally with `synced = false`. Send it
+  later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. Re-sending overwrites the same point;
+  it does not create a duplicate.
 ## Listing and comparing
 
 ```powershell

@@ -87,13 +87,13 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-5.1 | Old `telegraf.log` errors can cause a false rollback | P1 | done | `Get-TelegrafLogError` counts only output errors timestamped after this service start (timezone-aware, malformed lines ignored, shared read); unit-tested with a synthetic log. Rotation during verification can only hide errors, not invent them (documented in the function) |
 | R2-5.2 | Verification could be satisfied by another collector's data | P1 | todo | |
 | R2-5.3 | Only `--input-filter cpu` is tested before install | P1 | todo | |
-| R2-6.1 | Benchmark coverage assumes 1 s sampling and caps at 100% | P2 | todo | |
-| R2-6.2 | Benchmark (and incident) queries assume GPU 0 | P2 | todo | |
-| R2-6.3 | Sampled FPS can average unrelated PresentMon apps | P2 | todo | |
-| R2-6.4 | Stop-Benchmark may kill a reused PID | P2 | todo | |
-| R2-6.5 | Session vs capture duration conflated (`duration_s`) | P2 | todo | |
-| R2-6.6 | Frames >= 10 s silently dropped; percentile method undocumented | P2 | todo | |
-| R2-6.7 | Interrupted session recovery | P2 | todo | |
+| R2-6.1 | Benchmark coverage assumes 1 s sampling and caps at 100% | P2 | done | Interval recorded at start (`-HwinfoIntervalSec` / manifest / assumed 1 s, noted); coverage = share of polling intervals with data (duplicates cannot hide gaps) plus `largest_gap_s`; CPU temperature as reference (iGPU-only / no GPU temp). Unit tests: 1/2/10 s, mid-session hole, duplicates, empty (synthetic); integration: 100% at 10 s on InfluxDB 1/2/3 |
+| R2-6.2 | Benchmark (and incident) queries assume GPU 0 | P2 | partial | Benchmarks: `-Gpu`, else busiest by load; `ambiguous` flagged with a note; recorded as `gpu_index`/`gpu_selection` (unit-tested; integration on a 1-GPU fixture). Incident reports: still todo (R2-7.3) |
+| R2-6.3 | Sampled FPS can average unrelated PresentMon apps | P2 | done | One app only: `-Game`, else the busiest after the dashboard's exclusion list; `sampled_fps_app` recorded (unit-tested) |
+| R2-6.4 | Stop-Benchmark may kill a reused PID | P2 | done | PresentMon path and start time recorded; stopped only if both match; sessions without a start time are never touched (unit-tested with fake processes) |
+| R2-6.5 | Session vs capture duration conflated (`duration_s`) | P2 | done | `session_duration_s` (wall clock) and `capture_duration_s` (frames); `duration_s` no longer written |
+| R2-6.6 | Frames >= 10 s silently dropped; percentile method undocumented | P2 | done | `-MaxFrameTimeMs` (0 = keep all); `frames_excluded`, `excluded_max_ms`, `frames_invalid` and a note; percentile method and cross-tool caveat in docs/benchmarks.md |
+| R2-6.7 | Interrupted session recovery | P2 | partial | Reboot during a session -> `interrupted`; local record saved atomically before InfluxDB; `synced` flag and `-Resync` (idempotent overwrite); failed telemetry queries listed. Not yet tested end to end with a real reboot/PresentMon crash |
 | R2-6.8 | Dedicated benchmark comparison dashboard | P4 | todo | |
 | R2-7.1 | Failed incident queries look like absent evidence | P2 | todo | |
 | R2-7.2 | Coverage only from `win_system` | P2 | todo | |

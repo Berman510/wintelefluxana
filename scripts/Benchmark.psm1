@@ -13,6 +13,7 @@
 Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1')
+Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
 
 $script:SessionRoot = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
 
@@ -26,9 +27,20 @@ function Get-Percentile([double[]]$Sorted, [double]$P) {
 }
 
 function Get-FrameTimeStats {
-    <# Exact statistics from per-frame times (ms). Pure function. #>
-    param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$FrameTimesMs)
-    $ft = @($FrameTimesMs | Where-Object { $_ -gt 0 -and $_ -lt 10000 })
+    <#
+    Exact statistics from per-frame times (ms). Pure function.
+    Policy (documented in docs/benchmarks.md): frame times <= 0 are invalid and dropped; frames
+    longer than -MaxFrameTimeMs (default 10 s: loading screens, alt-tab, a paused game) are left out
+    of the FPS statistics but counted in frames_excluded and their longest in excluded_max_ms, so a
+    hang is visible instead of silently disappearing. Pass -MaxFrameTimeMs 0 to keep every frame.
+    Percentiles: linear interpolation between closest ranks (Get-Percentile); "1% low" =
+    1000 / 99th-percentile frame time. Other tools define 1% lows differently (e.g. the average of
+    the slowest 1% of frames), so values are comparable between sessions of this tool, not across tools.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$FrameTimesMs, [double]$MaxFrameTimeMs = 10000)
+    $valid = @($FrameTimesMs | Where-Object { $_ -gt 0 })
+    $ft = @(if ($MaxFrameTimeMs -gt 0) { $valid | Where-Object { $_ -le $MaxFrameTimeMs } } else { $valid })
+    $excluded = @(if ($MaxFrameTimeMs -gt 0) { $valid | Where-Object { $_ -gt $MaxFrameTimeMs } })
     if ($ft.Count -lt 2) { return $null }
     $sorted = [double[]]($ft | Sort-Object)
     $total = ($ft | Measure-Object -Sum).Sum
@@ -36,20 +48,40 @@ function Get-FrameTimeStats {
     $p99 = Get-Percentile $sorted 99
     $p999 = Get-Percentile $sorted 99.9
     $stutterLimit = [math]::Max(25, 2.5 * $median)
-    [ordered]@{
-        frames            = $ft.Count
-        duration_s        = [math]::Round($total / 1000, 2)
-        fps_avg           = [math]::Round($ft.Count / ($total / 1000), 2)
-        fps_1pct_low      = [math]::Round(1000 / $p99, 2)
-        fps_01pct_low     = [math]::Round(1000 / $p999, 2)
-        frametime_avg_ms  = [math]::Round($total / $ft.Count, 3)
-        frametime_p50_ms  = [math]::Round($median, 3)
-        frametime_p99_ms  = [math]::Round($p99, 3)
-        frametime_max_ms  = [math]::Round($sorted[-1], 3)
-        stutters          = @($ft | Where-Object { $_ -gt $stutterLimit }).Count
+    $r = [ordered]@{
+        frames              = $ft.Count
+        capture_duration_s  = [math]::Round($total / 1000, 2)      # time covered by the frames used (not the session length)
+        fps_avg             = [math]::Round($ft.Count / ($total / 1000), 2)
+        fps_1pct_low        = [math]::Round(1000 / $p99, 2)
+        fps_01pct_low       = [math]::Round(1000 / $p999, 2)
+        frametime_avg_ms    = [math]::Round($total / $ft.Count, 3)
+        frametime_p50_ms    = [math]::Round($median, 3)
+        frametime_p99_ms    = [math]::Round($p99, 3)
+        frametime_max_ms    = [math]::Round($sorted[-1], 3)
+        stutters            = @($ft | Where-Object { $_ -gt $stutterLimit }).Count
+        frames_invalid      = $FrameTimesMs.Count - $valid.Count
+        frames_excluded     = $excluded.Count
     }
+    if ($excluded.Count) { $r['excluded_max_ms'] = [math]::Round(($excluded | Measure-Object -Maximum).Maximum, 1) }
+    $r
 }
 
+function Test-BenchmarkCaptureProcess {
+    <#
+    Is $Process (or $null) the PresentMon this session started? Windows reuses process ids, so the
+    id alone is not proof: the executable path and start time must match what was recorded.
+    Returns @{ Ours; Reason }.
+    #>
+    param($Process, [Parameter(Mandatory)]$Recorded)
+    if (-not $Process) { return @{ Ours = $false; Reason = 'not running' } }
+    if (-not $Recorded.PSObject.Properties['startUtc'] -or -not $Recorded.startUtc) { return @{ Ours = $false; Reason = 'no start time recorded (session from an older version): not touching it' } }
+    $path = try { $Process.Path } catch { $null }
+    if (-not $path -or [IO.Path]::GetFullPath($path) -ine [IO.Path]::GetFullPath($Recorded.path)) { return @{ Ours = $false; Reason = "pid $($Process.Id) is now '$path'" } }
+    $started = try { $Process.StartTime.ToUniversalTime() } catch { $null }
+    $want = [DateTimeOffset]::Parse("$($Recorded.startUtc)", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+    if (-not $started -or [math]::Abs(($started - $want).TotalSeconds) -gt 2) { return @{ Ours = $false; Reason = "pid $($Process.Id) started at $started, not $want (id reused)" } }
+    @{ Ours = $true; Reason = '' }
+}
 function Read-PresentMonCsv {
     <#
     Frame times (ms) from a PresentMon CSV. Supports PresentMon 1.x (MsBetweenPresents) and 2.x
@@ -109,44 +141,139 @@ function Get-BenchmarkSession {
     $all
 }
 
+function ConvertTo-IntervalSeconds {
+    # '1s' / '500ms' / '2m' (the installer's -HwinfoInterval format) -> seconds.
+    param([string]$Interval)
+    if ($Interval -match '^(\d+)ms$') { return [double]$Matches[1] / 1000 }
+    if ($Interval -match '^(\d+)s$') { return [double]$Matches[1] }
+    if ($Interval -match '^(\d+)m$') { return 60 * [double]$Matches[1] }
+    1.0
+}
+
+function Get-TelemetryCoverage {
+    <#
+    How much of a window has data, from the times of one reading that is polled every
+    $IntervalSec: the window is cut into whole intervals from $Start, and coverage is the share of
+    intervals holding at least one sample. Duplicates and bursts cannot hide a gap (unlike counting
+    samples), and a 2 s or 10 s polling interval is accounted for. Also returns the largest gap.
+    #>
+    param([AllowEmptyCollection()][datetime[]]$SampleTimes = @(), [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End,
+        [Parameter(Mandatory)][double]$IntervalSec)
+    $s = $Start.ToUniversalTime(); $e = $End.ToUniversalTime()
+    $n = [int][math]::Floor(($e - $s).TotalSeconds / $IntervalSec)
+    if ($n -lt 1) { return $null }
+    $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+    $times = @($SampleTimes | ForEach-Object { $_.ToUniversalTime() } | Where-Object { $_ -ge $s -and $_ -le $e } | Sort-Object)
+    foreach ($t in $times) { $i = [int][math]::Floor(($t - $s).TotalSeconds / $IntervalSec); if ($i -lt $n) { [void]$seen.Add($i) } }
+    $edges = @($s) + $times + @($e)
+    $gap = 0.0; for ($k = 1; $k -lt $edges.Count; $k++) { $gap = [math]::Max($gap, ($edges[$k] - $edges[$k - 1]).TotalSeconds) }
+    [ordered]@{ coverage_pct = [math]::Round(100 * $seen.Count / $n, 1); intervals_expected = $n; intervals_with_data = $seen.Count; largest_gap_s = [math]::Round($gap, 1) }
+}
+
+function Select-BenchmarkGpu {
+    <#
+    Which GPU a benchmark is about. $Loads: GPU index -> average load (%) during the session.
+    An explicit -Requested index wins; one GPU is "only"; otherwise the busiest, flagged "ambiguous"
+    when a second GPU was nearly as busy (within 15 points and above 20%) or none was busy (<5%).
+    #>
+    param([hashtable]$Loads = @{}, [int]$Requested = -1)
+    if ($Requested -ge 0) { return [ordered]@{ Index = $Requested; Selection = 'explicit'; Note = '' } }
+    $ranked = @($Loads.GetEnumerator() | Sort-Object { [double]$_.Value } -Descending)
+    if (-not $ranked.Count) { return [ordered]@{ Index = 0; Selection = 'unknown'; Note = 'no GPU load readings in the window; assumed GPU 0' } }
+    if ($ranked.Count -eq 1) { return [ordered]@{ Index = [int]$ranked[0].Key; Selection = 'only'; Note = '' } }
+    $top = [double]$ranked[0].Value; $second = [double]$ranked[1].Value
+    if ($top -lt 5) { return [ordered]@{ Index = [int]$ranked[0].Key; Selection = 'ambiguous'; Note = "no GPU was busy (max $([math]::Round($top)) %); pass -Gpu" } }
+    if ($second -gt 20 -and $top - $second -lt 15) {
+        return [ordered]@{ Index = [int]$ranked[0].Key; Selection = 'ambiguous'; Note = "GPU $($ranked[0].Key) ($([math]::Round($top)) %) and GPU $($ranked[1].Key) ($([math]::Round($second)) %) were both busy; pass -Gpu" }
+    }
+    [ordered]@{ Index = [int]$ranked[0].Key; Selection = 'busiest'; Note = '' }
+}
+
+function Select-BenchmarkApp {
+    <#
+    Which PresentMon application the sampled FPS belongs to. $Apps: rows with App (process name
+    without .exe) and Samples. -Game wins; otherwise the app with the most samples after removing
+    desktop/launcher apps ($ExcludePattern, the dashboard's list). Never averages several apps.
+    #>
+    param([object[]]$Apps = @(), [string]$Game, [string]$ExcludePattern)
+    if ($Game) { return @($Apps | Where-Object { $_.App -ieq ($Game -replace '\.exe$', '') })[0] }
+    $c = @($Apps | Where-Object { -not $ExcludePattern -or $_.App -notmatch "^($ExcludePattern)$" } | Sort-Object { [double]$_.Samples } -Descending)
+    if ($c.Count) { $c[0] }
+}
+
 function Get-BenchmarkTelemetry {
     <#
-    Summary of the HWiNFO data for a host and time window (averages and peaks). Each value is
-    queried separately and left out when the PC has no such reading.
+    Summary of the HWiNFO data for a host and time window, for one GPU (-Gpu, or the busiest; see
+    Select-BenchmarkGpu) and one game (-Game, or the busiest non-desktop PresentMon app). Every
+    value is queried separately and left out when the PC has no such reading; a query that FAILS is
+    listed in telemetry_failed instead of looking like a missing reading.
+    Coverage uses the polling interval (-IntervalSec, the installer's HWiNFO interval).
     #>
     param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][datetime]$Start,
-          [Parameter(Mandatory)][datetime]$End, [string]$Game)
+          [Parameter(Mandatory)][datetime]$End, [string]$Game, [int]$Gpu = -1, [double]$IntervalSec = 1, [string]$ExcludePattern)
     $h = ConvertTo-InfluxQLString $HostName
     $t0 = $Start.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); $t1 = $End.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
     $w = """host"" = $h AND time >= '$t0' AND time <= '$t1'"
-    $gpu = '"sensorName" =~ /^d?GPU \[#0\]: /'; $cpu = '"sensorName" =~ /^CPU \[#0\]: /'
+    $out = [ordered]@{}; $failed = New-Object System.Collections.Generic.List[string]
+    $db = $Connection
+    $query = { param($name, $q) try { Invoke-WtfQuery -Connection $db -Query $q } catch { $failed.Add($name); Write-Verbose "Telemetry query $name failed: $_"; $null } }
+
+    # ---- which GPU
+    $loads = @{}
+    $r = & $query 'gpu_selection' "SELECT mean(""usage"") FROM ""hwinfo"" WHERE $w AND ""sensorName"" =~ /^d?GPU \[#\d+\]: / AND ""readingName"" =~ /^GPU Core Load$|^GPU Utilization$|^GPU D3D Usage$/ GROUP BY ""sensorName"""
+    foreach ($row in @(ConvertFrom-InfluxSeries $r)) {
+        if ("$($row.sensorName)" -match '\[#(\d+)\]' -and $null -ne $row.mean) { $i = [int]$Matches[1]; if (-not $loads.ContainsKey($i) -or [double]$row.mean -gt $loads[$i]) { $loads[$i] = [double]$row.mean } }
+    }
+    $sel = Select-BenchmarkGpu -Loads $loads -Requested $Gpu
+    $out['gpu_index'] = $sel.Index; $out['gpu_selection'] = $sel.Selection
+    if ($sel.Note) { $out['gpu_note'] = $sel.Note }
+    $gpuWhere = '"sensorName" =~ /^d?GPU \[#' + $sel.Index + '\]: /'; $cpu = '"sensorName" =~ /^CPU \[#0\]: /'
     $defs = [ordered]@{
-        gpu_temp_avg_c      = "SELECT mean(""temp"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" = 'GPU Temperature'"
-        gpu_temp_max_c      = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" = 'GPU Temperature'"
-        gpu_hotspot_max_c   = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" =~ /^GPU Hot ?Spot Temperature$/"
-        gpu_power_avg_w     = "SELECT mean(""power"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" =~ /^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$/"
-        gpu_power_max_w     = "SELECT max(""power"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" =~ /^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$/"
-        gpu_clock_avg_mhz   = "SELECT mean(""clock"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" = 'GPU Clock'"
-        gpu_load_avg_pct    = "SELECT mean(""usage"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" =~ /^GPU Core Load$|^GPU Utilization$/"
+        gpu_temp_avg_c      = "SELECT mean(""temp"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" = 'GPU Temperature'"
+        gpu_temp_max_c      = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" = 'GPU Temperature'"
+        gpu_hotspot_max_c   = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" =~ /^GPU Hot ?Spot Temperature$/"
+        gpu_power_avg_w     = "SELECT mean(""power"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" =~ /^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$/"
+        gpu_power_max_w     = "SELECT max(""power"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" =~ /^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$/"
+        gpu_clock_avg_mhz   = "SELECT mean(""clock"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" = 'GPU Clock'"
+        gpu_load_avg_pct    = "SELECT mean(""usage"") FROM ""hwinfo"" WHERE $w AND $gpuWhere AND ""readingName"" =~ /^GPU Core Load$|^GPU Utilization$/"
         cpu_temp_avg_c      = "SELECT mean(""temp"") FROM ""hwinfo"" WHERE $w AND $cpu AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/"
         cpu_temp_max_c      = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $w AND $cpu AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/"
         cpu_power_avg_w     = "SELECT mean(""power"") FROM ""hwinfo"" WHERE $w AND $cpu AND ""readingName"" =~ /^CPU PPT$|^CPU Package Power$/"
         ram_used_max_pct    = "SELECT max(""other"") FROM ""hwinfo"" WHERE $w AND ""sensorName"" =~ /^System: / AND ""readingName"" = 'Physical Memory Load'"
     }
-    $pmSensor = if ($Game) { '"sensorName" = ' + (ConvertTo-InfluxQLString ("PresentMon [$($Game -replace '\.exe$', '').exe]")) } else { '"sensorName" =~ /^PresentMon \[/' }
-    $defs['sampled_fps_avg'] = "SELECT mean(""other"") FROM ""hwinfo"" WHERE $w AND $pmSensor AND ""readingName"" = 'Framerate Presented (avg)'"
-    $defs['sampled_fps_1pct_low'] = "SELECT mean(""other"") FROM ""hwinfo"" WHERE $w AND $pmSensor AND ""readingName"" = 'Framerate Presented (1% low)'"
-    $defs['samples'] = "SELECT count(""temp"") FROM ""hwinfo"" WHERE $w AND $gpu AND ""readingName"" = 'GPU Temperature'"
-    $out = [ordered]@{}
     foreach ($k in $defs.Keys) {
-        try {
-            $r = Invoke-WtfQuery -Connection $Connection -Query $defs[$k]
-            if ($r.series) { $v = $r.series[0].values[0][1]; if ($null -ne $v) { $out[$k] = [math]::Round([double]$v, 2) } }
-        } catch { Write-Verbose "Telemetry query $k failed: $_" }
+        $r = & $query $k $defs[$k]
+        if ($r -and $r.series) { $v = $r.series[0].values[0][1]; if ($null -ne $v) { $out[$k] = [math]::Round([double]$v, 2) } }
     }
+
+    # ---- sampled FPS: one application, never an average across apps
+    $r = & $query 'sampled_fps' "SELECT mean(""other""), count(""other"") FROM ""hwinfo"" WHERE $w AND ""sensorName"" =~ /^PresentMon \[.+\.exe\]$/ AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName"""
+    $apps = @(foreach ($row in @(ConvertFrom-InfluxSeries $r)) { if ("$($row.sensorName)" -match '^PresentMon \[(.+)\.exe\]$') { [pscustomobject]@{ App = $Matches[1]; Samples = $row.count; Fps = $row.mean } } })
+    $app = Select-BenchmarkApp -Apps $apps -Game $Game -ExcludePattern $ExcludePattern
+    if ($app) {
+        $out['sampled_fps_app'] = $app.App
+        $out['sampled_fps_avg'] = [math]::Round([double]$app.Fps, 2)
+        $pm = '"sensorName" = ' + (ConvertTo-InfluxQLString "PresentMon [$($app.App).exe]")
+        $r = & $query 'sampled_fps_1pct_low' "SELECT mean(""other"") FROM ""hwinfo"" WHERE $w AND $pm AND ""readingName"" = 'Framerate Presented (1% low)'"
+        if ($r -and $r.series -and $null -ne $r.series[0].values[0][1]) { $out['sampled_fps_1pct_low'] = [math]::Round([double]$r.series[0].values[0][1], 2) }
+    }
+    if ($apps.Count -gt 1) { $out['sampled_fps_apps'] = $apps.Count }
+
+    # ---- coverage: a reading every system has (CPU temperature, else memory load), by interval
+    foreach ($ref in @(
+            @{ Name = 'cpu_temp'; Q = "SELECT ""temp"" FROM ""hwinfo"" WHERE $w AND $cpu AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/" }
+            @{ Name = 'memory_load'; Q = "SELECT ""other"" FROM ""hwinfo"" WHERE $w AND ""sensorName"" =~ /^System: / AND ""readingName"" = 'Physical Memory Load'" })) {
+        $r = & $query "coverage_$($ref.Name)" $ref.Q
+        $times = @(ConvertFrom-InfluxSeries $r | ForEach-Object { if ($_.time -is [datetime]) { $_.time.ToUniversalTime() } else { [DateTimeOffset]::Parse("$($_.time)", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime } })
+        if ($times.Count) {
+            $cov = Get-TelemetryCoverage -SampleTimes $times -Start $Start -End $End -IntervalSec $IntervalSec
+            if ($cov) { foreach ($k in $cov.Keys) { $out[$k] = $cov[$k] }; $out['samples'] = $times.Count; $out['coverage_source'] = $ref.Name; $out['interval_s'] = $IntervalSec }
+            break
+        }
+    }
+    if ($failed.Count) { $out['telemetry_failed'] = ($failed -join ',') }
     $out
 }
-
 function Compare-BenchmarkResult {
     <#
     Metric-by-metric comparison of two sessions' results. Direction: +1 = higher is better,
@@ -173,4 +300,5 @@ function Compare-BenchmarkResult {
 }
 
 Export-ModuleMember -Function ConvertTo-LocalTime, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
-    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult
+    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu,
+    Select-BenchmarkApp, Test-BenchmarkCaptureProcess

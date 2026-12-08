@@ -178,5 +178,13 @@ try {
 $failed = @($results | Where-Object { -not $_.Passed })
 Write-Host ("Lifecycle: {0} passed, {1} failed" -f ($results.Count - $failed.Count), $failed.Count)
 if ($ResultPath) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($ResultPath), (ConvertTo-Json -InputObject ([object[]]$results.ToArray()) -Depth 3), (New-Object Text.UTF8Encoding $false)) }
-if ($failed.Count) { Get-ChildItem $work -Filter *.log | ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 40 } }
+if ($failed.Count) {
+    Get-ChildItem $work -Filter *.log | ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+    # What Telegraf and the Service Control Manager said (synthetic test data only; no real host data on a runner).
+    $tlog = Join-Path $dataDir 'logs\telegraf.log'
+    if (Test-Path $tlog) { Write-Host '---- telegraf.log (last 60 lines)'; Get-Content $tlog -Tail 60 }
+    Write-Host '---- System log: Service Control Manager (last 15)'
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-30) } -MaxEvents 15 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($_.Message -replace '\s+', ' ')" }
+}
 exit $(if ($failed.Count) { 1 } else { 0 })

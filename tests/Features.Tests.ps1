@@ -4,8 +4,10 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'scripts\Influx.psm1') -Force
     Import-Module (Join-Path $script:Repo 'scripts\ConfigSnapshot.psm1') -Force
     Import-Module (Join-Path $script:Repo 'scripts\Benchmark.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\HardwareProfile.psm1') -Force
     Import-Module (Join-Path $script:Repo 'scripts\Incident.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force      # ConvertTo-TomlString etc. used directly
     $script:Telegraf = Get-TestTelegraf
 }
 
@@ -107,6 +109,93 @@ Describe 'Frame-time statistics' {
     }
     It 'returns nothing for fewer than 2 valid frames' {
         Get-FrameTimeStats -FrameTimesMs @(0.0, -1, 10) | Should -BeNullOrEmpty
+    }
+    It 'excludes frames over the limit visibly (counted, longest kept) and keeps all with -MaxFrameTimeMs 0' {
+        $ft = [double[]](@(10.0) * 100 + @(15000.0) + @(0.0))
+        $s = Get-FrameTimeStats -FrameTimesMs $ft
+        $s.frames | Should -Be 100
+        $s.frames_excluded | Should -Be 1
+        $s.excluded_max_ms | Should -Be 15000
+        $s.frames_invalid | Should -Be 1
+        $s.capture_duration_s | Should -Be 1
+        $s.Contains('duration_s') | Should -BeFalse          # never an ambiguous "duration"
+        $all = Get-FrameTimeStats -FrameTimesMs $ft -MaxFrameTimeMs 0
+        $all.frames | Should -Be 101
+        $all.frametime_max_ms | Should -Be 15000
+    }
+}
+
+Describe 'Benchmark telemetry coverage (interval-aware)' {
+    BeforeAll {
+        $script:t0 = [datetime]::new(2026, 12, 8, 12, 0, 0, [DateTimeKind]::Utc)
+        function New-Times([double]$Step, [int]$Seconds, [double[]]$Skip = @()) {
+            @(for ($x = 0.2; $x -lt $Seconds; $x += $Step) { if (-not @($Skip | Where-Object { $x -ge $_ -and $x -lt $_ + 30 }).Count) { $t0.AddSeconds($x) } })
+        }
+    }
+    It 'is 100% for a full session polled every <S> s' -ForEach @(@{ S = 1 }, @{ S = 2 }, @{ S = 10 }) {
+        $c = Get-TelemetryCoverage -SampleTimes (New-Times $S 600) -Start $t0 -End $t0.AddSeconds(600) -IntervalSec $S
+        $c.coverage_pct | Should -Be 100
+        $c.largest_gap_s | Should -BeLessOrEqual ($S + 0.5)
+    }
+    It 'shows a 30 s hole in the middle (collector restart) as missing intervals and as the largest gap' {
+        $c = Get-TelemetryCoverage -SampleTimes (New-Times 1 300 -Skip 100) -Start $t0 -End $t0.AddSeconds(300) -IntervalSec 1
+        $c.coverage_pct | Should -Be 90
+        $c.largest_gap_s | Should -BeGreaterOrEqual 30
+    }
+    It 'is not fooled by duplicates: extra samples elsewhere cannot fill a gap' {
+        $times = @(New-Times 1 300 -Skip 100) + @(New-Times 1 99) + @(New-Times 1 99)      # the first 99 s three times
+        (Get-TelemetryCoverage -SampleTimes $times -Start $t0 -End $t0.AddSeconds(300) -IntervalSec 1).coverage_pct | Should -Be 90
+    }
+    It 'treats a 10 s poller as fully covered, where counting against 1 s would claim 10%' {
+        (Get-TelemetryCoverage -SampleTimes (New-Times 10 600) -Start $t0 -End $t0.AddSeconds(600) -IntervalSec 10).coverage_pct | Should -Be 100
+        (Get-TelemetryCoverage -SampleTimes (New-Times 10 600) -Start $t0 -End $t0.AddSeconds(600) -IntervalSec 1).coverage_pct | Should -Be 10
+    }
+    It 'returns nothing for a window shorter than one interval, and 0% for no samples' {
+        Get-TelemetryCoverage -SampleTimes @() -Start $t0 -End $t0.AddSeconds(5) -IntervalSec 10 | Should -BeNullOrEmpty
+        (Get-TelemetryCoverage -SampleTimes @() -Start $t0 -End $t0.AddSeconds(60) -IntervalSec 1).coverage_pct | Should -Be 0
+    }
+    It 'reads the installer interval format' { ConvertTo-IntervalSeconds '500ms' | Should -Be 0.5; ConvertTo-IntervalSeconds '2s' | Should -Be 2; ConvertTo-IntervalSeconds '1m' | Should -Be 60 }
+}
+
+Describe 'Benchmark GPU and application selection' {
+    It 'picks <Want> (<Sel>) for loads <Name>' -ForEach @(
+        @{ Name = 'one GPU'; L = @{ 0 = 97.0 }; R = -1; Want = 0; Sel = 'only' }
+        @{ Name = 'iGPU idle, dGPU busy'; L = @{ 0 = 3.0; 1 = 98.0 }; R = -1; Want = 1; Sel = 'busiest' }
+        @{ Name = 'two busy GPUs'; L = @{ 0 = 90.0; 1 = 85.0 }; R = -1; Want = 0; Sel = 'ambiguous' }
+        @{ Name = 'nothing busy'; L = @{ 0 = 1.0; 1 = 2.0 }; R = -1; Want = 1; Sel = 'ambiguous' }
+        @{ Name = 'explicit request'; L = @{ 0 = 90.0; 1 = 85.0 }; R = 1; Want = 1; Sel = 'explicit' }
+        @{ Name = 'no readings'; L = @{}; R = -1; Want = 0; Sel = 'unknown' }
+    ) {
+        $r = Select-BenchmarkGpu -Loads $L -Requested $R
+        $r.Index | Should -Be $Want
+        $r.Selection | Should -Be $Sel
+    }
+    It 'never blends apps: picks the game, not the desktop or a browser with more samples' {
+        $apps = @([pscustomobject]@{ App = 'dwm'; Samples = 900; Fps = 144 }, [pscustomobject]@{ App = 'chrome'; Samples = 800; Fps = 60 },
+                  [pscustomobject]@{ App = 'Cyberpunk2077'; Samples = 600; Fps = 87 }, [pscustomobject]@{ App = 'Discord'; Samples = 500; Fps = 30 })
+        $ex = (Get-DefaultPresentMonExclude) -join '|'
+        (Select-BenchmarkApp -Apps $apps -ExcludePattern $ex).App | Should -Be 'Cyberpunk2077'
+        (Select-BenchmarkApp -Apps $apps -Game 'chrome.exe' -ExcludePattern $ex).App | Should -Be 'chrome'
+        Select-BenchmarkApp -Apps @($apps[0]) -ExcludePattern $ex | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'PresentMon process identity (no killing a reused PID)' {
+    BeforeAll {
+        $script:rec = [pscustomobject]@{ pid = 4242; path = 'C:\Tools\PresentMon.exe'; startUtc = '2026-12-08T20:00:00.0000000Z' }
+        function New-Proc([string]$Path, [datetime]$Start) { [pscustomobject]@{ Id = 4242; Path = $Path; StartTime = $Start } }
+    }
+    It 'accepts the same executable started at the recorded time' {
+        (Test-BenchmarkCaptureProcess -Process (New-Proc 'C:\Tools\PresentMon.exe' ([datetime]'2026-12-08T20:00:01Z')) -Recorded $rec).Ours | Should -BeTrue
+    }
+    It 'refuses <Case>' -ForEach @(
+        @{ Case = 'a different program with the same id'; P = 'C:\Games\game.exe'; S = '2026-12-08T20:00:00Z' }
+        @{ Case = 'PresentMon started later (id reused after a reboot)'; P = 'C:\Tools\PresentMon.exe'; S = '2026-12-09T08:00:00Z' }
+    ) { (Test-BenchmarkCaptureProcess -Process (New-Proc $P ([datetime]$S)) -Recorded $rec).Ours | Should -BeFalse }
+    It 'refuses a session recorded without a start time, and reports a missing process' {
+        $old = [pscustomobject]@{ pid = 4242; path = 'C:\Tools\PresentMon.exe' }
+        (Test-BenchmarkCaptureProcess -Process (New-Proc 'C:\Tools\PresentMon.exe' (Get-Date)) -Recorded $old).Ours | Should -BeFalse
+        (Test-BenchmarkCaptureProcess -Process $null -Recorded $rec).Reason | Should -Be 'not running'
     }
 }
 

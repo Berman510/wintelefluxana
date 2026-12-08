@@ -474,9 +474,12 @@ try {
         $null = Invoke-Native 'sc.exe' @('description', $ServiceName, 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).') 'Setting the service description'
         $null = Invoke-Native 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
         $startedAt = [DateTime]::UtcNow
-        Start-Service -Name $ServiceName
+        # If Telegraf will not start, say why: its own errors from this start, not just "see the log".
+        $whyNot = { $e = @(Get-TelegrafLogError -Path (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt.AddSeconds(-2) | Select-Object -Last 3 | ForEach-Object { $_ -replace '^\S+\s+E!\s+', '' })
+                    if ($e.Count) { " Telegraf reported: $($e -join ' | ')" } else { " See $(Join-Path $DataDir 'logs\telegraf.log') and the System event log (Service Control Manager)." } }
+        try { Start-Service -Name $ServiceName -ErrorAction Stop } catch { Start-Sleep -Seconds 2; Fail 4 "The $ServiceName service did not start: $($_.Exception.Message).$(& $whyNot)" }
         Start-Sleep -Seconds 10
-        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting. See $(Join-Path $DataDir 'logs\telegraf.log')." }
+        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
         Ok "'$ServiceName' is running (delayed auto-start, restarts on failure)"
 
         # ========================================================== verify delivery
