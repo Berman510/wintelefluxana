@@ -67,7 +67,7 @@ jobs:
           if ($env:BASE -and $env:BASE -notmatch '^0+$') { $base = "$(git show "$($env:BASE):VERSION" 2>$null)".Trim() }
           $problems = @(Test-VersionBump -Version $version -BaseVersion $base -Tags @(git tag --list 'v*'))
           if ($problems.Count) { $problems | ForEach-Object { Write-Host "::error file=VERSION::$_" }; exit 1 }
-          if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } else { Write-Host "VERSION $base -> $version: merging releases v$version." }
+          if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } else { Write-Host "VERSION ${base} -> ${version}: merging releases v${version}." }
   test:
     name: Unit tests and lint
     needs: changes
