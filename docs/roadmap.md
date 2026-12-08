@@ -80,11 +80,11 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-3.2 | Manifest written after commit | P1 | todo | |
 | R2-3.3 | Rollback does not restore service account, description, recovery actions, profile | P1 | todo | |
 | R2-3.4 | `Write-RestrictedFile` deletes before writing (not atomic) | P1 | done | `Write-AtomicBytes`: temp file in the same folder (admin-only ACL from creation), flushed write-through, `MoveFileEx` replace; optional backup. Used by `Write-RestrictedFile` (manifest, telegraf.conf) and `Write-Utf8File` (benchmark sessions, profiles); the config-watch state uses `File.Replace` inline. Unit tests: replace, failed replace keeps old content, no temp leftovers, backup (synthetic) |
-| R2-3.5 | Some options (`OutageMinutes`, `NoConfigWatch`, custom Telegraf version...) not persisted | P1 | todo | |
+| R2-3.5 | Some options (`OutageMinutes`, `NoConfigWatch`, custom Telegraf version...) not persisted | P1 | partial | `-OutageMinutes` and `-NoConfigWatch` were not even install options: added, passed to the config, saved and restored (explicit `-X:$false` overrides). Telegraf version recorded, deliberately not restored (upgrade = pinned). `Repo.Tests` fails if a new install parameter is neither saved+restored nor listed as one-off with a reason. Still todo: an upgrade round-trip in the lifecycle test; a custom `-DataDir` must be passed again to find its manifest |
 | R2-4.1 | Reparse points/junctions in privileged file operations | P1 | todo | |
 | R2-4.2 | Deletion authorised by path syntax, not recorded ownership | P1 | todo | |
 | R2-4.3 | ACLs of every file the SYSTEM service runs | P1 | partial | Install folder (and parents we create) admin-only and Administrator-owned; owner now part of the check. Still todo: per-file check of existing children and ancestors |
-| R2-5.1 | Old `telegraf.log` errors can cause a false rollback | P1 | todo | |
+| R2-5.1 | Old `telegraf.log` errors can cause a false rollback | P1 | done | `Get-TelegrafLogError` counts only output errors timestamped after this service start (timezone-aware, malformed lines ignored, shared read); unit-tested with a synthetic log. Rotation during verification can only hide errors, not invent them (documented in the function) |
 | R2-5.2 | Verification could be satisfied by another collector's data | P1 | todo | |
 | R2-5.3 | Only `--input-filter cpu` is tested before install | P1 | todo | |
 | R2-6.1 | Benchmark coverage assumes 1 s sampling and caps at 100% | P2 | todo | |

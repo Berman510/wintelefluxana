@@ -143,3 +143,29 @@ Describe 'Shipped examples and fixtures are safe to publish' {
         }
     }
 }
+Describe 'Install options survive upgrade and repair' {
+    It 'every install.ps1 parameter is either recorded and restored, or listed here as one-off with a reason' {
+        $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+        $params = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        $oneOff = @{
+            Force = 'action'; GenerateOnly = 'mode'; Validate = 'mode'; Upgrade = 'mode'; Repair = 'mode'; Interactive = 'UI'; NonInteractive = 'UI'
+            OutputDir = 'where generated files go this run'; SkipVerify = 'this run'; VerifyTimeoutSec = 'this run'; MigrateLegacy = 'one-time migration'; KeepLegacy = 'one-time migration'
+            Password = 'secret: kept in the service environment, never in the manifest'; Token = 'secret'; ReadUsername = 'verification only'; ReadPassword = 'secret'; ReadToken = 'secret'
+            GrafanaToken = 'secret'; GrafanaAdminPassword = 'secret'; GrafanaUrl = 'dashboard import target this run'
+            ProfilePath = 'repair reuses the installed profile; upgrade re-detects hardware'; ExtraProfiles = 'dashboard merge input this run'
+            TelegrafVersion = 'recorded, not restored: upgrade moves to the pinned version'; AllowUnpinnedTelegraf = 'goes with -TelegrafVersion'
+            CaCertificate = 'restored from the installed copy (special case)'; Local = 'restored from the manifest mode'
+        }
+        $text = [IO.File]::ReadAllText($path)
+        $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value
+        $saved = [regex]::Match($text, '(?s)\$settings = \[ordered\]@\{(.*?)\n    \$paths').Groups[1].Value
+        $saved | Should -Not -BeNullOrEmpty
+        $missing = foreach ($p in $params | Where-Object { -not $oneOff.ContainsKey($_) }) {
+            $key = $p.Substring(0, 1).ToLower() + $p.Substring(1)
+            if ($saved -notmatch "\b$key\s*=") { "$p not saved in the manifest" }
+            if ($restore -notmatch "\b$p\b") { "$p not restored on upgrade/repair" }
+        }
+        @($missing) | Should -BeNullOrEmpty
+    }
+}

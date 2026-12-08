@@ -33,8 +33,8 @@ numbers, user names and the computer's network identity are never collected.
 
 The check runs inside the Telegraf service as an `[[inputs.exec]]` input (PowerShell,
 10-minute interval, 2-minute timeout). To turn it off, generate the config with
-`-NoConfigWatch` (`.\scripts\New-TelegrafConfig.ps1 -NoConfigWatch`, or reinstall with that
-option).
+`-NoConfigWatch`: `.\install.ps1 -Upgrade -NoConfigWatch` (remembered for later upgrades; turn it
+back on with `-NoConfigWatch:$false`), or `.\scripts\New-TelegrafConfig.ps1 -NoConfigWatch`.
 
 To see what is recorded right now, or to test the check without writing anything:
 

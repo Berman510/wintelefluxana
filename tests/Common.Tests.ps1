@@ -49,6 +49,28 @@ Describe 'URL checks' {
     It 'does not flag https' { Test-InsecureTransport 'https://influx.example:8086' | Should -BeFalse }
 }
 
+Describe 'Get-TelegrafLogError (install verification reads only the current start)' {
+    It 'ignores errors from before the service start, other levels, other plugins and malformed lines' {
+        $log = Join-Path $TestDrive 'telegraf.log'
+        [IO.File]::WriteAllLines($log, [string[]]@(
+            '2026-12-01T10:00:00Z E! [outputs.influxdb] When writing to [http://192.0.2.10:8086]: 401 Unauthorized'   # old run
+            '2026-12-01T10:00:10Z E! [outputs.influxdb] When writing to [http://192.0.2.10:8086]: 401 Unauthorized'   # old run
+            '2026-12-08T05:00:01Z I! Starting Telegraf 1.40.4'
+            '2026-12-08T05:00:05Z E! [inputs.nvidia_smi] executable not found'                                         # optional input
+            '2026-12-08T05:00:20Z W! [outputs.influxdb] Metric buffer overflow'
+            '2026-12-08T05:00:21Z E! [outputs.influxdb] When writing to [http://192.0.2.10:8086]: timeout'           # this run
+            'garbage E! [outputs.influxdb] no timestamp'
+            '2026-12-08T13:00:31+08:00 E! [outputs.influxdb] timezone offset'                                          # = 05:00:31Z
+        ))
+        $since = [DateTime]::new(2026, 12, 8, 5, 0, 0, [DateTimeKind]::Utc)
+        $e = @(Get-TelegrafLogError -Path $log -Since $since -Plugin 'outputs.')
+        $e | Should -HaveCount 2
+        $e[0] | Should -Match 'timeout'
+        @(Get-TelegrafLogError -Path $log -Since $since) | Should -HaveCount 3
+    }
+    It 'returns nothing for a missing log' { @(Get-TelegrafLogError -Path (Join-Path $TestDrive 'none.log') -Since (Get-Date)) | Should -HaveCount 0 }
+}
+
 Describe 'Atomic file replacement' {
     BeforeEach { $script:d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $script:d | Out-Null }
     It 'creates, then replaces content, leaving no temporary files' {

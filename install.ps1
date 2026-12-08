@@ -84,7 +84,9 @@ param(
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
-    [int]$BufferLimit = 0,                          # 0 = sized for ~5 minutes of outage
+    [int]$BufferLimit = 0,                          # 0 = sized for -OutageMinutes of outage
+    [ValidateRange(1, 1440)][int]$OutageMinutes = 5, # outage the memory buffer should cover (when -BufferLimit is 0)
+    [switch]$NoConfigWatch,                         # no driver/BIOS/Windows change markers (Watch-ConfigChanges.ps1)
     [switch]$DiskBuffer,                            # keep unsent metrics on disk across Telegraf restarts
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$DashboardTitle = 'Gaming PC Health & Performance',
@@ -165,12 +167,12 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'NoConfigWatch') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -352,7 +354,7 @@ try {
     $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
-        DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+        OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
     & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
@@ -469,7 +471,8 @@ try {
                         if ($n -gt 0) { $delivery = 'verified'; Ok "$n new HWiNFO values arrived from $env:COMPUTERNAME since the service started"; break }
                     } catch { Write-Verbose "Verification query failed (will retry): $_" }
                 }
-                $errs = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match ' E! ' -and $_ -match 'outputs\.' })
+                # Only this start's errors: the log survives upgrades, and old write errors must not roll back a working install.
+                $errs = @(Get-TelegrafLogError -Path $log -Since $startedAt.AddSeconds(-2) -Plugin 'outputs.')
                 if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
                 if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
             }
@@ -548,7 +551,9 @@ try {
         interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
         dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
         installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-        retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan }
+        retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+        # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
+        telegrafVersion = $TelegrafVersion }
     $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
     if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
     $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `

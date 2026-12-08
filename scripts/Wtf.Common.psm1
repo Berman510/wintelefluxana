@@ -137,6 +137,32 @@ if (-not ('Wtf.NativeFile' -as [type])) {
     Add-Type -Namespace Wtf -Name NativeFile -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string existing, string replacement, int flags);'
 }
 
+function Get-TelegrafLogError {
+    <#
+    Error lines ("<RFC3339 time> E! [plugin] ...") logged at or after -Since (UTC), optionally only
+    for plugins starting with -Plugin (e.g. 'outputs.'). Lines without a parsable timestamp are
+    ignored rather than guessed. Reads only the current log file: Telegraf rotates at 10 MB, and a
+    rotation during the few minutes of verification would at worst hide errors, never invent them.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][DateTime]$Since, [string]$Plugin)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $sinceUtc = $Since.ToUniversalTime()
+    # Shared read: Telegraf keeps the file open.
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    $sr = New-Object IO.StreamReader($fs)
+    try {
+        while ($null -ne ($line = $sr.ReadLine())) {
+            if ($line -notmatch '^(\S+)\s+E!\s+(?:\[([^\]]+)\])?') { continue }
+            $p = $Matches[2]
+            $t = [DateTimeOffset]::MinValue
+            if (-not [DateTimeOffset]::TryParse($Matches[1], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$t)) { continue }
+            if ($t.UtcDateTime -lt $sinceUtc) { continue }
+            if ($Plugin -and -not ("$p".StartsWith($Plugin, [StringComparison]::OrdinalIgnoreCase))) { continue }
+            $line
+        }
+    } finally { $sr.Dispose() }
+}
+
 function Write-AtomicBytes {
     <#
     Writes a file so that readers (and a crash or power loss) see either the old or the complete
@@ -415,6 +441,6 @@ function Test-WintelefluxanaConfig {
 }
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
-    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
+    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, Get-ServiceConfigPath, Test-WintelefluxanaConfig
