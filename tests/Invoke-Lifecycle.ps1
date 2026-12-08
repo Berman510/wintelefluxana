@@ -94,6 +94,19 @@ try {
     $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
     $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf')
 
+    Test-Step 'refuses an install folder that holds files it did not create' {
+        $foreign = Join-Path $env:SystemDrive ('wtf-lc-foreign-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '\telegraf')
+        New-Item -ItemType Directory -Force -Path $foreign | Out-Null
+        Set-Content -LiteralPath (Join-Path $foreign 'not-ours.txt') -Value 'keep me'
+        try {
+            $code = Invoke-Installer ($base + @('-InstallDir', $foreign, '-SkipVerify')) -WithPassword
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Content -LiteralPath (Join-Path $foreign 'not-ours.txt')) -eq 'keep me') 'foreign file touched'
+            Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service created anyway'
+            Assert (-not (Test-Path $manifest)) 'manifest written anyway'
+        } finally { Remove-Item -LiteralPath (Split-Path -Parent $foreign) -Recurse -Force -ErrorAction SilentlyContinue }
+        'exit 2, nothing changed'
+    }
     Test-Step 'failed verification rolls a fresh install back completely' {
         $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30')) -WithPassword
         Assert ($code -eq 4) "exit $code, expected 4"

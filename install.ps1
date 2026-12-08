@@ -198,7 +198,20 @@ try {
     if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
     if (-not $Local -and -not $InfluxUrl) { Fail 2 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.' }
     if (-not (Test-SafeRemovalPath -Path $InstallDir) -or -not (Test-SafeRemovalPath -Path $DataDir)) {
-        Fail 2 "-InstallDir and -DataDir must be dedicated folders at least two levels deep (got '$InstallDir', '$DataDir')."
+        Fail 2 "-InstallDir and -DataDir must be dedicated folders at least two levels deep, not reached through a junction or link (got '$InstallDir', '$DataDir')."
+    }
+    # Uninstall and rollback delete these folders: never adopt one that already holds someone else's files.
+    if (-not $GenerateOnly) {
+        foreach ($kind in 'InstallDir', 'DataDir') {
+            $dir = Get-Variable -Name $kind -ValueOnly
+            $key = $kind.Substring(0, 1).ToLower() + $kind.Substring(1)              # installDir / dataDir
+            $was = if ($manifest -and $manifest.paths -and $manifest.paths.PSObject.Properties[$key]) { "$($manifest.paths.PSObject.Properties[$key].Value)" } else { '' }
+            $recorded = $was -and ([IO.Path]::GetFullPath($was).TrimEnd('\') -ieq [IO.Path]::GetFullPath($dir).TrimEnd('\'))
+            $foreign = @(Get-UnownedEntry -Path $dir -Kind $kind)
+            if (-not $recorded -and $foreign.Count) {
+                Fail 2 "-$kind '$dir' already contains files wintelefluxana did not create ($(($foreign | Select-Object -First 3) -join ', ')). Nothing was changed. Choose a new or empty folder."
+            }
+        }
     }
     if (-not $TelegrafVersion) { $TelegrafVersion = (Get-WtfDependency 'telegraf').version }
 

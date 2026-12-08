@@ -264,6 +264,9 @@ function Test-SafeRemovalPath {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Path, [string[]]$Under)
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     if ($Path -match '[*?]' -or $Path -notmatch '^[A-Za-z]:\\') { return $false }   # fully qualified local paths only (not UNC, not drive-relative 'C:x')
+    if ($Path.Substring(2).Contains(':')) { return $false }                           # alternate data stream syntax (file:stream)
+    if ($Path -match '^\\\\[?.]\\') { return $false }                                 # device / long-path prefixes
+    if (Find-ReparsePointInPath -Path $Path) { return $false }                        # reached through a junction or link
     try { $full = [IO.Path]::GetFullPath($Path).TrimEnd('\') } catch { return $false }
     if (-not [IO.Path]::IsPathRooted($Path) -or $full -notmatch '^[A-Za-z]:\\') { return $false }
     if (($full.Substring(3).Split('\') | Where-Object { $_ }).Count -lt 2) { return $false }
@@ -288,11 +291,64 @@ function Test-SafeRemovalPath {
     $true
 }
 
+function Find-ReparsePointInPath {
+    <#
+    The first existing component of $Path (itself or an ancestor, below the drive root) that is a
+    junction, symbolic link or other reparse point; $null if none. Through one of those, a path that
+    looks like it is inside a project folder can really be somewhere else.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $p = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    while ($p -and $p.Length -gt 3) {
+        if ([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) {
+            if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { return $p }
+        }
+        $p = [IO.Path]::GetDirectoryName($p)
+    }
+    $null
+}
+
+function Remove-TreeNoFollow {
+    # Deletes a folder tree without ever entering a junction or symbolic link: links are removed
+    # as links. (Remove-Item -Recurse in Windows PowerShell 5.1 can delete through a junction.)
+    param([Parameter(Mandatory)][string]$Directory)
+    foreach ($e in [IO.Directory]::GetFileSystemEntries($Directory)) {
+        $a = [IO.File]::GetAttributes($e)
+        if ($a -band [IO.FileAttributes]::ReparsePoint) {
+            if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($e, $false) } else { [IO.File]::Delete($e) }
+        } elseif ($a -band [IO.FileAttributes]::Directory) {
+            Remove-TreeNoFollow -Directory $e
+        } else {
+            if ($a -band [IO.FileAttributes]::ReadOnly) { [IO.File]::SetAttributes($e, ($a -band -bnot [IO.FileAttributes]::ReadOnly)) }
+            [IO.File]::Delete($e)
+        }
+    }
+    [IO.Directory]::Delete($Directory, $false)
+}
+
+# Names wintelefluxana creates in its folders. Anything else there is not ours to delete.
+$script:OwnedNames = @{
+    InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|\..+\.tmp)$'
+    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|config-state\.json(\.tmp)?|logs|backups|buffer|\..+\.tmp)$'
+}
+
+function Get-UnownedEntry {
+    <# Names in an install or data folder that wintelefluxana did not create (empty if none or missing). #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('InstallDir', 'DataDir')][string]$Kind)
+    if (-not [IO.Directory]::Exists($Path)) { return }
+    @(Get-ChildItem -LiteralPath $Path -Force | Where-Object { $_.Name -notmatch $script:OwnedNames[$Kind] } | ForEach-Object { $_.Name })
+}
+
 function Remove-SafePath {
-    <# Recursive delete guarded by Test-SafeRemovalPath; throws instead of deleting an unsafe path. #>
+    <#
+    Recursive delete guarded by Test-SafeRemovalPath (which also refuses paths reached through a
+    junction or link); never follows links inside the tree. Throws instead of deleting an unsafe path.
+    #>
     param([Parameter(Mandatory)][string]$Path, [string[]]$Under)
     if (-not (Test-SafeRemovalPath -Path $Path -Under $Under)) { throw "Refusing to delete '$Path': not a safe, project-owned path." }
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force }
+    $full = [IO.Path]::GetFullPath($Path)
+    if ([IO.Directory]::Exists($full)) { Remove-TreeNoFollow -Directory $full }
+    elseif ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
 }
 
 # ------------------------------------------------------------------ native processes
@@ -533,5 +589,5 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig

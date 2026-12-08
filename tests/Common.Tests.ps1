@@ -191,6 +191,64 @@ Describe 'Protected install directory' {
         Test-AdminOnlyAcl -Path $dir -Explain | Should -Match '^owned by '
     }
 }
+Describe 'Deletion never follows junctions or links' {
+    # Everything happens inside a temporary folder: "outside" is a sibling folder that must survive.
+    BeforeEach {
+        $script:base = Join-Path ([IO.Path]::GetTempPath()) ('wtf-rp-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $script:outside = Join-Path $script:base 'outside'; $script:proj = Join-Path $script:base 'proj\data'
+        New-Item -ItemType Directory -Force -Path $script:outside, $script:proj | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:outside 'keep.txt') -Value 'precious'
+        function New-Junction([string]$Link, [string]$Target) { $null = Invoke-Native 'cmd.exe' @('/d', '/c', 'mklink', '/J', $Link, $Target) -Quiet }
+    }
+    AfterEach {
+        # Remove links as links first, so cleanup itself cannot follow them.
+        Get-ChildItem -LiteralPath $script:base -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue | ForEach-Object { [IO.Directory]::Delete($_.FullName, $false) }
+        Remove-Item -LiteralPath $script:base -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'removes a junction inside the tree as a link, leaving its target intact' {
+        New-Junction (Join-Path $script:proj 'evil') $script:outside
+        Set-Content -LiteralPath (Join-Path $script:proj 'own.txt') -Value 'x'
+        Remove-SafePath -Path $script:proj
+        Test-Path -LiteralPath $script:proj | Should -BeFalse
+        Get-Content -LiteralPath (Join-Path $script:outside 'keep.txt') | Should -Be 'precious'
+    }
+    It 'refuses a path whose ancestor is a junction' {
+        $link = Join-Path $script:base 'proj\linked'
+        New-Junction $link $script:outside
+        Find-ReparsePointInPath (Join-Path $link 'sub') | Should -Be $link
+        Test-SafeRemovalPath -Path (Join-Path $link 'sub') | Should -BeFalse
+        { Remove-SafePath -Path $link } | Should -Throw '*Refusing*'
+        Get-Content -LiteralPath (Join-Path $script:outside 'keep.txt') | Should -Be 'precious'
+    }
+    It 'removes a symbolic link to a folder as a link (where this account may create one)' {
+        $sl = Join-Path $script:proj 'sym'
+        try { New-Item -ItemType SymbolicLink -Path $sl -Target $script:outside -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because 'creating symbolic links needs Developer Mode or elevation'; return }
+        Remove-SafePath -Path $script:proj
+        Get-Content -LiteralPath (Join-Path $script:outside 'keep.txt') | Should -Be 'precious'
+    }
+    It 'refuses alternate data streams, device prefixes and ".." that climbs to a protected folder' {
+        Test-SafeRemovalPath -Path ($script:proj + ':stream') | Should -BeFalse
+        Test-SafeRemovalPath -Path ('\\?\' + $script:proj) | Should -BeFalse
+        Test-SafeRemovalPath -Path (Join-Path $env:ProgramData 'wintelefluxana\..\..') | Should -BeFalse
+        Test-SafeRemovalPath -Path $script:proj | Should -BeTrue
+    }
+}
+
+Describe 'Get-UnownedEntry (only our files are deleted)' {
+    It 'lists names wintelefluxana did not create, per folder kind' {
+        $d = Join-Path $TestDrive 'data'; New-Item -ItemType Directory -Force -Path (Join-Path $d 'logs'), (Join-Path $d 'backups') | Out-Null
+        foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'config-state.json', 'family-photos.zip') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        Get-UnownedEntry -Path $d -Kind DataDir | Should -Be @('family-photos.zip')
+        $i = Join-Path $TestDrive 'bin'; New-Item -ItemType Directory -Path $i | Out-Null
+        foreach ($n in 'telegraf.exe', 'hwinfo-telegraf-plugin.exe', 'Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1') { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
+        @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
+        Set-Content -LiteralPath (Join-Path $i 'telegraf.conf') -Value x      # belongs in the data folder, not here
+        Get-UnownedEntry -Path $i -Kind InstallDir | Should -Be @('telegraf.conf')
+        @(Get-UnownedEntry -Path (Join-Path $TestDrive 'missing') -Kind DataDir) | Should -HaveCount 0
+    }
+}
+
 Describe 'Test-SafeRemovalPath' {
     $bad = @(
         @{ P = '' }, @{ P = 'C:\' }, @{ P = 'C:' }, @{ P = $env:SystemRoot }, @{ P = $env:ProgramFiles }, @{ P = $env:ProgramData },

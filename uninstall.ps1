@@ -88,8 +88,19 @@ function Stop-ProcessesUnder([string[]]$roots) {
         $p = $_.ExecutablePath; $p -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
     } | ForEach-Object { if ($PSCmdlet.ShouldProcess("$($_.Name) (pid $($_.ProcessId))", 'Stop')) { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
 }
-function Remove-Folder([string]$path, [string[]]$under, [string]$what) {
+function Remove-Folder([string]$path, [string[]]$under, [string]$what, [string]$Kind) {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) { return }
+    if ($Kind) {
+        # Only what wintelefluxana created: if anything else is in there, delete our entries and keep the folder.
+        $foreign = @(Get-UnownedEntry -Path $path -Kind $Kind)
+        if ($foreign.Count) {
+            foreach ($e in Get-ChildItem -LiteralPath $path -Force | Where-Object { $_.Name -notin $foreign }) {
+                if ($PSCmdlet.ShouldProcess($e.FullName, "Delete ($what)")) { Remove-SafePath -Path $e.FullName -Under @($path) }
+            }
+            Write-Warning "Kept ${path}: it also contains files wintelefluxana did not create ($(($foreign | Select-Object -First 3) -join ', '))."
+            return
+        }
+    }
     if (-not (Test-SafeRemovalPath -Path $path -Under $under)) { Write-Warning "Not deleting '$path': it is not a safe, project-owned folder."; return }
     if ($PSCmdlet.ShouldProcess($path, "Delete folder ($what)")) { Remove-SafePath -Path $path -Under $under; Info "Deleted $path" }
 }
@@ -119,12 +130,12 @@ try {
         }
         if (-not $KeepFiles) {
             $installRoot = $m.paths.installRoot; $dataRoot = $m.paths.dataRoot
-            Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files'
+            Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files' -Kind InstallDir
             Remove-Folder $m.paths.localInfluxDb @($installRoot) 'local InfluxDB program files'
             Remove-Folder $m.paths.localGrafana @($installRoot) 'local Grafana program files'
             if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
-            Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups'
+            Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir
             if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) {
                 # The manifest, the copy kept by the last upgrade, and the record of an unfinished install.
                 foreach ($p in $manifestPath, "$manifestPath.previous", (Join-Path $DataRoot 'install-transaction.json')) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
