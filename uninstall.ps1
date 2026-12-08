@@ -125,7 +125,10 @@ try {
             if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups'
-            if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) { Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue }
+            if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) {
+                # The manifest, the copy kept by the last upgrade, and the record of an unfinished install.
+                foreach ($p in $manifestPath, "$manifestPath.previous", (Join-Path $DataRoot 'install-transaction.json')) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+            }
             if ($RemoveData) { Remove-Folder $dataRoot $null 'all local data (InfluxDB history, Grafana settings)' }
             elseif (@(Get-ChildItem -LiteralPath $dataRoot -Force -ErrorAction SilentlyContinue).Count) { Info "Kept $dataRoot (local InfluxDB data / Grafana settings). Re-run with -RemoveData to delete it." }
             else { Remove-Folder $dataRoot $null 'empty data folder' }

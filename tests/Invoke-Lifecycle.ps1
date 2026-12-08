@@ -133,11 +133,21 @@ try {
     }
     Test-Step 'failed upgrade rolls back to the previous running install' {
         $before = (Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash
+        $manifestBefore = (Get-FileHash $manifest).Hash
+        # Distinctive settings the upgrade overwrites; the rollback must put exactly these back.
+        & sc.exe description $svc 'lifecycle: custom description' | Out-Null
+        & sc.exe failure $svc reset= 1234 actions= restart/7000/restart/8000 | Out-Null
+        $svcBefore = Get-ServiceInfo $svc
+        Assert ((@($svcBefore.FailureActions) -join ' ') -eq 'restart/7000 restart/8000') "test setup: recovery actions are '$($svcBefore.FailureActions -join ' ')'"
         $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', '30', '-Interval', '15s', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out3'))
         Assert ($code -eq 4) "exit $code, expected 4"
         Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
         Assert ((Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash -eq $before) 'config not restored'
-        'exit 4, previous config restored and running'
+        Assert ((Get-FileHash $manifest).Hash -eq $manifestBefore) 'install manifest changed'
+        $diff = @(Compare-ServiceInfo -Expected $svcBefore -Actual (Get-ServiceInfo $svc))
+        Assert (-not $diff.Count) "service settings not restored: $($diff -join '; ')"
+        Assert (-not (Test-Path (Join-Path (Split-Path -Parent $manifest) 'install-transaction.json'))) 'transaction record left behind after a clean rollback'
+        'exit 4; config, manifest, description and recovery actions restored; running'
     }
     Test-Step 'uninstall removes everything it installed' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')

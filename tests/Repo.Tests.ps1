@@ -159,7 +159,7 @@ Describe 'Install options survive upgrade and repair' {
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value
-        $saved = [regex]::Match($text, '(?s)\$settings = \[ordered\]@\{(.*?)\n    \$paths').Groups[1].Value
+        $saved = [regex]::Match($text, '(?s)\$settings = \[ordered\]@\{(.*?)\n\s+\$paths').Groups[1].Value
         $saved | Should -Not -BeNullOrEmpty
         $missing = foreach ($p in $params | Where-Object { -not $oneOff.ContainsKey($_) }) {
             $key = $p.Substring(0, 1).ToLower() + $p.Substring(1)

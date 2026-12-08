@@ -71,6 +71,60 @@ Describe 'Get-TelegrafLogError (install verification reads only the current star
     It 'returns nothing for a missing log' { @(Get-TelegrafLogError -Path (Join-Path $TestDrive 'none.log') -Since (Get-Date)) | Should -HaveCount 0 }
 }
 
+Describe 'Native command lines (Invoke-Native quoting)' {
+    BeforeAll {
+        if (-not ('WtfTest.Argv' -as [type])) {
+            Add-Type -Namespace WtfTest -Name Argv -MemberDefinition '[DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern System.IntPtr CommandLineToArgvW(string cmd, out int n); [DllImport("kernel32.dll")] public static extern System.IntPtr LocalFree(System.IntPtr p);'
+        }
+        function Split-WindowsCommandLine([string]$Line) {
+            $n = 0; $p = [WtfTest.Argv]::CommandLineToArgvW("x.exe $Line", [ref]$n)
+            try { @(for ($i = 1; $i -lt $n; $i++) { [Runtime.InteropServices.Marshal]::PtrToStringUni([Runtime.InteropServices.Marshal]::ReadIntPtr($p, $i * [IntPtr]::Size)) }) }
+            finally { [void][WtfTest.Argv]::LocalFree($p) }
+        }
+    }
+    It 'round-trips <Name> through the Windows argv parser' -ForEach @(
+        @{ Name = 'a service binPath with quotes'; V = '"C:\Program Files\wintelefluxana\telegraf\telegraf.exe" --config "C:\ProgramData\wintelefluxana\telegraf\telegraf.conf" --service-name wintelefluxana-telegraf' }
+        @{ Name = 'a plain word'; V = 'create' }, @{ Name = 'an empty string'; V = '' }, @{ Name = 'spaces'; V = 'wintelefluxana Telegraf' }
+        @{ Name = 'a trailing backslash'; V = 'C:\Program Files\x\' }, @{ Name = 'backslashes before a quote'; V = 'a\\"b' }, @{ Name = 'a lone quote'; V = '"' }
+    ) {
+        $args2 = @('binPath=', $V, 'start=', 'auto')
+        $line = ($args2 | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' '
+        Split-WindowsCommandLine $line | Should -Be $args2
+    }
+    It 'runs a program and returns its output and exit code' {
+        $out = Invoke-Native 'cmd.exe' @('/d', '/c', 'echo hello & echo oops 1>&2')
+        ($out -join ' ') | Should -Match 'hello'
+        ($out -join ' ') | Should -Match 'oops'
+        { Invoke-Native 'cmd.exe' @('/d', '/c', 'exit 3') -What 'exit-three' -Quiet } | Should -Throw '*exit-three failed (exit code 3)*'
+    }
+}
+
+Describe 'Service settings captured for rollback' {
+    It 'decodes recovery actions as the SCM stores them (and drops trailing "none", like sc qfailure)' {
+        # Bytes as found for a real service: reset 3600 s, 3 actions: restart 5000 ms, restart 5000 ms, none.
+        $b = [byte[]](0x10, 0x0e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0x14, 0, 0, 0, 1, 0, 0, 0, 0x88, 0x13, 0, 0, 1, 0, 0, 0, 0x88, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        $r = ConvertFrom-ServiceFailureAction $b
+        $r.ResetSeconds | Should -Be 3600
+        $r.Actions | Should -Be @('restart/5000', 'restart/5000')
+        (ConvertFrom-ServiceFailureAction $null).Actions | Should -HaveCount 0
+    }
+    It 'decodes reboot and run-command actions and a "none" between real ones' {
+        $b = [byte[]](@(0x80, 0x51, 1, 0) + @(0) * 8 + @(3, 0, 0, 0) + @(0x14, 0, 0, 0) + @(2, 0, 0, 0, 0xE8, 3, 0, 0) + @(0, 0, 0, 0, 0, 0, 0, 0) + @(3, 0, 0, 0, 0x10, 0x27, 0, 0))
+        (ConvertFrom-ServiceFailureAction $b).Actions | Should -Be @('reboot/1000', '/0', 'run/10000')
+    }
+    It 'accepts only accounts it can set back without a password: <A>' -ForEach @(
+        @{ A = 'LocalSystem'; R = $true }, @{ A = 'NT AUTHORITY\LocalService'; R = $true }, @{ A = 'NT AUTHORITY\NetworkService'; R = $true }
+        @{ A = '.\gamer'; R = $false }, @{ A = 'DOMAIN\svc-telegraf'; R = $false }, @{ A = 'NT SERVICE\telegraf'; R = $false }
+    ) { Test-RestorableServiceAccount $A | Should -Be $R }
+    It 'reports every restorable difference and ignores run state' {
+        $a = [pscustomobject]@{ PathName = 'x'; StartMode = 'Auto'; DelayedAutoStart = $true; Account = 'LocalSystem'; Description = 'd'; FailureReset = 86400; FailureActions = @('restart/10000'); State = 'Running' }
+        $b = $a.PSObject.Copy(); $b.State = 'Stopped'
+        @(Compare-ServiceInfo -Expected $a -Actual $b) | Should -HaveCount 0
+        $b.Description = 'other'; $b.FailureActions = @(); $b.DelayedAutoStart = $false
+        @(Compare-ServiceInfo -Expected $a -Actual $b) | Should -HaveCount 3
+    }
+}
+
 Describe 'Atomic file replacement' {
     BeforeEach { $script:d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $script:d | Out-Null }
     It 'creates, then replaces content, leaving no temporary files' {

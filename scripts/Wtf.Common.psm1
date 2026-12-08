@@ -296,6 +296,25 @@ function Remove-SafePath {
 }
 
 # ------------------------------------------------------------------ native processes
+function ConvertTo-WindowsArgument {
+    <#
+    Quotes one argument so that the program's standard argv parsing (CommandLineToArgvW / the MSVC
+    runtime) gets it back unchanged: quotes become \", backslashes before a quote or the closing
+    quote are doubled, and the whole is wrapped in quotes if it has spaces, tabs or quotes.
+    #>
+    param([AllowEmptyString()][string]$Value)
+    if ($Value -eq '') { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object Text.StringBuilder; [void]$sb.Append('"'); $bs = 0
+    foreach ($c in $Value.ToCharArray()) {
+        if ($c -eq '\') { $bs++; continue }
+        if ($c -eq '"') { [void]$sb.Append([char]'\', 2 * $bs + 1).Append([char]'"') } else { [void]$sb.Append([char]'\', $bs).Append($c) }
+        $bs = 0
+    }
+    [void]$sb.Append([char]'\', 2 * $bs).Append([char]'"')
+    $sb.ToString()
+}
+
 function Invoke-Native {
     <#
     Runs a native program. Windows PowerShell 5.1 turns anything a program writes to stderr into an
@@ -303,9 +322,21 @@ function Invoke-Native {
     warnings ("W! ...") to stderr. So run with 'Continue', capture everything, and judge by exit code.
     #>
     param([Parameter(Mandatory)][string]$Exe, [string[]]$Arguments, [string]$What = $Exe, [switch]$Quiet)
-    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
-    finally { $ErrorActionPreference = $eap }
+    # The command line is built here (ConvertTo-WindowsArgument), not by PowerShell: Windows
+    # PowerShell 5.1 does not escape quotes inside arguments, so a value like a service binPath
+    # ("C:\Program Files\...\telegraf.exe" --config "...") would reach the program split apart.
+    $file = if ([IO.Path]::IsPathRooted($Exe)) { $Exe } else { (Get-Command $Exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $file
+    $psi.Arguments = (@($Arguments) | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-WindowsArgument "$_" }) -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    try {
+        $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()   # both at once: no pipe deadlock
+        $p.WaitForExit(); $code = $p.ExitCode
+        $out = @(($so.Result + $se.Result) -split '\r?\n' | Where-Object { $_ -ne '' })
+    } finally { $p.Dispose() }
     if ($code -ne 0) {
         if (-not $Quiet) { $out | Where-Object { $_ -match '\S' } | Select-Object -Last 15 | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow } }
         throw "$What failed (exit code $code)."
@@ -408,20 +439,80 @@ function New-WtfManifest {
 }
 
 function Write-WtfManifest {
-    param([Parameter(Mandatory)]$Manifest, [string]$Path = (Get-WtfManifestPath), [switch]$SkipAcl)
+    param([Parameter(Mandatory)]$Manifest, [string]$Path = (Get-WtfManifestPath), [switch]$SkipAcl, [string]$BackupPath)
     $json = $Manifest | ConvertTo-Json -Depth 10
     if ($json -match '(?i)"(password|token|secret)"\s*:') { throw 'Refusing to write a manifest that contains a credential field.' }
-    Write-RestrictedFile -Path $Path -Content $json -SkipAcl:$SkipAcl
+    Write-RestrictedFile -Path $Path -Content $json -SkipAcl:$SkipAcl -BackupPath $BackupPath
 }
 
 # ------------------------------------------------------------------ Windows services
+function ConvertFrom-ServiceFailureAction {
+    <#
+    Decodes a service's FailureActions registry value (SERVICE_FAILURE_ACTIONS as stored by the SCM:
+    reset period at byte 0, action count at byte 12, then 8 bytes per action from byte 20: type
+    0 none / 1 restart / 2 reboot / 3 run command, delay in ms). Trailing "none" actions are dropped,
+    as `sc qfailure` does. Returns ResetSeconds and Actions like 'restart/10000'.
+    #>
+    param([AllowNull()][byte[]]$Bytes)
+    if (-not $Bytes -or $Bytes.Length -lt 20) { return [pscustomobject]@{ ResetSeconds = 0; Actions = @() } }
+    $count = [BitConverter]::ToInt32($Bytes, 12)
+    $names = @{ 0 = ''; 1 = 'restart'; 2 = 'reboot'; 3 = 'run' }
+    $actions = @(for ($i = 0; $i -lt $count -and 20 + 8 * $i + 8 -le $Bytes.Length; $i++) {
+        $type = [BitConverter]::ToInt32($Bytes, 20 + 8 * $i); $delay = [BitConverter]::ToInt32($Bytes, 24 + 8 * $i)
+        $name = if ($names.ContainsKey($type)) { $names[$type] } else { "type$type" }
+        if ($name) { "$name/$delay" } else { '/0' }
+    })
+    $last = $actions.Count - 1; while ($last -ge 0 -and $actions[$last] -eq '/0') { $last-- }
+    [pscustomobject]@{ ResetSeconds = [BitConverter]::ToInt32($Bytes, 0); Actions = @(if ($last -ge 0) { $actions[0..$last] }) }
+}
+
 function Get-ServiceInfo {
-    <# Name, state, start mode and binary path of a service (or $null). #>
+    <#
+    Everything about a service that an install changes and a rollback must put back: state, start
+    mode (and delayed start), binary path, account, description and recovery actions. $null if absent.
+    #>
     param([Parameter(Mandatory)][string]$Name)
     $s = Get-CimInstance Win32_Service -Filter "Name='$($Name -replace "'", "''")'" -ErrorAction SilentlyContinue
     if (-not $s) { return $null }
+    $reg = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -ErrorAction SilentlyContinue
+    $fa = ConvertFrom-ServiceFailureAction $(if ($reg -and $reg.PSObject.Properties['FailureActions']) { [byte[]]$reg.FailureActions })
     [pscustomobject]@{ Name = $s.Name; State = $s.State; StartMode = $s.StartMode; PathName = $s.PathName; Account = $s.StartName
-        DelayedAutoStart = [bool](Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -Name DelayedAutostart -ErrorAction SilentlyContinue).DelayedAutostart }
+        DelayedAutoStart = [bool]$(if ($reg -and $reg.PSObject.Properties['DelayedAutostart']) { $reg.DelayedAutostart })
+        Description = "$($s.Description)"; FailureReset = $fa.ResetSeconds; FailureActions = @($fa.Actions) }
+}
+
+function Test-RestorableServiceAccount {
+    # Built-in accounts can be set back without a password; a custom account cannot.
+    param([string]$Account)
+    -not $Account -or $Account -match '^(LocalSystem|NT AUTHORITY\\(LocalService|NetworkService|SYSTEM)|\.\\LocalSystem)$'
+}
+
+function Compare-ServiceInfo {
+    <# Differences between two Get-ServiceInfo results, in the settings a rollback restores (not State). #>
+    param([Parameter(Mandatory)]$Expected, [Parameter(Mandatory)]$Actual)
+    foreach ($p in 'PathName', 'StartMode', 'DelayedAutoStart', 'Account', 'Description', 'FailureReset') {
+        if ("$($Expected.$p)" -ne "$($Actual.$p)") { "$p is '$($Actual.$p)', was '$($Expected.$p)'" }
+    }
+    if ((@($Expected.FailureActions) -join ' ') -ne (@($Actual.FailureActions) -join ' ')) { "recovery actions are '$(@($Actual.FailureActions) -join ' ')', were '$(@($Expected.FailureActions) -join ' ')'" }
+}
+
+function Restore-ServiceConfig {
+    <#
+    Puts back the configuration captured by Get-ServiceInfo (binary, start mode, account, description,
+    recovery actions), then re-reads it. Returns the differences that remain (none = fully restored).
+    #>
+    param([Parameter(Mandatory)]$Previous)
+    $name = $Previous.Name
+    $start = switch ($Previous.StartMode) { 'Auto' { if ($Previous.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } 'Disabled' { 'disabled' } default { 'demand' } }
+    $cfg = @('config', $name, 'binPath=', $Previous.PathName, 'start=', $start)
+    if ($Previous.Account) { $cfg += @('obj=', $Previous.Account) }
+    $null = Invoke-Native 'sc.exe' $cfg 'Restoring the service settings' -Quiet
+    $null = Invoke-Native 'sc.exe' @('description', $name, $Previous.Description) 'Restoring the service description' -Quiet
+    $actions = if (@($Previous.FailureActions).Count) { @($Previous.FailureActions) -join '/' } else { '' }
+    $null = Invoke-Native 'sc.exe' @('failure', $name, 'reset=', "$([int]$Previous.FailureReset)", 'actions=', $actions) 'Restoring the recovery actions' -Quiet
+    $now = Get-ServiceInfo $name
+    if (-not $now) { return @("service '$name' is gone") }
+    @(Compare-ServiceInfo -Expected $Previous -Actual $now)
 }
 
 function Get-ServiceConfigPath {
@@ -443,4 +534,4 @@ function Test-WintelefluxanaConfig {
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
-    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, Get-ServiceConfigPath, Test-WintelefluxanaConfig
+    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig

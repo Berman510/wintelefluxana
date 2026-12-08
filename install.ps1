@@ -187,7 +187,12 @@ try {
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
     $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
-    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
+    $journalPath = Join-Path $DataRoot 'install-transaction.json'
+    if (-not $GenerateOnly -and (Test-Path -LiteralPath $journalPath)) {
+        $j = try { Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json } catch { $null }
+        Write-Warning ("An earlier install/upgrade did not finish$(if ($j) { " (started $($j.startedUtc), backup: $($j.backup))" }). " +
+            "This run replaces it; if it fails too, .\install.ps1 -Repair or .\uninstall.ps1 clean up. Record: $journalPath")
+    }    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
     if ($CaCertificate -and -not (Test-Path -LiteralPath $CaCertificate)) { Fail 2 "CA certificate not found: $CaCertificate" }
     if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
     if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
@@ -214,6 +219,9 @@ try {
 
     # ---- ownership: the target service, and the pre-manifest "telegraf" service
     $current = Get-ServiceInfo $ServiceName
+    if ($current -and $installing -and -not (Test-RestorableServiceAccount $current.Account)) {
+        Fail 6 "Service '$ServiceName' runs as '$($current.Account)'. The installer runs it as LocalSystem and could not put a custom account (and its password) back on rollback. Nothing was changed: set the service back to LocalSystem, or remove it, first."
+    }
     $ownedServices = @(if ($manifest) { @($manifest.services) | ForEach-Object { $_.name } })
     if ($current -and $ServiceName -notin $ownedServices) {
         $cfg = Get-ServiceConfigPath $current.PathName
@@ -409,16 +417,23 @@ try {
 
         # ========================================================== transaction
         Step "Installing service '$ServiceName'"
-        $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false }
-        $existingFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem')) +
-            @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ }) |
-            Where-Object { Test-Path -LiteralPath $_ }
+        $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
+            ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
+            InstallRootExisted = (Test-Path -LiteralPath $InstallRoot) }
+        # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
+        $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
+            (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
+        $existingFiles = @($targetFiles | Where-Object { Test-Path -LiteralPath $_ })
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
             foreach ($f in $existingFiles) { Copy-Item -LiteralPath $f (Join-Path $backup (Split-Path -Leaf $f)) }
             Info "Backed up the current install to $backup"
         }
         $transaction.Backup = $backup
+        # Journal: if this process dies mid-way (power loss, killed), the next run finds it and says what to do.
+        Write-RestrictedFile -Path $journalPath -Content (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
+            startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
+            installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted }))
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
@@ -479,7 +494,31 @@ try {
             if ($canRead -and $delivery -ne 'verified') { Fail 4 "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." }
             if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
         }
+        # The ownership record is part of the transaction: if it cannot be written, the install rolls back.
+        $svcList = @([ordered]@{ name = $ServiceName; binary = (Join-Path $InstallDir 'telegraf.exe') })
+        $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion; 'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
+        if ($stack) {
+            $tasks = @($stack.InfluxTask, $stack.GrafanaTask)
+            if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
+            $deps.influxdb = (Get-WtfDependency influxdb).version; $deps.grafana = (Get-WtfDependency grafana).version
+        }
+        $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
+            interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
+            dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
+            installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
+            retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
+            telegrafVersion = $TelegrafVersion }
+        $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
+        if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
+        $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
+            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
+            -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
+        $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
+        Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
+        Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
         $failure = $_
         if ($transaction -and -not $transaction.Committed) {
@@ -489,9 +528,11 @@ try {
             try {
                 if ($transaction.ServiceCreated) { $null = Invoke-Native 'sc.exe' @('delete', $ServiceName) 'Removing the new service' -Quiet; Info "Removed the new '$ServiceName' service" }
                 elseif ($transaction.Previous) {
-                    $p = $transaction.Previous
-                    $start = switch ($p.StartMode) { 'Auto' { if ($p.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } 'Disabled' { 'disabled' } default { 'delayed-auto' } }
-                    $null = Invoke-Native 'sc.exe' @('config', $ServiceName, 'binPath=', $p.PathName, 'start=', $start) 'Restoring the service settings' -Quiet
+                    # Binary, start mode, delayed start, account, description and recovery actions; then re-read
+                    # and report anything that still differs instead of claiming a clean rollback.
+                    $diff = @(Restore-ServiceConfig -Previous $transaction.Previous)
+                    if ($diff.Count) { $rbErrors += "service settings not fully restored: $($diff -join '; ')" }
+                    else { Info "Restored the '$ServiceName' service settings (binary, start mode, account, description, recovery actions)" }
                 }
             } catch { $rbErrors += "service: $_" }
             try {
@@ -501,17 +542,26 @@ try {
                         if ($f.Name -eq 'telegraf.conf') { Write-RestrictedFile -Path $dest -Content ([IO.File]::ReadAllText($f.FullName)) } else { Copy-Item -LiteralPath $f.FullName $dest -Force }
                     }
                     Info "Restored files from $($transaction.Backup)"
-                } elseif (-not $transaction.InstallDirExisted) {
-                    Remove-SafePath -Path $InstallDir -Under $InstallRoot
-                    if (Test-Path -LiteralPath $installedConf) { Remove-Item -LiteralPath $installedConf -Force }
                 }
+                # Files this run added (nothing to restore them to) are removed, then folders it created.
+                foreach ($tf in $targetFiles) { if ($tf -notin $existingFiles -and (Test-Path -LiteralPath $tf)) { Remove-Item -LiteralPath $tf -Force } }
+                if (-not $transaction.InstallDirExisted -and (Test-Path -LiteralPath $InstallDir)) { Remove-SafePath -Path $InstallDir -Under $InstallRoot }
+                if (-not $transaction.InstallRootExisted -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) { Remove-Item -LiteralPath $InstallRoot -Force }
             } catch { $rbErrors += "files: $_" }
+            try {
+                # Only if this run wrote it: an older .previous from an earlier upgrade must not replace a good manifest.
+                if ($transaction.ManifestWritten) {
+                    if ($transaction.ManifestExisted) { Write-RestrictedFile -Path $ManifestPath -Content ([IO.File]::ReadAllText($transaction.ManifestBackup)); Info 'Restored the previous installation record' }
+                    elseif (Test-Path -LiteralPath $ManifestPath) { Remove-Item -LiteralPath $ManifestPath -Force }
+                }
+            } catch { $rbErrors += "manifest: $_" }
             try { if ($transaction.Previous -and $transaction.Previous.State -eq 'Running') { Start-Service -Name $ServiceName; Info "Restarted the previous '$ServiceName'" } } catch { $rbErrors += "restart: $_" }
             try { if ($transaction.LegacyStopped) { Start-Service -Name $LegacyName; Info "Restarted the old 'telegraf' service" } } catch { $rbErrors += "legacy: $_" }
             if ($rbErrors) {
                 $rbErrors | ForEach-Object { Write-Warning "Rollback: $_" }
-                Fail 5 "$($failure.Exception.Message) The rollback was incomplete; see the warnings above. Backup: $($transaction.Backup)"
+                Fail 5 "$($failure.Exception.Message) The rollback was incomplete; see the warnings above. Backup: $($transaction.Backup). Record of this attempt: $journalPath"
             }
+            if ($journalPath) { Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue }
             $code = $failure.Exception.Data['ExitCode']; if (-not $code -or $code -lt 4) { $code = 4 }
             Fail $code "$($failure.Exception.Message) (rolled back to the previous state)"
         }
@@ -520,8 +570,12 @@ try {
         if ($stage) { try { Remove-SafePath -Path $stage -Under $DataRoot } catch { Write-Warning "Could not remove the staging folder ${stage}: $_" } }
     }
 
-    # ============================================================== legacy cleanup (after success)
-    if ($legacy) {
+    # ============================================================== after commit: cleanup and dashboard
+    # The install is committed and working: failures from here on are warnings, never a rollback.
+    function Invoke-PostCommit([string]$What, [scriptblock]$Body) {
+        try { & $Body } catch { Write-Warning "$What failed: $($_.Exception.Message). The installation itself is complete and working." }
+    }
+    if ($legacy) { Invoke-PostCommit "Removing the old 'telegraf' service" {
         Step "Removing the old 'telegraf' service"
         $legacyDir = Split-Path -Parent $legacyConf
         $lb = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\legacy-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
@@ -532,45 +586,24 @@ try {
         $others = @(Get-ChildItem -LiteralPath $legacyDir -Force | Where-Object { $_.Name -notmatch $known })
         if ($others.Count) { Info "Left $legacyDir in place: it contains files wintelefluxana did not create ($(($others | Select-Object -First 3 -ExpandProperty Name) -join ', '))." }
         elseif (Test-SafeRemovalPath -Path $legacyDir) { Remove-SafePath -Path $legacyDir; Ok "Deleted $legacyDir" }
+    } }
+
+    Invoke-PostCommit 'Pruning old backups' {
+        $backupsDir = Join-Path $DataDir 'backups'
+        if (Test-Path -LiteralPath $backupsDir) {
+            Get-ChildItem -LiteralPath $backupsDir -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name -Descending | Select-Object -Skip 3 |
+                ForEach-Object { Remove-SafePath -Path $_.FullName -Under $backupsDir }
+        }
     }
 
-    # ============================================================== commit: manifest, old backups
-    $backupsDir = Join-Path $DataDir 'backups'
-    if (Test-Path -LiteralPath $backupsDir) {
-        Get-ChildItem -LiteralPath $backupsDir -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name -Descending | Select-Object -Skip 3 |
-            ForEach-Object { Remove-SafePath -Path $_.FullName -Under $backupsDir }
-    }
-    $svcList = @([ordered]@{ name = $ServiceName; binary = (Join-Path $InstallDir 'telegraf.exe') })
-    $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion; 'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
-    if ($stack) {
-        $tasks = @($stack.InfluxTask, $stack.GrafanaTask)
-        if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
-        $deps.influxdb = (Get-WtfDependency influxdb).version; $deps.grafana = (Get-WtfDependency grafana).version
-    }
-    $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
-        interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
-        dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
-        installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-        retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
-        # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
-        telegrafVersion = $TelegrafVersion }
-    $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
-    if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
-    $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
-        -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
-        -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
-    Write-WtfManifest -Manifest $m -Path $ManifestPath
-    Ok "Recorded the installation in $ManifestPath"
-
-    # ============================================================== Grafana
     $dashFile = Join-Path $OutputDir 'dashboard.json'
-    if ($stack) {
+    Invoke-PostCommit 'Dashboard provisioning' { if ($stack) {
         Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
         Ok 'Dashboard provisioned into the local Grafana (it appears within 30 seconds)'
     } elseif ($GrafanaUrl -and $GrafanaToken) {
         Step "Importing dashboard into Grafana at $GrafanaUrl"
         & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
-    }
+    } }
 
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
