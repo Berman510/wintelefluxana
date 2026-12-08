@@ -140,7 +140,9 @@ if ($firstGrafanaStart -and -not $ConfigOnly) {
     if (-not $GrafanaAdminPassword -and $GrafanaAnonymous) {
         # Nobody has to sign in, so nobody has to choose a password: generate one for the rare admin task.
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $bytes = New-Object byte[] 18; $rng.GetBytes($bytes)
-        $GrafanaAdminPassword = ConvertTo-SecureString ([Convert]::ToBase64String($bytes).Replace('+', 'x').Replace('/', 'y')) -AsPlainText -Force
+        $GrafanaAdminPassword = New-Object Security.SecureString
+        foreach ($c in [Convert]::ToBase64String($bytes).Replace('+', 'x').Replace('/', 'y').ToCharArray()) { $GrafanaAdminPassword.AppendChar($c) }
+        $GrafanaAdminPassword.MakeReadOnly()
         $generatedAdminPassword = $true
     }
     if (-not $GrafanaAdminPassword) { $GrafanaAdminPassword = Read-Host 'Choose a password for signing in to Grafana (the user name is "admin")' -AsSecureString }
