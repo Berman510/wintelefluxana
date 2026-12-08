@@ -42,7 +42,7 @@ P2: telemetry and diagnostic correctness
 14. R2-9: Windows event log durability across collector downtime and reboots.
 15. R2-8.x: optional expected-online freshness alerting, per-input failure detection, reset-aware counter deltas, threshold wording, provisioning-file integration test.
 
-HWiNFO prerequisites: **on hold** until the HWiNFO author answers the licensing question (asked 2026-12-08); see [HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08).
+HWiNFO prerequisites: **unblocked** (the HWiNFO author confirmed assisted install and setup is OK); next after the remaining P1 item; see [HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08).
 
 P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
 
@@ -129,7 +129,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 
 ## HWiNFO prerequisites (2026-12-08)
 
-**On hold (2026-12-08):** the maintainer asked the HWiNFO author about licensing and bundling an easy install/setup; nothing here starts until the answer arrives. Detection and guided setup (H-1/H-2/H-7) do not depend on the answer and can be picked up separately if wanted.
+**Permission confirmed (2026-12-08):** the maintainer asked the HWiNFO author (REALiX) whether an easy install and setup could be part of this project. The answer, by e-mail: such usage is OK and does not violate the license terms; each user is responsible for their own HWiNFO license if one is required. HWiNFO is still never bundled: it is installed from the official WinGet package, interactively, so the user sees its terms.
 
 From the HWiNFO prerequisite plan. HWiNFO is proprietary (REALiX EULA): never bundled, no license keys,
 never bypass or reset the free version's 12-hour shared-memory limit, never auto-accept its license,
@@ -139,7 +139,7 @@ never uninstalled by our uninstaller.
 |---|---|---|---|
 | H-1 | Discovery module (`scripts/HWiNFO.Setup.psm1`): uninstall registry, running process path, standard locations, `-HWiNFOPath`, version, signature, shared memory present and fresh, WinGet present; no Win32_Product, no filesystem crawl, reuse the existing shared-memory reader | todo | |
 | H-2 | Wizard integration: launch if not running, explain shared memory, offer locate / official download page / exit; re-check after | todo | |
-| H-3 | `winget install --id REALiX.HWiNFO --exact --source winget --interactive`; never auto-upgrade | blocked | permission requested from the HWiNFO author 2026-12-08; awaiting reply |
+| H-3 | `winget install --id REALiX.HWiNFO --exact --source winget --interactive`; never auto-upgrade | todo | permission confirmed by the HWiNFO author 2026-12-08 (see above) |
 | H-4 | Configuration assistance: only validated keys (`[Settings] SensorsSM=1` documented by the developer); show, consent, back up, change only that, verify, restore on failure; never re-enable expired shared memory | todo | other keys (autostart, sensors-only, polling) must be validated against real HWiNFO versions first |
 | H-5 | Correct user context (elevated admin != gaming user, no/multiple logged-in users, boot before login); no SYSTEM HWiNFO service/task | todo | |
 | H-6 | Non-interactive switches (`-ConfigureHWiNFO`, `-HWiNFOPath`, later `-InstallHWiNFO`); never change third-party apps without explicit consent; `-WhatIf`/`-GenerateOnly` touch nothing | todo | |
