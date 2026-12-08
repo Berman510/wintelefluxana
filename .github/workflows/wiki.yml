@@ -1,0 +1,51 @@
+name: Wiki
+
+# Publishes docs/roadmap.md to the wiki's "Roadmap" page. The file in the repository is the source
+# (it changes in the same commits as the code it describes); the wiki page is a read-only copy, and
+# edits made there are overwritten. Other wiki pages are not touched.
+on:
+  push:
+    branches: [master]
+    paths: [docs/roadmap.md, .github/workflows/wiki.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  roadmap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write          # the wiki is a git repository pushed to with this token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the Roadmap page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          wiki="$RUNNER_TEMP/wiki"
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@${SERVER#https://}/${REPO}.wiki.git" "$wiki"
+          {
+            echo "> Copied automatically from [docs/roadmap.md](${SERVER}/${REPO}/blob/master/docs/roadmap.md) at ${SHA:0:7}. Edit the file in the repository: changes made here are overwritten."
+            echo
+            # Links between docs are relative in the repository; on the wiki they point to the repository files.
+            sed -E "s#\]\(([A-Za-z0-9_-]+\.md)#](${SERVER}/${REPO}/blob/master/docs/\1#g" docs/roadmap.md
+          } > "$wiki/Roadmap.md"
+          cd "$wiki"
+          git add Roadmap.md
+          if git diff --cached --quiet; then echo "Roadmap page already up to date"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Roadmap from ${SHA:0:7}"
+          git push -q origin HEAD
+          echo "Published ${SERVER}/${REPO}/wiki/Roadmap"
