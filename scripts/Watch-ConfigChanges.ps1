@@ -70,5 +70,9 @@ if ($lines) {
 $dir = Split-Path -Parent $StatePath
 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
 $state = [ordered]@{ schemaVersion = 1; savedAt = [DateTime]::UtcNow.ToString('o'); snapshot = $snap }
-[IO.File]::WriteAllText($StatePath, ($state | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+# Atomic replace (temp file + File.Replace), so a crash never leaves a half-written state that would
+# report every item as changed. Only this script and ConfigSnapshot.psm1 ship to the service folder, hence inline.
+$tmpState = "$StatePath.tmp"
+[IO.File]::WriteAllText($tmpState, ($state | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+if (Test-Path -LiteralPath $StatePath) { [IO.File]::Replace($tmpState, $StatePath, $null) } else { [IO.File]::Move($tmpState, $StatePath) }
 if (-not $old -and -not $LineProtocol) { Write-Host "Baseline recorded in $StatePath ($($snap.Count) items). Changes are reported from the next run on." }

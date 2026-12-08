@@ -95,3 +95,51 @@ Describe 'Generated dashboard' {
         } finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'Shipped examples and fixtures are safe to publish' {
+    # Generic rules (never a list of real identifiers: that list would itself be published).
+    BeforeAll {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $script:Files = @(Get-ChildItem (Join-Path $repo 'examples') -File) + @(Get-ChildItem (Join-Path $repo 'tests\fixtures') -Recurse -File)
+        $script:Placeholders = @('MY-GAMING-PC', 'EXAMPLE-PC', 'IT-TEST-PC', 'LC-TEST-PC', 'GAMING-PC', 'REDACTED')
+    }
+    It 'uses only documentation, loopback or generic home-LAN IPv4 addresses' {
+        $bad = foreach ($f in $Files) {
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])')) {
+                $ip = $m.Groups[1].Value
+                if ($ip -notmatch '^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^127\.|^0\.0\.0\.0$|^192\.168\.1\.\d+$|^255\.') { "$($f.Name): $ip" }
+            }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'contains no user profile paths, UNC shares or e-mail addresses' {
+        $bad = foreach ($f in $Files) {
+            $t = [IO.File]::ReadAllText($f.FullName)
+            if ($t -match '(?i)[A-Z]:\\{1,2}Users\\{1,2}(?!Public|Default|<|\$|%|example)[A-Za-z0-9._ -]+') { "$($f.Name): profile path $($Matches[0])" }
+            if ($t -match '(?<![\\\w])\\\\{2}(?:\\\\)?[A-Za-z0-9-]{2,}\\{1,2}[A-Za-z0-9$]') { if ($Matches[0] -notmatch '\\\\[.?]') { "$($f.Name): UNC path $($Matches[0])" } }
+            if ($t -match '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}') { if ($Matches[0] -notmatch '@(example\.(com|org|net)|users\.noreply\.github\.com)$') { "$($f.Name): e-mail $($Matches[0])" } }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'names hosts only with placeholders' {
+        $bad = foreach ($f in $Files | Where-Object Extension -eq '.json') {
+            $t = [IO.File]::ReadAllText($f.FullName)
+            foreach ($m in [regex]::Matches($t, '"(?:ComputerName|computerName|hostname|hostName|host)"\s*:\s*"([^"]*)"')) {
+                if ($m.Groups[1].Value -and $m.Groups[1].Value -notin $Placeholders -and $m.Groups[1].Value -notmatch '^TEST-[A-Z0-9]+-PC$') { "$($f.Name): $($m.Groups[1].Value)" }
+            }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'carries no drive serial numbers' {
+        $bad = foreach ($f in $Files | Where-Object Extension -eq '.json') {
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '"[A-Za-z]*[Ss]erial[A-Za-z]*"\s*:\s*"([^"]+)"')) { "$($f.Name): $($m.Value)" }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'keeps credentials as placeholders in the example Telegraf config' {
+        $conf = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'examples\telegraf.conf'))
+        foreach ($m in [regex]::Matches($conf, '(?m)^\s*(password|token|api_key|secret)\s*=\s*"([^"]*)"')) {
+            $m.Groups[2].Value | Should -Match '^(\$\{[A-Z_]+\})?$' -Because "$($m.Groups[1].Value) must be an environment placeholder"
+        }
+    }
+}

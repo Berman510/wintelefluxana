@@ -30,7 +30,8 @@ param(
     [ValidateRange(1, [int]::MaxValue)][int]$BuildNumber,   # version = <commit UTC date>.<BuildNumber> (CI passes its run number)
     [string]$OutDir,
     [string]$PreviousTag,        # release notes = commits since this tag
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    [switch]$KeepSmoke          # keep <OutDir>\smoke (extracted package + generated config) for scanning
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -186,6 +187,6 @@ if ($SmokeTest) {
     foreach ($f in 'telegraf.conf', 'dashboard.json') { if (-not (Test-Path -LiteralPath (Join-Path $gen $f))) { throw "Smoke test: -GenerateOnly did not write $f." } }
     if ((Get-Content -LiteralPath (Join-Path $gen 'telegraf.conf') -TotalCount 1) -notmatch [regex]::Escape($Version)) { throw 'Smoke test: the generated config does not carry the release version.' }
     $null = Get-Content -LiteralPath (Join-Path $gen 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    Remove-Item -LiteralPath $x -Recurse -Force
+    if (-not $KeepSmoke) { Remove-Item -LiteralPath $x -Recurse -Force }
     Write-Host 'Smoke test passed: package contents, version, offline config and dashboard generation.'
 }

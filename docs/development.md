@@ -62,6 +62,11 @@ After changing a generator, regenerate the examples and review the diff:
   clean extraction and generates offline, then runs the README quick start verbatim
   (`tests/Test-QuickStart.ps1`) against the built ZIP. The ZIP checksum is kept as the
   `release-checksum` artifact.
+- **secrets**: Gitleaks (pinned version and SHA-256) over the whole git history, the extracted
+  release package and the config generated from it, with `--redact` so no value is printed.
+  Exceptions go in `.gitleaks.toml`, each scoped to one file with the reason. If it finds a real
+  secret, treat it as exposed: rotate it. Removing it from the latest commit does not remove it
+  from history or from anyone who already cloned.
 - **deploy**: `docker compose config` for every example on `ubuntu-latest`, and an InfluxDB 1.x +
   Grafana stack started for real, with the provisioned datasource checked healthy.
 

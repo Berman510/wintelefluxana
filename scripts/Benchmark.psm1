@@ -11,6 +11,7 @@
 #   frametime_p99_ms   = 99th percentile frame time
 #   stutters           = frames longer than 2.5 x the median frame time and longer than 25 ms
 Set-StrictMode -Version 2
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1')
 
 $script:SessionRoot = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
@@ -89,7 +90,7 @@ function Save-BenchmarkSession {
     param([Parameter(Mandatory)]$Session, [string]$Root = $script:SessionRoot)
     $dir = Join-Path $Root $Session.id
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    [IO.File]::WriteAllText((Join-Path $dir 'session.json'), ($Session | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    Write-Utf8File -Path (Join-Path $dir 'session.json') -Content ($Session | ConvertTo-Json -Depth 8)   # atomic: never a half-written session
     $dir
 }
 

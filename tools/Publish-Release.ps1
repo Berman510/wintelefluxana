@@ -23,7 +23,7 @@ param(
     [string]$Branch = 'master',
     [string]$OutDir = 'dist',
     [string[]]$RequiredJobs = @('Unit tests and lint', 'Integration (InfluxDB 1/2/3, Grafana)',
-        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Release package (build + smoke test)', 'Docker Compose examples'),
+        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples'),
     [switch]$SkipCiArtifactCheck,
     [switch]$DryRun
 )

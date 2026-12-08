@@ -1,0 +1,4 @@
+# Gitleaks configuration (CI job "Secret scan"): the default rules, plus narrowly scoped exceptions.
+# Every exception must name the exact file and say why the match is not a secret.
+[extend]
+useDefault = true

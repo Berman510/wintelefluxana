@@ -133,23 +133,52 @@ function New-RestrictedDirectory {
     Get-Item -LiteralPath $Path
 }
 
+if (-not ('Wtf.NativeFile' -as [type])) {
+    Add-Type -Namespace Wtf -Name NativeFile -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string existing, string replacement, int flags);'
+}
+
+function Write-AtomicBytes {
+    <#
+    Writes a file so that readers (and a crash or power loss) see either the old or the complete
+    new content, never a missing or partial file: the bytes go to a temporary file in the same
+    folder (created with $Security, if given, before any byte is written), are flushed to disk,
+    then renamed over the destination (MoveFileEx REPLACE_EXISTING | WRITE_THROUGH). The new file
+    keeps the temporary file's ACL. -BackupPath keeps a copy of the previous version.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes,
+        [Security.AccessControl.FileSecurity]$Security, [string]$BackupPath)
+    $full = [IO.Path]::GetFullPath($Path)
+    $dir = Split-Path -Parent $full
+    if (-not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+    $tmp = Join-Path $dir ('.' + (Split-Path -Leaf $full) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
+    try {
+        $fs = if ($Security) { [IO.File]::Create($tmp, 4096, [IO.FileOptions]::WriteThrough, $Security) }
+              else { New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough) }
+        try { $fs.Write($Bytes, 0, $Bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+        if ($BackupPath -and (Test-Path -LiteralPath $full)) { Copy-Item -LiteralPath $full -Destination $BackupPath -Force }
+        if (-not [Wtf.NativeFile]::MoveFileEx($tmp, $full, 0x1 -bor 0x8)) {
+            throw (New-Object ComponentModel.Win32Exception ([Runtime.InteropServices.Marshal]::GetLastWin32Error()))
+        }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Write-RestrictedFile {
-    <# Writes UTF-8 (no BOM) text to a file that is SYSTEM/Administrators-only BEFORE any byte is written. #>
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Content, [switch]$SkipAcl)
-    $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+    <#
+    Writes UTF-8 (no BOM) text to a file that is SYSTEM/Administrators-only before any byte is
+    written, replacing an existing file atomically (see Write-AtomicBytes).
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Content, [switch]$SkipAcl, [string]$BackupPath)
     $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($Content)
-    if ($SkipAcl) { [IO.File]::WriteAllBytes($Path, $bytes); return }
-    $fs = [IO.File]::Create($Path, 4096, [IO.FileOptions]::None, (New-AdminOnlySecurity))
-    try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+    $sec = if ($SkipAcl) { $null } else { New-AdminOnlySecurity }
+    Write-AtomicBytes -Path $Path -Bytes $bytes -Security $sec -BackupPath $BackupPath
 }
 
 function Write-Utf8File {
+    <# UTF-8 (no BOM), replaced atomically; the file gets the folder's inherited ACL. #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Content)
-    $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
-    [IO.File]::WriteAllText($Path, $Content, (New-Object Text.UTF8Encoding $false))
+    Write-AtomicBytes -Path $Path -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes($Content))
 }
 
 function Test-AdminOnlyAcl {
@@ -386,6 +415,6 @@ function Test-WintelefluxanaConfig {
 }
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
-    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
+    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, Get-ServiceConfigPath, Test-WintelefluxanaConfig

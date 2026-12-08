@@ -49,6 +49,36 @@ Describe 'URL checks' {
     It 'does not flag https' { Test-InsecureTransport 'https://influx.example:8086' | Should -BeFalse }
 }
 
+Describe 'Atomic file replacement' {
+    BeforeEach { $script:d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $script:d | Out-Null }
+    It 'creates, then replaces content, leaving no temporary files' {
+        $p = Join-Path $script:d 'state.json'
+        Write-Utf8File -Path $p -Content 'one'
+        Write-Utf8File -Path $p -Content 'two'
+        [IO.File]::ReadAllText($p) | Should -Be 'two'
+        @(Get-ChildItem -LiteralPath $script:d -Force).Name | Should -Be @('state.json')
+    }
+    It 'keeps the old content intact when the replace fails' {
+        $p = Join-Path $script:d 'telegraf.conf'
+        Write-RestrictedFile -Path $p -Content 'old' -SkipAcl
+        $lock = [IO.File]::Open($p, 'Open', 'Read', 'None')      # another process holds it: the rename must fail
+        try { { Write-RestrictedFile -Path $p -Content 'new' -SkipAcl } | Should -Throw } finally { $lock.Dispose() }
+        [IO.File]::ReadAllText($p) | Should -Be 'old'
+        @(Get-ChildItem -LiteralPath $script:d -Force -Filter '*.tmp').Count | Should -Be 0
+    }
+    It 'keeps a backup of the previous version when asked' {
+        $p = Join-Path $script:d 'install-manifest.json'; $b = Join-Path $script:d 'install-manifest.json.bak'
+        Write-RestrictedFile -Path $p -Content 'v1' -SkipAcl
+        Write-RestrictedFile -Path $p -Content 'v2' -SkipAcl -BackupPath $b
+        [IO.File]::ReadAllText($p) | Should -Be 'v2'
+        [IO.File]::ReadAllText($b) | Should -Be 'v1'
+    }
+    It 'writes UTF-8 without a BOM' {
+        $p = Join-Path $script:d 'x.txt'; Write-Utf8File -Path $p -Content ([string][char]0xE9)
+        [IO.File]::ReadAllBytes($p) | Should -Be @(0xC3, 0xA9)
+    }
+}
+
 Describe 'Protected install directory' {
     BeforeAll {
         $script:root = Join-Path ([IO.Path]::GetTempPath()) ('wtf-acl-' + [guid]::NewGuid().ToString('N').Substring(0, 8))

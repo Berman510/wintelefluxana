@@ -79,7 +79,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-3.1 | Local stack installed outside the Telegraf transaction | P1 | todo | |
 | R2-3.2 | Manifest written after commit | P1 | todo | |
 | R2-3.3 | Rollback does not restore service account, description, recovery actions, profile | P1 | todo | |
-| R2-3.4 | `Write-RestrictedFile` deletes before writing (not atomic) | P1 | todo | |
+| R2-3.4 | `Write-RestrictedFile` deletes before writing (not atomic) | P1 | done | `Write-AtomicBytes`: temp file in the same folder (admin-only ACL from creation), flushed write-through, `MoveFileEx` replace; optional backup. Used by `Write-RestrictedFile` (manifest, telegraf.conf) and `Write-Utf8File` (benchmark sessions, profiles); the config-watch state uses `File.Replace` inline. Unit tests: replace, failed replace keeps old content, no temp leftovers, backup (synthetic) |
 | R2-3.5 | Some options (`OutageMinutes`, `NoConfigWatch`, custom Telegraf version...) not persisted | P1 | todo | |
 | R2-4.1 | Reparse points/junctions in privileged file operations | P1 | todo | |
 | R2-4.2 | Deletion authorised by path syntax, not recorded ownership | P1 | todo | |
@@ -109,8 +109,8 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-8.6 | Provisioning-file alert path untested | P2 | todo | |
 | R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | todo | |
 | R2-10.x | Multi-host intervals, thresholds, system drives, dashboard regression when adding a host | P3 | todo | |
-| R2-11.1 | Real secret scanning in CI | P1 | todo | |
-| R2-11.2 | Example sanitisation test | P1 | todo | |
+| R2-11.1 | Real secret scanning in CI | P1 | partial | Gitleaks 8.30.1 (pinned SHA-256) in CI: whole git history, the extracted release package and the config generated from it; `--redact` so values never reach logs; `.gitleaks.toml` for narrowly scoped exceptions. Awaiting the first CI run |
+| R2-11.2 | Example sanitisation test | P1 | done | `Repo.Tests`: examples and fixtures use only documentation/loopback/generic-LAN IPs, placeholder host names, no profile/UNC paths, e-mails or serials, credential placeholders in the example config (synthetic checks; generic rules, no list of real identifiers) |
 | R2-11.3 | Screenshot packaging | P3 | todo | |
 | R2-11.4 | SBOM schema validation, dependency classes, image digests | P3 | todo | |
 | R2-12.1 | README extraction path wrong for the versioned top-level folder | P0 | partial | ZIP now extracts to `wintelefluxana/`; README quick start is one copy-paste block ending in that folder, run verbatim by `tests/Test-QuickStart.ps1` in CI against the built ZIP (passes locally) and after publishing against the real URL |
