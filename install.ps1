@@ -303,7 +303,13 @@ try {
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
         }
-        $InfluxVersion = '1'; $Username = ''        # the local InfluxDB only listens on 127.0.0.1, without auth
+        # The local InfluxDB has authentication on (Install-LocalStack.ps1): Telegraf uses its own account.
+        if ($GrafanaLan -and $GrafanaAnonymous) {
+            Write-Warning ('-GrafanaLan with -GrafanaAnonymous: anyone who can reach this PC on your network can open Grafana without a password ' +
+                'and read all collected telemetry (also with their own read-only queries, not only the panels). They cannot change anything.')
+        }
+        $InfluxVersion = '1'; $Username = ''                  # -WhatIf/-Validate: nothing installed, no account yet
+        if ($stack) { $Username = $stack.InfluxUser; $Password = $stack.InfluxPassword }
         if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
     }
     if (Test-InsecureTransport $InfluxUrl) {

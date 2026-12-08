@@ -83,10 +83,22 @@ function Invoke-InstallWizard {
         if ($null -eq $lan) { return $null }
         $r.GrafanaLan = [switch]$lan
         $who = if ($lan) { 'anyone on your network (and this PC) can view, read-only' } else { 'anyone using this PC can view, read-only; good for a kiosk/in-case display' }
-        $si = Read-TuiMenu -Title 'Signing in to Grafana' -Default $(if ($Current.ContainsKey('GrafanaAnonymous') -and -not $Current.GrafanaAnonymous -and $Current.GrafanaAdminPassword) { 1 } else { 0 }) -Options @(
+        # Default: what was chosen before. An existing install that requires signing in never becomes
+        # anonymous just because this question was answered with Enter; a new install defaults to no sign-in.
+        $wasLocal = $Manifest -and $Manifest.PSObject.Properties['mode'] -and $Manifest.mode -eq 'local'
+        $recorded = $wasLocal -and $Manifest.PSObject.Properties['settings'] -and $Manifest.settings -and $Manifest.settings.PSObject.Properties['grafanaAnonymous'] -and $Manifest.settings.grafanaAnonymous
+        $anonDefault = if ($Current.GrafanaAnonymous) { $true } elseif ($wasLocal) { [bool]$recorded } else { $true }
+        $si = Read-TuiMenu -Title 'Signing in to Grafana' -Default $(if ($anonDefault) { 0 } else { 1 }) -Options @(
             @{ Label = 'Open dashboards without signing in'; Description = "$who. A random admin password is saved for changing settings" },
-            @{ Label = 'Require signing in'; Description = 'you choose the password; the user name is "admin"' })
+            @{ Label = 'Require signing in'; Description = $(if ($wasLocal -and -not $recorded) { 'as now: your existing admin password' } else { 'you choose the password; the user name is "admin"' }) })
         if ($null -eq $si) { return $null }
+        if ($si -eq 0 -and $lan) {
+            Write-Host '   Anyone who can reach this PC on your network can then open Grafana without a password and read all collected' -ForegroundColor Yellow
+            Write-Host '   telemetry (not only the panels: viewers can run their own read-only queries). They cannot change anything.' -ForegroundColor Yellow
+            $ok = Read-TuiConfirm 'Open Grafana to your network without signing in?' $false
+            if ($null -eq $ok) { return $null }
+            if (-not $ok) { $si = 1 }
+        }
         $r.GrafanaAnonymous = [switch]($si -eq 0)
     }
 

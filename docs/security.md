@@ -9,7 +9,7 @@
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
-| Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
+| Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
 LocalSystem was kept rather than a virtual service account because the HWiNFO shared memory and
 some performance counters are not reliably readable from a restricted account; this is a candidate
@@ -23,7 +23,8 @@ for future hardening (see the [roadmap](roadmap.md)).
 - SecureStrings are converted only at the point of use and the unmanaged copy is zeroed (`ZeroFreeBSTR`).
 - Error messages are scrubbed of the secret before printing; the install manifest refuses credential fields.
 - URLs with embedded credentials (`http://user:pw@host`) are rejected.
-- The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start.
+- The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start, then removed from it. With `-GrafanaAnonymous` and no password given, a generated one is kept in `grafana\admin-password.txt` (admin-only).
+- **Grafana's datasource account limits what every Grafana user can do with InfluxDB**, not only what the panels show: any user who can query (an anonymous viewer too) can send their own InfluxQL through it. The `-Local` datasource therefore uses a READ-only InfluxDB account (generated, in `influxdb\credentials.json`, admin-only). For your own Grafana, connect the datasource with a read-only account as well (`setup-influxdb.ps1` offers one), never with Telegraf's write account or an admin.
 
 ## Network
 

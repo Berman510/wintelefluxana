@@ -304,7 +304,8 @@ If your datasource has another name, generate the dashboard with it
 The wizard asks whether Grafana needs signing in:
 
 - **Open dashboards without signing in** (`-GrafanaAnonymous`): anyone who can reach Grafana
-  sees the dashboards read-only (Grafana's Viewer role) and cannot change anything. Good for a
+  sees the dashboards read-only (Grafana's Viewer role) and cannot change anything. Read-only
+  means all collected telemetry, not only the panels: a viewer can run their own read queries. Good for a
   display that is always on (kiosk, in-case screen) and for not having to remember a password.
   The `admin` account still exists for changes: if you do not pass `-GrafanaAdminPassword`, a
   random password is generated and saved to `C:\ProgramData\wintelefluxana\grafana\admin-password.txt`
@@ -315,7 +316,7 @@ Then it installs:
 
 | | |
 |---|---|
-| **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only. Keeps **30 days** (`-RetentionDays 90`, or `0` = forever). |
+| **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only, with authentication on: generated accounts `telegraf` (read and write on `pcmetrics`) and `grafana` (read-only, used by the datasource, so nothing done in Grafana can change data), in `credentials.json` (administrators only). The scripts that read the data (incident reports, benchmarks) use Telegraf's account, so run them elevated. Keeps **30 days** (`-RetentionDays 90`, or `0` = forever). |
 | **Grafana 13.3.2** | **http://localhost:3000** (opens the PC dashboard), with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
 | **How they run** | Two scheduled tasks, `wintelefluxana InfluxDB` and `wintelefluxana Grafana`: start at boot as SYSTEM at **below-normal CPU priority**, restart if they stop. |
 | **Downloads** | Pinned versions from [`dependencies.json`](../dependencies.json), checked against SHA-256 hashes before anything is stopped or replaced. |

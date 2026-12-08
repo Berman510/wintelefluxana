@@ -53,15 +53,24 @@ function Install-Stack([switch]$Anonymous) {
 }
 function Test-Stack([switch]$Anonymous) {
     $null = Invoke-WebRequest -UseBasicParsing -Uri "$influx/ping" -TimeoutSec 10
-    $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Query 'SHOW DATABASES'))
-    Assert ($dbs -contains 'pcmetrics') "database missing (have: $($dbs -join ', '))"
-    $rp = Invoke-InfluxQL -Url $influx -Query 'SHOW RETENTION POLICIES ON "pcmetrics"'
+    # Authentication is on: nothing without an account; telegraf reads and writes; grafana only reads.
+    $cred = Get-Content (Join-Path $work 'data\influxdb\credentials.json') -Raw | ConvertFrom-Json
+    $th = New-InfluxHeaders -Major 1 -Username $cred.telegraf.user -Password $cred.telegraf.password
+    $gh = New-InfluxHeaders -Major 1 -Username $cred.grafana.user -Password $cred.grafana.password
+    $anon = $null; try { $anon = Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SHOW MEASUREMENTS' } catch { }
+    Assert ($null -eq $anon) 'InfluxDB answered a query without signing in'
+    $rp = Invoke-InfluxQL -Url $influx -Query 'SHOW RETENTION POLICIES ON "pcmetrics"' -Headers $th
     $dur = @($rp.series[0].values | Where-Object { $_[0] -eq 'autogen' } | ForEach-Object { $_[1] })
     Assert ($dur -contains '168h0m0s') "retention is $($dur -join ', '), expected 7 days"
     $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    Invoke-InfluxWrite -Url $influx -Major 1 -Database 'pcmetrics' -Lines "wtf_localtest,host=ci value=$stamp"
-    $back = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SELECT last("value") FROM "wtf_localtest"') 1)
-    Assert ($back.Count -and [double]$back[0] -eq $stamp) "written point not read back ($back)"
+    Invoke-InfluxWrite -Url $influx -Major 1 -Database 'pcmetrics' -Headers $th -Lines "wtf_localtest,host=ci value=$stamp"
+    $back = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Headers $gh -Query 'SELECT last("value") FROM "wtf_localtest"') 1)
+    Assert ($back.Count -and [double]$back[0] -eq $stamp) "written point not read back with the grafana account ($back)"
+    foreach ($q in 'CREATE DATABASE "wtf_probe"', 'DROP MEASUREMENT "wtf_localtest"', 'DELETE FROM "wtf_localtest"') {
+        $done = $true; try { $null = Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Post -Headers $gh -Query $q } catch { $done = $false }
+        Assert (-not $done) "the read-only grafana account could run: $q"
+    }
+    $script:points = [int](@(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Headers $th -Query 'SELECT count("value") FROM "wtf_localtest"') 1)[0])
     $h = Invoke-RestMethod -Uri "$grafana/api/health" -TimeoutSec 10
     Assert ($h.database -eq 'ok') "Grafana health: $($h | ConvertTo-Json -Compress)"
     $adminPw = $pw
@@ -81,7 +90,14 @@ function Test-Stack([switch]$Anonymous) {
     $null = Invoke-RestMethod "$grafana/api/user" -Headers $hdr -TimeoutSec 10
     $ds = Invoke-RestMethod "$grafana/api/datasources/uid/wintelefluxana-pc-metrics/health" -Headers $hdr -TimeoutSec 30
     Assert ($ds.status -eq 'OK') "datasource health: $($ds | ConvertTo-Json -Compress)"
-    "InfluxDB db+retention+write ok, Grafana healthy, datasource $($ds.status), $(if ($Anonymous) { 'anonymous viewing + generated admin password' } else { 'sign-in required' })"
+    # What a viewer could send through the datasource: InfluxDB must refuse anything that changes data.
+    $qh = if ($Anonymous) { @{} } else { $hdr }
+    $body = @{ from = 'now-5m'; to = 'now'; queries = @(@{ refId = 'A'; datasource = @{ uid = 'wintelefluxana-pc-metrics'; type = 'influxdb' }; query = 'CREATE DATABASE "wtf_probe"'; rawQuery = $true; resultFormat = 'table' }) } | ConvertTo-Json -Depth 6
+    try { $null = Invoke-RestMethod -Method Post -Uri "$grafana/api/ds/query" -Headers $qh -ContentType 'application/json' -Body $body -TimeoutSec 30 } catch { Write-Verbose "refused: $_" }
+    $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Query 'SHOW DATABASES' -Headers (New-InfluxHeaders -Major 1 -Username $cred.admin.user -Password $cred.admin.password)))
+    Assert ($dbs -notcontains 'wtf_probe') 'a query sent through Grafana created a database'
+    Assert ($dbs -contains 'pcmetrics') "database missing (have: $($dbs -join ', '))"
+    "InfluxDB auth on, db+retention+write ok, read-only grafana account refused changes, Grafana healthy, datasource $($ds.status), $(if ($Anonymous) { 'anonymous viewing + generated admin password' } else { 'sign-in required' })"
 }
 function Get-Leftover {
     @(@($tasks | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue } | ForEach-Object { "task $_" }) +
@@ -101,7 +117,9 @@ try {
         $t = Install-Stack -Anonymous; Complete-LocalStack $t
         $prev = @(Get-ChildItem (Join-Path $work 'program'), (Join-Path $work 'data') -Recurse -Filter '*.previous' -ErrorAction SilentlyContinue)
         Assert (-not $prev.Count) "kept-aside copies left: $($prev.FullName -join ', ')"
+        $before = $script:points
         Test-Stack -Anonymous
+        Assert ($script:points -eq $before + 1) "history not kept across the second run ($before points before, $($script:points) after)"
     }
 } finally {
     foreach ($t in $tasks) { try { Stop-StackTask $t @($work); if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { Write-Warning "teardown $t : $_" } }
