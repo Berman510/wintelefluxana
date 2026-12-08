@@ -41,13 +41,16 @@ param(
     [string]$DashboardPath,                 # optional: provision this dashboard right away
     [string]$TaskPrefix = 'wintelefluxana',
     [switch]$Force,                         # reinstall/upgrade the programs (data is kept)
-    [switch]$ConfigOnly                     # download + write config files only: no tasks, no ACLs, nothing started
+    [switch]$ConfigOnly,                    # download + write config files only: no tasks, no ACLs, nothing started
+    [hashtable]$Transaction                 # install.ps1: receives .Tx; the caller then completes or undoes the stack (LocalStack.psm1)
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'LocalStack.psm1') -Force
+$tx = $null
 
 # ------------------------------------------------------------------ pinned versions (dependencies.json)
 $InfluxVersion  = (Get-WtfDependency 'influxdb').version
@@ -63,12 +66,12 @@ function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
 function Plain([securestring]$s) { ConvertFrom-SecureStringPlain $s }
 function Fwd([string]$p) { $p.Replace('\', '/') }
-function Write-Text([string]$path, [string]$text) { Write-Utf8File -Path $path -Content $text }
+function Write-Text([string]$path, [string]$text) { Save-StackConfigBackup $tx $path; Write-Utf8File -Path $path -Content $text }
 function Install-Program([string]$name, [string]$version, [string]$srcDir, [string]$dest, [string]$task, [string[]]$roots) {
     # Replaces a program folder, keeping the old one aside until the new version has started (see Undo-Program).
     Stop-StackTask $task $roots
     $old = $null
-    if (Test-Path -LiteralPath $dest) { $old = "$dest.previous"; Remove-SafePath -Path $old -Under @($InstallRoot); Move-Item -LiteralPath $dest $old }
+    if (Test-Path -LiteralPath $dest) { $old = "$dest.previous"; Remove-SafePath -Path $old -Under @($InstallRoot); Move-Item -LiteralPath $dest $old; if ($tx) { $tx.ProgramPrevious[$dest] = $old } }
     [void][IO.Directory]::CreateDirectory($dest)
     Copy-Item (Join-Path $srcDir '*') $dest -Recurse -Force
     Ok "$name $version installed to $dest (SHA-256 verified)"
@@ -80,14 +83,6 @@ function Undo-Program([string]$dest, [string]$old, [string]$task, [string[]]$roo
     Remove-SafePath -Path $dest -Under @($InstallRoot)
     Move-Item -LiteralPath $old $dest
     $true
-}function Stop-StackTask([string]$name, [string[]]$roots) {
-    # Stops the task and every process running from its folders. Grafana's data-source plugins run as
-    # separate processes that keep running (orphaned) if only grafana.exe is stopped.
-    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
-    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $p = $_.ExecutablePath; $p -and @($roots | Where-Object { $p.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }).Count
-    } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 2
 }
 function Register-StackTask([string]$name, [string]$exe, [string]$arguments, [string]$workDir, [string]$description) {
     $action    = New-ScheduledTaskAction -Execute $exe -Argument $arguments -WorkingDirectory $workDir
@@ -144,6 +139,13 @@ if ($firstGrafanaStart -and -not $ConfigOnly) {
     $gp = $null
 }
 
+if ($Transaction -and -not $ConfigOnly) {
+    # What exists now, so install.ps1 can put it back if the install fails later (Undo-LocalStack).
+    $tx = New-LocalStackTransaction -InstallRoot $InstallRoot -DataRoot $DataRoot -FirewallRule "$TaskPrefix Grafana (TCP $GrafanaPort)" `
+        -Paths @{ InfluxHome = $influxHome; GrafanaHome = $grafanaHome; InfluxData = $influxData; GrafanaData = $grafanaData } `
+        -Tasks @{ Influx = $influxTask; Grafana = $grafanaTask }
+    $Transaction.Tx = $tx
+}
 # ------------------------------------------------------------------ downloads (verified before anything running is touched)
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('wintelefluxana-local-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($tmp)
@@ -221,6 +223,7 @@ function Write-GrafanaIni {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '')]
     param([string]$adminPassword)
     $pwLine = if ($adminPassword) { 'admin_password = """' + $adminPassword + '"""' } else { '; admin password is only written here for the first start, then removed; change it in Grafana' }
+    Save-StackConfigBackup $tx $grafanaIni
     Write-RestrictedFile -Path $grafanaIni -SkipAcl:$ConfigOnly -Content @"
 ; Generated by wintelefluxana (scripts\Install-LocalStack.ps1)
 [paths]
@@ -307,13 +310,13 @@ Register-StackTask $influxTask $influxExe "-config `"$influxConf`"" $influxHome 
 if (-not (Wait-Http "$influxUrl/ping" 60)) {
     # Note: if the new version already rewrote the data files, starting the previous version may not work (InfluxDB does not
     # promise downgrades); the data folder is left as it is either way.
-    if (Undo-Program $influxHome $influxPrev $influxTask @($influxHome)) {
+    if (-not $tx -and (Undo-Program $influxHome $influxPrev $influxTask @($influxHome))) {
         Start-ScheduledTask -TaskName $influxTask
         throw "InfluxDB $InfluxVersion did not start; the previous InfluxDB program files were restored and started. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
     }
     throw "InfluxDB did not start. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
 }
-if ($influxPrev) { Remove-SafePath -Path $influxPrev -Under @($InstallRoot) }
+if ($influxPrev -and -not $tx) { Remove-SafePath -Path $influxPrev -Under @($InstallRoot) }
 Ok "InfluxDB running at $influxUrl (task '$influxTask')"
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
@@ -329,13 +332,13 @@ if ($dbs -notcontains $Database) {
 Stop-StackTask $grafanaTask @($grafanaHome, $grafanaData)
 Register-StackTask $grafanaTask $grafanaExe "server --homepath `"$grafanaHome`" --config `"$grafanaIni`"" $grafanaHome 'wintelefluxana: local Grafana'
 if (-not (Wait-Http "$grafanaUrl/api/health" 120)) {
-    if (Undo-Program $grafanaHome $grafanaPrev $grafanaTask @($grafanaHome, $grafanaData)) {
+    if (-not $tx -and (Undo-Program $grafanaHome $grafanaPrev $grafanaTask @($grafanaHome, $grafanaData))) {
         Start-ScheduledTask -TaskName $grafanaTask
         throw "Grafana $GrafanaVersion did not start; the previous Grafana program files were restored and started. See $(Join-Path $grafanaData 'logs\grafana.log')."
     }
     throw "Grafana did not start. See $(Join-Path $grafanaData 'logs\grafana.log')."
 }
-if ($grafanaPrev) { Remove-SafePath -Path $grafanaPrev -Under @($InstallRoot) }
+if ($grafanaPrev -and -not $tx) { Remove-SafePath -Path $grafanaPrev -Under @($InstallRoot) }
 Ok "Grafana running at $grafanaUrl (task '$grafanaTask')"
 if ($firstGrafanaStart) {
     # The admin password only matters for the first start (it creates the admin user): take it out of the file again.

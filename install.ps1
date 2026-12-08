@@ -117,6 +117,7 @@ Import-Module (Join-Path $Scripts 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
 Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
+Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -138,6 +139,7 @@ function Planned([string]$m) { $script:Actions.Add($m); if ($Plan) { Info "would
 $exitCode = 0
 $delivery = 'skipped'
 $secretsToScrub = New-Object Collections.Generic.List[string]
+$stackTx = @{}       # Install-LocalStack.ps1 fills .Tx: undone if the install fails, completed when it commits
 try {
     # ============================================================== settings / mode
     $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
@@ -273,7 +275,7 @@ try {
             Planned "install/upgrade local InfluxDB $((Get-WtfDependency influxdb).version) and Grafana $((Get-WtfDependency grafana).version) (scripts\Install-LocalStack.ps1)"
         } else {
             $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; Force = ($Force -or $Upgrade -or $Repair)
-                InstallRoot = $InstallRoot; DataRoot = $DataRoot }
+                InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
@@ -554,6 +556,7 @@ try {
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
+        if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
         Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
         $failure = $_
@@ -652,8 +655,15 @@ try {
     } elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
-    $code = $_.Exception.Data['ExitCode']; if (-not $code) { $code = 1 }
-    $msg = $_.Exception.Message
+    $installError = $_
+    # The local stack is part of the install: if anything failed before the commit, put it back too.
+    if ($stackTx.Tx -and -not $stackTx.Tx.Done) {
+        Write-Host ''; Write-Host '==> Rolling back the local InfluxDB and Grafana' -ForegroundColor Yellow
+        $stackErrs = @(try { Undo-LocalStack $stackTx.Tx } catch { "$_" })
+        if ($stackErrs.Count) { $stackErrs | ForEach-Object { Write-Warning "Local stack rollback: $_" } } else { Write-Host '    Local InfluxDB and Grafana restored to their previous state' }
+    }
+    $code = $installError.Exception.Data['ExitCode']; if (-not $code) { $code = 1 }
+    $msg = $installError.Exception.Message
     foreach ($s in $secretsToScrub) { if ($s.Length -ge 4) { $msg = $msg.Replace($s, '********') } }
     Write-Host ''; Write-Host "ERROR: $msg" -ForegroundColor Red
     $exitCode = [int]$code

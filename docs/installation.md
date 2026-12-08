@@ -234,7 +234,7 @@ It asks for a password for Grafana's `admin` user, then installs:
 | Back up | The current install (binaries, config, service settings) goes to `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept. |
 | Install | Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers/updates the `wintelefluxana-telegraf` service (LocalSystem, delayed auto-start, restart on failure) and starts it. |
 | Verify | Waits until new HWiNFO data from this PC arrives in InfluxDB, and until this service's own statistics (tagged `wtf_collector`) show its HWiNFO plugin gathering, so another Telegraf on the same PC cannot satisfy the check (needs read access: the write user on 1.x usually has none, so pass `-ReadUsername`/`-ReadToken`, or it falls back to checking `telegraf.log`). |
-| Roll back | Any failure after the backup restores the previous files, service configuration and state (and an old `telegraf` service it stopped). |
+| Roll back | Any failure after the backup restores the previous files, service configuration and state (and an old `telegraf` service it stopped). With `-Local`, the local InfluxDB and Grafana are part of the same rollback: replaced program folders and configs are put back and the old versions restarted, and tasks, folders and the firewall rule this run created are removed. Existing data is never deleted. |
 | Record | Writes `C:\ProgramData\wintelefluxana\install-manifest.json`: every path, service, task and firewall rule it created, the versions and settings (never credentials). The uninstaller works from this file. |
 
 ## Modes, parameters and exit codes

@@ -112,6 +112,50 @@ Describe 'Find-ServiceTrustProblem (files the SYSTEM service uses, and the folde
     }
 }
 
+Describe 'Local stack transaction (install.ps1 -Local rolls InfluxDB/Grafana back with the rest)' {
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'scripts\LocalStack.psm1') -Force
+        # An upgrade of an existing InfluxDB plus a first install of Grafana, done the way Install-LocalStack.ps1 does it.
+        function New-Upgrade {
+            $r = New-TestDirectory; $inst = Join-Path $r 'Program Files\wtf'; $data = Join-Path $r 'ProgramData\wtf'
+            $p = @{ InfluxHome = "$inst\influxdb"; GrafanaHome = "$inst\grafana"; InfluxData = "$data\influxdb"; GrafanaData = "$data\grafana" }
+            foreach ($d in $p.InfluxHome, $p.InfluxData) { [void][IO.Directory]::CreateDirectory($d) }
+            Set-Content "$($p.InfluxHome)\old.exe" 'old'; Set-Content "$($p.InfluxData)\influxdb.conf" 'old config'; Set-Content "$($p.InfluxData)\shard.tsm" 'data'
+            $tx = New-LocalStackTransaction -InstallRoot $inst -DataRoot $data -Paths $p -Tasks @{ Influx = "wtf-test-$([guid]::NewGuid())"; Grafana = "wtf-test-$([guid]::NewGuid())" }
+            Move-Item $p.InfluxHome "$($p.InfluxHome).previous"; $tx.ProgramPrevious[$p.InfluxHome] = "$($p.InfluxHome).previous"
+            [void][IO.Directory]::CreateDirectory($p.InfluxHome); Set-Content "$($p.InfluxHome)\new.exe" 'new'
+            Save-StackConfigBackup $tx "$($p.InfluxData)\influxdb.conf"; Set-Content "$($p.InfluxData)\influxdb.conf" 'new config'
+            Save-StackConfigBackup $tx "$($p.InfluxData)\influxdb.conf"; Set-Content "$($p.InfluxData)\influxdb.conf" 'newer config'   # backed up once only
+            foreach ($d in $p.GrafanaHome, $p.GrafanaData) { [void][IO.Directory]::CreateDirectory($d); Set-Content "$d\f" 'x' }
+            @{ Tx = $tx; P = $p }
+        }
+    }
+    It 'undo restores the replaced program folder and config, keeps the data, and removes what was new' {
+        $u = New-Upgrade; $p = $u.P
+        @(Undo-LocalStack $u.Tx) | Should -BeNullOrEmpty
+        Test-Path "$($p.InfluxHome)\old.exe" | Should -BeTrue
+        Test-Path "$($p.InfluxHome)\new.exe" | Should -BeFalse
+        Test-Path "$($p.InfluxHome).previous" | Should -BeFalse
+        (Get-Content "$($p.InfluxData)\influxdb.conf") | Should -Be 'old config'
+        Test-Path "$($p.InfluxData)\influxdb.conf.previous" | Should -BeFalse
+        Test-Path "$($p.InfluxData)\shard.tsm" | Should -BeTrue
+        Test-Path $p.GrafanaHome | Should -BeFalse
+        Test-Path $p.GrafanaData | Should -BeFalse
+        @(Undo-LocalStack $u.Tx) | Should -BeNullOrEmpty          # second call is a no-op
+    }
+    It 'complete keeps the new install and deletes what was kept aside' {
+        $u = New-Upgrade; $p = $u.P
+        Complete-LocalStack $u.Tx
+        Test-Path "$($p.InfluxHome)\new.exe" | Should -BeTrue
+        Test-Path "$($p.InfluxHome).previous" | Should -BeFalse
+        (Get-Content "$($p.InfluxData)\influxdb.conf") | Should -Be 'newer config'
+        Test-Path "$($p.InfluxData)\influxdb.conf.previous" | Should -BeFalse
+        Test-Path $p.GrafanaHome | Should -BeTrue
+        @(Undo-LocalStack $u.Tx) | Should -BeNullOrEmpty
+        Test-Path "$($p.InfluxHome)\new.exe" | Should -BeTrue    # undo after complete changes nothing
+    }
+}
+
 Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)' {
     It 'lists the inputs of a config once each' {
         Get-TelegrafInputName "[[inputs.cpu]]`n  percpu = true`n[[inputs.exec]]`n[[inputs.exec]]`n  [inputs.exec.tags]`n[[outputs.influxdb]]`n  [[inputs.win_perf_counters.object]]" | Should -Be @('cpu', 'exec')
