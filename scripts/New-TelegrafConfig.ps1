@@ -3,16 +3,19 @@
 Generates telegraf.conf for this PC from a hardware profile (Get-HardwareProfile.ps1).
 
 .DESCRIPTION
-The InfluxDB password is NOT written to this file (placeholder ${INFLUX_PASSWORD}).
-install.ps1 writes the real password into the installed copy only, and restricts
-that file to SYSTEM and Administrators.
+The InfluxDB password (1.x) or API token (2.x/3.x) is NOT written to this file
+(placeholder ${INFLUX_PASSWORD} / ${INFLUX_TOKEN}). install.ps1 writes the real
+secret into the installed copy only, and restricts that file to SYSTEM and
+Administrators. If you run Telegraf yourself, set that environment variable instead.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ProfilePath,
     [Parameter(Mandatory)][string]$OutFile,
     [Parameter(Mandatory)][string]$InfluxUrl,
-    [string]$Database = 'pcmetrics',
+    [ValidateSet(1, 2, 3)][int]$InfluxVersion = 1,     # 1 = outputs.influxdb (user/password); 2/3 = outputs.influxdb_v2 (token)
+    [string]$Database = 'pcmetrics',                  # 1.x/3.x database, 2.x bucket
+    [string]$Organization = '',                       # 2.x only
     [string]$Username = 'telegraf',
     [string]$InstallDir = 'C:\Program Files\Telegraf',
     [string]$Interval = '10s',
@@ -50,13 +53,24 @@ W
 W '###############################################################################'
 W '#                                  OUTPUT                                     #'
 W '###############################################################################'
-W '[[outputs.influxdb]]'
-W "  urls = [$(TomlStr $InfluxUrl)]"
-W "  database = $(TomlStr $Database)"
-W '  skip_database_creation = true'
-W "  username = $(TomlStr $Username)"
-W '  password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only'
-W '  timeout = "5s"'
+if ($InfluxVersion -eq 1) {
+    W '# InfluxDB 1.x'
+    W '[[outputs.influxdb]]'
+    W "  urls = [$(TomlStr $InfluxUrl)]"
+    W "  database = $(TomlStr $Database)"
+    W '  skip_database_creation = true'
+    W "  username = $(TomlStr $Username)"
+    W '  password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only'
+    W '  timeout = "5s"'
+} else {
+    W "# InfluxDB $InfluxVersion.x$(if ($InfluxVersion -eq 3) { ': the bucket is the database name, organization is ignored' })"
+    W '[[outputs.influxdb_v2]]'
+    W "  urls = [$(TomlStr $InfluxUrl)]"
+    W '  token = "${INFLUX_TOKEN}"   # install.ps1 puts the real token in the installed copy only'
+    W "  organization = $(TomlStr $Organization)"
+    W "  bucket = $(TomlStr $Database)"
+    W '  timeout = "5s"'
+}
 W
 
 if ($P.Gpu.HasPcieCounters -and $P.Gpu.Sensor) {

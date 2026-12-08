@@ -1,14 +1,16 @@
 # wintelefluxana
 
 **Win**dows + **Tele**graf + In**flux**DB + Graf**ana**: ship HWiNFO64 sensor data (plus Windows,
-NVIDIA and event-log metrics) from a gaming PC into InfluxDB, and get a Grafana dashboard built
-for one job: **figuring out why a game stuttered, crashed or the PC rebooted.**
+NVIDIA and event-log metrics) from a gaming PC into InfluxDB, and get a Grafana dashboard for
+**everyday health and performance monitoring**: temperatures, power, clocks, frame rates, memory,
+fans, drives. Because it keeps history, it's also built to answer the hard question afterwards:
+**why did that game stutter or crash, or the PC reboot?**
 
 ```
  HWiNFO64 (shared memory)                                   ┌──────────────┐
    └─► hwinfo-telegraf-plugin ─┐                            │   Grafana    │
  Windows perf counters ────────┤                            │  dashboard   │
- Windows Event Log ────────────┼─► Telegraf (service) ──►  InfluxDB 1.x ◄─┘
+ Windows Event Log ────────────┼─► Telegraf (service) ──►  InfluxDB 1/2/3 ◄┘
  nvidia-smi ───────────────────┘      + starlark processor
 ```
 
@@ -16,7 +18,8 @@ The installer:
 
 - reads the sensors HWiNFO exposes on **your** PC,
 - generates a Telegraf config for that hardware, and a Grafana dashboard that only shows panels your hardware supports (one dashboard serves all your PCs: pick one in its **Host** dropdown),
-- installs Telegraf as a Windows service that starts at boot.
+- installs Telegraf as a Windows service that starts at boot,
+- sends the data to your InfluxDB server (**recommended**), or with `-Local` installs InfluxDB and Grafana on the PC itself.
 
 > [!IMPORTANT]
 > The files in [`examples/`](examples/) are the author's **personal, known-working** configuration:
@@ -29,7 +32,7 @@ The installer:
 
 ## Contents
 
-- [Prerequisites](#prerequisites)
+- [Prerequisites](#prerequisites) (and [where to run InfluxDB and Grafana](#where-to-run-influxdb-and-grafana))
 - [Quick start](#quick-start)
 - [What the installer does](#what-the-installer-does)
 - [The dashboard](#the-dashboard)
@@ -43,18 +46,55 @@ The installer:
 
 ## Prerequisites
 
-This project does **not** install HWiNFO, InfluxDB or Grafana. You need:
+This project does **not** install HWiNFO. InfluxDB and Grafana are best run on another machine,
+but `install.ps1 -Local` can install them on the PC itself ([where to run them](#where-to-run-influxdb-and-grafana)).
 
 | Component | Requirement |
 |---|---|
 | **Windows 10/11** | PowerShell 5.1 (built in). Administrator rights to install the service. |
-| **HWiNFO64** | **Pro license** (the free version turns shared memory off after 12 hours), running in sensors mode. See the settings below. |
-| **InfluxDB 1.x** | Reachable from the PC, e.g. the Home Assistant InfluxDB add-on, Docker `influxdb:1.8`, or 1.11+. You need a database and a user with **WRITE** on it; [`setup-influxdb.ps1`](#2-create-the-database-and-users-optional) can create both. |
-| **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically (see [below](#4-import-the-dashboard) for other names). |
+| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required.** Download it from [hwinfo.com](https://www.hwinfo.com/download/) (the installer or portable version both work). You need a **Pro license** ([hwinfo.com](https://www.hwinfo.com/)), because the free version turns shared memory off after 12 hours. It must be running in sensors mode; see the settings below. |
+| **InfluxDB 1.x, 2.x or 3.x** | Reachable from the PC (see the table below), or installed locally with `-Local`. [`setup-influxdb.ps1`](#2-create-the-database-and-credentials-optional) can create the database/bucket and credentials. |
+| **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically (see [below](#4-import-the-dashboard) for other names). `-Local` sets this up for you. |
+
+### Where to run InfluxDB and Grafana
+
+> [!TIP]
+> **Use a separate machine if you have one** (NAS, Home Assistant box, home server, Docker
+> host, even a Raspberry Pi 4/5). The gaming PC then only runs Telegraf (about 150 MB RAM with the HWiNFO plugin),
+> your history survives a Windows reinstall or a dead drive, and you can watch the dashboard
+> from another screen while you play. The [Home Assistant InfluxDB add-on](https://github.com/hassio-addons/addon-influxdb)
+> plus the Grafana add-on is an easy way to get both.
+
+| | **Remote (recommended)** | **Local (`-Local`)** |
+|---|---|---|
+| Runs on the gaming PC | Telegraf only | Telegraf + InfluxDB 1.13 + Grafana 13 |
+| Extra load on the PC | none | ~400 MB RAM, < 1% of one CPU core when idle, a little disk I/O every 10 s |
+| History if the PC is reinstalled | kept | lost, unless you back up `C:\ProgramData\wintelefluxana` |
+| View the dashboard from a phone/second PC | yes | only with `-GrafanaLan` |
+| Setup | an InfluxDB + Grafana you run yourself | one command |
+
+`-Local` picks the lightest options: InfluxDB **1.x** (a single small process; 2.x and 3.x need
+more memory) and Grafana OSS with only the InfluxDB plugin loaded. Details in
+[Local install](#local-install-influxdb-and-grafana-on-the-pc).
+
+### InfluxDB versions
+
+The installer detects the version from the server. The dashboard is the same for every version: it
+uses InfluxQL, which InfluxDB 2.x and 3.x still answer.
+
+| | InfluxDB 1.x | InfluxDB 2.x | InfluxDB 3.x (Core / Enterprise) |
+|---|---|---|---|
+| Examples | Home Assistant InfluxDB add-on, Docker `influxdb:1.8`, 1.11+ | Docker `influxdb:2` | Docker `influxdb:3-core` |
+| Data lives in | database `pcmetrics` | bucket `pcmetrics` | database `pcmetrics` |
+| Telegraf writes with | a user with **WRITE** (`-Username`, password prompt) | an API token with write access to the bucket (`-Token` prompt, `-Organization`) | an API token (`-Token` prompt) |
+| Grafana reads with | a user with **READ** | a read token, through the 1.x-compatible InfluxQL API (needs a database→bucket mapping, which `setup-influxdb.ps1` creates) | a token |
+| Tested with | 1.13.2 | 2.10.1 | 3.12.3 Core |
 
 > [!NOTE]
-> InfluxDB 2.x/3.x (Flux/SQL) are not supported directly. InfluxDB 2.x can work through its
-> v1 compatibility API (a DBRP mapping plus a v1 auth user), but that isn't covered here.
+> **InfluxDB 3 Core only has admin tokens**, so the tokens for Telegraf and Grafana have full
+> access to the server. Database-scoped tokens need InfluxDB 3 Enterprise. InfluxDB 3 also
+> creates a database automatically the first time something writes to it, so a typo in the
+> database name would silently start a new database. The installer checks the name first.
 
 ### HWiNFO64 settings
 
@@ -84,30 +124,55 @@ blocked, allow it for this session only:
 Set-ExecutionPolicy -Scope Process Bypass
 ```
 
-### 2. Create the database and users (optional)
+### 2. Create the database and credentials (optional)
 
-Skip this if you already have a database and a write user. Otherwise, using an InfluxDB admin
-account (or with authentication disabled):
+Skip this if you already have a database (or bucket) and credentials Telegraf can write with.
+`-RetentionDays` is optional (0 = keep forever); add `-WhatIf` to see what would be done.
+
+**InfluxDB 1.x**, using an admin account (or with authentication disabled):
 
 ```powershell
 .\setup-influxdb.ps1 -InfluxUrl http://192.168.1.10:8086 -AdminUser admin -Database pcmetrics `
                      -TelegrafUser telegraf -GrafanaUser grafana -RetentionDays 365
 ```
 
-This creates the `pcmetrics` database, a `telegraf` user with WRITE, and a `grafana` user with
-READ, then sets data retention. It prompts for the passwords. Add `-WhatIf` to print the
-statements without running them.
+This creates the `pcmetrics` database, a `telegraf` user with WRITE and a `grafana` user with
+READ, then sets data retention. It prompts for the passwords.
 
 > On the Home Assistant InfluxDB add-on you can also do this in the add-on's
 > Chronograf UI: **InfluxDB Admin → Databases / Users**.
 
+**InfluxDB 2.x**, using an operator or all-access token:
+
+```powershell
+.\setup-influxdb.ps1 -InfluxUrl http://192.168.1.10:8086 -Organization home -RetentionDays 365
+```
+
+This creates the `pcmetrics` bucket, maps the `pcmetrics` database name to it for InfluxQL, and
+creates a **write** token for Telegraf and a **read** token for Grafana.
+
+**InfluxDB 3.x**, using an admin token:
+
+```powershell
+.\setup-influxdb.ps1 -InfluxUrl http://192.168.1.10:8181 -RetentionDays 365
+```
+
+This creates the `pcmetrics` database and two named tokens, `wintelefluxana-telegraf` and
+`wintelefluxana-grafana`, so you can revoke either one on its own. On 3 Core these are admin
+tokens (see the note above).
+
+New tokens are printed **once**. Copy them somewhere safe before you close the window.
+
 ### 3. Install
 
 ```powershell
-.\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf
+.\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf   # 1.x
+.\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Organization home   # 2.x
+.\install.ps1 -InfluxUrl http://192.168.1.10:8181 -Database pcmetrics                      # 3.x
 ```
 
-You'll be prompted for the password. Re-run with `-Force` to replace an existing `telegraf` service; the old config is backed up first.
+The installer detects the InfluxDB version (override with `-InfluxVersion 1`, `2` or `3`) and
+prompts for the password (1.x) or token (2.x/3.x). Re-run with `-Force` to replace an existing `telegraf` service; the old config is backed up first.
 
 To preview what would be generated **without installing anything**:
 
@@ -128,6 +193,14 @@ Pick one:
 
   Or pass `-GrafanaUrl` and `-GrafanaToken` to `install.ps1` so it imports in the same step.
 
+**Grafana datasource:** add an **InfluxDB** datasource with **Query language: InfluxQL**, the
+InfluxDB URL, and **Database** `pcmetrics` (the bucket name on 2.x). Name it `PC Metrics`. Then:
+
+- **1.x:** enter the Grafana user and password.
+- **2.x / 3.x:** leave user and password empty and add a **custom HTTP header** `Authorization`
+  with the value `Token <your grafana token>`. Newer Grafana versions also offer a **Product**
+  choice (for example *InfluxDB 3 Core*) with a token field: either way works.
+
 At the top of the dashboard, the **InfluxDB** dropdown picks the Grafana datasource and the
 **Host** dropdown picks the PC. Several PCs can share one database, and the dashboard filters by host.
 
@@ -140,23 +213,48 @@ Assistant's own database). Either:
 - pick it once in the dropdown, then **Save dashboard** with **Update default variable values**
   ticked.
 
+### Local install: InfluxDB and Grafana on the PC
+
+No server? One command installs everything on the gaming PC (from an elevated PowerShell):
+
+```powershell
+.\install.ps1 -Local
+```
+
+It asks for a password for Grafana's `admin` user, then:
+
+| | |
+|---|---|
+| **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only, so it needs no password. Keeps **30 days** of data (`-RetentionDays 90`, or `0` = forever; roughly 0.5-4 GB per month per PC, depending on how many sensors HWiNFO reports). Internal statistics and request logging are off to keep the load down. |
+| **Grafana 13.3.2** | Opens at **http://localhost:3000** with the dashboard and the `PC Metrics` datasource already set up. Usage reporting, update checks, preinstalled plugins and every data-source plugin except InfluxDB are off. |
+| **How they run** | Two scheduled tasks, `wintelefluxana InfluxDB` and `wintelefluxana Grafana`: start at boot as SYSTEM, at **below-normal CPU priority** so games always win, and restart within a minute if they stop. |
+| **Downloads** | From `dl.influxdata.com` and `dl.grafana.com`, checked against pinned SHA-256 hashes. |
+
+- To open Grafana from your phone or another PC, add **`-GrafanaLan`**. Grafana then listens on your network (with a Windows Firewall rule for **Private** networks only), and InfluxDB stays local.
+- Re-run `.\install.ps1 -Local -Force` to upgrade or repair. Your data and Grafana settings are kept.
+- To check the stack without installing anything, run `.\scripts\Install-LocalStack.ps1 -ConfigOnly`. It downloads the programs and writes the config files, but doesn't start or register anything.
+- To remove it, see [Uninstall](#uninstall).
+
 ## What the installer does
 
 | Step | Details |
 |---|---|
 | Preflight | Checks for admin rights and that HWiNFO is running, and warns if HWiNFO isn't set to start with Windows. |
 | Discover hardware | [`scripts/Get-HardwareProfile.ps1`](scripts/Get-HardwareProfile.ps1) reads HWiNFO's shared memory directly ([`scripts/HWiNFO.psm1`](scripts/HWiNFO.psm1)). It writes `output\hardware-profile.json` with the GPU, CPU, motherboard, DIMM and drive sensors, VRAM size, GPU power limit, and every available reading. |
-| Generate Telegraf config | [`scripts/New-TelegrafConfig.ps1`](scripts/New-TelegrafConfig.ps1) → `output\telegraf.conf`. The NVIDIA input and the PCIe-health processor are only included when the hardware supports them. The password is a placeholder in this copy. |
+| Generate Telegraf config | [`scripts/New-TelegrafConfig.ps1`](scripts/New-TelegrafConfig.ps1) → `output\telegraf.conf`. The NVIDIA input and the PCIe-health processor are only included when the hardware supports them. It writes with `outputs.influxdb` on 1.x and `outputs.influxdb_v2` on 2.x/3.x. The password or token is a placeholder (`${INFLUX_PASSWORD}` / `${INFLUX_TOKEN}`) in this copy. |
 | Generate dashboard | [`scripts/New-Dashboard.ps1`](scripts/New-Dashboard.ps1) → `output\dashboard.json`. Queries match sensors by generic HWiNFO name patterns (for example `^d?GPU \[#0\]:`, `^CPU \[#0\]:`), not exact model names, so the same dashboard works for any PC. Each query is checked against the readings in the profile(s): queries that would always be empty are dropped, and panels left with nothing are removed. |
-| Test InfluxDB | Pings the server and writes one test point (measurement `wintelefluxana_install`) to confirm the credentials and permissions. |
+| Test InfluxDB | Pings the server to detect its version, then writes one test point (measurement `wintelefluxana_install`) to confirm the credentials and permissions. On 3.x it first checks that the database exists. |
 | Download | **Telegraf**: the official zip from `dl.influxdata.com`. The installer refuses it unless `telegraf.exe` carries a **valid InfluxData Authenticode signature**. **hwinfo-telegraf-plugin** v1.2.0 from [GitHub releases](https://github.com/zachstence/hwinfo-telegraf-plugin/releases): the binary is unsigned, so it's **checked against a pinned SHA-256** and rejected if it doesn't match. |
-| Install | Copies to `C:\Program Files\Telegraf`. The installed `telegraf.conf` contains the real password and is **readable only by SYSTEM and Administrators**. Registers the `telegraf` service (LocalSystem, delayed auto-start, restarts on failure) and starts it. |
+| Install | Copies to `C:\Program Files\Telegraf`. The installed `telegraf.conf` contains the real password or token and is **readable only by SYSTEM and Administrators**. Registers the `telegraf` service (LocalSystem, delayed auto-start, restarts on failure) and starts it. |
 | Verify | Checks that HWiNFO data arrives in InfluxDB. If the user can't read, it checks `telegraf.log` for errors instead. |
 
 Useful `install.ps1` parameters:
 
 | Parameter | Purpose |
 |---|---|
+| `-Local` | Install InfluxDB and Grafana on this PC instead of using `-InfluxUrl`. See [Local install](#local-install-influxdb-and-grafana-on-the-pc). With it: `-GrafanaLan`, `-RetentionDays` (default 30), `-GrafanaAdminPassword`. |
+| `-InfluxVersion` | `1`, `2` or `3` to skip version detection (default `auto`). |
+| `-Token`, `-Organization` | InfluxDB 2.x/3.x API token (prompted when missing) and, for 2.x, the organization name. |
 | `-ProfilePath` | Reuse a hardware profile you edited by hand instead of detecting again. |
 | `-ExtraProfiles` | `hardware-profile.json` files from your other PCs, so the shared dashboard keeps panels they need. See [Multiple PCs](#multiple-pcs). |
 | `-Interval` | Collection interval (default `10s`). |
@@ -167,6 +265,11 @@ Useful `install.ps1` parameters:
 | `-OutputDir` | Where the generated files go (default `output\`). |
 
 ## The dashboard
+
+The dashboard (**Gaming PC Health & Performance**) works for day-to-day monitoring and for
+troubleshooting. Keep it open on a second screen, or glance at the **Overview** row to see how the
+PC ran over the last few hours: frame rates, peak temperatures and power, any throttling, memory
+use. When something does go wrong, the history is already there.
 
 The panels are ordered the way you'd work through a problem: an overview first, then the
 subsystems, and the raw event log last. Every panel has an **(i)** tooltip explaining how to read
@@ -238,6 +341,7 @@ the last import wins. To keep panels for all your PCs:
 
    ```powershell
    .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -HostName PC2 -OutFile .\output\PC2.json
+   # InfluxDB 2.x/3.x: use -Token (Read-Host -AsSecureString) instead of -Username
    ```
 3. Import that dashboard once. Panels for hardware the selected host doesn't have simply show no data.
 
@@ -376,8 +480,8 @@ The event log input is event-driven: it doesn't poll, so it costs nothing until 
 |---|---|
 | `HWiNFO64 shared memory not found` | Start HWiNFO in sensors mode with **Shared Memory Support** on. Shared memory only exists while the sensors window is running (it can be minimized). |
 | `marked DEAD` | The free version's 12-hour shared-memory limit was reached, or HWiNFO closed. |
-| `401` / `403` / `404` from InfluxDB | Wrong password / the user has no WRITE grant / the database doesn't exist. See [setup-influxdb.ps1](#2-create-the-database-and-users-optional). |
-| Dashboard empty | Pick the right **InfluxDB** datasource and **Host** at the top. The datasource must use **InfluxQL**, not Flux. If it keeps opening on the wrong datasource, see [Import the dashboard](#4-import-the-dashboard). |
+| `401` / `403` / `404` from InfluxDB | Wrong password or token / the user or token can't write there / the database, bucket or 2.x organization doesn't exist. See [setup-influxdb.ps1](#2-create-the-database-and-credentials-optional). |
+| Dashboard empty | Pick the right **InfluxDB** datasource and **Host** at the top. The datasource must use **InfluxQL**, not Flux or SQL. On 2.x, InfluxQL needs the database→bucket mapping (`setup-influxdb.ps1` creates it; 2.9+ also makes one automatically when the bucket has the same name). If it keeps opening on the wrong datasource, see [Import the dashboard](#4-import-the-dashboard). |
 | A panel is missing | Your hardware or HWiNFO doesn't expose that reading, so the generator dropped it. Check the readings with `Get-HwinfoReadings`. |
 | New sensors don't show up after changing HWiNFO settings | Restart Telegraf: `Restart-Service telegraf`. The plugin reads the sensor list when it starts. |
 | `E! [inputs.execd] stderr: "... No config found. Loading default config for plugin hwinfo"` in `telegraf.log` | Harmless; the plugin prints this on every start. |
@@ -388,11 +492,14 @@ The event log input is event-driven: it doesn't poll, so it costs nothing until 
 ## Uninstall
 
 ```powershell
-.\uninstall.ps1            # removes the service and C:\Program Files\Telegraf
-.\uninstall.ps1 -KeepFiles # removes only the service
+.\uninstall.ps1                     # removes the service and C:\Program Files\Telegraf
+.\uninstall.ps1 -KeepFiles          # removes only the service
+.\uninstall.ps1 -Local              # also removes the local InfluxDB/Grafana tasks and programs (keeps the data)
+.\uninstall.ps1 -Local -RemoveData  # ... and deletes C:\ProgramData\wintelefluxana (all history)
 ```
 
-Data in InfluxDB and the Grafana dashboard aren't touched.
+Without `-Local`, data in your InfluxDB server and the Grafana dashboard aren't touched. Add `-WhatIf`
+to see what would be removed.
 
 ## License
 

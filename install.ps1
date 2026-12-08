@@ -1,15 +1,18 @@
 <#
 .SYNOPSIS
 Installs Telegraf + the HWiNFO64 Telegraf plugin as a Windows service that ships
-hardware/gaming metrics to InfluxDB 1.x, and generates a Grafana dashboard
-tailored to this PC.
+hardware/gaming metrics to InfluxDB (1.x, 2.x or 3.x), and generates a Grafana
+dashboard tailored to this PC.
 
 .DESCRIPTION
 Prerequisites (not installed by this script):
   * HWiNFO64 running with "Shared Memory Support" enabled (HWiNFO Pro: no 12-hour limit)
-  * InfluxDB 1.x reachable from this PC, with a database and a user that can
-    WRITE to it (see setup-influxdb.ps1)
-  * Grafana with an InfluxDB (InfluxQL) datasource for that database
+  * InfluxDB reachable from this PC (see setup-influxdb.ps1):
+      1.x: a database and a user that can WRITE to it (-Username / -Password)
+      2.x: a bucket and an API token that can write to it (-Token, -Organization)
+      3.x: a database and an API token (-Token)
+    The version is detected automatically; override with -InfluxVersion.
+  * Grafana with an InfluxDB datasource using InfluxQL for that database/bucket
 
 What it does:
   1. Reads HWiNFO shared memory and writes output\hardware-profile.json
@@ -21,22 +24,43 @@ What it does:
   6. Verifies data arrives, and optionally imports the dashboard into Grafana
 
 Run with -GenerateOnly to just produce the config + dashboard without installing.
+No InfluxDB/Grafana server? -Local installs both on this PC (a separate machine is recommended;
+see README "Where to run InfluxDB and Grafana").
 
 .EXAMPLE
 .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf
+
+.EXAMPLE
+# InfluxDB 2.x (bucket "pcmetrics" in organization "home"); prompts for the token
+.\install.ps1 -InfluxUrl http://influx:8086 -Organization home
+
+.EXAMPLE
+# InfluxDB 3.x Core/Enterprise; prompts for the token
+.\install.ps1 -InfluxUrl http://influx:8181
 
 .EXAMPLE
 .\install.ps1 -InfluxUrl http://influx:8086 -GrafanaUrl http://grafana:3000 -GrafanaToken (Read-Host -AsSecureString)
 
 .EXAMPLE
 .\install.ps1 -GenerateOnly -InfluxUrl http://influx:8086
+
+.EXAMPLE
+# No server: install InfluxDB + Grafana on this PC as well
+.\install.ps1 -Local
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$InfluxUrl,
-    [string]$Database = 'pcmetrics',
-    [string]$Username = 'telegraf',
-    [securestring]$Password,
+    [string]$InfluxUrl,                             # your InfluxDB server (required unless -Local)
+    [switch]$Local,                                 # install InfluxDB + Grafana on THIS PC instead (see README: remote is recommended)
+    [switch]$GrafanaLan,                            # -Local: let other devices on your network open Grafana
+    [securestring]$GrafanaAdminPassword,            # -Local: password for Grafana's "admin" user (prompted on first install)
+    [int]$RetentionDays = 30,                       # -Local: days of data to keep (0 = forever)
+    [string]$Database = 'pcmetrics',                # 1.x/3.x database, 2.x bucket
+    [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto',
+    [string]$Username = 'telegraf',                 # 1.x only
+    [securestring]$Password,                        # 1.x only (prompted)
+    [securestring]$Token,                           # 2.x/3.x API token (prompted)
+    [string]$Organization,                          # 2.x only (prompted)
     [string]$InstallDir = 'C:\Program Files\Telegraf',
     [string]$TelegrafVersion = '1.40.4',
     [string]$OutputDir = (Join-Path $PSScriptRoot 'output'),
@@ -44,7 +68,7 @@ param(
     [string[]]$ExtraProfiles,                     # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
     [string]$Interval = '10s',
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
-    [string]$DashboardTitle = 'Game Crash Troubleshooting',
+    [string]$DashboardTitle = 'Gaming PC Health & Performance',
     [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [string]$GrafanaUrl,
@@ -80,13 +104,7 @@ function Invoke-Native([string]$exe, [string[]]$arguments, [string]$what) {
     $out
 }
 function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
-function Invoke-Influx([string]$path, [string]$method = 'GET', [string]$body = $null) {
-    $h = @{}
-    if ($Username) { $h.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${Username}:$plainPw")) }
-    $uri = $InfluxUrl.TrimEnd('/') + $path
-    if ($body) { Invoke-WebRequest -UseBasicParsing -Uri $uri -Method $method -Headers $h -Body $body -TimeoutSec 15 }
-    else { Invoke-WebRequest -UseBasicParsing -Uri $uri -Method $method -Headers $h -TimeoutSec 15 }
-}
+Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
 
 # ------------------------------------------------------------------ preflight
 Step 'Preflight'
@@ -99,8 +117,39 @@ $hwRun  = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           ForEach-Object { $_.PSObject.Properties.Value } | Where-Object { "$_" -match 'HWiNFO' }
 if (-not $hwTask -and -not $hwRun) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
 
-if (-not $Password) { $Password = Read-Host "InfluxDB password for user '$Username'" -AsSecureString }
-$plainPw = Plain $Password
+$stack = $null
+if ($Local) {
+    if ($GenerateOnly) { throw '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
+    if ($InfluxUrl) { throw 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
+    Write-Warning ('-Local runs InfluxDB and Grafana on this gaming PC (about 400 MB of RAM, little CPU). A separate ' +
+        'machine (NAS, Home Assistant, home server) is recommended: it costs the PC nothing and keeps your history if this PC is reinstalled.')
+    $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; Force = $Force }
+    if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
+    $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
+    $InfluxUrl = $stack.InfluxUrl; $InfluxVersion = '1'; $Username = ''      # local InfluxDB only listens on 127.0.0.1, no auth
+    if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
+} elseif (-not $InfluxUrl) {
+    throw 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.'
+}
+
+Step "Checking InfluxDB at $InfluxUrl"
+$ver = Get-InfluxVersion -Url $InfluxUrl
+Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })"
+$major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
+if (-not $major) { throw "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
+if ($major -eq 1) {
+    if (-not $Password -and $Username) { $Password = Read-Host "InfluxDB 1.x password for user '$Username'" -AsSecureString }
+    $plainPw = Plain $Password; $plainToken = ''
+} else {
+    if (-not $Token) { $Token = Read-Host "InfluxDB $major.x API token (needs write access to '$Database')" -AsSecureString }
+    $plainToken = Plain $Token; $plainPw = ''
+    if ($major -eq 2 -and -not $Organization) { $Organization = Read-Host 'InfluxDB 2.x organization name' }
+}
+$influxHeaders = New-InfluxHeaders -Major $major -Username $Username -Password $plainPw -Token $plainToken
+if ($major -eq 3 -and $ver.Version -eq '3.x') {
+    try { $v3 = Get-InfluxVersion -Url $InfluxUrl -Headers $influxHeaders; if ($v3.Major -eq 3) { Info "Version $($v3.Version) ($($v3.Product))" } } catch { }
+}
+Info "Using the InfluxDB $major.x API"
 
 # ------------------------------------------------------------------ hardware profile + generated files
 Step 'Discovering hardware from HWiNFO shared memory'
@@ -112,22 +161,35 @@ $profileFile = Join-Path $OutputDir 'hardware-profile.json'
 Step 'Generating Telegraf config and Grafana dashboard'
 $genConf = Join-Path $OutputDir 'telegraf.conf'
 & (Join-Path $Scripts 'New-TelegrafConfig.ps1') -ProfilePath $profileFile -OutFile $genConf -InfluxUrl $InfluxUrl -Database $Database `
-    -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
+    -InfluxVersion $major -Organization "$Organization" -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
 & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid -WireView:$WireView -Datasource $GrafanaDatasource
 
 # ------------------------------------------------------------------ InfluxDB connectivity
-Step "Checking InfluxDB at $InfluxUrl"
-try { $null = Invoke-WebRequest -UseBasicParsing -Uri ($InfluxUrl.TrimEnd('/') + '/ping') -TimeoutSec 10; Ok 'InfluxDB is reachable' }
-catch { throw "Cannot reach InfluxDB at $InfluxUrl/ping : $($_.Exception.Message)" }
+Step 'Test write to InfluxDB'
+$who = if ($major -eq 1) { "User '$Username'" } else { 'The token' }
+$store = if ($major -eq 2) { "bucket '$Database' (organization '$Organization')" } else { "database '$Database'" }
+if ($major -eq 3) {
+    # InfluxDB 3 silently creates a missing database on write, so check the name first.
+    try {
+        $dbs = Invoke-RestMethod -Uri ($InfluxUrl.TrimEnd('/') + '/api/v3/configure/database?format=json') -Headers $influxHeaders -TimeoutSec 15
+        $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
+        if ($names.Count -and $names -notcontains $Database) {
+            throw "Database '$Database' does not exist on this InfluxDB 3 server (found: $($names -join ', ')). Create it with setup-influxdb.ps1, or pass -Database with the right name."
+        }
+    } catch { if ("$_" -match 'does not exist on this') { throw } }
+}
 try {
-    $null = Invoke-Influx "/write?db=$([uri]::EscapeDataString($Database))" 'POST' "wintelefluxana_install,host=$env:COMPUTERNAME ok=1i"
-    Ok "User '$Username' can write to database '$Database'"
+    Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
+        -Lines "wintelefluxana_install,host=$env:COMPUTERNAME ok=1i"
+    Ok "$who can write to $store"
 } catch {
-    $code = $_.Exception.Response.StatusCode.value__
-    if ($code -eq 401) { throw "InfluxDB rejected the credentials for '$Username' (401). Check the password, or create the user with setup-influxdb.ps1." }
-    if ($code -eq 403) { throw "User '$Username' has no WRITE permission on '$Database' (403). GRANT WRITE ON ""$Database"" TO ""$Username""." }
-    if ($code -eq 404) { throw "Database '$Database' does not exist (404). Create it with setup-influxdb.ps1." }
-    throw "Test write to InfluxDB failed: $($_.Exception.Message)"
+    $e = Get-HttpErrorText $_
+    switch ($e.Code) {
+        401 { throw "InfluxDB rejected the $(if ($major -eq 1) { "credentials for '$Username'" } else { 'token' }) (401): $($e.Message)" }
+        403 { throw "$who has no write permission on $store (403): $($e.Message)" }
+        404 { throw "Not found (404): $($e.Message). Create the $(if ($major -eq 2) { 'bucket' } else { 'database' }) with setup-influxdb.ps1, or check -Database$(if ($major -eq 2) { ' / -Organization' })." }
+        default { throw "Test write to InfluxDB failed: $($e.Message)" }
+    }
 }
 
 if ($GenerateOnly) {
@@ -176,11 +238,12 @@ try {
     Copy-Item $tgExe.FullName (Join-Path $InstallDir 'telegraf.exe') -Force
     Copy-Item $plug (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
 
-    # Installed copy carries the real password; restrict it to SYSTEM + Administrators.
-    $tomlPw = $plainPw -replace '\\', '\\' -replace '"', '\"'
-    $conf = (Get-Content $genConf -Raw).Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only',
-                                                "password = ""$tomlPw""")
-    if ($conf -match '\$\{INFLUX_PASSWORD\}') { throw 'Could not insert the password into telegraf.conf' }
+    # Installed copy carries the real password/token; restrict it to SYSTEM + Administrators.
+    function TomlEsc([string]$s) { $s -replace '\\', '\\' -replace '"', '\"' }
+    $conf = (Get-Content $genConf -Raw).
+        Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only', "password = ""$(TomlEsc $plainPw)""").
+        Replace('token = "${INFLUX_TOKEN}"   # install.ps1 puts the real token in the installed copy only', "token = ""$(TomlEsc $plainToken)""")
+    if ($conf -match '\$\{INFLUX_(PASSWORD|TOKEN)\}') { throw 'Could not insert the InfluxDB credentials into telegraf.conf' }
     [IO.File]::WriteAllText($installedConf, $conf, (New-Object Text.UTF8Encoding $false))
     $acl = New-Object Security.AccessControl.FileSecurity
     $acl.SetAccessRuleProtection($true, $false)
@@ -215,10 +278,10 @@ Start-Sleep -Seconds 30
 $verified = $false
 try {
     $q = "SELECT count(""temp"") FROM ""hwinfo"" WHERE time > now() - 1m AND ""host"" = '$env:COMPUTERNAME'"
-    $r = (Invoke-Influx "/query?db=$([uri]::EscapeDataString($Database))&q=$([uri]::EscapeDataString($q))").Content | ConvertFrom-Json
-    $n = $r.results[0].series[0].values[0][1]
+    $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $influxHeaders
+    $n = $r.series[0].values[0][1]
     if ($n -gt 0) { Ok "$n HWiNFO temperature points received in the last minute"; $verified = $true }
-} catch { Info "Could not query InfluxDB as '$Username' (it may only have WRITE permission) - checking the Telegraf log instead." }
+} catch { Info "Could not read back from InfluxDB (the $(if ($major -eq 1) { 'user' } else { 'token' }) may only be allowed to write) - checking the Telegraf log instead." }
 if (-not $verified) {
     $log = Join-Path $InstallDir 'telegraf.log'
     $errs = Get-Content $log -ErrorAction SilentlyContinue | Select-String ' E! ' | Where-Object { $_ -notmatch 'No config found' } | Select-Object -Last 5
@@ -228,7 +291,10 @@ if (-not $verified) {
 
 # ------------------------------------------------------------------ Grafana
 $dashFile = Join-Path $OutputDir 'dashboard.json'
-if ($GrafanaUrl -and $GrafanaToken) {
+if ($stack) {
+    Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
+    Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)"
+} elseif ($GrafanaUrl -and $GrafanaToken) {
     Step "Importing dashboard into Grafana at $GrafanaUrl"
     & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
 }
@@ -236,4 +302,8 @@ if ($GrafanaUrl -and $GrafanaToken) {
 Step 'Done'
 Info "Telegraf:   $InstallDir (service 'telegraf', log telegraf.log)"
 Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json)"
-if (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
+if ($stack) {
+    Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
+    Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  (user 'admin'; task '$($stack.GrafanaTask)')"
+    if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
+} elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }

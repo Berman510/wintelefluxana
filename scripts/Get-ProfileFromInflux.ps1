@@ -19,21 +19,17 @@ param(
     [Parameter(Mandatory)][string]$HostName,
     [Parameter(Mandatory)][string]$OutFile,
     [string]$Database = 'pcmetrics',
-    [string]$Username,
-    [securestring]$Password,
+    [string]$Username,                 # InfluxDB 1.x
+    [securestring]$Password,           # InfluxDB 1.x
+    [securestring]$Token,              # InfluxDB 2.x / 3.x (a read token is enough)
     [int]$Minutes = 30
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
+function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
 if ($Username -and -not $Password) { $Password = Read-Host "InfluxDB password for '$Username'" -AsSecureString }
-$pw = if ($Password) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)) } else { '' }
-$h = @{}
-if ($Username) { $h.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${Username}:$pw")) }
-function Q([string]$q) {
-    $uri = $InfluxUrl.TrimEnd('/') + "/query?db=$([uri]::EscapeDataString($Database))&q=$([uri]::EscapeDataString($q))"
-    $r = (Invoke-WebRequest -UseBasicParsing -Uri $uri -Headers $h -TimeoutSec 60).Content | ConvertFrom-Json
-    if ($r.results[0].error) { throw $r.results[0].error }
-    $r.results[0]
-}
+$h = if ($Token) { New-InfluxHeaders -Major 2 -Token (Plain $Token) } else { New-InfluxHeaders -Major 1 -Username $Username -Password (Plain $Password) }
+function Q([string]$q) { Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $h }
 $hq = $HostName -replace "'", "\'"
 $res = Q "SELECT last(*) FROM ""hwinfo"" WHERE ""host"" = '$hq' AND time > now() - $($Minutes)m GROUP BY ""sensorName"", ""readingName"""
 if (-not $res.series) { throw "No HWiNFO data for host '$HostName' in the last $Minutes minutes." }

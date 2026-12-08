@@ -28,7 +28,7 @@
                                      }
                                  ]
                     },
-    "description":  "HWiNFO64 + Telegraf + InfluxDB gaming troubleshooting dashboard (wintelefluxana). Panels selected from profiles of: MY-GAMING-PC",
+    "description":  "Gaming PC health, performance and troubleshooting (HWiNFO64 + Telegraf + InfluxDB, wintelefluxana). Panels selected from profiles of: MY-GAMING-PC",
     "editable":  true,
     "fiscalYearStartMonth":  0,
     "graphTooltip":  1,
@@ -5889,7 +5889,7 @@
                                              ]
                    },
     "timezone":  "browser",
-    "title":  "Game Crash Troubleshooting",
+    "title":  "Gaming PC Health \u0026 Performance",
     "uid":  "wintelefluxana-gaming",
     "version":  1
 }

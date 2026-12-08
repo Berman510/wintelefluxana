@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Generates the "Game Crash Troubleshooting" Grafana dashboard (classic JSON model,
+Generates the "Gaming PC Health & Performance" Grafana dashboard (classic JSON model,
 Grafana 10+) from one or more hardware profiles (Get-HardwareProfile.ps1).
 
 .DESCRIPTION
@@ -22,7 +22,7 @@ Variables:
 param(
     [Parameter(Mandatory)][string[]]$ProfilePath,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Title = 'Game Crash Troubleshooting',
+    [string]$Title = 'Gaming PC Health & Performance',
     [string]$Uid   = 'wintelefluxana-gaming',
     [switch]$NoPrune,
     [switch]$WireView,       # keep the WireView panels even if no profile has seen one yet
@@ -461,7 +461,7 @@ $dash = [ordered]@{
             [ordered]@{ datasource = $DSREF; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
                 query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
                 textColumn = 'Message'; tagsColumn = 'Source,EventID' }) }
-    description = 'HWiNFO64 + Telegraf + InfluxDB gaming troubleshooting dashboard (wintelefluxana). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', ')
+    description = 'Gaming PC health, performance and troubleshooting (HWiNFO64 + Telegraf + InfluxDB, wintelefluxana). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', ')
     editable = $true; fiscalYearStartMonth = 0; graphTooltip = 1; links = @(); liveNow = $false
     panels = $out
     refresh = '10s'; schemaVersion = 39; tags = @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana')
