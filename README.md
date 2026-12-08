@@ -291,7 +291,7 @@ graph.
 | **Overview** | Game FPS / 1% low; counts of GPU driver faults, WHEA hardware errors and app crashes / power loss; PCIe recoveries under load; PCIe link generation and width; peak GPU and CPU power. Peak-temperature and "% of time limited or throttling" bar charts. Gauges for peak VRAM, commit charge, RAM and CPU power-limit use. |
 | **Gaming** | FPS and frame time **per game**, and a **CPU-bound vs GPU-bound** view from PresentMon busy/wait times. |
 | **GPU** | Temperatures, power (watts and % of the power limit), clocks with core voltage, utilization, VRAM against the card's total, VRAM module temps, a **limit-reason timeline**, and **PCIe link health**. |
-| **GPU power connector (WireView)** | Only with a [Thermal Grizzly WireView Pro II](https://www.thermal-grizzly.com/en/wireview-pro-ii-gpu/s-tg-wv-p2-h19n): current on each of the six 12V-2x6 pins, the spread between the highest and lowest pin, total power and current, connector temperatures and pin voltages. A **Peak pin current** tile joins the Overview. |
+| **GPU power connector (WireView)** | Only with a [Thermal Grizzly WireView Pro II](https://www.thermal-grizzly.com/en/wireview-pro-ii-gpu/s-tg-wv-p2-h19n): current on each of the six 12V-2x6 pins, the spread between the highest and lowest pin, total power and current against the cable's advertised rating (600/450/300/150 W), all four temperature sensors (two onboard, two optional probes), pin voltages, the WireView's own fault flags (over-temperature, over-current, over-power, imbalance) and its fan duty. A **Peak pin current** tile joins the Overview. |
 | **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, and a throttling timeline. |
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, and memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
 | **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
@@ -381,7 +381,7 @@ installer, pass `-WireView`:
 .\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json -OutFile .\output\dashboard.json -WireView
 ```
 
-The panels look for a sensor with "WireView" in its name, then select readings by type: currents,
+The panels look for a sensor with "WireView" in its name, then select readings by type and keyword: currents,
 voltages and power with "Pin" or "Total" in the name, plus every temperature. If your readings are
 named differently, adjust the `3b. GPU POWER CONNECTOR` section of `scripts/New-Dashboard.ps1`.
 

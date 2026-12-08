@@ -139,11 +139,12 @@ function BarP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [stri
     Add-Panel $id $title $desc $queries 'bargauge' $opt $d $overrides
 }
 # State timeline: 0 = OK (green), 1 = active (red), 2 = "normal, always on" (blue)
-function StateP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$onText = 'LIMIT') {
+function StateP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$onText = 'LIMIT', [switch]$AnyNonZeroBad) {
     $map = @(
         [ordered]@{ type = 'value'; options = [ordered]@{ '0' = [ordered]@{ text = 'OK'; color = 'green'; index = 0 } } },
         [ordered]@{ type = 'range'; options = [ordered]@{ from = 0.5; to = 1.5; result = [ordered]@{ text = $onText; color = 'red'; index = 1 } } },
         [ordered]@{ type = 'range'; options = [ordered]@{ from = 1.5; to = 1000000; result = [ordered]@{ text = 'normal (always on)'; color = 'blue'; index = 2 } } })
+    if ($AnyNonZeroBad) { $map = @($map[0], [ordered]@{ type = 'range'; options = [ordered]@{ from = 0.5; to = 1000000000; result = [ordered]@{ text = $onText; color = 'red'; index = 1 } } }) }
     $d = [ordered]@{ thresholds = Th 'green:0,red:0.5,blue:1.5'; color = [ordered]@{ mode = 'thresholds' }; mappings = $map
         custom = [ordered]@{ lineWidth = 0; fillOpacity = 80; hideFrom = [ordered]@{ legend = $false; tooltip = $false; viz = $false } } }
     $opt = [ordered]@{ mergeValues = $true; showValue = 'never'; alignValue = 'left'; rowHeight = 0.8
@@ -292,7 +293,10 @@ TS 308 'GPU PCIe link health' 'Bars: PCIe link recoveries per interval, split in
 # ======================================================================== 3b. GPU POWER CONNECTOR (Thermal Grizzly WireView Pro II)
 # Reading names as HWiNFO shows them for the WireView Pro II: "Pin 1 Current" .. "Pin 6 Current",
 # "Pin N Voltage", "Total Current", "Total Power", "Average Pin Voltage", "Temperature In/Out".
-# Queries match loosely (field type + "pin"/"total") so small naming differences still work.
+# The device also reports two external temperature probes, PSU capability (cable sense pins),
+# fan duty and fault flags; HWiNFO's names for those are not confirmed, so those queries match
+# keywords. Queries match loosely (field type + "pin"/"total") so small naming differences still work.
+# Note: Grafana override regexes run in the browser (JavaScript): no (?i), use [Xx] classes.
 # The imbalance query compares pins within 10 s buckets (the default collection interval).
 $WVSPREAD = "SELECT max(""spread"") FROM (SELECT max(""current"") - min(""current"") AS ""spread"" FROM ""hwinfo"" WHERE $TF AND $($WV.Influx) AND ""readingName"" =~ /(?i)pin/ GROUP BY time(10s)) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)"
 $wvCustom = TSCustom; $wvCustom.thresholdsStyle = [ordered]@{ mode = 'dashed' }
@@ -302,18 +306,26 @@ TS 361 'Pin currents (12V-2x6)' 'Current on each of the six 12V pins (peak per i
 TS 362 'Pin current imbalance' 'Highest minus lowest pin current at the same moment (worst per interval). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' @(
     Q $WVSPREAD 'Max - min pin current' (Has $WV '(?i)pin' 'current')
 ) 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
-TS 363 'Connector power & current' 'Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU''s own board power reading.' @(
+TS 363 'Connector power & current' 'Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU''s own board power reading. The dashed line is the power the PSU cable advertises through its sense pins (600 / 450 / 300 / 150 W): power above it means the cable is being asked for more than it is rated for.' @(
     HQ 'max' 'power' $WV '(?i)total'
     HQ 'max' 'current' $WV '(?i)total'
+    HQ 'last' 'power' $WV '(?i)capab|psu|limit'
 ) 'watt' 0 $null 'green:0' @(
     (Ov 'byRegexp' '/Current/' @{ 'unit' = 'amp'; 'custom.axisPlacement' = 'right' })
+    (Ov 'byRegexp' '/[Cc]apab|PSU|[Pp]su|[Ll]imit/' @{ 'custom.lineStyle' = [ordered]@{ fill = 'dash'; dash = @(10, 10) }; 'custom.fillOpacity' = 0; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } })
 )
-TS 364 'Connector temperatures' 'WireView temperature sensors (peak per interval). A steady climb at constant load, or a big gap between sensors, points to a hot pin or poor contact.' @(
+TS 364 'Connector temperatures' 'Every WireView temperature sensor (peak per interval): the two onboard sensors at the connector input and output, plus the two external probes if you connected them. A steady climb at constant load, or one sensor running well above the others, points to a hot pin or poor contact.' @(
     HQ 'max' 'temp' $WV '.'
 ) 'celsius' 0 $null 'green:0,orange:60,red:80' @() $wvCustom
 TS 365 'Pin voltages' 'Voltage at each 12V pin (lowest per interval). Should stay close to 12 V; sagging below ~11.4 V under load means a weak PSU rail, cable or connector.' @(
     HQ 'min' 'volt' $WV '(?i)pin'
 ) 'volt' $null $null 'red:0,orange:11.4,green:11.7' @() $wvCustom
+StateP 366 'WireView fault flags' 'The WireView''s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval). Any red here deserves a look at the cable and connector, even if the GPU kept running.' @(
+    HQ 'max' 'other' $WV '(?i)fault|alarm|warn|over|imbalance'
+) 'FAULT' -AnyNonZeroBad
+TS 367 'WireView fan' 'Duty of the fan header on the WireView (%), if you use it to cool the connector area.' @(
+    HQ 'mean' 'usage' $WV '(?i)fan'
+) 'percent' 0 100 'green:0'
 
 # ======================================================================== 4. CPU
 TS 401 'CPU temperatures' "Control temperature, die/package and per-core temps (peak per interval). This CPU throttles around $CPUHOT C." @(
@@ -422,7 +434,7 @@ $layout = @(
             @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = $gpuTitle; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(306, 12, 8)), @(@(307, 12, 7), @(308, 12, 7))) }
-    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 12, 8), @(362, 12, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8))) }
+    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 12, 8), @(362, 12, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 5), @(367, 8, 5))) }
     @{ Title = $cpuTitle; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }

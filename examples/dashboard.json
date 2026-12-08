@@ -3027,7 +3027,7 @@
                        "id":  363,
                        "type":  "timeseries",
                        "title":  "Connector power \u0026 current",
-                       "description":  "Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU\u0027s own board power reading.",
+                       "description":  "Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU\u0027s own board power reading. The dashed line is the power the PSU cable advertises through its sense pins (600 / 450 / 300 / 150 W): power above it means the cable is being asked for more than it is rated for.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3052,6 +3052,17 @@
                                            "refId":  "B",
                                            "alias":  "$tag_readingName",
                                            "query":  "SELECT max(\"current\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)total/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT last(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)capab|psu|limit/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -3121,6 +3132,35 @@
                                                                                         "value":  "right"
                                                                                     }
                                                                                 ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/[Cc]apab|PSU|[Pp]su|[Ll]imit/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "red"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.fillOpacity",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.lineStyle",
+                                                                                        "value":  {
+                                                                                                      "fill":  "dash",
+                                                                                                      "dash":  [
+                                                                                                                   10,
+                                                                                                                   10
+                                                                                                               ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
                                                              }
                                                          ]
                                        },
@@ -3152,7 +3192,7 @@
                        "id":  364,
                        "type":  "timeseries",
                        "title":  "Connector temperatures",
-                       "description":  "WireView temperature sensors (peak per interval). A steady climb at constant load, or a big gap between sensors, points to a hot pin or poor contact.",
+                       "description":  "Every WireView temperature sensor (peak per interval): the two onboard sensors at the connector input and output, plus the two external probes if you connected them. A steady climb at constant load, or one sensor running well above the others, points to a hot pin or poor contact.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3362,6 +3402,210 @@
                                    }
                    },
                    {
+                       "id":  366,
+                       "type":  "state-timeline",
+                       "title":  "WireView fault flags",
+                       "description":  "The WireView\u0027s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval). Any red here deserves a look at the cable and connector, even if the GPU kept running.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)fault|alarm|warn|over|imbalance/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  0.5
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "blue",
+                                                                                                 "value":  1.5
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+                                                                             {
+                                                                                 "type":  "value",
+                                                                                 "options":  {
+                                                                                                 "0":  {
+                                                                                                           "text":  "OK",
+                                                                                                           "color":  "green",
+                                                                                                           "index":  0
+                                                                                                       }
+                                                                                             }
+                                                                             },
+                                                                             {
+                                                                                 "type":  "range",
+                                                                                 "options":  {
+                                                                                                 "from":  0.5,
+                                                                                                 "to":  1000000000,
+                                                                                                 "result":  {
+                                                                                                                "text":  "FAULT",
+                                                                                                                "color":  "red",
+                                                                                                                "index":  1
+                                                                                                            }
+                                                                                             }
+                                                                             }
+                                                                         ],
+                                                            "custom":  {
+                                                                           "lineWidth":  0,
+                                                                           "fillOpacity":  80,
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "mergeValues":  true,
+                                       "showValue":  "never",
+                                       "alignValue":  "left",
+                                       "rowHeight":  0.8,
+                                       "legend":  {
+                                                      "showLegend":  false,
+                                                      "displayMode":  "list",
+                                                      "placement":  "bottom"
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "single",
+                                                       "sort":  "none"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  16,
+                                       "x":  0,
+                                       "y":  81
+                                   }
+                   },
+                   {
+                       "id":  367,
+                       "type":  "timeseries",
+                       "title":  "WireView fan",
+                       "description":  "Duty of the fan header on the WireView (%), if you use it to cool the connector area.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_readingName",
+                                           "query":  "SELECT mean(\"usage\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /(?i)wireview/ AND \"readingName\" =~ /(?i)fan/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "percent",
+                                                            "min":  0,
+                                                            "max":  100,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  8,
+                                       "x":  16,
+                                       "y":  81
+                                   }
+                   },
+                   {
                        "id":  905,
                        "type":  "row",
                        "title":  "CPU",
@@ -3373,7 +3617,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  81
+                                       "y":  86
                                    }
                    },
                    {
@@ -3480,7 +3724,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  82
+                                       "y":  87
                                    }
                    },
                    {
@@ -3579,7 +3823,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  82
+                                       "y":  87
                                    }
                    },
                    {
@@ -3687,7 +3931,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  90
+                                       "y":  95
                                    }
                    },
                    {
@@ -3798,7 +4042,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  90
+                                       "y":  95
                                    }
                    },
                    {
@@ -3921,7 +4165,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  98
+                                       "y":  103
                                    }
                    },
                    {
@@ -4037,7 +4281,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  98
+                                       "y":  103
                                    }
                    },
                    {
@@ -4052,7 +4296,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  106
+                                       "y":  111
                                    }
                    },
                    {
@@ -4183,7 +4427,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  107
+                                       "y":  112
                                    }
                    },
                    {
@@ -4319,7 +4563,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  107
+                                       "y":  112
                                    }
                    },
                    {
@@ -4426,7 +4670,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  115
+                                       "y":  120
                                    }
                    },
                    {
@@ -4524,7 +4768,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  115
+                                       "y":  120
                                    }
                    },
                    {
@@ -4640,7 +4884,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  115
+                                       "y":  120
                                    }
                    },
                    {
@@ -4753,7 +4997,7 @@
                                        "h":  4,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  123
+                                       "y":  128
                                    }
                    },
                    {
@@ -4768,7 +5012,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  127
+                                       "y":  132
                                    }
                    },
                    {
@@ -4887,7 +5131,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  128
+                                       "y":  133
                                    }
                    },
                    {
@@ -4996,7 +5240,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  128
+                                       "y":  133
                                    }
                    },
                    {
@@ -5094,7 +5338,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  136
+                                       "y":  141
                                    }
                    },
                    {
@@ -5201,7 +5445,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  136
+                                       "y":  141
                                    }
                    },
                    {
@@ -5300,7 +5544,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  136
+                                       "y":  141
                                    }
                    },
                    {
@@ -5315,7 +5559,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  144
+                                       "y":  149
                                    }
                    },
                    {
@@ -5422,7 +5666,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  145
+                                       "y":  150
                                    }
                    },
                    {
@@ -5532,7 +5776,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  145
+                                       "y":  150
                                    }
                    },
                    {
@@ -5674,7 +5918,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  145
+                                       "y":  150
                                    }
                    },
                    {
@@ -5689,7 +5933,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  152
+                                       "y":  157
                                    }
                    },
                    {
@@ -5816,7 +6060,7 @@
                                        "h":  11,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  153
+                                       "y":  158
                                    }
                    }
                ],
