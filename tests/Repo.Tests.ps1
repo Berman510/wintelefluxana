@@ -88,6 +88,9 @@ Describe 'Generated dashboard' {
                         $t.datasource.uid | Should -Be '${ds}' -Because "panel $($p.id)"
                         # Every query follows the time picker, except freshness checks that deliberately look at the last minutes.
                         $t.query | Should -Match '\$timeFilter|time > now\(\) - \d+[smhd]\b' -Because "panel $($p.id) must be time-bounded"
+                        # Grafana 13 sends $__range* to InfluxDB unexpanded ("missing parameter: __range_s"): only use
+                        # what its InfluxQL backend expands ($timeFilter, $__interval) and the dashboard's own variables.
+                        $t.query | Should -Not -Match '\$__range' -Because "panel $($p.id)"
                     }
                 }
             }
