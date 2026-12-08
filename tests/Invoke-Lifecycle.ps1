@@ -52,31 +52,50 @@ function Write-CiError([string]$Title, [string]$Text) {
     if ($enc.Length -gt 3500) { $enc = $enc.Substring($enc.Length - 3500) }
     Write-Host "::error title=$($Title.Replace(',', ' ').Replace(':', ' '))::$enc"
 }
-function Invoke-Installer([string[]]$Arguments) {
+function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword) {
+    # A child process, like a user running the script; the password reaches -Password as a SecureString through a
+    # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'install.ps1') @Arguments *> $log
-    $code = $LASTEXITCODE
+    if ($WithPassword) { $env:WTF_LC_PASSWORD = $telegrafPw }
+    try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper @Arguments *> $log; $code = $LASTEXITCODE }
+    finally { Remove-Item Env:\WTF_LC_PASSWORD -ErrorAction SilentlyContinue }
     Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code"
     if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "      $_" } }
     $code
 }
 
-# ------------------------------------------------------------------ temporary InfluxDB 1.x
+# ------------------------------------------------------------------ installer wrapper
+$wrapper = Join-Path $work 'run-install.ps1'
+[IO.File]::WriteAllText($wrapper, @"
+`$h = @{}
+for (`$i = 0; `$i -lt `$args.Count; `$i++) {
+    `$k = "`$(`$args[`$i])".TrimStart('-')
+    if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$h[`$k] = `$args[`$i + 1]; `$i++ } else { `$h[`$k] = `$true }
+}
+if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
+& '$(Join-Path $repo 'install.ps1')' @h
+exit `$LASTEXITCODE
+"@, (New-Object Text.UTF8Encoding `$false))
+
+# ------------------------------------------------------------------ temporary InfluxDB 1.x (authentication on, like a real server)
 $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"
 $exe = (Save-WtfDependency -Name influxdb -Directory (Join-Path $work 'dl')).Executable
 $d = (Join-Path $work 'influx').Replace('\', '/')
 $conf = Join-Path $work 'influxdb.conf'
-[IO.File]::WriteAllText($conf, "reporting-disabled = true`nbind-address = ""127.0.0.1:$(Get-FreeTcpPort)""`n[meta]`n  dir = ""$d/meta""`n[data]`n  dir = ""$d/data""`n  wal-dir = ""$d/wal""`n[http]`n  bind-address = ""127.0.0.1:$port""`n  log-enabled = false`n[logging]`n  level = ""warn""`n")
+[IO.File]::WriteAllText($conf, "reporting-disabled = true`nbind-address = ""127.0.0.1:$(Get-FreeTcpPort)""`n[meta]`n  dir = ""$d/meta""`n[data]`n  dir = ""$d/data""`n  wal-dir = ""$d/wal""`n[http]`n  bind-address = ""127.0.0.1:$port""`n  log-enabled = false`n  auth-enabled = true`n[logging]`n  level = ""warn""`n")
 $influx = Start-Process -FilePath $exe -ArgumentList @('-config', "`"$conf`"") -PassThru -WindowStyle Hidden
 try {
     $deadline = (Get-Date).AddSeconds(60)
     while ($true) { try { $null = Invoke-WebRequest -UseBasicParsing -Uri "$url/ping" -TimeoutSec 3; break } catch { if ((Get-Date) -gt $deadline) { throw 'InfluxDB did not start' }; Start-Sleep -Milliseconds 500 } }
-    $null = Invoke-InfluxQL -Url $url -Query 'CREATE DATABASE pcmetrics' -Post
+    $adminPw = 'A' + [guid]::NewGuid().ToString('N'); $telegrafPw = 'T' + [guid]::NewGuid().ToString('N')
+    $null = Invoke-InfluxQL -Url $url -Query "CREATE USER admin WITH PASSWORD '$adminPw' WITH ALL PRIVILEGES" -Post    # allowed while no user exists
+    $adminH = New-InfluxHeaders -Major 1 -Username admin -Password $adminPw
+    foreach ($q in 'CREATE DATABASE pcmetrics', "CREATE USER telegraf WITH PASSWORD '$telegrafPw'", 'GRANT ALL ON pcmetrics TO telegraf') { $null = Invoke-InfluxQL -Url $url -Query $q -Headers $adminH -Post }
     $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
-    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive')
+    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf')
 
     Test-Step 'failed verification rolls a fresh install back completely' {
-        $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30'))
+        $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30')) -WithPassword
         Assert ($code -eq 4) "exit $code, expected 4"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service left behind'
         Assert (-not (Test-Path (Join-Path $installDir 'telegraf.exe'))) 'telegraf.exe left behind'
@@ -84,7 +103,7 @@ try {
         'exit 4, nothing left'
     }
     Test-Step 'install with -SkipVerify' {
-        $code = Invoke-Installer ($base + @('-SkipVerify'))
+        $code = Invoke-Installer ($base + @('-SkipVerify')) -WithPassword
         Assert ($code -in 0, 10) "exit $code"
         Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
         $cfg = Join-Path $dataDir 'telegraf.conf'
@@ -99,7 +118,7 @@ try {
         $deadline = (Get-Date).AddSeconds(90); $n = 0
         while ((Get-Date) -lt $deadline -and -not $n) {
             Start-Sleep -Seconds 5
-            $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Query "SELECT count(""metrics_gathered"") FROM ""internal_agent"" WHERE time > now() - 5m"
+            $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query "SELECT count(""metrics_gathered"") FROM ""internal_agent"" WHERE time > now() - 5m"
             if ($r.series) { $n = $r.series[0].values[0][1] }
         }
         Assert ($n -gt 0) 'no internal_agent points within 90 s'
@@ -121,7 +140,7 @@ try {
         'exit 4, previous config restored and running'
     }
     Test-Step 'uninstall removes everything it installed' {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'uninstall.ps1') -Confirm:$false *> (Join-Path $work 'uninstall.log')
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
         $code = $LASTEXITCODE
         Assert ($code -eq 0) "exit $code"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'
