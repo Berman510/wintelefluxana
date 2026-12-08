@@ -20,6 +20,8 @@ under C:\Program Files\wintelefluxana.
 [CmdletBinding()]
 param([switch]$AllowOnThisMachine, [string]$ResultPath)
 $ErrorActionPreference = 'Stop'
+# Scope-wide: an error outside the test steps still shows up as a CI annotation.
+trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
 if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This test installs a real Windows service. It runs in CI; pass -AllowOnThisMachine to run it here anyway.' }
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run from an elevated shell.' }
@@ -39,9 +41,17 @@ $results = New-Object Collections.Generic.List[object]
 function Test-Step([string]$Name, [scriptblock]$Body) {
     try { $d = & $Body; $ok = $true } catch { $ok = $false; $d = "$_" }
     $results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$d" })
+    if (-not $ok) { $tail = @(Get-ChildItem $work -Filter 'run-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 25 }) -join "`n"; Write-CiError "Lifecycle: $Name" ("$d`n---- last installer output:`n$tail") }
     Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
 function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
+function Write-CiError([string]$Title, [string]$Text) {
+    # GitHub annotations are readable without signing in (job logs are not), so failures are reported there too.
+    if ($env:GITHUB_ACTIONS -ne 'true') { return }
+    $enc = $Text.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+    if ($enc.Length -gt 3500) { $enc = $enc.Substring($enc.Length - 3500) }
+    Write-Host "::error title=$($Title.Replace(',', ' ').Replace(':', ' '))::$enc"
+}
 function Invoke-Installer([string[]]$Arguments) {
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'install.ps1') @Arguments *> $log
