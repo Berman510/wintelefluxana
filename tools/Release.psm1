@@ -86,4 +86,20 @@ function Get-ReleaseAction {
     @{ Action = 'complete'; Upload = @(); Reason = 'already published with identical assets' }
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction
+function Invoke-Gh {
+    # gh with JSON output parsed; throws on failure. -AllowMissing returns $null for HTTP 404.
+    param([string[]]$Arguments, [switch]$Json, [switch]$AllowMissing)
+    # Windows PowerShell 5.1: with 'Stop', a native command's stderr line (gh prints 'HTTP 404'
+    # there) is thrown before the exit code can be checked. Decide from the exit code instead.
+    $ErrorActionPreference = 'Continue'
+    $out = & gh @Arguments 2>&1
+    if ($LASTEXITCODE) {
+        $text = ($out | Out-String)
+        if ($AllowMissing -and $text -match 'HTTP 404|Not Found|release not found') { return $null }
+        throw "gh $($Arguments[0..1] -join ' ') failed: $($text.Trim())"
+    }
+    if ($Json) { return (($out | Where-Object { $_ -is [string] }) -join "`n" | ConvertFrom-Json) }
+    $out
+}
+
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh

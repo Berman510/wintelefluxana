@@ -101,12 +101,12 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-7.4 | Event/change limits truncate silently | P2 | done | Crash-related events queried separately (limit 1000) so others cannot crowd them out; others 300, changes 100; reaching a limit is reported as a finding (unit-tested) |
 | R2-7.5 | Minidump metadata | P4 | todo | |
 | R2-7.6 | Redaction consistency across md/json/csv/zip; bundle manifest | P2 | done | Same redaction for all outputs (incl. finding titles, GPU attribution, drive serials); leak check over every file before writing (refuses to write); bundle manifest with SHA-256. Integration: synthetic event with host name, user path and IP checked in every bundled file |
-| R2-8.1 | Optional expected-online freshness alerting | P2 | todo | |
-| R2-8.2 | Per-input failure detection | P2 | todo | |
+| R2-8.1 | Optional expected-online freshness alerting | P2 | done | `-ExpectOnline`: "Collector offline" (fill(0) over 24 h per host, noData = Alerting); integration: fires for a synthetic PC silent for 40 min, runs on InfluxDB 1/2/3 |
+| R2-8.2 | Per-input failure detection | P2 | done | "Telegraf input failing" (per-input `errors` increases) and "HWiNFO data stopped" (flat `metrics_gathered` of the aliased HWiNFO execd while Telegraf runs; behaviour verified with real Telegraf 1.40.4). Plugin aliases added to the config. Integration: fire for a planted PC, not for the healthy one |
 | R2-8.3 | Remaining proposed alerts | P4 | todo | |
-| R2-8.4 | `spread(metrics_dropped)` not reset-aware | P2 | todo | |
-| R2-8.5 | Temperature thresholds presented as universal; sustained-duration semantics | P2 | todo | |
-| R2-8.6 | Provisioning-file alert path untested | P2 | todo | |
+| R2-8.4 | `spread(metrics_dropped)` not reset-aware | P2 | done | Sum of per-minute `non_negative_difference`; integration: no false alarm on the healthy PC |
+| R2-8.5 | Temperature thresholds presented as universal; sustained-duration semantics | P2 | done | Exact semantics in rule text and docs ("every 30 s window for 3 min, then 2 min"); typical-limit table; per-PC limitation documented |
+| R2-8.6 | Provisioning-file alert path untested | P2 | done | Integration starts Grafana with a provisioned datasource and the generated alert file; all rules load and evaluate |
 | R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | done | `Sync-EventLog.ps1` (inputs.exec, 2 min): record-id state per log, sends events created before the agent started; one shared query definition (EventLog.psm1). Same series and timestamp as win_eventlog verified against real Telegraf 1.40.4 output (37/37 identical; automated test). Unit tests: baseline, continue, cleared log, escaping, agent-start cut-off (real event log). Not yet observed across a real crash/reboot |
 | R2-10.x | Multi-host intervals, thresholds, system drives, dashboard regression when adding a host | P3 | todo | |
 | R2-11.1 | Real secret scanning in CI | P1 | partial | Gitleaks 8.30.1 (pinned SHA-256) in CI: whole git history, the extracted release package and the config generated from it; `--redact` so values never reach logs; `.gitleaks.toml` for narrowly scoped exceptions. Awaiting the first CI run |
@@ -123,6 +123,7 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
 | R2-F1 | Found by CI: a stale NVIDIA profile (GPU swapped, driver removed, profile from another PC) stopped Telegraf from starting (`nvidia_smi` input) | P1 | done | `startup_error_behavior = "ignore"` on that input; reproduced and verified with Telegraf 1.40.4 and nvidia-smi off PATH; regression test runs the real agent. Install failure messages now quote Telegraf's own error |
 | R2-F2 | Found while testing R2-9: `Watch-ConfigChanges.ps1` failed on every run after the first (`File.Replace` given `$null` as backup path, which PowerShell passes as "") | P1 | done | `[NullString]::Value`; regression test runs the watcher twice (fails on the old code) |
+| R2-F3 | Found by the first automatic release run: the expected "no release yet" HTTP 404 from `gh` was thrown by Windows PowerShell 5.1 (stderr + `Stop`) before it could be handled. The deterministic rebuild before it matched the CI hash | P0 | done | Native calls decide by exit code (local `Continue`); `Invoke-Gh` moved to Release.psm1 and tested with a fake `gh` (fails on the old code); dry run against the real CI run plans `create` |
 
 ## HWiNFO prerequisites (2026-12-08)
 

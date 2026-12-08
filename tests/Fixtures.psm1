@@ -49,6 +49,9 @@ function New-FixtureTelemetry {
         $lines.Add((ConvertTo-LineProtocol -Measurement 'win_cpu' -Tags @{ host = $HostName; instance = '_Total' } -Fields @{ Percent_Processor_Time = 25.0 } -Timestamp $ts))
         $lines.Add((ConvertTo-LineProtocol -Measurement 'cpu' -Tags @{ host = $HostName; cpu = 'cpu-total' } -Fields @{ usage_user = 20.0; usage_system = 5.0 } -Timestamp $ts))
         $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $HostName } -Fields @{ metrics_gathered = [long](1000 * $i); metrics_written = [long](1000 * $i); metrics_dropped = [long]0; gather_errors = [long]0 } -Timestamp $ts))
+        # Per-input health: the HWiNFO plugin keeps delivering, no input reports errors.
+        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'execd'; alias = 'hwinfo' }) -Fields @{ metrics_gathered = [long](400 * $i); errors = [long]0 } -Timestamp $ts))
+        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'win_perf_counters' }) -Fields @{ metrics_gathered = [long](50 * $i); errors = [long]0 } -Timestamp $ts))
         $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_write' -Tags @{ host = $HostName; output = 'influxdb' } -Fields @{ buffer_size = [long]100; buffer_limit = [long]140000; metrics_dropped = [long]0; write_errors = [long]0 } -Timestamp $ts))
     }
     $mid = $End.AddSeconds(-$Minutes * 30)

@@ -101,7 +101,7 @@ $dashPath = Join-Path $WorkDir 'dashboard.json'
 & (Join-Path $repo 'scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
 $dash = Get-Content -LiteralPath $dashPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $alertPath = Join-Path $WorkDir 'alerts.yaml'
-& (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView 6>$null | Out-Null
+& (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView -ExpectOnline 6>$null | Out-Null
 $alertRules = @(((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n" | ConvertFrom-Json).groups[0].rules)
 Write-Host "Alert rules: $($alertRules.Count)"
 $targets = foreach ($p in @($dash.panels) + @($dash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
@@ -268,8 +268,20 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $home_ = Split-Path -Parent (Split-Path -Parent $exe)
         $gd = Join-Path $WorkDir 'grafana'; foreach ($sub in 'data', 'logs', 'plugins') { New-Item -ItemType Directory -Force -Path (Join-Path $gd $sub) | Out-Null }
         $f = { param($p) $p.Replace('\', '/') }
+        # Provisioning, as a user would set it up: the datasource and the generated alert file. The
+        # alert file is the generator's output with its folder, group and uids renamed, so it does
+        # not clash with the same rules pushed through the API below.
+        $prov = Join-Path $gd 'provisioning'
+        foreach ($sub in 'datasources', 'alerting', 'dashboards', 'plugins', 'notifiers') { New-Item -ItemType Directory -Force -Path (Join-Path $prov $sub) | Out-Null }
+        $dsYaml = [ordered]@{ apiVersion = 1; datasources = @([ordered]@{ name = 'PC Metrics'; uid = 'wtf-it-influx'; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true
+                    jsonData = [ordered]@{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }) }
+        [IO.File]::WriteAllText((Join-Path $prov 'datasources\wtf.yaml'), ($dsYaml | ConvertTo-Json -Depth 6))
+        $fileDoc = ((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n") | ConvertFrom-Json
+        $fileDoc.groups[0].name = 'PC health (file)'; $fileDoc.groups[0].folder = 'wintelefluxana (file)'
+        foreach ($r in $fileDoc.groups[0].rules) { $r.uid = 'f-' + $r.uid }
+        [IO.File]::WriteAllText((Join-Path $prov 'alerting\wintelefluxana-alerts.yaml'), ($fileDoc | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
         $ini = Join-Path $gd 'grafana.ini'
-        [IO.File]::WriteAllText($ini, "[paths]`ndata = $(& $f "$gd\data")`nlogs = $(& $f "$gd\logs")`nplugins = $(& $f "$gd\plugins")`n[server]`nhttp_addr = 127.0.0.1`nhttp_port = $gport`n[analytics]`nreporting_enabled = false`ncheck_for_updates = false`ncheck_for_plugin_updates = false`n[plugins]`npreinstall_disabled = true`n[log]`nmode = file`nlevel = warn`n")
+        [IO.File]::WriteAllText($ini, "[paths]`ndata = $(& $f "$gd\data")`nlogs = $(& $f "$gd\logs")`nplugins = $(& $f "$gd\plugins")`nprovisioning = $(& $f $prov)`n[server]`nhttp_addr = 127.0.0.1`nhttp_port = $gport`n[analytics]`nreporting_enabled = false`ncheck_for_updates = false`ncheck_for_plugin_updates = false`n[plugins]`npreinstall_disabled = true`n[log]`nmode = file`nlevel = warn`n")
         $null = Start-Server 'grafana' $exe @('server', '--homepath', (Quote $home_), '--config', (Quote $ini)) @{ GF_SECURITY_ADMIN_PASSWORD = $gpw }
         Assert (Wait-Url "$gurl/api/health" 180) 'no answer on /api/health'
         (Invoke-RestMethod "$gurl/api/health").version
@@ -277,7 +289,8 @@ if ($Grafana -and $conns.ContainsKey('1')) {
     $dsUid = 'wtf-it-influx'
     $gImported = Test-Step 'Grafana: datasource and dashboard import' -If $gUp -Body {
         $ds = @{ name = 'PC Metrics'; uid = $dsUid; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true; jsonData = @{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }
-        $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/datasources" -Headers $gh -ContentType 'application/json' -Body ($ds | ConvertTo-Json -Depth 4)
+        # Provisioned at startup (above); created here only if provisioning did not happen.
+        try { $null = Invoke-RestMethod -Uri "$gurl/api/datasources/uid/$dsUid" -Headers $gh } catch { $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/datasources" -Headers $gh -ContentType 'application/json' -Body ($ds | ConvertTo-Json -Depth 4) }
         $body = [Text.Encoding]::UTF8.GetBytes((@{ dashboard = $dash; overwrite = $true } | ConvertTo-Json -Depth 64 -Compress))
         $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body $body
         Assert ($r.status -eq 'success') "import: $($r | ConvertTo-Json -Compress)"
@@ -305,27 +318,48 @@ if ($Grafana -and $conns.ContainsKey('1')) {
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
-    $null = Test-Step 'Grafana: alert rules are accepted and evaluate without errors' -If ([bool]$gImported) -Body {
+    $null = Test-Step 'Grafana: alert rules (API and provisioning file) evaluate, and fire only where they should' -If ([bool]$gImported) -Body {
         $cred = New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force)
         # A fresh GPU driver fault: the "GPU driver fault" rule must fire for this host.
         Write-WtfPoint -Connection $conns['1'].Conn -Lines (ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $hostName; Source = 'nvlddmkm'; EventID = '153'; Level = '2'; LevelText = 'Error'; Channel = 'System' }) -Fields @{ Message = 'synthetic fresh event' } -Timestamp (Get-Date))
-        & (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView 6>$null | Out-Null
-        $deadline = (Get-Date).AddSeconds(150); $rules = @()
+        # A second, synthetic PC with problems: its HWiNFO plugin delivers nothing while Telegraf runs,
+        # one input keeps failing, and its agent stopped reporting 40 minutes ago.
+        $bad = 'IT-ALERT-PC'; $now = Get-Date
+        $planted = @(foreach ($k in 0..20) {
+                $ts = $now.AddSeconds(-30 * $k)
+                ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $bad; input = 'execd'; alias = 'hwinfo' }) -Fields @{ metrics_gathered = [long]5000; errors = [long]0 } -Timestamp $ts
+                ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $bad; input = 'win_perf_counters' }) -Fields @{ metrics_gathered = [long]100; errors = [long](100 - $k) } -Timestamp $ts
+            }) + @(foreach ($k in 40..60) { ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $bad } -Fields @{ metrics_gathered = [long](1000 * (60 - $k)) } -Timestamp $now.AddMinutes(-$k) })
+        Write-WtfPoint -Connection $conns['1'].Conn -Lines $planted
+        & (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView -ExpectOnline 6>$null | Out-Null
+        $want = [ordered]@{ 'GPU driver fault or timeout' = $hostName; 'HWiNFO data stopped' = $bad; 'Telegraf input failing' = $bad; 'Collector offline' = $bad }
+        $active = { param($rule) @($rule.alerts | Where-Object { $_.state -match '^(Alerting|Pending|firing|pending)' } | ForEach-Object { $_.labels.host }) }
+        $deadline = (Get-Date).AddSeconds(180); $rules = @(); $fileRules = @()
         while ((Get-Date) -lt $deadline) {
             $groups = (Invoke-RestMethod -Uri "$gurl/api/prometheus/grafana/api/v1/rules" -Headers $gh -TimeoutSec 30).data.groups
             $rules = @($groups | Where-Object { $_.name -eq 'PC health' } | ForEach-Object { $_.rules })
-            if ($rules.Count -and -not @($rules | Where-Object { -not $_.lastEvaluation -or $_.lastEvaluation -like '0001-*' }).Count -and @($rules | Where-Object { $_.name -eq 'GPU driver fault or timeout' -and $_.state -eq 'firing' }).Count) { break }
+            $fileRules = @($groups | Where-Object { $_.name -eq 'PC health (file)' } | ForEach-Object { $_.rules })
+            $evaluated = $rules.Count -and $fileRules.Count -and -not @(@($rules) + @($fileRules) | Where-Object { -not $_.lastEvaluation -or $_.lastEvaluation -like '0001-*' }).Count
+            $met = -not @($want.Keys | Where-Object { $n = $_; (& $active ($rules | Where-Object name -eq $n)) -notcontains $want[$n] }).Count
+            if ($evaluated -and $met) { break }
             Start-Sleep -Seconds 5
         }
-        Assert ($rules.Count -eq $alertRules.Count) "$($rules.Count) of $($alertRules.Count) rules loaded"
-        $bad = @($rules | Where-Object { $_.health -eq 'error' } | ForEach-Object { "$($_.name): $($_.lastError)" })
-        Assert (-not $bad.Count) ($bad -join ' | ')
+        Assert ($rules.Count -eq $alertRules.Count) "API: $($rules.Count) of $($alertRules.Count) rules loaded"
+        Assert ($fileRules.Count -eq $alertRules.Count) "provisioning file: $($fileRules.Count) of $($alertRules.Count) rules loaded"
+        $errs = @(@($rules) + @($fileRules) | Where-Object { $_.health -eq 'error' } | ForEach-Object { "$($_.name): $($_.lastError)" })
+        Assert (-not $errs.Count) ($errs -join ' | ')
+        foreach ($n in $want.Keys) {
+            $hosts = & $active ($rules | Where-Object name -eq $n)
+            Assert ($hosts -contains $want[$n]) "'$n' is not active for $($want[$n]) (active for: $($hosts -join ', '))"
+        }
+        # The healthy fixture PC must not trigger the new health rules.
+        foreach ($n in 'HWiNFO data stopped', 'Telegraf input failing', 'Telemetry being dropped') {
+            Assert ((& $active ($rules | Where-Object name -eq $n)) -notcontains $hostName) "'$n' fired for the healthy PC"
+        }
         $firing = @($rules | Where-Object { $_.state -eq 'firing' -or $_.state -eq 'pending' } | ForEach-Object name)
-        Assert ($firing -contains 'GPU driver fault or timeout') "the planted GPU driver fault did not fire (firing: $($firing -join ', '))"
-        "$($rules.Count) rules evaluated; firing/pending on fixture data: $(if ($firing) { $firing -join ', ' } else { 'none' })"
+        "$($rules.Count) rules via API and $($fileRules.Count) via provisioning file evaluated; active: $($firing -join ', ')"
     }
-}
-# ------------------------------------------------------------------ teardown and summary
+}# ------------------------------------------------------------------ teardown and summary
 if (-not $Keep) {
     foreach ($p in $script:Procs) {
         try {

@@ -239,6 +239,7 @@ if (-not $SkipEventLog) {
         '-StatePath', (Join-Path $DataDir 'eventlog-state.json'))
     W '# Events logged while Telegraf was not running (boot, service stopped): sent once it runs.'
     W '[[inputs.exec]]'
+    W '  alias = "eventlog-backfill"'
     W "  commands = [[$(($sync | ForEach-Object { TomlStr $_ }) -join ', ')]]"
     W '  interval = "2m"'
     W '  timeout = "1m"'
@@ -273,6 +274,7 @@ if (-not $NoConfigWatch) {
     W '# Configuration change markers: GPU driver, BIOS, Windows build, GPU power limit, memory, power plan...'
     W '# Prints a wtf_annotation point for every change since the previous run (first run = baseline only).'
     W '[[inputs.exec]]'
+    W '  alias = "config-watch"'
     W "  commands = [[$(($cmd | ForEach-Object { TomlStr $_ }) -join ', ')]]"
     W '  interval = "10m"'
     W '  timeout = "2m"'
@@ -280,6 +282,7 @@ if (-not $NoConfigWatch) {
 }
 W ''
 W '[[inputs.execd]]'
+W '  alias = "hwinfo"          # names it in internal_gather (the "HWiNFO data stopped" alert)'
 W "  command = [$(TomlStr $pluginExe), ""-poll_interval"", $(TomlStr $HwinfoInterval)]"
 W '  signal = "none"'
 W '  restart_delay = "10s"'

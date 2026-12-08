@@ -31,22 +31,16 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
 if (-not $Repository) { throw 'Set -Repository or GITHUB_REPOSITORY (owner/name).' }
-if (-not $env:GH_TOKEN) { $env:GH_TOKEN = "$(& gh auth token 2>$null)".Trim() }   # local dry runs
+if (-not $env:GH_TOKEN) { $env:GH_TOKEN = & { $ErrorActionPreference = 'Continue'; "$(& gh auth token 2>$null)".Trim() } }   # local dry runs
 
-function Invoke-Gh {
-    # gh with JSON output parsed; throws on failure. -AllowMissing returns $null for HTTP 404.
-    param([string[]]$Arguments, [switch]$Json, [switch]$AllowMissing)
-    $out = & gh @Arguments 2>&1
-    if ($LASTEXITCODE) {
-        $text = ($out | Out-String)
-        if ($AllowMissing -and $text -match 'HTTP 404|Not Found|release not found') { return $null }
-        throw "gh $($Arguments[0..1] -join ' ') failed: $($text.Trim())"
-    }
-    if ($Json) { return (($out | Where-Object { $_ -is [string] }) -join "`n" | ConvertFrom-Json) }
-    $out
-}
 function Write-Output2 { param([string]$Name, [string]$Value) if ($env:GITHUB_OUTPUT) { "$Name=$Value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 } }
-function Test-Ancestor { param([string]$A, [string]$B) & git -C $repo merge-base --is-ancestor $A $B 2>$null; $LASTEXITCODE -eq 0 }
+function Test-Ancestor { param([string]$A, [string]$B) $ErrorActionPreference = 'Continue'; & git -C $repo merge-base --is-ancestor $A $B 2>$null; $LASTEXITCODE -eq 0 }
+function Invoke-GitQuiet {
+    # git output (stdout) or '' on failure, never a terminating stderr error (see Invoke-Gh).
+    $ErrorActionPreference = 'Continue'
+    $o = & git -C $repo @args 2>$null
+    if ($LASTEXITCODE) { '' } else { ($o | Out-String).Trim() }
+}
 
 # ------------------------------------------------------------------ 1. trust the trigger
 $sha = (& git -C $repo rev-parse HEAD).Trim()
@@ -57,11 +51,11 @@ if ($problems.Count) { throw "Not releasing CI run ${CiRunId}:`n - $($problems -
 Write-Host "CI run $CiRunId (#$($run.run_number)) is a successful $Branch push of $sha with all required jobs green."
 
 # ------------------------------------------------------------------ 2. existing releases and their commits
-& git -C $repo fetch --tags --force --quiet origin 2>$null
+$null = Invoke-GitQuiet fetch --tags --force --quiet origin
 $list = @(Invoke-Gh @('api', "repos/$Repository/releases?per_page=100") -Json)
 $releases = @(foreach ($r in $list) {
     if (-not (ConvertTo-ReleaseVersion $r.tag_name)) { continue }
-    $c = if ($r.draft) { "$($r.target_commitish)" } else { "$(& git -C $repo rev-list -n 1 $r.tag_name 2>$null)".Trim() }
+    $c = if ($r.draft) { "$($r.target_commitish)" } else { Invoke-GitQuiet rev-list -n 1 $r.tag_name }
     [pscustomobject]@{ Tag = $r.tag_name; Sha = $c; IsDraft = [bool]$r.draft; Id = $r.id }
 })
 $other = @($releases | Where-Object { -not $_.IsDraft -and $_.Sha -eq $sha -and $_.Tag -notlike "*.$($run.run_number)" })

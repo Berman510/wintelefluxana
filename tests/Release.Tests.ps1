@@ -112,3 +112,24 @@ Describe 'Release build is reproducible' {
         (Get-Content (Join-Path $o1 'wintelefluxana.zip.sha256') -Raw) | Should -Match ('^' + (Get-FileHash $z.FullName).Hash.ToLower() + '  wintelefluxana\.zip')
     }
 }
+
+Describe 'Invoke-Gh under Windows PowerShell (regression: first release run failed on an expected 404)' {
+    BeforeAll {
+        # A fake gh: prints to stderr and exits 1 for "missing", prints JSON for "ok".
+        $script:fake = Join-Path ([IO.Path]::GetTempPath()) ('fakegh-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        [void][IO.Directory]::CreateDirectory($fake)
+        [IO.File]::WriteAllText((Join-Path $fake 'gh.cmd'), "@echo off`r`nif ""%2""==""missing"" (echo gh: Not Found ^(HTTP 404^) 1>&2 & exit /b 1)`r`nif ""%2""==""broken"" (echo gh: Server Error ^(HTTP 500^) 1>&2 & exit /b 1)`r`necho {""ok"": true}`r`n")
+        $script:savedPath = $env:PATH; $env:PATH = "$fake;$env:PATH"
+        # Module functions see the global preference: 'Stop' there reproduces the script's conditions.
+        $script:savedEap = $global:ErrorActionPreference; $global:ErrorActionPreference = 'Stop'
+    }
+    AfterAll { $env:PATH = $savedPath; $global:ErrorActionPreference = $savedEap; [IO.Directory]::Delete($fake, $true) }
+    It 'returns $null for an expected 404 instead of throwing on gh''s stderr' {
+        Invoke-Gh @('api', 'missing') -Json -AllowMissing | Should -BeNullOrEmpty
+    }
+    It 'still fails on a 404 that is not allowed, and on other errors, with gh''s message' {
+        { Invoke-Gh @('api', 'missing') -Json } | Should -Throw '*HTTP 404*'
+        { Invoke-Gh @('api', 'broken') -Json -AllowMissing } | Should -Throw '*HTTP 500*'
+    }
+    It 'parses JSON on success' { (Invoke-Gh @('api', 'ok') -Json).ok | Should -BeTrue }
+}
