@@ -86,22 +86,29 @@ In HWiNFO64, open **Settings**:
 **Recommended: the latest release.** Every change merged into `master` that passes the tests is
 published as a release automatically.
 
-1. Download `wintelefluxana-<version>.zip` from the
-   [latest release](https://github.com/Berman510/wintelefluxana/releases/latest), and
-   `wintelefluxana-<version>.zip.sha256` next to it.
+1. Download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip)
+   and [wintelefluxana.zip.sha256](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip.sha256)
+   from the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest), into an
+   empty folder. The release also has the same ZIP under a versioned name
+   (`wintelefluxana-<version>.zip`), for when you need a specific version.
 2. Check the download (the two hashes must be identical):
 
    ```powershell
-   (Get-FileHash .\wintelefluxana-<version>.zip -Algorithm SHA256).Hash
-   Get-Content .\wintelefluxana-<version>.zip.sha256
+   (Get-FileHash .\wintelefluxana.zip -Algorithm SHA256).Hash
+   Get-Content .\wintelefluxana.zip.sha256
    ```
 
-3. Unblock and extract it:
+3. Unblock and extract it. It extracts to a `wintelefluxana` folder:
 
    ```powershell
-   Unblock-File .\wintelefluxana-<version>.zip
-   Expand-Archive .\wintelefluxana-<version>.zip -DestinationPath .\wintelefluxana
+   Unblock-File .\wintelefluxana.zip
+   Expand-Archive .\wintelefluxana.zip -DestinationPath .
+   Set-Location .\wintelefluxana
    ```
+
+   To update later, extract the new ZIP into a new empty folder rather than over the old one,
+   so that files removed in the new version don't linger. The README has the same steps as one
+   copy-and-paste block.
 
 **Alternative:** `git clone` the repository to get unreleased changes.
 

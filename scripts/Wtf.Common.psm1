@@ -102,9 +102,17 @@ function Test-InsecureTransport {
 }
 
 # ------------------------------------------------------------------ files and ACLs
+function Test-WtfElevated {
+    # Administrators enabled in the token (WindowsPrincipal.IsInRole also counts the deny-only group of a UAC-filtered token).
+    @([Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object { $_.Value }) -contains 'S-1-5-32-544'
+}
+
 function New-AdminOnlySecurity([switch]$Directory) {
     $sec = if ($Directory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
     $sec.SetAccessRuleProtection($true, $false)
+    # Owner = Administrators when elevated: some systems (CI runners, "object creator" owner policy)
+    # otherwise make the admin *user* the owner, and an owner can always rewrite the ACL.
+    if (Test-WtfElevated) { $sec.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544')) }
     $inherit = if ($Directory) { [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
     foreach ($sid in $script:AdminSids) {
         $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
@@ -145,17 +153,50 @@ function Write-Utf8File {
 }
 
 function Test-AdminOnlyAcl {
-    <# True when only SYSTEM/Administrators (and optionally TrustedInstaller) can write the path. #>
-    param([Parameter(Mandatory)][string]$Path)
+    <#
+    True when only SYSTEM/Administrators (and TrustedInstaller) can write the path or change its ACL:
+    no other principal has a write-type Allow entry, and the owner (who can always rewrite the ACL)
+    is one of them too. Returns $false with -Reason set (via -Explain) for diagnostics.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$Explain)
     $allowed = $script:AdminSids + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-    $writeRights = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData'
-    foreach ($r in (Get-Acl -LiteralPath $Path).Access) {
+    $writeRights = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData, DeleteSubdirectoriesAndFiles'
+    $acl = Get-Acl -LiteralPath $Path
+    $owner = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($acl.Owner)" }
+    if ($owner -notin $allowed) { if ($Explain) { return "owned by $($acl.Owner)" }; return $false }
+    foreach ($r in $acl.Access) {
         if ($r.AccessControlType -ne 'Allow') { continue }
         $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($r.IdentityReference)" }
         if ($sid -in $allowed -or $sid -eq 'S-1-3-0') { continue }   # CREATOR OWNER only applies to new children
-        if (($r.FileSystemRights -band $writeRights) -ne 0) { return $false }
+        if (($r.FileSystemRights -band $writeRights) -ne 0) { if ($Explain) { return "$($r.IdentityReference) has $($r.FileSystemRights)" }; return $false }
     }
+    if ($Explain) { return '' }
     $true
+}
+
+function New-ProtectedInstallDirectory {
+    <#
+    Creates $Path and any missing parents with the admin-only ACL (never inheriting, e.g. the
+    CREATOR OWNER entry of Program Files). An existing directory is accepted only if it is already
+    admin-only, or -Repair is given (it is recorded as ours, e.g. made by an older version), in which
+    case it and its children get the admin-only ACL. Returns $null on success, else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$Repair)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $missing = New-Object System.Collections.Generic.List[string]
+    $p = $full
+    while ($p -and -not (Test-Path -LiteralPath $p)) { $missing.Insert(0, $p); $p = Split-Path -Parent $p }
+    foreach ($m in $missing) { [void][IO.Directory]::CreateDirectory($m, (New-AdminOnlySecurity -Directory)) }
+    if ($missing.Count) { return $null }
+    $why = Test-AdminOnlyAcl -Path $full -Explain
+    if (-not $why) { return $null }
+    if (-not $Repair) { return $why }
+    Set-Acl -LiteralPath $full -AclObject (New-AdminOnlySecurity -Directory)
+    foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) {
+        if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" }
+        Set-Acl -LiteralPath $c.FullName -AclObject (New-AdminOnlySecurity -Directory:$c.PSIsContainer)
+    }
+    Test-AdminOnlyAcl -Path $full -Explain
 }
 
 # ------------------------------------------------------------------ path safety
@@ -345,6 +386,6 @@ function Test-WintelefluxanaConfig {
 }
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
-    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Test-AdminOnlyAcl,
+    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, Get-ServiceConfigPath, Test-WintelefluxanaConfig

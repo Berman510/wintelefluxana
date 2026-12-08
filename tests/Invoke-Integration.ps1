@@ -86,12 +86,17 @@ function Quote([string]$a) { if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"'
 $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
 $hwProfile = Read-HardwareProfile -Path $profilePath
 $hostName = 'IT-TEST-PC'
-$end = (Get-Date).AddSeconds(-30)
-$lines = @(New-FixtureTelemetry -HardwareProfile $hwProfile -HostName $hostName -Minutes 20 -StepSeconds 10 -End $end)
-$lines += ConvertTo-LineProtocol -Measurement 'gpu_pcie_health' -Tags ([ordered]@{ host = $hostName; gpu = '0' }) -Fields ([ordered]@{ recoveries = [long]2; recoveries_under_load = [long]1; recoveries_link_transition = [long]1; recoveries_low_load = [long]0; recoveries_unclassified = [long]0; recoveries_other = [long]1 }) -Timestamp $end.AddMinutes(-8)
-$lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $hostName; category = 'gpu-driver'; kind = 'detected' }) -Fields ([ordered]@{ title = 'GPU 0 driver changed'; text = '591.44 -> 596.02' }) -Timestamp $end.AddMinutes(-15)
-$lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $hostName; benchmark = 'IT bench'; session = 'it-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'Benchmark completed: IT bench'; fps_avg = 120.5; fps_1pct_low = 88.1; gpu_temp_max_c = 70.0; exact = $true }) -Timestamp $end.AddMinutes(-5)
-Write-Host "Fixture: $($lines.Count) points for $hostName"
+# Fixture data ends "now" for each server: panels like "Pipeline status (last 3 min)" need fresh points,
+# and a slow runner can take minutes between servers.
+function New-ItFixture {
+    $script:end = (Get-Date).AddSeconds(-30)
+    $script:lines = @(New-FixtureTelemetry -HardwareProfile $hwProfile -HostName $hostName -Minutes 20 -StepSeconds 10 -End $script:end)
+    $script:lines += ConvertTo-LineProtocol -Measurement 'gpu_pcie_health' -Tags ([ordered]@{ host = $hostName; gpu = '0' }) -Fields ([ordered]@{ recoveries = [long]2; recoveries_under_load = [long]1; recoveries_link_transition = [long]1; recoveries_low_load = [long]0; recoveries_unclassified = [long]0; recoveries_other = [long]1 }) -Timestamp $script:end.AddMinutes(-8)
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $hostName; category = 'gpu-driver'; kind = 'detected' }) -Fields ([ordered]@{ title = 'GPU 0 driver changed'; text = '591.44 -> 596.02' }) -Timestamp $script:end.AddMinutes(-15)
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $hostName; benchmark = 'IT bench'; session = 'it-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'Benchmark completed: IT bench'; fps_avg = 120.5; fps_1pct_low = 88.1; gpu_temp_max_c = 70.0; exact = $true }) -Timestamp $script:end.AddMinutes(-5)
+    Write-Host "Fixture: $($script:lines.Count) points for $hostName"
+}
+New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
 & (Join-Path $repo 'scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
 $dash = Get-Content -LiteralPath $dashPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -171,6 +176,7 @@ foreach ($v in $Versions) {
     if (-not $conn) { continue }
     $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
     $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
+        New-ItFixture 6>$null
         for ($i = 0; $i -lt $lines.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $lines[$i..([math]::Min($i + 4999, $lines.Count - 1))] }
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
         $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]

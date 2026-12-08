@@ -4,23 +4,49 @@ The working plan for wintelefluxana: what is next, what is done, and ideas for l
 **Next up** top to bottom; when something lands, update its row below and move it out of Next up.
 New ideas go to [Future ideas](#future-ideas) with a one-line reason.
 
-It started from the production-readiness review of 2026-12-07 (sections 1-18 below follow that
-review's numbering). Legend: **done** (implemented and tested), **partial** (implemented, not fully
-validated, or reduced scope; see the note), **todo**, **blocked** (needs something not available,
-see the note).
+It started from the production-readiness review of 2026-12-07 (sections 1-18 of the status tables
+below follow that review's numbering). A second review on 2026-12-08 (through commit `00d115a`)
+set the current priority: **stabilise before adding features**. Its findings are tracked in
+[Second review](#second-review-2026-12-08) with IDs like `R2-2.1`; **Next up** follows its
+execution order (P0 first; P4 must not delay P0-P2).
+
+Legend: **done** (implemented and tested; the note says whether with synthetic data, integration
+tests or physical hardware), **partial** (implemented, not fully validated, or reduced scope; see
+the note), **todo**, **blocked** (needs something not available, see the note).
 
 Last updated: 2026-12-08
 
 ## Next up
 
-1. Watch the first CI run on GitHub and fix what only shows up on a clean runner (lifecycle job: real service install/rollback/uninstall has only run in CI).
-2. Confirm the first automatic release (tag, ZIP, checksum, SBOM, notes) and the README download steps against it.
-3. Test the alert provisioning *file* path (copy into `provisioning/alerting`): only the API path is exercised by the integration test.
-4. Screenshots from a running Grafana (needs the maintainer, see [screenshots](screenshots.md)).
-5. Performance measurement on real hardware with the current defaults ([procedure](performance.md)).
-6. Try a benchmark session with a real PresentMon capture (`-PresentMonPath`); only the sampled path and synthetic CSVs are tested so far.
-7. Dashboard structure tests beyond ids/layout/time bounds (for example every panel description present, units set).
+P0: release readiness
 
+1. R2-1: lifecycle job green on a clean runner (fix in `00d115a`; do not assume it was the only problem).
+2. R2-2.1/2.2/2.3: release queueing (no silently dropped pushes), ordering (an older commit never becomes latest), idempotent draft-then-publish with recovery of partial releases, run-number-based version.
+3. R2-2.4 + R2-12.1: stable `wintelefluxana.zip` asset and a README quick start tested on a clean runner against the real ZIP layout.
+4. R2-2.6: explicit trust checks in the release workflow (repository, branch, SHA, event, required jobs).
+5. Validate the first real GitHub release.
+
+P1: deployment and security correctness
+
+6. R2-3.2/3.3/3.4: manifest inside the recoverable transaction, complete rollback (service account, description, recovery actions, profile, scripts), atomic file replacement.
+7. R2-3.1: local-stack failures roll back or leave a recorded install; lifecycle test for it.
+8. R2-4.x: reparse-point-safe privileged file operations, deletion only of recorded project-owned paths, ACL checks on every file the SYSTEM service runs.
+9. R2-11.1/11.2: pinned secret scanner in CI (repo, generated configs, release staging and extracted ZIP); example sanitisation test.
+10. R2-5.x: verification ignores old log errors, checks the new collector's own data, and checks the important inputs separately.
+11. R2-3.5: every install option persisted and preserved by upgrade/repair.
+
+P2: telemetry and diagnostic correctness
+
+12. R2-6.1-6.7: benchmark coverage from the real sampling interval, GPU selection, no blending of unrelated PresentMon apps, PID-reuse-safe stop, separate session/capture durations, explicit outlier policy, interrupted-session recovery.
+13. R2-7.1-7.4, 7.6: incident query status (failed vs absent), per-source coverage, per-GPU attribution, truncation disclosed, redaction across every export + bundle manifest.
+14. R2-9: Windows event log durability across collector downtime and reboots.
+15. R2-8.x: optional expected-online freshness alerting, per-input failure detection, reset-aware counter deltas, threshold wording, provisioning-file integration test.
+
+HWiNFO prerequisites: **on hold** until the HWiNFO author answers the licensing question (asked 2026-12-08); see [HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08).
+
+P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
+
+Also still open from before: screenshots (maintainer), a real PresentMon capture, real-hardware performance measurement.
 ## Future ideas
 
 | Idea | Why |
@@ -37,6 +63,85 @@ Last updated: 2026-12-08
 | Home Assistant sensors/alerts from the same data | Many users already run HA next to InfluxDB. |
 | Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
 
+## Second review (2026-12-08)
+
+Status of each finding. "Verified" notes say whether the finding was confirmed in the code first.
+
+| ID | Finding | Priority | Status | Notes |
+|---|---|---|---|---|
+| R2-1 | Lifecycle CI job failing | P0 | partial | Run 1: no password for an auth-requiring installer (fixed `00d115a`). Run 2 found a real bug: on the runner, objects made by an elevated admin are owned by the *user*, so `Program Files\wintelefluxana` inherited a `CREATOR OWNER` full-control entry for that user and the install dir check (correctly) refused it. Fix: install folders and every missing parent are created admin-only and owned by Administrators; the check now also checks the owner; an older install's folder recorded in the manifest is repaired. Unit-tested (synthetic, non-elevated locally; nested case runs elevated in CI). Also fixed: the integration fixture went stale (>3 min) before the 3.x queries on a slow runner; it is now regenerated per server. Awaiting a green run |
+| R2-2.1 | Release concurrency may drop queued runs | P0 | partial | Docs checked 2026-12-08: default queue holds 1 pending run and replaces it; `queue: max` holds 100 (FIFO). Release uses `queue: max`; CI on master has a group per commit (never cancelled or replaced); manual `workflow_dispatch -f ci_run_id=` reconciles anything missed. Awaiting a real run |
+| R2-2.2 | Out-of-order CI completion could mark an older commit latest | P0 | partial | "latest" set explicitly by git ancestry (`Test-ShouldBeLatest`); scenario tests (out of order, drafts, same-day versions) pass on synthetic history. Awaiting a real release |
+| R2-2.3 | Release publication not idempotent; tag-count versions can be reused | P0 | partial | Version = commit date + CI run number (never reused, same on retry); deterministic build verified byte-identical; draft -> upload -> download-and-hash -> publish; resume/repair/complete/conflict decisions unit-tested; recovery documented in [development](development.md#recovering-a-failed-release). Awaiting a real release |
+| R2-2.4 | Stable `wintelefluxana.zip` asset name | P0 | partial | Built with identical bytes and its own `.sha256`; README links `releases/latest/download/wintelefluxana.zip`. Awaiting a real release |
+| R2-2.5 | Release payload is a rebuild, not the CI-validated artifact | P3 | partial | Kept the rebuild (no untrusted artifact consumed with write permissions), but the build is deterministic and the release refuses to publish unless its ZIP hash equals the CI package job's tested one. Attestations not added |
+| R2-2.6 | `workflow_run` trust checks | P0 | partial | Job `if` checks event, branch, head repository and conclusion before checkout; `Publish-Release.ps1` re-checks repo, head repo, event, branch, SHA, workflow file and every required job via the API (unit-tested); inputs passed through env, checkout without persisted credentials |
+| R2-3.1 | Local stack installed outside the Telegraf transaction | P1 | todo | |
+| R2-3.2 | Manifest written after commit | P1 | todo | |
+| R2-3.3 | Rollback does not restore service account, description, recovery actions, profile | P1 | todo | |
+| R2-3.4 | `Write-RestrictedFile` deletes before writing (not atomic) | P1 | todo | |
+| R2-3.5 | Some options (`OutageMinutes`, `NoConfigWatch`, custom Telegraf version...) not persisted | P1 | todo | |
+| R2-4.1 | Reparse points/junctions in privileged file operations | P1 | todo | |
+| R2-4.2 | Deletion authorised by path syntax, not recorded ownership | P1 | todo | |
+| R2-4.3 | ACLs of every file the SYSTEM service runs | P1 | partial | Install folder (and parents we create) admin-only and Administrator-owned; owner now part of the check. Still todo: per-file check of existing children and ancestors |
+| R2-5.1 | Old `telegraf.log` errors can cause a false rollback | P1 | todo | |
+| R2-5.2 | Verification could be satisfied by another collector's data | P1 | todo | |
+| R2-5.3 | Only `--input-filter cpu` is tested before install | P1 | todo | |
+| R2-6.1 | Benchmark coverage assumes 1 s sampling and caps at 100% | P2 | todo | |
+| R2-6.2 | Benchmark (and incident) queries assume GPU 0 | P2 | todo | |
+| R2-6.3 | Sampled FPS can average unrelated PresentMon apps | P2 | todo | |
+| R2-6.4 | Stop-Benchmark may kill a reused PID | P2 | todo | |
+| R2-6.5 | Session vs capture duration conflated (`duration_s`) | P2 | todo | |
+| R2-6.6 | Frames >= 10 s silently dropped; percentile method undocumented | P2 | todo | |
+| R2-6.7 | Interrupted session recovery | P2 | todo | |
+| R2-6.8 | Dedicated benchmark comparison dashboard | P4 | todo | |
+| R2-7.1 | Failed incident queries look like absent evidence | P2 | todo | |
+| R2-7.2 | Coverage only from `win_system` | P2 | todo | |
+| R2-7.3 | GPU evidence and limits not attributed per GPU | P2 | todo | |
+| R2-7.4 | Event/change limits truncate silently | P2 | todo | |
+| R2-7.5 | Minidump metadata | P4 | todo | |
+| R2-7.6 | Redaction consistency across md/json/csv/zip; bundle manifest | P2 | todo | |
+| R2-8.1 | Optional expected-online freshness alerting | P2 | todo | |
+| R2-8.2 | Per-input failure detection | P2 | todo | |
+| R2-8.3 | Remaining proposed alerts | P4 | todo | |
+| R2-8.4 | `spread(metrics_dropped)` not reset-aware | P2 | todo | |
+| R2-8.5 | Temperature thresholds presented as universal; sustained-duration semantics | P2 | todo | |
+| R2-8.6 | Provisioning-file alert path untested | P2 | todo | |
+| R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | todo | |
+| R2-10.x | Multi-host intervals, thresholds, system drives, dashboard regression when adding a host | P3 | todo | |
+| R2-11.1 | Real secret scanning in CI | P1 | todo | |
+| R2-11.2 | Example sanitisation test | P1 | todo | |
+| R2-11.3 | Screenshot packaging | P3 | todo | |
+| R2-11.4 | SBOM schema validation, dependency classes, image digests | P3 | todo | |
+| R2-12.1 | README extraction path wrong for the versioned top-level folder | P0 | partial | ZIP now extracts to `wintelefluxana/`; README quick start is one copy-paste block ending in that folder, run verbatim by `tests/Test-QuickStart.ps1` in CI against the built ZIP (passes locally) and after publishing against the real URL |
+| R2-12.2 | Badges | P3 | todo | |
+| R2-12.3 | Document the interactive installer | P3 | todo | |
+| R2-12.4 | README claims vs validation | P3 | todo | |
+| R2-13 | Real-world performance and outage testing | P3 | blocked | needs the maintainer's PC and games |
+| R2-14 | More hardware fixtures with semantic assertions | P3 | todo | |
+| R2-15 | Dependabot, branch rules, release recovery doc, test summaries, PS 7 leg | P3 | partial | repo settings applied 2026-12-08: fork-PR approval for all outside contributors, 14-day log retention; release recovery procedure documented |
+| R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
+
+## HWiNFO prerequisites (2026-12-08)
+
+**On hold (2026-12-08):** the maintainer asked the HWiNFO author about licensing and bundling an easy install/setup; nothing here starts until the answer arrives. Detection and guided setup (H-1/H-2/H-7) do not depend on the answer and can be picked up separately if wanted.
+
+From the HWiNFO prerequisite plan. HWiNFO is proprietary (REALiX EULA): never bundled, no license keys,
+never bypass or reset the free version's 12-hour shared-memory limit, never auto-accept its license,
+never uninstalled by our uninstaller.
+
+| ID | Item | Status | Notes |
+|---|---|---|---|
+| H-1 | Discovery module (`scripts/HWiNFO.Setup.psm1`): uninstall registry, running process path, standard locations, `-HWiNFOPath`, version, signature, shared memory present and fresh, WinGet present; no Win32_Product, no filesystem crawl, reuse the existing shared-memory reader | todo | |
+| H-2 | Wizard integration: launch if not running, explain shared memory, offer locate / official download page / exit; re-check after | todo | |
+| H-3 | `winget install --id REALiX.HWiNFO --exact --source winget --interactive`; never auto-upgrade | blocked | permission requested from the HWiNFO author 2026-12-08; awaiting reply |
+| H-4 | Configuration assistance: only validated keys (`[Settings] SensorsSM=1` documented by the developer); show, consent, back up, change only that, verify, restore on failure; never re-enable expired shared memory | todo | other keys (autostart, sensors-only, polling) must be validated against real HWiNFO versions first |
+| H-5 | Correct user context (elevated admin != gaming user, no/multiple logged-in users, boot before login); no SYSTEM HWiNFO service/task | todo | |
+| H-6 | Non-interactive switches (`-ConfigureHWiNFO`, `-HWiNFOPath`, later `-InstallHWiNFO`); never change third-party apps without explicit consent; `-WhatIf`/`-GenerateOnly` touch nothing | todo | |
+| H-7 | Collector health states: missing, not running, waiting for login, shared memory unavailable/possibly expired/stale, healthy, PresentMon inactive; never claim license expiry as certain | todo | |
+| H-8 | Uninstall leaves HWiNFO, its license and settings untouched; document changes made | todo | already true today (uninstall never touches HWiNFO); needs a test |
+| H-9 | Pester coverage with mocks for every scenario in the plan; no HWiNFO install on public CI | todo | |
+| H-10 | Docs: HWiNFO as an external proprietary prerequisite, links to download/license/EULA, 12-hour limit and Pro | todo | |
 ## Findings from inspecting the repo (before changes)
 
 - Passwords/tokens containing `$` were silently corrupted: Telegraf expands `$VAR`/`${VAR}` and turns `$$` into `$`.

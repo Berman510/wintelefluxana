@@ -25,15 +25,25 @@ It is also a good everyday health and performance dashboard; it just doesn't sto
 
 ## Download and install
 
-1. Download **`wintelefluxana-<version>.zip`** from the [**latest release**](https://github.com/Berman510/wintelefluxana/releases/latest) (every tested change to `master` is released automatically) and check it against the `.sha256` file published with it:
+1. Download, check and extract the **[latest release](https://github.com/Berman510/wintelefluxana/releases/latest)** (every tested change to `master` is released automatically). In PowerShell, in an empty folder such as `C:\Tools`:
 
+   <!-- quickstart:begin (tests/Test-QuickStart.ps1 runs these exact lines) -->
    ```powershell
-   (Get-FileHash .\wintelefluxana-<version>.zip -Algorithm SHA256).Hash; Get-Content .\wintelefluxana-<version>.zip.sha256
-   Unblock-File .\wintelefluxana-<version>.zip; Expand-Archive .\wintelefluxana-<version>.zip .\wintelefluxana
+   $url = 'https://github.com/Berman510/wintelefluxana/releases/latest/download'
+   $ProgressPreference = 'SilentlyContinue'
+   Invoke-WebRequest "$url/wintelefluxana.zip" -OutFile wintelefluxana.zip -UseBasicParsing
+   Invoke-WebRequest "$url/wintelefluxana.zip.sha256" -OutFile wintelefluxana.zip.sha256 -UseBasicParsing
+   if ((Get-FileHash .\wintelefluxana.zip -Algorithm SHA256).Hash -ne (Get-Content .\wintelefluxana.zip.sha256).Split(' ')[0]) { throw 'Checksum mismatch: delete the download and try again.' }
+   Unblock-File .\wintelefluxana.zip
+   Expand-Archive .\wintelefluxana.zip -DestinationPath .
+   Set-Location .\wintelefluxana
    ```
+   <!-- quickstart:end -->
+
+   Or download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) in the browser; it extracts to a `wintelefluxana` folder. Each release also has the same file under a versioned name, with its checksum, SBOM and notes.
 
 2. Start **[HWiNFO64](https://www.hwinfo.com/download/)** in sensors mode with **Shared Memory Support** on ([settings](docs/installation.md#hwinfo64-settings)).
-3. In an **elevated** PowerShell in that folder:
+3. In an **elevated** PowerShell in the `wintelefluxana` folder:
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass

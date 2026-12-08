@@ -1,24 +1,33 @@
 <#
 .SYNOPSIS
-Builds a release: wintelefluxana-<version>.zip from an allowlist of files, plus its SHA-256,
-a CycloneDX SBOM of the third-party downloads, and release notes. -SmokeTest then checks the
-package from a clean extraction.
+Builds a release: wintelefluxana-<version>.zip from an allowlist of files (and the same bytes as
+wintelefluxana.zip, for the permanent "latest" download URL), SHA-256 files, a CycloneDX SBOM of
+the pinned third-party components, and release notes. -SmokeTest then checks the package from a
+clean extraction.
 
 .DESCRIPTION
 Only files matched by the allowlist below go into the ZIP (never tests, CI files, local output,
 .env files or logs); anything unexpected in an allowed folder fails the build instead of being
 shipped silently. A VERSION file is added so the scripts report the release version.
 
-Versions are CalVer: YYYY.MM.DD.N (N = build number of that day, from 1). The release workflow
-computes N from the existing tags; locally, pass -Version or get YYYY.MM.DD.0 ("local build").
+The ZIP extracts to a single "wintelefluxana" folder. The build is deterministic: entry order,
+timestamps (the commit time) and the SBOM serial number derive from the commit, so rebuilding the
+same commit produces identical bytes. The release workflow relies on that to verify and recover
+a partially published release.
+
+Versions are YYYY.MM.DD.N: the commit's UTC date and N = the CI run number that validated it
+(unique and never reused, so a retried release computes the same version). Locally the default
+is <commit date>.0 ("local build").
 
 .EXAMPLE
 .\tools\Build-Release.ps1 -OutDir .\output\release -SmokeTest
+.\tools\Build-Release.ps1 -BuildNumber 412 -OutDir dist      # what CI and the release workflow run
 .\tools\Build-Release.ps1 -Version 2026.12.08.1 -PreviousTag v2026.12.07.3 -OutDir dist -SmokeTest
 #>
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d{4}\.\d{2}\.\d{2}\.\d+$')][string]$Version = ((Get-Date).ToUniversalTime().ToString('yyyy.MM.dd') + '.0'),
+    [ValidatePattern('^\d{4}\.\d{2}\.\d{2}\.\d+$')][string]$Version,
+    [ValidateRange(1, [int]::MaxValue)][int]$BuildNumber,   # version = <commit UTC date>.<BuildNumber> (CI passes its run number)
     [string]$OutDir,
     [string]$PreviousTag,        # release notes = commits since this tag
     [switch]$SmokeTest
@@ -49,7 +58,9 @@ try {
     $tracked = @(git ls-files) ; if ($LASTEXITCODE) { throw 'git ls-files failed (run from a git checkout).' }
     $dirty = @(git status --porcelain --untracked-files=no)
     $commit = (git rev-parse HEAD).Trim()
+    $commitTime = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim(), [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
 } finally { Pop-Location }
+if (-not $Version) { $Version = $commitTime.ToString('yyyy.MM.dd') + '.' + $(if ($BuildNumber) { $BuildNumber } else { 0 }) }
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
 $unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files })
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
@@ -60,6 +71,7 @@ if ($dirty.Count) { Write-Warning "Uncommitted changes in tracked files; the pac
 
 # ------------------------------------------------------------------ stage and zip
 $name = "wintelefluxana-$Version"
+$top = 'wintelefluxana'                  # folder inside the ZIP: the same for every version
 $stage = Join-Path $OutDir $name
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -72,16 +84,25 @@ foreach ($f in $files) {
 $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-# Entries are rooted at the package folder, so the ZIP extracts to a single folder; / separators for every unzip tool.
+# Entries are rooted at one folder, in ordinal order, all stamped with the commit time: deterministic bytes.
+# (Local file times differ between checkouts; the commit time does not.) / separators for every unzip tool.
+$entryTime = [DateTimeOffset]::new($commitTime.UtcDateTime.AddTicks(-($commitTime.UtcDateTime.Ticks % [TimeSpan]::TicksPerSecond)), [TimeSpan]::Zero)
+$entries = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Rel = $top + '/' + $_.FullName.Substring($stage.Length + 1).Replace('\', '/') } })
+[Array]::Sort([string[]]($entries | ForEach-Object Rel), [object[]]$entries, [StringComparer]::Ordinal)
 $z = [IO.Compression.ZipFile]::Open($zip, 'Create')
 try {
-    foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Sort-Object FullName) {
-        $rel = $name + '/' + $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $file.FullName, $rel, 'Optimal')
+    foreach ($e in $entries) {
+        $ze = $z.CreateEntry($e.Rel, [IO.Compression.CompressionLevel]::Optimal)
+        $ze.LastWriteTime = $entryTime
+        $out = $ze.Open(); try { $in = [IO.File]::OpenRead($e.Path); try { $in.CopyTo($out) } finally { $in.Dispose() } } finally { $out.Dispose() }
     }
 } finally { $z.Dispose() }
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n", $utf8)
+# Stable name for https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip (same bytes).
+$stableZip = Join-Path $OutDir 'wintelefluxana.zip'
+Copy-Item -LiteralPath $zip -Destination $stableZip -Force
+[IO.File]::WriteAllText("$stableZip.sha256", "$hash  wintelefluxana.zip`n", $utf8)
 
 # ------------------------------------------------------------------ SBOM (CycloneDX 1.5): third-party downloads
 $deps = (Get-Content -LiteralPath (Join-Path $repo 'dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
@@ -98,9 +119,13 @@ $components = foreach ($p in $deps.dependencies.PSObject.Properties) {
 $images = foreach ($p in $deps.containerImages.PSObject.Properties) { if ($p.Name -notlike '_*') {
     $img = "$($p.Value)"; $i = $img.LastIndexOf(':')
     [ordered]@{ type = 'container'; name = $img.Substring(0, $i); version = $img.Substring($i + 1); properties = @([ordered]@{ name = 'wintelefluxana:usedBy'; value = 'deploy/' }) } } }
+# Serial number derived from commit + version (a name-based UUID), so the SBOM is reproducible too.
+$sha1 = [Security.Cryptography.SHA1]::Create(); $hb = $sha1.ComputeHash([Text.Encoding]::UTF8.GetBytes("wintelefluxana/$commit/$Version")); $sha1.Dispose()
+$hb[6] = ($hb[6] -band 0x0F) -bor 0x50; $hb[8] = ($hb[8] -band 0x3F) -bor 0x80
+$serial = (-join ($hb[0..15] | ForEach-Object { $_.ToString('x2') })) -replace '^(.{8})(.{4})(.{4})(.{4})(.{12})$', '$1-$2-$3-$4-$5'
 $sbom = [ordered]@{
-    bomFormat = 'CycloneDX'; specVersion = '1.5'; version = 1; serialNumber = "urn:uuid:$([guid]::NewGuid())"
-    metadata = [ordered]@{ timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    bomFormat = 'CycloneDX'; specVersion = '1.5'; version = 1; serialNumber = "urn:uuid:$serial"
+    metadata = [ordered]@{ timestamp = $commitTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
         component = [ordered]@{ type = 'application'; name = 'wintelefluxana'; version = $Version; hashes = @([ordered]@{ alg = 'SHA-256'; content = $hash })
             externalReferences = @([ordered]@{ type = 'vcs'; url = "https://github.com/Berman510/wintelefluxana/tree/$commit" }) } }
     components = @($components) + @($images)
@@ -116,10 +141,10 @@ $depLines = foreach ($p in $deps.dependencies.PSObject.Properties) { "| $($p.Nam
 $notes = @"
 ## wintelefluxana $Version
 
-Download **$name.zip**, check it, then follow the [installation guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/installation.md):
+Download **wintelefluxana.zip** (or the identical **$name.zip**), check it, then follow the [installation guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/installation.md):
 
 ``````powershell
-(Get-FileHash .\$name.zip -Algorithm SHA256).Hash   # must equal: $hash
+(Get-FileHash .\wintelefluxana.zip -Algorithm SHA256).Hash   # must equal: $hash
 ``````
 
 ### Changes$(if ($PreviousTag) { " since $PreviousTag" })
@@ -145,7 +170,7 @@ if ($SmokeTest) {
     $x = Join-Path $OutDir 'smoke'
     if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force }
     Expand-Archive -LiteralPath $zip -DestinationPath $x
-    $root = Join-Path $x $name
+    $root = Join-Path $x $top
     if (-not (Test-Path -LiteralPath (Join-Path $root 'install.ps1'))) { throw 'Smoke test: install.ps1 not at the package root.' }
     $got = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force).Count
     if ($got -ne $files.Count + 1) { throw "Smoke test: $got files extracted, expected $($files.Count + 1)." }

@@ -1,65 +1,78 @@
 name: Release
 
-# Every commit on master that passes CI becomes a release (CalVer YYYY.MM.DD.N).
+# Every commit on master that passes CI becomes a release: version <commit UTC date>.<CI run number>.
+# tools/Publish-Release.ps1 verifies the CI run, rebuilds deterministically, checks the bytes against
+# the CI package job, publishes draft -> verified -> public, and sets "latest" by commit ancestry.
+# Re-running a failed Release run (or dispatching it with the CI run id) finishes a partial release.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [master]
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: 'ID of a successful CI run on master to (re)release'
+        required: true
 
 permissions:
   contents: read
 
+# One release at a time, in order; queue: max keeps up to 100 pending runs instead of replacing them.
 concurrency:
   group: release
+  queue: max
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    # Before any checked-out code runs: only successful pushes to master of this repository.
+    # (Publish-Release.ps1 re-checks all of this, plus every required job, through the API.)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'master' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
-      contents: write          # create the tag and the release; nothing else
+      contents: write          # create the release and its tag
+      actions: read            # read the CI run, its jobs and its checksum artifact
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
-      - name: Skip if this commit is already released
-        id: check
-        shell: powershell
-        run: |
-          $tags = @(git tag --points-at HEAD | Where-Object { $_ -match '^v\d{4}\.\d{2}\.\d{2}\.\d+$' })
-          "skip=$([bool]$tags.Count)".ToLower() | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Version
-        id: version
-        if: steps.check.outputs.skip != 'true'
-        shell: powershell
-        run: |
-          $day = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
-          $n = @(git tag --list "v$day.*").Count + 1
-          $prev = @(git tag --list 'v*' --sort=-creatordate | Where-Object { $_ -match '^v\d{4}\.\d{2}\.\d{2}\.\d+$' } | Select-Object -First 1)
-          "version=$day.$n" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "previous=$($prev -join '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Build and smoke-test
-        if: steps.check.outputs.skip != 'true'
-        shell: powershell
-        run: |
-          $a = @{ Version = '${{ steps.version.outputs.version }}'; OutDir = 'dist'; SmokeTest = $true }
-          if ('${{ steps.version.outputs.previous }}') { $a.PreviousTag = '${{ steps.version.outputs.previous }}' }
-          .\tools\Build-Release.ps1 @a
-          if (-not $?) { exit 1 }
-      - name: Publish
-        if: steps.check.outputs.skip != 'true'
+      - name: Resolve the CI run
+        id: run
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $n = "wintelefluxana-$env:VERSION"
-          gh release create "v$env:VERSION" --target $env:SHA --title "wintelefluxana $env:VERSION" --notes-file "dist\$n.notes.md" `
-            "dist\$n.zip" "dist\$n.zip.sha256" "dist\$n.sbom.cdx.json"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:RUN_ID -notmatch '^\d+$') { throw "Not a run id: $env:RUN_ID" }
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" --jq .head_sha
+          if ($LASTEXITCODE -or $sha -notmatch '^[0-9a-f]{40}$') { throw "Cannot read CI run $env:RUN_ID" }
+          "id=$env:RUN_ID" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify, build, publish
+        id: publish
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.run.outputs.id }}
+        run: |
+          .\tools\Publish-Release.ps1 -CiRunId ([long]$env:RUN_ID) -OutDir dist
+          if (-not $?) { exit 1 }
+      - name: README quick start against the published latest release
+        if: steps.publish.outputs.latest == 'true' && steps.publish.outputs.action != 'skip'
+        shell: powershell
+        env:
+          VERSION: ${{ steps.publish.outputs.version }}
+        run: |
+          foreach ($try in 1..4) {
+            try { .\tests\Test-QuickStart.ps1 -ExpectVersion $env:VERSION; exit 0 }
+            catch { Write-Warning "Attempt ${try}: $_"; Start-Sleep -Seconds (15 * $try) }
+          }
+          exit 1

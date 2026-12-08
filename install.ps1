@@ -420,8 +420,11 @@ try {
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
-        [void][IO.Directory]::CreateDirectory($InstallDir)
-        if (-not (Test-AdminOnlyAcl $InstallDir)) { Fail 4 "$InstallDir can be modified by non-administrators; the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
+        # Created admin-only (parents too); an existing folder must already be admin-only, unless the
+        # manifest records it as ours (then its ACL is repaired: older versions let it inherit).
+        $ours = [bool]($manifest -and $manifest.paths -and "$($manifest.paths.installDir)" -and ([IO.Path]::GetFullPath("$($manifest.paths.installDir)").TrimEnd('\') -ieq [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')))
+        $why = New-ProtectedInstallDirectory -Path $InstallDir -Repair:$ours
+        if ($why) { Fail 4 "$InstallDir can be modified by non-administrators ($why); the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
         Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
         Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }

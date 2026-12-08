@@ -49,6 +49,42 @@ Describe 'URL checks' {
     It 'does not flag https' { Test-InsecureTransport 'https://influx.example:8086' | Should -BeFalse }
 }
 
+Describe 'Protected install directory' {
+    BeforeAll {
+        $script:root = Join-Path ([IO.Path]::GetTempPath()) ('wtf-acl-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+    }
+    AfterAll {
+        # Admin-only folders made without elevation: as owner, take access back before deleting.
+        & icacls.exe $script:root /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F" /T /C /Q | Out-Null
+        Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'creates the folder (and, elevated, every missing parent) admin-only, without inherited entries' {
+        # Without elevation nothing can be created inside an admin-only folder: test nesting where elevated (CI).
+        $levels = @(if (Test-WtfElevated) { 'Vendor', 'Vendor\wintelefluxana', 'Vendor\wintelefluxana\telegraf' } else { 'single' })
+        $dir = Join-Path $script:root $levels[-1]
+        New-ProtectedInstallDirectory -Path $dir | Should -BeNullOrEmpty
+        foreach ($d in $levels | ForEach-Object { Join-Path $script:root $_ }) {
+            $acl = [IO.Directory]::GetAccessControl($d)     # (Get-Acl needs read access a non-elevated owner lacks)
+            $acl.AreAccessRulesProtected | Should -BeTrue -Because $d
+            $sids = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+            $sids | Should -Be @('S-1-5-18', 'S-1-5-32-544') -Because $d
+        }
+    }
+    It 'refuses an existing folder that inherits user-writable permissions' {
+        $dir = Join-Path $script:root 'plain'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & icacls.exe $dir /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null      # BUILTIN\Users: Modify
+        New-ProtectedInstallDirectory -Path $dir | Should -Not -BeNullOrEmpty
+        Test-AdminOnlyAcl -Path $dir | Should -BeFalse
+    }
+    It 'treats a folder owned by a non-admin principal as not protected (the owner can rewrite the ACL)' {
+        if (Test-WtfElevated) { Set-ItResult -Skipped -Because 'elevated: new folders are owned by Administrators'; return }
+        $dir = Join-Path $script:root 'owned'
+        New-ProtectedInstallDirectory -Path $dir | Out-Null       # admin-only ACL, but owned by this (non-admin) user
+        Test-AdminOnlyAcl -Path $dir -Explain | Should -Match '^owned by '
+    }
+}
 Describe 'Test-SafeRemovalPath' {
     $bad = @(
         @{ P = '' }, @{ P = 'C:\' }, @{ P = 'C:' }, @{ P = $env:SystemRoot }, @{ P = $env:ProgramFiles }, @{ P = $env:ProgramData },

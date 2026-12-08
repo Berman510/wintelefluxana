@@ -57,10 +57,26 @@ After changing a generator, regenerate the examples and review the diff:
 - **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
   `dependencies.json`.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
-- **package**: `tools/Build-Release.ps1 -SmokeTest`. Checks the allowlist, runs the package from
-  a clean extraction and generates offline.
+- **package**: `tools/Build-Release.ps1 -BuildNumber <run number> -SmokeTest`, which builds the
+  same version and bytes the release will have. It checks the allowlist, runs the package from a
+  clean extraction and generates offline, then runs the README quick start verbatim
+  (`tests/Test-QuickStart.ps1`) against the built ZIP. The ZIP checksum is kept as the
+  `release-checksum` artifact.
 - **deploy**: `docker compose config` for every example on `ubuntu-latest`, and an InfluxDB 1.x +
   Grafana stack started for real, with the provisioned datasource checked healthy.
+
+Repository settings (Settings > Actions > General):
+
+- the default `GITHUB_TOKEN` is read-only;
+- Actions cannot approve pull requests;
+- workflows from outside contributors' pull requests wait for maintainer approval;
+- logs and artifacts are kept for 14 days.
+
+Run history is public, as for any public repository. Logs must never contain real host names,
+credentials or user data: tests use synthetic data and per-run random passwords.
+
+Concurrency: on branches and pull requests a new push cancels the older run; on `master` every
+commit has its own group, so no validated commit is cancelled or replaced before it can be released.
 
 Workflows have read-only permissions by default. Third-party actions are pinned to a commit SHA,
 with the version in a comment. To update one, take the new tag's commit:
@@ -69,22 +85,64 @@ with the version in a comment. To update one, take the new tag's commit:
 ## Releases
 
 Every push to `master` that passes CI is released automatically by
-`.github/workflows/release.yml`:
+`.github/workflows/release.yml`, which runs `tools/Publish-Release.ps1`:
 
-1. The version is CalVer `YYYY.MM.DD.N` (UTC date; N counts that day's releases from 1),
-   tagged `vYYYY.MM.DD.N`.
-2. `tools/Build-Release.ps1` builds:
-   - `wintelefluxana-<version>.zip`, from an allowlist, with a `VERSION` file;
-   - `.zip.sha256`;
+1. **Trust.** Only for a successful `push` CI run on `master` of this repository, from
+   `.github/workflows/ci.yml`, at the commit being released, with every required job green. The
+   job's `if` checks this before any checked-out code runs; the script checks it again through the
+   API.
+2. **Version.** `YYYY.MM.DD.N`: the commit's UTC date and N = the CI run number, tagged
+   `vYYYY.MM.DD.N`. Run numbers are never reused, so a retry computes the same version and
+   deleted tags cannot cause a reused number.
+3. **Build.** `tools/Build-Release.ps1` is deterministic: the same commit gives the same bytes
+   (entry order and timestamps from the commit, SBOM serial derived from commit and version). It
+   produces:
+   - `wintelefluxana-<version>.zip` with a `VERSION` file, extracting to a `wintelefluxana` folder;
+   - `wintelefluxana.zip`, the same bytes under a stable name, for
+     `https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip`;
+   - a `.sha256` file for each;
    - a CycloneDX SBOM of the pinned downloads and images (`.sbom.cdx.json`);
-   - release notes from the commits since the previous tag.
-3. The smoke test runs on the built ZIP before anything is published.
-4. A GitHub release is created with those files.
+   - release notes from the commits since the newest released ancestor.
+4. **Provenance.** The rebuilt ZIP's hash must equal the one the CI package job built and tested
+   (`release-checksum` artifact). Otherwise nothing is published.
+5. **Publish.** A draft release is created and every asset uploaded, downloaded back and compared
+   by hash. Only then is it published, which creates the tag at the commit.
+6. **Latest.** Set explicitly by git ancestry: a release becomes "latest" unless a newer commit
+   is already released. A CI run that finishes late for an older commit never becomes latest.
+7. **Check.** When the release is latest, the README quick start runs against the real download
+   URL.
 
+Release runs queue (`queue: max`, up to 100 pending) instead of replacing each other.
+
+### Recovering a failed release
+
+Everything is safe to repeat: re-run the failed **Release** run, or start it by hand for a CI run:
+
+```powershell
+gh workflow run Release -f ci_run_id=<CI run id>
+```
+
+The script picks up where the last attempt stopped:
+
+| Found | Action |
+|---|---|
+| no release | create the draft, upload, verify, publish |
+| a draft (interrupted attempt) | upload the missing or different assets, verify, publish |
+| published, assets missing | upload only the missing ones |
+| published, identical | nothing (latest is re-applied) |
+| published with different bytes, extra assets, or tag on another commit | **stop**, change nothing |
+
+A "stop" means a release does not match its commit. Investigate before deleting anything. Never
+replace the assets of a published release. If a release is really wrong, delete it and its tag
+and re-run: the same version is rebuilt.
+
+`.\tools\Publish-Release.ps1 -CiRunId <id> -Repository Berman510/wintelefluxana -DryRun` shows
+the decision without publishing (it needs `gh` logged in).
 To build the same package locally, without publishing:
 
 ```powershell
-.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-YYYY.MM.DD.0.zip
+.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-<commit date>.0.zip
+.\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path output\release).Path).AbsoluteUri   # README steps on it
 ```
 
 A new file under `scripts/`, `docs/`, `examples/` or `deploy/` fails the build until it is added
