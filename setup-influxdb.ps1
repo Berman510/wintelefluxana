@@ -33,7 +33,7 @@ New tokens are printed once: copy them somewhere safe. Use -WhatIf to see what w
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][string]$InfluxUrl,
+    [string]$InfluxUrl,                     # required unless you answer the interactive questions
     [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto',
     [string]$Database = 'pcmetrics',
     [int]$RetentionDays = 0,
@@ -48,11 +48,58 @@ param(
     # 2.x / 3.x
     [securestring]$AdminToken,
     [string]$Organization,
-    [switch]$NoTokens
+    [switch]$NoTokens,
+    [switch]$Interactive                    # always ask (flags pre-fill the answers)
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'scripts\Influx.psm1') -Force
-function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
+Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
+function Plain([securestring]$s) { if (-not $s) { return '' }; ConvertFrom-SecureStringPlain $s }
+function Read-Secret([string]$Prompt, [string]$Flag) {
+    if (-not (Test-TuiAvailable)) { throw "$Prompt is needed but there is no interactive console: pass $Flag." }
+    Read-Host $Prompt -AsSecureString
+}
+
+# ---- interactive questions (with -Interactive, or when -InfluxUrl is missing and someone is at the console)
+if ($Interactive -and -not (Test-TuiAvailable)) { throw '-Interactive needs an interactive console; pass the settings as flags instead.' }
+if ($Interactive -or (-not $InfluxUrl -and (Test-TuiAvailable))) {
+    Write-Host ''; Write-Host ' InfluxDB setup for wintelefluxana' -ForegroundColor Cyan
+    Write-Host '   Creates the database/bucket and the accounts Telegraf (write) and Grafana (read) use. Enter keeps a suggested value.' -ForegroundColor DarkGray
+    $InfluxUrl = Read-TuiText -Prompt 'InfluxDB URL' -Default $(if ($InfluxUrl) { $InfluxUrl } else { 'http://' }) `
+        -Validate { param($v) try { $null = Protect-Url $v; if ($v -notmatch '^https?://[^/:]+') { 'Enter a full URL such as http://192.168.1.10:8086' } } catch { $_.Exception.Message } }
+    if ($InfluxVersion -eq 'auto') {
+        $m = 0; try { $m = (Get-InfluxVersion -Url $InfluxUrl).Major } catch { Write-Host "   Could not reach it: $($_.Exception.Message)" -ForegroundColor Yellow }
+        if (-not $m) {
+            $vi = Read-TuiMenu -Title 'Which InfluxDB version is it?' -Options @('InfluxDB 1.x', 'InfluxDB 2.x', 'InfluxDB 3.x')
+            if ($null -eq $vi) { Write-Host 'Cancelled: nothing was changed.'; return }
+            $m = $vi + 1
+        }
+        $InfluxVersion = "$m"
+    }
+    $Database = Read-TuiText -Prompt $(if ($InfluxVersion -eq '2') { 'Bucket' } else { 'Database' }) -Default $Database
+    $RetentionDays = [int](Read-TuiText -Prompt 'Days of history to keep (0 = forever)' -Default "$RetentionDays" -Validate { param($v) if ($v -notmatch '^\d+$') { 'Enter a whole number.' } })
+    if ($InfluxVersion -eq '1') {
+        $AdminUser = Read-TuiText -Prompt 'Admin user (Enter if authentication is off)' -Default $AdminUser -AllowEmpty
+        if ($AdminUser) { $AdminPassword = Read-TuiText -Prompt "Password for '$AdminUser'" -Secure }
+        $TelegrafUser = Read-TuiText -Prompt 'User for Telegraf (write access)' -Default $TelegrafUser
+        $TelegrafPassword = Read-TuiText -Prompt "Password to set for '$TelegrafUser'" -Secure
+        $g = Read-TuiConfirm 'Also create a read-only user for Grafana?' ([bool]$GrafanaUser -or -not $PSBoundParameters.ContainsKey('GrafanaUser'))
+        if ($null -eq $g) { Write-Host 'Cancelled: nothing was changed.'; return }
+        if ($g) {
+            $GrafanaUser = Read-TuiText -Prompt 'User for Grafana (read access)' -Default $(if ($GrafanaUser) { $GrafanaUser } else { 'grafana' })
+            $GrafanaPassword = Read-TuiText -Prompt "Password to set for '$GrafanaUser'" -Secure
+        } else { $GrafanaUser = $null }
+    } else {
+        if ($InfluxVersion -eq '2') { $Organization = Read-TuiText -Prompt 'Organization' -Default $Organization }
+        $AdminToken = Read-TuiText -Prompt $(if ($InfluxVersion -eq '2') { 'Operator or all-access token' } else { 'Admin token' }) -Secure
+    }
+    $next = Read-TuiMenu -Title 'Ready' -Options @('Create everything', 'Only show what would be done (-WhatIf)', 'Cancel')
+    if ($null -eq $next -or $next -eq 2) { Write-Host 'Cancelled: nothing was changed.'; return }
+    if ($next -eq 1) { $WhatIfPreference = $true }
+}
+if (-not $InfluxUrl) { throw 'Pass -InfluxUrl http://<your-influxdb>:8086 (or run this in a console to be asked).' }
+$InfluxUrl = Protect-Url $InfluxUrl
 function QId([string]$s) { '"' + ($s -replace '\\', '\\' -replace '"', '\"') + '"' }
 function QStr([string]$s) { "'" + ($s -replace '\\', '\\' -replace "'", "\'") + "'" }
 function Done([string]$m)   { Write-Host "  ok     : $m" -ForegroundColor Green }
@@ -66,9 +113,9 @@ Write-Host "InfluxDB $major.x at $InfluxUrl$(if ($ver.Version -and $ver.Version 
 
 # ====================================================================== 1.x
 if ($major -eq 1) {
-    if ($AdminUser -and -not $AdminPassword -and -not $WhatIfPreference) { $AdminPassword = Read-Host "InfluxDB admin password for '$AdminUser'" -AsSecureString }
-    if (-not $TelegrafPassword -and -not $WhatIfPreference) { $TelegrafPassword = Read-Host "New password for InfluxDB user '$TelegrafUser'" -AsSecureString }
-    if ($GrafanaUser -and -not $GrafanaPassword -and -not $WhatIfPreference) { $GrafanaPassword = Read-Host "New password for InfluxDB user '$GrafanaUser'" -AsSecureString }
+    if ($AdminUser -and -not $AdminPassword -and -not $WhatIfPreference) { $AdminPassword = Read-Secret "InfluxDB admin password for '$AdminUser'" '-AdminPassword' }
+    if (-not $TelegrafPassword -and -not $WhatIfPreference) { $TelegrafPassword = Read-Secret "New password for InfluxDB user '$TelegrafUser'" '-TelegrafPassword' }
+    if ($GrafanaUser -and -not $GrafanaPassword -and -not $WhatIfPreference) { $GrafanaPassword = Read-Secret "New password for InfluxDB user '$GrafanaUser'" '-GrafanaPassword' }
     $adminHeaders = New-InfluxHeaders -Major 1 -Username $AdminUser -Password (Plain $AdminPassword)
 
     function Invoke-Admin([string]$stmt, [string]$display = $stmt, [switch]$AllowExists) {
@@ -103,7 +150,7 @@ if ($major -eq 1) {
 
 # ====================================================================== 2.x / 3.x
 if (-not $AdminToken -and -not $WhatIfPreference) {
-    $AdminToken = Read-Host $(if ($major -eq 2) { 'InfluxDB 2.x operator or all-access token' } else { 'InfluxDB 3.x admin token' }) -AsSecureString
+    $AdminToken = Read-Secret $(if ($major -eq 2) { 'InfluxDB 2.x operator or all-access token' } else { 'InfluxDB 3.x admin token' }) '-AdminToken'
 }
 $H = New-InfluxHeaders -Major $major -Token $(if ($AdminToken) { Plain $AdminToken } else { 'whatif' })
 function Api([string]$method, [string]$path, $body = $null) {
@@ -120,7 +167,7 @@ function Api([string]$method, [string]$path, $body = $null) {
 $newTokens = [ordered]@{}
 
 if ($major -eq 2) {
-    if (-not $Organization) { $Organization = Read-Host 'InfluxDB 2.x organization name' }
+    if (-not $Organization) { if (-not (Test-TuiAvailable)) { throw 'Pass -Organization (InfluxDB 2.x).' }; $Organization = Read-Host 'InfluxDB 2.x organization name' }
     $org = $null
     if ($WhatIfPreference) { $org = @{ id = '<org id>' } }
     else {

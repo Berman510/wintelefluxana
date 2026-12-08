@@ -1,0 +1,126 @@
+<#
+.SYNOPSIS
+Interactive setup for install.ps1. Dot-sourced by install.ps1; not meant to be run on its own.
+
+.DESCRIPTION
+Asks for whatever install.ps1 needs, pre-filled from the flags it was given (and from the last
+install's manifest), and returns a hashtable of parameter values for install.ps1 to apply.
+Returns $null when the user cancels. Secrets are returned as SecureString only.
+#>
+
+function Invoke-InstallWizard {
+    param(
+        [Parameter(Mandatory)][hashtable]$Current,     # current values of install.ps1's parameters
+        $Manifest                                       # existing install manifest, or $null
+    )
+    # Needs Wtf.Tui.psm1, Wtf.Common.psm1 and Influx.psm1 (install.ps1 imports them).
+    $r = @{}
+    Write-Host ''
+    Write-Host ' wintelefluxana setup' -ForegroundColor Cyan
+    Write-Host '   Gaming PC telemetry: HWiNFO64 -> Telegraf -> InfluxDB -> Grafana. Press Enter to keep a suggested value.' -ForegroundColor DarkGray
+
+    # ---- 1. what to do
+    $opts = New-Object Collections.Generic.List[object]
+    $ids = New-Object Collections.Generic.List[string]
+    if ($Manifest) {
+        $opts.Add(@{ Label = 'Upgrade the existing install'; Description = "same settings as last time ($($Manifest.mode), installed $($Manifest.installedAt))" }); $ids.Add('upgrade')
+        $opts.Add(@{ Label = 'Repair the existing install'; Description = 'reinstall with the recorded settings and hardware profile' }); $ids.Add('repair')
+    }
+    $opts.Add(@{ Label = 'Send to an existing InfluxDB server'; Description = 'recommended: a NAS, Home Assistant add-on, server or container' }); $ids.Add('remote')
+    $opts.Add(@{ Label = 'Install InfluxDB + Grafana on this PC'; Description = 'simplest, but stops collecting when this PC is off' }); $ids.Add('local')
+    $opts.Add(@{ Label = 'Only generate the files'; Description = 'Telegraf config + dashboard; installs nothing (no admin needed)' }); $ids.Add('generate')
+    $def = if ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } else { 'remote' }
+    $i = Read-TuiMenu -Title 'What do you want to do?' -Options $opts.ToArray() -Default ([Math]::Max(0, $ids.IndexOf($def)))
+    if ($null -eq $i) { return $null }
+    $mode = $ids[$i]
+    $r.Upgrade = [switch]($mode -eq 'upgrade'); $r.Repair = [switch]($mode -eq 'repair')
+    $r.Local = [switch]($mode -eq 'local'); $r.GenerateOnly = [switch]($mode -eq 'generate')
+    if ($mode -in 'upgrade', 'repair') {
+        $go = Read-TuiConfirm "$((Get-Culture).TextInfo.ToTitleCase($mode)) now with the recorded settings?"
+        if (-not $go) { return $null }
+        return $r
+    }
+
+    # ---- 2. where the data goes
+    if ($mode -in 'remote', 'generate') {
+        Write-Host ''; Write-Host ' InfluxDB server' -ForegroundColor Cyan
+        $r.InfluxUrl = Read-TuiText -Prompt 'InfluxDB URL' -Default $(if ($Current.InfluxUrl) { $Current.InfluxUrl } else { 'http://' }) `
+            -Help 'For example http://192.168.1.10:8086 or https://influx.example.lan:8086 (no user name or password in the URL).' `
+            -Validate { param($v) try { $null = Protect-Url $v; if ($v -notmatch '^https?://[^/:]+') { 'Enter a full URL such as http://192.168.1.10:8086' } } catch { $_.Exception.Message } }
+        if (Test-InsecureTransport $r.InfluxUrl) { Write-Host '   Note: plain http sends the credentials unencrypted over your network; https is recommended.' -ForegroundColor Yellow }
+        $major = 0
+        if ($Current.InfluxVersion -ne 'auto') { $major = [int]$Current.InfluxVersion }
+        else {
+            try { $v = Get-InfluxVersion -Url $r.InfluxUrl; $major = $v.Major; if ($major) { Write-Host "   Found InfluxDB $($v.Version)" -ForegroundColor Green } }
+            catch { Write-Host "   Could not reach it ($($_.Exception.Message))." -ForegroundColor Yellow }
+        }
+        if (-not $major) {
+            $vi = Read-TuiMenu -Title 'Which InfluxDB version is it?' -Options @(
+                @{ Label = 'InfluxDB 1.x'; Description = 'user name + password (e.g. Home Assistant add-on)' },
+                @{ Label = 'InfluxDB 2.x'; Description = 'organization + bucket + API token' },
+                @{ Label = 'InfluxDB 3.x'; Description = 'database + token' })
+            if ($null -eq $vi) { return $null }
+            $major = $vi + 1
+        }
+        $r.InfluxVersion = "$major"
+        $r.Database = Read-TuiText -Prompt $(if ($major -eq 2) { 'Bucket' } else { 'Database' }) -Default $Current.Database
+        if ($mode -eq 'remote') {
+            if ($major -eq 1) {
+                $r.Username = Read-TuiText -Prompt 'User name Telegraf writes with' -Default $Current.Username -Help 'Create it with setup-influxdb.ps1 if it does not exist yet.'
+                $pw = Read-TuiText -Prompt 'Password (Enter = none / keep the installed one)' -Secure -AllowEmpty
+                if ($pw) { $r.Password = $pw }
+            } else {
+                if ($major -eq 2) { $r.Organization = Read-TuiText -Prompt 'Organization' -Default $Current.Organization }
+                $tk = Read-TuiText -Prompt 'API token with write access (Enter = keep the installed one)' -Secure -AllowEmpty
+                if ($tk) { $r.Token = $tk }
+            }
+        }
+    } else {
+        Write-Host ''; Write-Host ' Local InfluxDB + Grafana' -ForegroundColor Cyan
+        $days = Read-TuiText -Prompt 'Days of history to keep (0 = forever)' -Default "$($Current.RetentionDays)" -Validate { param($v) if ($v -notmatch '^\d+$') { 'Enter a whole number.' } }
+        $r.RetentionDays = [int]$days
+        $lan = Read-TuiConfirm 'Allow phones/other PCs on your network to open Grafana?' ([bool]$Current.GrafanaLan)
+        if ($null -eq $lan) { return $null }
+        $r.GrafanaLan = [switch]$lan
+    }
+
+    # ---- 3. options
+    $optList = @(
+        @{ Key = 'PresentMon'; Label = 'Gaming panels (FPS, frame times)'; Description = 'needs HWiNFO PresentMon support; kept even if no game is running now' },
+        @{ Key = 'WireView'; Label = 'GPU power connector panels'; Description = 'Thermal Grizzly WireView Pro II (added automatically when detected)' },
+        @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
+    )
+    $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { [bool]$Current[$_.Key] }))
+    if ($null -eq $sel) { return $null }
+    for ($k = 0; $k -lt $optList.Count; $k++) { $r[$optList[$k].Key] = [switch]$sel[$k] }
+
+    # ---- 4. Grafana (remote installs)
+    if ($mode -eq 'remote') {
+        $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
+            @{ Label = 'Import it into my Grafana now'; Description = 'needs a Grafana service-account token (Editor)' },
+            @{ Label = 'I will import output\dashboard.json myself'; Description = 'Dashboards > New > Import' })
+        if ($null -eq $gi) { return $null }
+        if ($gi -eq 0) {
+            $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'http://' }) `
+                -Validate { param($v) try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
+            $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure
+            $r.GrafanaDatasource = Read-TuiText -Prompt 'Name of the InfluxDB datasource in Grafana' -Default $Current.GrafanaDatasource
+        }
+    }
+
+    # ---- 5. summary
+    $rows = [ordered]@{ 'Action' = $opts[$i].Label }
+    if ($r.InfluxUrl) { $rows['InfluxDB'] = "$($r.InfluxUrl) (v$($r.InfluxVersion)), $(if ($r.InfluxVersion -eq '2') { 'bucket' } else { 'database' }) '$($r.Database)'" }
+    if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
+    if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan }
+    $rows['Options'] = (@($optList | Where-Object { $r[$_.Key] } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
+    if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
+    Show-TuiSummary 'Summary' $rows
+    $next = Read-TuiMenu -Title 'Ready' -Options @(
+        @{ Label = $(if ($mode -eq 'generate') { 'Generate the files' } else { 'Install' }); Description = '' },
+        @{ Label = 'Only show what would be done'; Description = 'same as -WhatIf' },
+        @{ Label = 'Cancel'; Description = 'nothing is changed' })
+    if ($null -eq $next -or $next -eq 2) { return $null }
+    if ($next -eq 1) { $r.WhatIfPlan = $true }
+    $r
+}

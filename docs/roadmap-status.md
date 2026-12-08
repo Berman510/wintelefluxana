@@ -43,7 +43,7 @@ Last updated: 2026-12-08 (Phase 1 committed; Phase 2 in progress)
 
 | Item | Status | Notes |
 |---|---|---|
-| Interactive console UI (TUI) for install.ps1 / uninstall.ps1 / setup-influxdb.ps1; flags pre-populate the selections | todo | PS 5.1 arrow-key menus with numbered fallback; runs with `-Interactive` or when required flags are missing in an interactive console |
+| Interactive console UI (TUI) for install.ps1 / uninstall.ps1 / setup-influxdb.ps1; flags pre-populate the selections | done | `scripts/Wtf.Tui.psm1` (arrow keys / Space / number keys / Esc; numbered fallback for ISE and hosts without cursor control). Starts with `-Interactive`, or automatically when the required flags are missing and someone is at the console; `-NonInteractive` (install) / redirected input never prompts. Key handling and the install wizard are unit-tested through the fallback; the arrow-key rendering itself still needs a manual check in a real console |
 
 ## 2. Security hardening
 

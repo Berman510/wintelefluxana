@@ -32,13 +32,41 @@ param(
     [switch]$KeepFiles,                       # remove services/tasks only; leave program and data folders
     [switch]$Local,                           # accepted for compatibility (the manifest says whether a local stack exists)
     [string]$LocalInstallRoot = (Join-Path $env:ProgramFiles 'wintelefluxana'),
-    [string]$TaskPrefix = 'wintelefluxana'    # pre-manifest -Local installs only
+    [string]$TaskPrefix = 'wintelefluxana',   # pre-manifest -Local installs only
+    [switch]$Interactive                      # always show the menu (shown anyway when run without flags in a console)
 )
 $ErrorActionPreference = 'Stop'
 $wi = $WhatIfPreference; $WhatIfPreference = $false     # module loading would otherwise print -WhatIf noise
 Import-Module CimCmdlets -ErrorAction SilentlyContinue
 Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
 $WhatIfPreference = $wi
+
+# ---- menu: with -Interactive, or when run without any flag from a console
+if ($Interactive -or ($PSBoundParameters.Count -eq 0 -and (Test-TuiAvailable))) {
+    if (-not (Test-TuiAvailable)) { Write-Host '-Interactive needs an interactive console.' -ForegroundColor Red; exit 2 }
+    $mm = $null; try { $mm = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot) } catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
+    $rows = [ordered]@{}
+    if ($mm) {
+        $rows['Installed'] = "wintelefluxana $($mm.version), $($mm.mode) mode, since $($mm.installedAt)"
+        $rows['Service'] = (@($mm.services) | ForEach-Object { $_.name }) -join ', '
+        $rows['Program files'] = $mm.paths.installDir
+        $rows['Config + logs'] = "$($mm.paths.dataDir) (holds the InfluxDB credentials; always removed)"
+        if ($mm.mode -eq 'local') { $rows['Local stack'] = "InfluxDB + Grafana, data in $DataRoot" }
+    } else { $rows['Installed'] = 'no install manifest found: only a pre-2026-12 install (if any) is looked for' }
+    Show-TuiSummary 'wintelefluxana uninstall' $rows
+    $opts = @(@{ Label = 'Remove wintelefluxana'; Description = $(if ($mm -and $mm.mode -eq 'local') { 'keeps the local InfluxDB history and Grafana settings' } else { 'data in your InfluxDB/Grafana server is never touched' }) })
+    if ($mm -and $mm.mode -eq 'local') { $opts += @{ Label = 'Remove everything, including local history'; Description = 'deletes the local InfluxDB data and Grafana settings too' } }
+    $opts += @{ Label = 'Only show what would be removed'; Description = 'same as -WhatIf' }
+    $opts += @{ Label = 'Cancel'; Description = 'nothing is changed' }
+    $c = Read-TuiMenu -Title 'What do you want to do?' -Options $opts
+    $label = if ($null -ne $c) { $opts[$c].Label } else { 'Cancel' }
+    switch -Wildcard ($label) {
+        'Remove everything*' { $RemoveData = [switch]$true }
+        'Only show*' { $WhatIfPreference = $true }
+        'Cancel' { Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+    }
+}
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $WhatIfPreference) { Write-Host 'Run from an elevated PowerShell.' -ForegroundColor Red; exit 2 }
 

@@ -102,6 +102,8 @@ param(
     [switch]$KeepLegacy,                            # leave that old service alone (both will report: not recommended)
     [int]$VerifyTimeoutSec = 0,                     # 0 = max(90 s, 6 collection intervals)
     [switch]$SkipVerify,
+    [switch]$Interactive,                           # always ask (the setup wizard); flags pre-fill the answers
+    [switch]$NonInteractive,                        # never ask: fail with exit code 2 if something required is missing
     [switch]$Force                                  # take over an existing service named -ServiceName that is not recorded as wintelefluxana's
 )
 $ErrorActionPreference = 'Stop'
@@ -112,10 +114,12 @@ if (-not $OutputDir) { $OutputDir = Join-Path $PSScriptRoot 'output' }
 Import-Module (Join-Path $Scripts 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
 Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
+Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
+. (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
     # Prompts only when a person can answer; otherwise fails instead of hanging (scheduled/CI/remote runs).
-    if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) { Fail 2 "$Prompt is needed but there is no interactive console: pass $Flag." }
+    if ($NonInteractive -or -not (Test-TuiAvailable)) { Fail 2 "$Prompt is needed but there is no interactive console: pass $Flag." }
     if ($Secure) { Read-Host $Prompt -AsSecureString } else { Read-Host $Prompt }
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
@@ -139,7 +143,19 @@ try {
     $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
     $manifest = $null
     try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
-    if ($Upgrade -or $Repair) {
+    # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
+    $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
+    if ($Interactive -and $NonInteractive) { Fail 2 'Use either -Interactive or -NonInteractive.' }
+    if ($Interactive -and -not (Test-TuiAvailable)) { Fail 2 '-Interactive needs an interactive console; pass the settings as flags instead (see Get-Help .\install.ps1).' }
+    if ($Interactive -or ($nothingChosen -and -not $NonInteractive -and (Test-TuiAvailable))) {
+        $cur = @{}
+        foreach ($k in $MyInvocation.MyCommand.Parameters.Keys) { $cur[$k] = Get-Variable -Name $k -ValueOnly -ErrorAction SilentlyContinue }
+        $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
+        if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+        if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
+        foreach ($k in @($answers.Keys)) { Set-Variable -Name $k -Value $answers[$k]; $PSBoundParameters[$k] = $answers[$k] }
+        $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
+    }    if ($Upgrade -or $Repair) {
         if (-not $manifest) {
             Fail 2 "No wintelefluxana installation recorded in $ManifestPath. For a first install (or to move an install made before manifests existed, with -MigrateLegacy) pass -InfluxUrl or -Local."
         }

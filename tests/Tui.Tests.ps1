@@ -1,0 +1,105 @@
+# Console UI: key handling (pure) and the install wizard driven through the numbered fallback.
+BeforeAll {
+    $script:Repo = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\Influx.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Tui.psm1') -Force
+    . (Join-Path $script:Repo 'scripts\Install-Wizard.ps1')
+
+    function New-MenuState([int]$Count = 3, [switch]$Multi) {
+        @{ Index = 0; Selected = [bool[]]@(1..$Count | ForEach-Object { $false }); Count = $Count; Multi = [bool]$Multi; Done = $false; Cancelled = $false }
+    }
+    # Answers for Read-Host, in order. The wizard runs through the numbered (no cursor) fallback.
+    function Set-Answers([object[]]$a) { $script:Answers = New-Object Collections.Queue; foreach ($x in $a) { $script:Answers.Enqueue($x) } }
+    function Get-BaseParams {
+        @{ InfluxUrl = $null; Local = $false; GenerateOnly = $false; Upgrade = $false; Repair = $false; InfluxVersion = 'auto'; Database = 'pcmetrics'
+           Username = 'telegraf'; Organization = $null; RetentionDays = 30; GrafanaLan = $false; PresentMon = $false; WireView = $false; DiskBuffer = $false
+           GrafanaUrl = $null; GrafanaDatasource = 'PC Metrics' }
+    }
+}
+
+Describe 'Step-TuiMenu' {
+    It 'wraps around with the arrow keys' {
+        $s = Step-TuiMenu -State (New-MenuState) -Key 'UpArrow'
+        $s.Index | Should -Be 2
+        (Step-TuiMenu -State $s -Key 'DownArrow').Index | Should -Be 0
+    }
+    It 'selects with Enter and cancels with Esc' {
+        (Step-TuiMenu -State (New-MenuState) -Key 'Enter').Done | Should -BeTrue
+        $c = Step-TuiMenu -State (New-MenuState) -Key 'Escape'
+        $c.Done | Should -BeTrue; $c.Cancelled | Should -BeTrue
+    }
+    It 'jumps to and picks an item by number' {
+        $s = Step-TuiMenu -State (New-MenuState) -Key 'D2' -Char '2'
+        $s.Index | Should -Be 1; $s.Done | Should -BeTrue
+    }
+    It 'ignores numbers past the end' {
+        (Step-TuiMenu -State (New-MenuState) -Key 'D9' -Char '9').Done | Should -BeFalse
+    }
+    It 'toggles with Space and A in a checklist, without changing the input state' {
+        $start = New-MenuState -Multi
+        $s = Step-TuiMenu -State $start -Key 'Spacebar'
+        $s.Selected[0] | Should -BeTrue
+        $start.Selected[0] | Should -BeFalse
+        $s = Step-TuiMenu -State $s -Key 'A' -Char 'a'
+        @($s.Selected | Where-Object { $_ }).Count | Should -Be 3
+        $s = Step-TuiMenu -State $s -Key 'A' -Char 'a'
+        @($s.Selected | Where-Object { $_ }).Count | Should -Be 0
+    }
+}
+
+Describe 'Install wizard (numbered fallback)' {
+    BeforeEach {
+        Mock -ModuleName Wtf.Tui Test-TuiCursor { $false }
+        Mock -ModuleName Wtf.Tui Write-Host { }
+        Mock Write-Host { }
+        Mock -ModuleName Wtf.Tui Read-Host { if ($script:Answers.Count) { $script:Answers.Dequeue() } else { throw 'wizard asked more questions than the test answered' } }
+        Mock Get-InfluxVersion { @{ Major = 1; Version = '1.8.10'; Product = 'OSS' } }
+    }
+    It 'remote InfluxDB 1.x: keeps defaults on Enter and returns typed values' {
+        $pw = ConvertTo-SecureString 'pw$1' -AsPlainText -Force
+        #          action URL                       db   user  password option    grafana ready
+        Set-Answers @('1', 'http://influx.lan:8086', '', '', $pw, '1,3', '2', '1')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        $r.InfluxUrl | Should -Be 'http://influx.lan:8086'
+        $r.InfluxVersion | Should -Be '1'
+        $r.Database | Should -Be 'pcmetrics'
+        $r.Username | Should -Be 'telegraf'
+        ConvertFrom-SecureStringPlain $r.Password | Should -BeExactly 'pw$1'
+        [bool]$r.PresentMon | Should -BeTrue
+        [bool]$r.WireView | Should -BeFalse
+        [bool]$r.DiskBuffer | Should -BeTrue
+        [bool]$r.Local | Should -BeFalse
+        $r.ContainsKey('WhatIfPlan') | Should -BeFalse
+    }
+    It 'pre-fills from flags: Enter everywhere keeps them' {
+        $p = Get-BaseParams; $p.InfluxUrl = 'https://influx.lan:8086'; $p.WireView = $true
+        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '')
+        $r = Invoke-InstallWizard -Current $p -Manifest $null
+        $r.InfluxUrl | Should -Be 'https://influx.lan:8086'
+        [bool]$r.WireView | Should -BeTrue
+        $r.ContainsKey('Password') | Should -BeFalse
+    }
+    It 're-asks for an invalid URL' {
+        Set-Answers @('1', 'http://user:pw@influx:8086', 'not a url', 'http://influx:8086', '', '', $(New-Object Security.SecureString), '', '', '')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        $r.InfluxUrl | Should -Be 'http://influx:8086'
+    }
+    It 'local stack: asks retention and LAN, can stop at the plan' {
+        Set-Answers @('2', '90', '1', '-', '2')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        [bool]$r.Local | Should -BeTrue
+        $r.RetentionDays | Should -Be 90
+        [bool]$r.GrafanaLan | Should -BeTrue
+        $r.WhatIfPlan | Should -BeTrue
+    }
+    It 'offers upgrade first when an install exists' {
+        Set-Answers @('', '1')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest ([pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-01' })
+        [bool]$r.Upgrade | Should -BeTrue
+    }
+    It 'returns $null when cancelled' {
+        Set-Answers @('3', 'http://influx:8086', '', '', '3')    # generate only: URL, database, options, Cancel
+        Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null | Should -BeNullOrEmpty
+    }
+}
