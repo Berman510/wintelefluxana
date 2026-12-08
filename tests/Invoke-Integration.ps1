@@ -111,7 +111,7 @@ $targets = @($targets)
 Write-Host "Dashboard: $($targets.Count) queries"
 $gpuRegex = [regex]::Escape('dGPU [#0]')
 function Expand-Query([string]$q, [string]$timeFilter) {
-    $q.Replace('${gpu:regex}', $gpuRegex).Replace('$timeFilter', $timeFilter).Replace('$__interval', '30s').Replace('$__range_s', '1500') `
+    $q.Replace('${gpu:regex}', $gpuRegex).Replace('$timeFilter', $timeFilter).Replace('$__interval', '30s') `
         -replace '/\^\$host\$/', "/^$hostName$/"
 }
 # Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
@@ -145,7 +145,12 @@ foreach ($v in $Versions) {
                     if ((Get-Date) -gt $deadline) { throw 'not ready after 60 s' }
                     Start-Sleep -Milliseconds 500
                 }
-                $s = Invoke-RestMethod -Method Post -Uri "$url/api/v2/setup" -ContentType 'application/json' -Body (@{ username = 'admin'; password = 'IntegrationAdmin1'; org = 'home'; bucket = $db } | ConvertTo-Json)
+                # Even after /ready, setup can still answer 503 {"status":"starting"} for a moment (seen on CI): retry that only.
+                $deadline = (Get-Date).AddSeconds(60)
+                while ($true) {
+                    try { $s = Invoke-RestMethod -Method Post -Uri "$url/api/v2/setup" -ContentType 'application/json' -Body (@{ username = 'admin'; password = 'IntegrationAdmin1'; org = 'home'; bucket = $db } | ConvertTo-Json); break }
+                    catch { if ("$_" -notmatch 'starting' -or (Get-Date) -gt $deadline) { throw }; Start-Sleep -Seconds 1 }
+                }
                 $script:tk2 = $s.auth.token; $script:org2 = $s.org
                 $h = @{ Authorization = "Token $($s.auth.token)" }
                 # InfluxQL (/query) on 2.x needs a database/retention-policy mapping to the bucket.
@@ -322,8 +327,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $from = [string][long](([DateTimeOffset]$end.AddMinutes(-25)).ToUnixTimeMilliseconds()); $to = [string][long](([DateTimeOffset]$end.AddMinutes(1)).ToUnixTimeMilliseconds())
         $errors = @()
         foreach ($t in $targets) {
-            # Grafana's backend expands $timeFilter and $__interval; the browser fills in the dashboard variables and $__range_s.
-            $q = $t.Query.Replace('${gpu:regex}', $gpuRegex).Replace('$__range_s', '1560') -replace '/\^\$host\$/', "/^$hostName$/"
+            # Grafana's backend expands $timeFilter and $__interval; the browser fills in the dashboard variables. Nothing else is
+            # substituted here: a macro Grafana does not expand (as $__range_s in Grafana 13) must fail this test.
+            $q = $t.Query.Replace('${gpu:regex}', $gpuRegex) -replace '/\^\$host\$/', "/^$hostName$/"
             $req = @{ from = $from; to = $to; queries = @(@{ refId = 'A'; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = $q; rawQuery = $true; resultFormat = $t.Format; intervalMs = 30000; maxDataPoints = 500 }) }
             try {
                 $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))

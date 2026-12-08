@@ -47,6 +47,14 @@ HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08: WinGet
 P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
 
 Also still open from before: screenshots (maintainer), a real PresentMon capture, real-hardware performance measurement.
+
+Requested 2026-12-08 (maintainer):
+
+- **Network row on the dashboard** (next feature release). The data is already collected (`win_net`:
+  bytes, packets, errors and discards per adapter) but nothing shows it. Proposed: throughput per
+  adapter (virtual adapters such as Hyper-V/VPN/loopback hidden by default), errors and discards,
+  and optionally latency and packet loss to the gateway and one internet host (Telegraf `ping`
+  input, opt-in) so "was it lag or the PC?" can be answered next to FPS and frame times.
 ## Future ideas
 
 | Idea | Why |
@@ -62,10 +70,42 @@ Also still open from before: screenshots (maintainer), a real PresentMon capture
 | Flux / SQL variants of the dashboard | InfluxQL works everywhere today, but 3.x is SQL-first. |
 | Home Assistant sensors/alerts from the same data | Many users already run HA next to InfluxDB. |
 | Synthetic demo dataset for screenshots and docs | Screenshots without exposing a real PC's data. |
+| Guided dashboard customization ([details](#guided-dashboard-customization)) | Choose what is shown, which discovered hardware is used and where panels go, without editing JSON. |
+| Graphical installer (MSI) and tray app ([details](#graphical-installer-and-tray-app)) | A normal Windows install and a place to change settings later; silent installs with flags stay. |
 | Case display dashboard ([details](#case-display-dashboard)) | Always-on stats on a small monitor inside the PC case (or a wall tablet); a natural use for HWiNFO Pro and `-Local`. |
 | VictoriaMetrics as an optional `-Local` backend ([details](#victoriametrics-as-an-optional-local-backend)) | Possibly lighter local installs; only if measurement shows the database matters. |
 | Linux support, including immutable distros such as SteamOS ([details](#linux-support)) | Linux gaming PCs and Steam Decks; the kernel exposes most sensors, so no HWiNFO. Needs research first. |
 | Lighter `-Local` defaults | 2 s HWiNFO interval, skip readings no panel uses, optional downsampling for long retention: cheaper than a new database. |
+
+### Guided dashboard customization
+
+Today the dashboard is generated from the hardware profile with a few switches (`-WireView`,
+`-PresentMon`). A guided step (wizard question first, later the tray app):
+
+- Pick rows and panels: overview, gaming, CPU, GPU, PCIe, storage, network, collector health,
+  event log; per-panel on/off.
+- Review what hardware discovery found and choose: which GPU is "the GPU", which drives,
+  fans and temperature sensors are shown, friendly names ("Front intake" instead of "Fan3").
+- Order and size: move rows up/down, compact or detailed layout, the case-display layout.
+- Saved as a small `dashboard-settings.json` next to the hardware profile, so `-Upgrade` and
+  regenerating keep the choices (generated JSON is never hand-edited).
+- Preview: render the result in the local Grafana before applying.
+
+### Graphical installer and tray app
+
+- **Installer:** an MSI (WiX Toolset) or an MSIX/winget package wrapping the same scripts. The
+  PowerShell installer stays the engine, so silent installs keep working
+  (`msiexec /i wintelefluxana.msi /qn INFLUXURL=... ` mapping to the same flags, and
+  `install.ps1 -NonInteractive ...` as today). Needs code signing (see "Sign the release ZIP") or
+  SmartScreen warnings make it worse than the ZIP.
+- **Tray app:** a small per-user app (no admin while running; asks for elevation only to apply
+  changes): status (HWiNFO healthy / collector running / data arriving, from
+  `Get-HwinfoStatus` and the coverage queries), open dashboard, start/stop a benchmark session,
+  write an annotation, run an incident report for "just now", change settings and the
+  dashboard (the guided customization above), upgrade.
+- Technology to decide: .NET (WinForms/WPF, small, Windows-only) vs. a cross-platform shell
+  that could also serve the [Linux](#linux-support) idea. Must not add background CPU load on a
+  gaming PC (poll rarely, nothing while a game runs fullscreen).
 
 ### Case display dashboard
 
@@ -255,6 +295,7 @@ never uninstalled by our uninstaller.
 | Item | Status | Notes |
 |---|---|---|
 | Interactive console UI (TUI) for install.ps1 / uninstall.ps1 / setup-influxdb.ps1; flags pre-populate the selections | done | `scripts/Wtf.Tui.psm1` (arrow keys / Space / number keys / Esc; numbered fallback for ISE and hosts without cursor control). Starts with `-Interactive`, or automatically when the required flags are missing and someone is at the console; `-NonInteractive` (install) / redirected input never prompts. Key handling and the install wizard are unit-tested through the fallback; the arrow-key rendering itself still needs a manual check in a real console |
+| `-Local` without having to sign in to Grafana (kiosk displays, no password to remember) | done (1.1.0) | `-GrafanaAnonymous` / wizard question "Signing in to Grafana": Grafana's anonymous Viewer role (read-only), a random admin password saved to an admin-only file, `http://127.0.0.1:3000` opens the PC dashboard. Kept by `-Upgrade`. Tested for real by `tests/Invoke-LocalStackTest.ps1` (anonymous viewer can search but not list datasources; sign-in mode answers 401) |
 
 ## 2. Security hardening
 

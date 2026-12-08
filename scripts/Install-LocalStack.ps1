@@ -18,7 +18,13 @@ reinstall of that PC. This script exists for when that isn't an option. It keeps
     exit) - no extra service-wrapper software.
   * Both listen on 127.0.0.1 only. -GrafanaLan opens Grafana (not InfluxDB) to your local
     network so you can view the dashboard from another device.
-  * InfluxDB runs without authentication because it only accepts connections from this PC.
+  * InfluxDB listens on 127.0.0.1 only and has authentication on, with three generated accounts
+    (<DataRoot>\influxdb\credentials.json, admin-only): wtf_admin for the installer, telegraf with
+    ALL on the database (writes; the scripts' reads), and grafana with READ only, so nothing done in
+    Grafana (an anonymous viewer included) can change or delete data.
+  * -GrafanaAnonymous: dashboards open without signing in (Grafana's anonymous Viewer role: can
+    look, cannot change anything). The "admin" account still exists for changes; if no password is
+    given, a random one is generated and saved to <DataRoot>\grafana\admin-password.txt (admin-only).
 
 Files: programs in <InstallRoot> (default C:\Program Files\wintelefluxana), data, config and
 provisioning in <DataRoot> (default C:\ProgramData\wintelefluxana), readable only by SYSTEM
@@ -38,6 +44,7 @@ param(
     [int]$GrafanaPort = 3000,
     [switch]$GrafanaLan,
     [securestring]$GrafanaAdminPassword,
+    [switch]$GrafanaAnonymous,              # view dashboards without signing in (Viewer role)
     [string]$DashboardPath,                 # optional: provision this dashboard right away
     [string]$TaskPrefix = 'wintelefluxana',
     [switch]$Force,                         # reinstall/upgrade the programs (data is kept)
@@ -65,6 +72,14 @@ function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor 
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
 function Plain([securestring]$s) { ConvertFrom-SecureStringPlain $s }
+function New-StackSecret {
+    # 24 characters, letters and digits only: safe inside InfluxQL '...', YAML and grafana.ini without escaping.
+    $b = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    [Convert]::ToBase64String($b).Replace('+', 'x').Replace('/', 'y')
+}
+function ConvertTo-StackSecureString([string]$Text) {
+    $s = New-Object Security.SecureString; foreach ($c in $Text.ToCharArray()) { $s.AppendChar($c) }; $s.MakeReadOnly(); $s
+}
 function Fwd([string]$p) { $p.Replace('\', '/') }
 function Write-Text([string]$path, [string]$text) { Save-StackConfigBackup $tx $path; Write-Utf8File -Path $path -Content $text }
 function Install-Program([string]$name, [string]$version, [string]$srcDir, [string]$dest, [string]$task, [string[]]$roots) {
@@ -129,9 +144,32 @@ foreach ($p in @($InfluxPort, ($InfluxPort + 2), $GrafanaPort)) {
     }
 }
 $haveInflux = Test-Path $influxExe; $haveGrafana = Test-Path $grafanaExe
+
+# ---- InfluxDB accounts. Authentication is on, so what Grafana can do is limited by its own account:
+# READ only. Without it, anyone able to query in Grafana (an anonymous viewer too) could send
+# CREATE/DROP/DELETE through the datasource. Kept in an admin-only file; created on the first start.
+$influxCredFile = Join-Path $influxData 'credentials.json'
+$influxCred = $null; $newInfluxCred = $false
+if (Test-Path -LiteralPath $influxCredFile) {
+    try { $influxCred = Get-Content -LiteralPath $influxCredFile -Raw | ConvertFrom-Json } catch { throw "Cannot read $influxCredFile (run elevated): $($_.Exception.Message)" }
+}
+if (-not $influxCred) {
+    $influxCred = [pscustomobject]@{
+        admin = [pscustomobject]@{ user = 'wtf_admin'; password = (New-StackSecret) }      # the installer only
+        telegraf = [pscustomobject]@{ user = 'telegraf'; password = (New-StackSecret) }    # ALL on the database: writes, and the scripts' reads
+        grafana = [pscustomobject]@{ user = 'grafana'; password = (New-StackSecret) } }    # READ on the database
+    $newInfluxCred = $true
+}
 $firstGrafanaStart = -not (Test-Path (Join-Path $grafanaData 'data\grafana.db'))
+$generatedAdminPassword = $false
+$adminPasswordFile = Join-Path $grafanaData 'admin-password.txt'
 if ($firstGrafanaStart -and -not $ConfigOnly) {
-    if (-not $GrafanaAdminPassword) { $GrafanaAdminPassword = Read-Host 'Choose a password for the Grafana "admin" user' -AsSecureString }
+    if (-not $GrafanaAdminPassword -and $GrafanaAnonymous) {
+        # Nobody has to sign in, so nobody has to choose a password: generate one for the rare admin task.
+        $GrafanaAdminPassword = ConvertTo-StackSecureString (New-StackSecret)
+        $generatedAdminPassword = $true
+    }
+    if (-not $GrafanaAdminPassword) { $GrafanaAdminPassword = Read-Host 'Choose a password for signing in to Grafana (the user name is "admin")' -AsSecureString }
     $gp = Plain $GrafanaAdminPassword
     if ($gp.Length -lt 8) { throw 'Use a Grafana admin password of at least 8 characters.' }
     # It goes into grafana.ini (go-ini """quoted""", ${VAR}/$__env{} are expanded by Grafana) for the first start only.
@@ -175,6 +213,10 @@ try {
 Step 'Configuring InfluxDB'
 $null = New-RestrictedDirectory -Path $DataRoot -SkipAcl:$ConfigOnly
 [void][IO.Directory]::CreateDirectory($influxData)
+if ($newInfluxCred -and -not $ConfigOnly) {
+    Save-StackConfigBackup $tx $influxCredFile
+    Write-RestrictedFile -Path $influxCredFile -Content ($influxCred | ConvertTo-Json)
+}
 Write-Text $influxConf @"
 # Generated by wintelefluxana (scripts\Install-LocalStack.ps1). Tuned for low overhead on a gaming PC.
 reporting-disabled = true
@@ -204,7 +246,8 @@ bind-address = "127.0.0.1:$($InfluxPort + 2)"
 [http]
   enabled = true
   bind-address = "127.0.0.1:$InfluxPort"
-  auth-enabled = false
+  # Accounts: wtf_admin (installer), telegraf (ALL on the database), grafana (READ). See credentials.json (admin-only).
+  auth-enabled = $(if ($ConfigOnly) { 'false' } else { 'true' })
   log-enabled = false
   flux-enabled = false
 
@@ -218,6 +261,7 @@ Step 'Configuring Grafana'
 foreach ($d in 'data', 'logs', 'plugins', 'provisioning\datasources', 'provisioning\dashboards', 'provisioning\plugins', 'provisioning\alerting', 'dashboards') {
     New-Item -ItemType Directory -Force -Path (Join-Path $grafanaData $d) | Out-Null
 }
+$anonBlock = if ($GrafanaAnonymous) { "`n[auth.anonymous]`n; Dashboards open without signing in, read-only (Viewer). Sign in as admin to change anything.`nenabled = true`norg_role = Viewer`nhide_version = true`n" } else { '' }
 function Write-GrafanaIni {
     # grafana.ini needs the plain text (first start only; written to an admin-only file).
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '')]
@@ -255,6 +299,10 @@ level = warn
 
 [users]
 allow_sign_up = false
+$anonBlock
+[dashboards]
+; http://127.0.0.1:/ opens the PC dashboard.
+default_home_dashboard_path = $(Fwd (Join-Path $dashDir 'wintelefluxana.json'))
 
 [plugins]
 ; Grafana starts a ~75 MB helper process for every data-source plugin it loads. Only InfluxDB is
@@ -264,8 +312,11 @@ disable_plugins = $($UnusedPlugins -join ',')
 "@
 }
 Write-GrafanaIni $(if ($firstGrafanaStart -and -not $ConfigOnly) { Plain $GrafanaAdminPassword } else { '' })
-Write-Text (Join-Path $provDir 'datasources\wintelefluxana.yaml') @"
+$dsFile = Join-Path $provDir 'datasources\wintelefluxana.yaml'
+Save-StackConfigBackup $tx $dsFile
+Write-RestrictedFile -Path $dsFile -SkipAcl:$ConfigOnly -Content @"
 # Generated by wintelefluxana: the local InfluxDB, named to match the dashboard's default.
+# Signs in with InfluxDB's read-only "grafana" account: queries made in Grafana cannot change data.
 apiVersion: 1
 datasources:
   - name: PC Metrics
@@ -275,10 +326,13 @@ datasources:
     url: $influxUrl
     isDefault: true
     editable: true
+    user: $($influxCred.grafana.user)
     jsonData:
       dbName: $Database
       httpMode: GET
       version: InfluxQL
+    secureJsonData:
+      password: $($influxCred.grafana.password)
 "@
 Write-Text (Join-Path $provDir 'dashboards\wintelefluxana.yaml') @"
 # Generated by wintelefluxana: loads dashboards from this folder. Edits made in Grafana can be saved
@@ -321,14 +375,34 @@ Ok "InfluxDB running at $influxUrl (task '$influxTask')"
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
 # A fresh server has no databases at all (internal monitoring is off, so no _internal either): no 'series'.
-$dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES'))
+$adminH = New-InfluxHeaders -Major 1 -Username $influxCred.admin.user -Password $influxCred.admin.password
+function Invoke-AdminQL([string]$Query) { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query $Query -Headers $adminH }
+$users = $null
+try { $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH)) }
+catch {
+    # No accounts yet (fresh install, or the first start with authentication after an upgrade):
+    # InfluxDB accepts creating the first admin account without signing in.
+    try { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query "CREATE USER ""$($influxCred.admin.user)"" WITH PASSWORD '$($influxCred.admin.password)' WITH ALL PRIVILEGES" }
+    catch { throw "InfluxDB already has accounts that $influxCredFile does not match ($($_.Exception.Message)). Restore that file from a backup, or remove InfluxDB's meta folder to start its accounts over (data is kept)." }
+    $users = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW USERS' -Headers $adminH))
+    Ok 'InfluxDB authentication on (accounts in an admin-only file)'
+}
+foreach ($k in 'telegraf', 'grafana') {
+    $u = $influxCred.$k
+    if ($users -contains $u.user) { Invoke-AdminQL "SET PASSWORD FOR ""$($u.user)"" = '$($u.password)'" }
+    else { Invoke-AdminQL "CREATE USER ""$($u.user)"" WITH PASSWORD '$($u.password)'" }
+}
+$dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influxUrl -Query 'SHOW DATABASES' -Headers $adminH))
 if ($dbs -notcontains $Database) {
-    $null = Invoke-InfluxQL -Url $influxUrl -Post -Query ("CREATE DATABASE $dbq" + $(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d SHARD DURATION 1d" }))
+    Invoke-AdminQL ("CREATE DATABASE $dbq" + $(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d SHARD DURATION 1d" }))
     Ok "Created database '$Database' (keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
 } else {
-    if ($RetentionDays -gt 0) { $null = Invoke-InfluxQL -Url $influxUrl -Post -Query "ALTER RETENTION POLICY ""autogen"" ON $dbq DURATION $($RetentionDays)d SHARD DURATION 1d DEFAULT" }
+    if ($RetentionDays -gt 0) { Invoke-AdminQL "ALTER RETENTION POLICY ""autogen"" ON $dbq DURATION $($RetentionDays)d SHARD DURATION 1d DEFAULT" }
     Ok "Database '$Database' exists (retention $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'unchanged' }))"
 }
+Invoke-AdminQL "GRANT ALL ON $dbq TO ""$($influxCred.telegraf.user)"""
+Invoke-AdminQL "REVOKE ALL ON $dbq FROM ""$($influxCred.grafana.user)"""   # nothing but READ, also after an older grant
+Invoke-AdminQL "GRANT READ ON $dbq TO ""$($influxCred.grafana.user)"""
 
 Stop-StackTask $grafanaTask @($grafanaHome, $grafanaData)
 Register-StackTask $grafanaTask $grafanaExe "server --homepath `"$grafanaHome`" --config `"$grafanaIni`"" $grafanaHome 'wintelefluxana: local Grafana'
@@ -347,7 +421,13 @@ if ($firstGrafanaStart) {
     try { $null = Invoke-RestMethod -Uri "$grafanaUrl/api/user" -Headers $hdr -TimeoutSec 15; Ok 'Signed in as admin' }
     catch { Write-Warning "Could not sign in to Grafana as admin: $($_.Exception.Message)" }
     Write-GrafanaIni ''
+    if ($generatedAdminPassword) {
+        Save-StackConfigBackup $tx $adminPasswordFile
+        Write-RestrictedFile -Path $adminPasswordFile -Content "Grafana (http://127.0.0.1:$GrafanaPort) user name: admin`r`npassword: $(Plain $GrafanaAdminPassword)`r`n`r`nGenerated by wintelefluxana because dashboards open without signing in. Only needed to change Grafana's settings.`r`nChange it in Grafana (Profile > Change password); this file is not updated then.`r`n"
+        Ok "Grafana admin password generated and saved to $adminPasswordFile (readable by administrators only)"
+    }
 }
+if ($GrafanaAnonymous) { Ok 'Dashboards open without signing in (read-only viewer)' }
 
 $rule = $null
 if ($GrafanaLan) {
@@ -359,4 +439,6 @@ if ($GrafanaLan) {
 }
 
 [pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxTask = $influxTask; GrafanaTask = $grafanaTask
-    FirewallRule = $rule; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot }
+    FirewallRule = $rule; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot
+    Anonymous = [bool]$GrafanaAnonymous; AdminPasswordFile = $(if (Test-Path -LiteralPath $adminPasswordFile) { $adminPasswordFile })
+    InfluxUser = $influxCred.telegraf.user; InfluxPassword = (ConvertTo-StackSecureString $influxCred.telegraf.password); InfluxCredentialFile = $influxCredFile }

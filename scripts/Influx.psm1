@@ -185,6 +185,10 @@ function Connect-WtfInflux {
             $plainPw = ConvertFrom-SecureStringPlain (Read-Host "InfluxDB password for '$Username'" -AsSecureString)
         }
     }
+    if ($major -eq 1 -and -not $plainPw -and $local -and $s -and $s.username) {
+        # -Local since 1.1.0: InfluxDB has authentication on; the account is in files only administrators can read.
+        throw "The local InfluxDB needs signing in. Run this from an elevated PowerShell (the installed credential is readable by administrators only), or pass -Username and -Password."
+    }
     $h = if ($major -ge 2) { New-InfluxHeaders -Major $major -Token $plainTk } else { New-InfluxHeaders -Major 1 -Username $Username -Password $plainPw }
     [pscustomobject]@{ Url = $InfluxUrl; Major = $major; Database = $Database; Organization = $Organization; Headers = $h; Host = $env:COMPUTERNAME }
 }

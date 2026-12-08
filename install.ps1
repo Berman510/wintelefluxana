@@ -74,6 +74,7 @@ param(
     [switch]$Local,                                 # install InfluxDB + Grafana on THIS PC instead (see README: remote is recommended)
     [switch]$GrafanaLan,                            # -Local: let other devices on your network open Grafana
     [securestring]$GrafanaAdminPassword,            # -Local: password for Grafana's "admin" user (prompted on first install)
+    [switch]$GrafanaAnonymous,                      # -Local: open dashboards without signing in (read-only); admin password generated if not given
     [int]$RetentionDays = 30,                       # -Local: days of data to keep (0 = forever)
     [string]$Database = 'pcmetrics',                # 1.x/3.x database, 2.x bucket
     [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto',
@@ -189,7 +190,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'NoConfigWatch') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -296,13 +297,19 @@ try {
             $InfluxUrl = 'http://127.0.0.1:8086'
             Planned "install/upgrade local InfluxDB $((Get-WtfDependency influxdb).version) and Grafana $((Get-WtfDependency grafana).version) (scripts\Install-LocalStack.ps1)"
         } else {
-            $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; Force = ($Force -or $Upgrade -or $Repair)
+            $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Upgrade -or $Repair)
                 InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
         }
-        $InfluxVersion = '1'; $Username = ''        # the local InfluxDB only listens on 127.0.0.1, without auth
+        # The local InfluxDB has authentication on (Install-LocalStack.ps1): Telegraf uses its own account.
+        if ($GrafanaLan -and $GrafanaAnonymous) {
+            Write-Warning ('-GrafanaLan with -GrafanaAnonymous: anyone who can reach this PC on your network can open Grafana without a password ' +
+                'and read all collected telemetry (also with their own read-only queries, not only the panels). They cannot change anything.')
+        }
+        $InfluxVersion = '1'; $Username = ''                  # -WhatIf/-Validate: nothing installed, no account yet
+        if ($stack) { $Username = $stack.InfluxUser; $Password = $stack.InfluxPassword }
         if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
     }
     if (Test-InsecureTransport $InfluxUrl) {
@@ -566,7 +573,7 @@ try {
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; grafanaAnonymous = [bool]$GrafanaAnonymous; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
@@ -673,7 +680,8 @@ try {
     Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json)"
     if ($stack) {
         Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
-        Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  (user 'admin'; task '$($stack.GrafanaTask)')"
+        $signIn = if ($stack.Anonymous) { 'no sign-in needed; to change settings sign in as admin' + $(if ($stack.AdminPasswordFile) { ", password in $($stack.AdminPasswordFile)" } else { '' }) } else { "sign in with user name 'admin' and your password" }
+        Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  ($signIn; task '$($stack.GrafanaTask)')"
         if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
     } elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
     if ($delivery -eq 'unverified') { $exitCode = 10 }

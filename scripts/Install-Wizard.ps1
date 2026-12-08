@@ -82,6 +82,24 @@ function Invoke-InstallWizard {
         $lan = Read-TuiConfirm 'Allow phones/other PCs on your network to open Grafana?' ([bool]$Current.GrafanaLan)
         if ($null -eq $lan) { return $null }
         $r.GrafanaLan = [switch]$lan
+        $who = if ($lan) { 'anyone on your network (and this PC) can view, read-only' } else { 'anyone using this PC can view, read-only; good for a kiosk/in-case display' }
+        # Default: what was chosen before. An existing install that requires signing in never becomes
+        # anonymous just because this question was answered with Enter; a new install defaults to no sign-in.
+        $wasLocal = $Manifest -and $Manifest.PSObject.Properties['mode'] -and $Manifest.mode -eq 'local'
+        $recorded = $wasLocal -and $Manifest.PSObject.Properties['settings'] -and $Manifest.settings -and $Manifest.settings.PSObject.Properties['grafanaAnonymous'] -and $Manifest.settings.grafanaAnonymous
+        $anonDefault = if ($Current.GrafanaAnonymous) { $true } elseif ($wasLocal) { [bool]$recorded } else { $true }
+        $si = Read-TuiMenu -Title 'Signing in to Grafana' -Default $(if ($anonDefault) { 0 } else { 1 }) -Options @(
+            @{ Label = 'Open dashboards without signing in'; Description = "$who. A random admin password is saved for changing settings" },
+            @{ Label = 'Require signing in'; Description = $(if ($wasLocal -and -not $recorded) { 'as now: your existing admin password' } else { 'you choose the password; the user name is "admin"' }) })
+        if ($null -eq $si) { return $null }
+        if ($si -eq 0 -and $lan) {
+            Write-Host '   Anyone who can reach this PC on your network can then open Grafana without a password and read all collected' -ForegroundColor Yellow
+            Write-Host '   telemetry (not only the panels: viewers can run their own read-only queries). They cannot change anything.' -ForegroundColor Yellow
+            $ok = Read-TuiConfirm 'Open Grafana to your network without signing in?' $false
+            if ($null -eq $ok) { return $null }
+            if (-not $ok) { $si = 1 }
+        }
+        $r.GrafanaAnonymous = [switch]($si -eq 0)
     }
 
     # ---- 3. options
@@ -112,7 +130,7 @@ function Invoke-InstallWizard {
     $rows = [ordered]@{ 'Action' = $opts[$i].Label }
     if ($r.InfluxUrl) { $rows['InfluxDB'] = "$($r.InfluxUrl) (v$($r.InfluxVersion)), $(if ($r.InfluxVersion -eq '2') { 'bucket' } else { 'database' }) '$($r.Database)'" }
     if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
-    if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan }
+    if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
     $rows['Options'] = (@($optList | Where-Object { $r[$_.Key] } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
     Show-TuiSummary 'Summary' $rows

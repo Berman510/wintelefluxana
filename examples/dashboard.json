@@ -1795,7 +1795,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "Coverage",
-                                           "query":  "SELECT count(\"System_Up_Time\") * 10 * 100 / $__range_s FROM \"win_system\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "query":  "SELECT mean(\"c\") * 10 * 100 / 60 FROM (SELECT count(\"System_Up_Time\") AS \"c\" FROM \"win_system\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time(60s) fill(0))",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }

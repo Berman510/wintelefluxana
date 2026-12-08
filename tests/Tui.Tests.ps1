@@ -85,13 +85,38 @@ Describe 'Install wizard (numbered fallback)' {
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx:8086'
     }
-    It 'local stack: asks retention and LAN, can stop at the plan' {
-        Set-Answers @('2', '90', '1', '-', '2')
+    It 'local stack: asks retention, LAN and sign-in (default: no sign-in; with LAN only after consent), can stop at the plan' {
+        Set-Answers @('2', '90', '1', '', '1', '-', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         [bool]$r.Local | Should -BeTrue
         $r.RetentionDays | Should -Be 90
         [bool]$r.GrafanaLan | Should -BeTrue
+        [bool]$r.GrafanaAnonymous | Should -BeTrue
         $r.WhatIfPlan | Should -BeTrue
+    }
+    It 'local stack: sign-in can be required' {
+        Set-Answers @('2', '', '2', '2', '-', '2')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        [bool]$r.GrafanaAnonymous | Should -BeFalse
+    }
+    It 'local stack: network + no sign-in without consent (Enter) keeps sign-in' {
+        Set-Answers @('2', '', '1', '', '', '-', '2')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        [bool]$r.GrafanaLan | Should -BeTrue
+        [bool]$r.GrafanaAnonymous | Should -BeFalse
+    }
+    It 'local stack: an existing install that requires signing in keeps it when the question is answered with Enter' {
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $false } }
+        Set-Answers @('4', '', '2', '', '-', '2')          # 1 upgrade, 2 repair, 3 remote, 4 local
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
+        [bool]$r.Local | Should -BeTrue
+        [bool]$r.GrafanaAnonymous | Should -BeFalse
+    }
+    It 'local stack: an existing anonymous install stays anonymous by default' {
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $true } }
+        Set-Answers @('4', '', '2', '', '-', '2')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
+        [bool]$r.GrafanaAnonymous | Should -BeTrue
     }
     It 'offers upgrade first when an install exists' {
         Set-Answers @('', '1')

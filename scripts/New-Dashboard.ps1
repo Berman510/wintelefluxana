@@ -63,6 +63,7 @@ $SYSDRIVES = '^(' + ((@($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.Sy
 $CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -eq 0) { 100 } else { 95 }
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
+$COVB = [Math]::Max(60, [int]$CollectionIntervalSeconds)   # coverage bucket (s)
 $GPUTAG = '("gpu" =~ /^${gpu:regex}: / OR "gpu" = '''')'      # gpu_pcie_health points; older points have no gpu tag
 $CRASHSRC = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
 $RIGHT_V = @{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' }
@@ -86,7 +87,9 @@ StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (s
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
 StatP 1003 'Telemetry coverage (range)' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
-    Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100 / `$__range_s FROM ""win_system"" WHERE $TF" 'Coverage'
+    # Mean samples per bucket over the whole range (empty buckets = 0), as a share of the expected count.
+    # Not count / $__range_s: Grafana 13 no longer fills that in for these queries (InfluxDB: "missing parameter: __range_s").
+    Q "SELECT mean(""c"") * $CollectionIntervalSeconds * 100 / $COVB FROM (SELECT count(""System_Up_Time"") AS ""c"" FROM ""win_system"" WHERE $TF GROUP BY time($($COVB)s) fill(0))" 'Coverage'
 ) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA'
 StatP 1004 'Dropped / failed writes (range)' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
     Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TF GROUP BY time(1m), ""output"")" 'Dropped metrics'
