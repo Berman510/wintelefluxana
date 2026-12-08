@@ -202,7 +202,7 @@ published as a release automatically.
    so that files removed in the new version don't linger. The README has the same steps as one
    copy-and-paste block.
 
-**Alternative:** `git clone` the repository to get unreleased changes.
+**Alternative:** `git clone` the repository to get unreleased changes; the scripts are in its `src` folder (`cd src`, then the same commands).
 
 Run everything below from an **elevated** PowerShell in that folder. If script execution is
 blocked, allow it for this session only:

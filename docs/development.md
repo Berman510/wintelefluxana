@@ -1,7 +1,7 @@
 # Development
 
 Everything is Windows PowerShell 5.1 (the version built into Windows), with no external modules
-at runtime. Run every script from a clone; nothing needs building except a release.
+at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release.
 
 ## Layout
 
