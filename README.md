@@ -6,12 +6,22 @@ NVIDIA and event-log metrics) from a gaming PC into InfluxDB, and get a Grafana 
 fans, drives. Because it keeps history, it's also built to answer the hard question afterwards:
 **why did that game stutter or crash, or the PC reboot?**
 
-```
- HWiNFO64 (shared memory)                                   ┌──────────────┐
-   └─► hwinfo-telegraf-plugin ─┐                            │   Grafana    │
- Windows perf counters ────────┤                            │  dashboard   │
- Windows Event Log ────────────┼─► Telegraf (service) ──►  InfluxDB 1/2/3 ◄┘
- nvidia-smi ───────────────────┘      + starlark processor
+```mermaid
+flowchart LR
+    subgraph PC["Gaming PC (Windows)"]
+        direction LR
+        HW["HWiNFO64<br/>shared memory"] --> PLUG["hwinfo-telegraf-plugin"]
+        PLUG --> TG
+        PERF["Windows performance<br/>counters"] --> TG
+        EVT["Windows Event Log"] --> TG
+        NV["nvidia-smi"] --> TG
+        TG["Telegraf service<br/>+ starlark processor"]
+    end
+    subgraph SRV["Server: NAS / Home Assistant / Docker (recommended)<br/>or this PC with install.ps1 -Local"]
+        direction LR
+        DB[("InfluxDB<br/>1.x / 2.x / 3.x")] --> GF["Grafana<br/>dashboard"]
+    end
+    TG -- "every 10 s" --> DB
 ```
 
 The installer:
