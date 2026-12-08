@@ -10,8 +10,8 @@ NVIDIA / PCIe counters / PresentMon availability). Telegraf configs must still
 be generated on each PC with Get-HardwareProfile.ps1 / install.ps1.
 
 .EXAMPLE
-.\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -HostName GAMERIG -OutFile .\output\GAMERIG.json
-.\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json, .\output\GAMERIG.json -OutFile .\output\dashboard.json
+.\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -HostName PC2 -OutFile .\output\PC2.json
+.\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json, .\output\PC2.json -OutFile .\output\dashboard.json
 #>
 [CmdletBinding()]
 param(
