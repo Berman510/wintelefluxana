@@ -145,7 +145,12 @@ foreach ($v in $Versions) {
                     if ((Get-Date) -gt $deadline) { throw 'not ready after 60 s' }
                     Start-Sleep -Milliseconds 500
                 }
-                $s = Invoke-RestMethod -Method Post -Uri "$url/api/v2/setup" -ContentType 'application/json' -Body (@{ username = 'admin'; password = 'IntegrationAdmin1'; org = 'home'; bucket = $db } | ConvertTo-Json)
+                # Even after /ready, setup can still answer 503 {"status":"starting"} for a moment (seen on CI): retry that only.
+                $deadline = (Get-Date).AddSeconds(60)
+                while ($true) {
+                    try { $s = Invoke-RestMethod -Method Post -Uri "$url/api/v2/setup" -ContentType 'application/json' -Body (@{ username = 'admin'; password = 'IntegrationAdmin1'; org = 'home'; bucket = $db } | ConvertTo-Json); break }
+                    catch { if ("$_" -notmatch 'starting' -or (Get-Date) -gt $deadline) { throw }; Start-Sleep -Seconds 1 }
+                }
                 $script:tk2 = $s.auth.token; $script:org2 = $s.org
                 $h = @{ Authorization = "Token $($s.auth.token)" }
                 # InfluxQL (/query) on 2.x needs a database/retention-policy mapping to the bucket.

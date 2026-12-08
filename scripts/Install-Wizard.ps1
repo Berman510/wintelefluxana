@@ -82,6 +82,12 @@ function Invoke-InstallWizard {
         $lan = Read-TuiConfirm 'Allow phones/other PCs on your network to open Grafana?' ([bool]$Current.GrafanaLan)
         if ($null -eq $lan) { return $null }
         $r.GrafanaLan = [switch]$lan
+        $who = if ($lan) { 'anyone on your network (and this PC) can view, read-only' } else { 'anyone using this PC can view, read-only; good for a kiosk/in-case display' }
+        $si = Read-TuiMenu -Title 'Signing in to Grafana' -Default $(if ($Current.ContainsKey('GrafanaAnonymous') -and -not $Current.GrafanaAnonymous -and $Current.GrafanaAdminPassword) { 1 } else { 0 }) -Options @(
+            @{ Label = 'Open dashboards without signing in'; Description = "$who. A random admin password is saved for changing settings" },
+            @{ Label = 'Require signing in'; Description = 'you choose the password; the user name is "admin"' })
+        if ($null -eq $si) { return $null }
+        $r.GrafanaAnonymous = [switch]($si -eq 0)
     }
 
     # ---- 3. options
@@ -112,7 +118,7 @@ function Invoke-InstallWizard {
     $rows = [ordered]@{ 'Action' = $opts[$i].Label }
     if ($r.InfluxUrl) { $rows['InfluxDB'] = "$($r.InfluxUrl) (v$($r.InfluxVersion)), $(if ($r.InfluxVersion -eq '2') { 'bucket' } else { 'database' }) '$($r.Database)'" }
     if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
-    if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan }
+    if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
     $rows['Options'] = (@($optList | Where-Object { $r[$_.Key] } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
     Show-TuiSummary 'Summary' $rows

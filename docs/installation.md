@@ -301,16 +301,27 @@ If your datasource has another name, generate the dashboard with it
 .\install.ps1 -Local
 ```
 
-It asks for a password for Grafana's `admin` user, then installs:
+The wizard asks whether Grafana needs signing in:
+
+- **Open dashboards without signing in** (`-GrafanaAnonymous`): anyone who can reach Grafana
+  sees the dashboards read-only (Grafana's Viewer role) and cannot change anything. Good for a
+  display that is always on (kiosk, in-case screen) and for not having to remember a password.
+  The `admin` account still exists for changes: if you do not pass `-GrafanaAdminPassword`, a
+  random password is generated and saved to `C:\ProgramData\wintelefluxana\grafana\admin-password.txt`
+  (readable by administrators only).
+- **Require signing in**: you choose the password. The user name is **`admin`**.
+
+Then it installs:
 
 | | |
 |---|---|
 | **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only. Keeps **30 days** (`-RetentionDays 90`, or `0` = forever). |
-| **Grafana 13.3.2** | **http://localhost:3000**, with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
+| **Grafana 13.3.2** | **http://localhost:3000** (opens the PC dashboard), with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
 | **How they run** | Two scheduled tasks, `wintelefluxana InfluxDB` and `wintelefluxana Grafana`: start at boot as SYSTEM at **below-normal CPU priority**, restart if they stop. |
 | **Downloads** | Pinned versions from [`dependencies.json`](../dependencies.json), checked against SHA-256 hashes before anything is stopped or replaced. |
 
-- `-GrafanaLan` lets phones/other PCs open Grafana (Windows Firewall rule for **Private** networks only). InfluxDB stays local.
+- `-GrafanaLan` lets phones/other PCs open Grafana (Windows Firewall rule for **Private** networks only). InfluxDB stays local. With `-GrafanaAnonymous` too, anyone on that network can view the dashboards (including process and device names) without signing in.
+- Switch an existing install: `.\install.ps1 -Upgrade -GrafanaAnonymous` (the admin password you chose stays as it is). `-Upgrade` keeps the choice from then on; `-Upgrade -GrafanaAnonymous:$false` requires signing in again.
 - An upgrade keeps the previous program folders until the new versions answer; if they don't, the old ones are put back.
 - `.\scripts\Install-LocalStack.ps1 -ConfigOnly` downloads and writes config files without starting or registering anything.
 

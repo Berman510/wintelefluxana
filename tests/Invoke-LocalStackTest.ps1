@@ -11,8 +11,8 @@ task prefix, so it never touches a real -Local install. Steps:
    install), a written point reads back, Grafana is healthy, the admin password works and the
    provisioned datasource reaches InfluxDB;
 2. Undo-LocalStack (what install.ps1 does when a later step fails): tasks and folders gone;
-3. fresh install again, committed (Complete-LocalStack), then a second run over it (database
-   exists, programs kept) that keeps everything working;
+3. fresh install again without sign-in (anonymous Viewer, generated admin password), committed
+   (Complete-LocalStack), then a second run over it (database exists, programs kept);
 4. teardown.
 #>
 [CmdletBinding()]
@@ -43,13 +43,15 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
     Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
 function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
-function Install-Stack {
+function Install-Stack([switch]$Anonymous) {
+    # Sign-in required: the password is given. Anonymous: none given, the installer generates and saves one.
     $tx = @{}
-    $a = $args0.Clone(); $a.GrafanaAdminPassword = (ConvertTo-SecureString $pw -AsPlainText -Force); $a.Transaction = $tx
+    $a = $args0.Clone(); $a.Transaction = $tx
+    if ($Anonymous) { $a.GrafanaAnonymous = $true } else { $a.GrafanaAdminPassword = (ConvertTo-SecureString $pw -AsPlainText -Force) }
     $null = & (Join-Path $repo 'scripts\Install-LocalStack.ps1') @a
     $tx.Tx
 }
-function Test-Stack {
+function Test-Stack([switch]$Anonymous) {
     $null = Invoke-WebRequest -UseBasicParsing -Uri "$influx/ping" -TimeoutSec 10
     $dbs = @(Get-InfluxQLColumn (Invoke-InfluxQL -Url $influx -Query 'SHOW DATABASES'))
     Assert ($dbs -contains 'pcmetrics') "database missing (have: $($dbs -join ', '))"
@@ -62,11 +64,24 @@ function Test-Stack {
     Assert ($back.Count -and [double]$back[0] -eq $stamp) "written point not read back ($back)"
     $h = Invoke-RestMethod -Uri "$grafana/api/health" -TimeoutSec 10
     Assert ($h.database -eq 'ok') "Grafana health: $($h | ConvertTo-Json -Compress)"
-    $hdr = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$pw")) }
+    $adminPw = $pw
+    $pwFile = Join-Path $work 'data\grafana\admin-password.txt'
+    if ($Anonymous) {
+        Assert (Test-Path $pwFile) "no generated admin password in $pwFile"
+        $adminPw = ((Get-Content $pwFile | Where-Object { $_ -like 'password: *' }) -replace '^password: ', '').Trim()
+        $null = Invoke-RestMethod -Uri "$grafana/api/search" -TimeoutSec 10        # no sign-in
+        # Read-only: a viewer may read (datasources are needed to query) but not change anything.
+        $code = 0; try { $null = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$grafana/api/folders" -ContentType 'application/json' -Body '{"title":"anon-test"}' -TimeoutSec 10; $code = 200 } catch { $code = [int]$_.Exception.Response.StatusCode }
+        Assert ($code -in 401, 403) "an anonymous visitor could create a folder (HTTP $code); expected read-only"
+    } else {
+        $code = 0; try { $null = Invoke-WebRequest -UseBasicParsing -Uri "$grafana/api/search" -TimeoutSec 10; $code = 200 } catch { $code = [int]$_.Exception.Response.StatusCode }
+        Assert ($code -eq 401) "without signing in /api/search answered $code, expected 401"
+    }
+    $hdr = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$adminPw")) }
     $null = Invoke-RestMethod "$grafana/api/user" -Headers $hdr -TimeoutSec 10
     $ds = Invoke-RestMethod "$grafana/api/datasources/uid/wintelefluxana-pc-metrics/health" -Headers $hdr -TimeoutSec 30
     Assert ($ds.status -eq 'OK') "datasource health: $($ds | ConvertTo-Json -Compress)"
-    "InfluxDB db+retention+write ok, Grafana healthy, datasource $($ds.status)"
+    "InfluxDB db+retention+write ok, Grafana healthy, datasource $($ds.status), $(if ($Anonymous) { 'anonymous viewing + generated admin password' } else { 'sign-in required' })"
 }
 function Get-Leftover {
     @(@($tasks | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue } | ForEach-Object { "task $_" }) +
@@ -81,12 +96,12 @@ try {
         $e = @(Undo-LocalStack $script:tx); Assert (-not $e.Count) "undo errors: $($e -join '; ')"
         $l = Get-Leftover; Assert (-not $l.Count) "left behind: $($l -join ', ')"; 'nothing left'
     }
-    Test-Step '3a. fresh install, committed' { $t = Install-Stack; Complete-LocalStack $t; Test-Stack }
+    Test-Step '3a. fresh install without sign-in, committed' { $t = Install-Stack -Anonymous; Complete-LocalStack $t; Test-Stack -Anonymous }
     Test-Step '3b. second run over it (database exists, programs kept)' {
-        $t = Install-Stack; Complete-LocalStack $t
+        $t = Install-Stack -Anonymous; Complete-LocalStack $t
         $prev = @(Get-ChildItem (Join-Path $work 'program'), (Join-Path $work 'data') -Recurse -Filter '*.previous' -ErrorAction SilentlyContinue)
         Assert (-not $prev.Count) "kept-aside copies left: $($prev.FullName -join ', ')"
-        Test-Stack
+        Test-Stack -Anonymous
     }
 } finally {
     foreach ($t in $tasks) { try { Stop-StackTask $t @($work); if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { Write-Warning "teardown $t : $_" } }

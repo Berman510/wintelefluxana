@@ -85,13 +85,19 @@ Describe 'Install wizard (numbered fallback)' {
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx:8086'
     }
-    It 'local stack: asks retention and LAN, can stop at the plan' {
-        Set-Answers @('2', '90', '1', '-', '2')
+    It 'local stack: asks retention, LAN and sign-in (default: no sign-in), can stop at the plan' {
+        Set-Answers @('2', '90', '1', '', '-', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         [bool]$r.Local | Should -BeTrue
         $r.RetentionDays | Should -Be 90
         [bool]$r.GrafanaLan | Should -BeTrue
+        [bool]$r.GrafanaAnonymous | Should -BeTrue
         $r.WhatIfPlan | Should -BeTrue
+    }
+    It 'local stack: sign-in can be required' {
+        Set-Answers @('2', '', '2', '2', '-', '2')
+        $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
+        [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'offers upgrade first when an install exists' {
         Set-Answers @('', '1')
