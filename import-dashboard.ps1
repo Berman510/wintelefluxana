@@ -6,7 +6,8 @@ Imports (or overwrites) the generated dashboard into Grafana via its HTTP API.
 Needs a Grafana service-account token with the Editor role
 (Administration > Users and access > Service accounts > Add token).
 The dashboard picks its InfluxDB datasource through the "InfluxDB" ($ds)
-dropdown at the top, so no datasource mapping is needed at import.
+dropdown at the top, so no datasource mapping is needed at import. It opens on
+the datasource named "PC Metrics" (change with New-Dashboard.ps1 -Datasource).
 
 .EXAMPLE
 .\import-dashboard.ps1 -GrafanaUrl http://grafana.local:3000 -Token (Read-Host -AsSecureString)

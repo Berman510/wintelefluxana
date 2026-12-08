@@ -25,7 +25,8 @@ param(
     [string]$Title = 'Game Crash Troubleshooting',
     [string]$Uid   = 'wintelefluxana-gaming',
     [switch]$NoPrune,
-    [switch]$WireView        # keep the WireView panels even if no profile has seen one yet
+    [switch]$WireView,       # keep the WireView panels even if no profile has seen one yet
+    [string]$Datasource = 'PC Metrics'   # Grafana datasource selected by default in the InfluxDB dropdown
 )
 $ErrorActionPreference = 'Stop'
 $Profiles = @($ProfilePath | ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json })
@@ -465,7 +466,7 @@ $dash = [ordered]@{
     panels = $out
     refresh = '10s'; schemaVersion = 39; tags = @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana')
     templating = [ordered]@{ list = @(
-            [ordered]@{ name = 'ds'; label = 'InfluxDB'; type = 'datasource'; query = 'influxdb'; current = [ordered]@{}; hide = 0; refresh = 1; regex = ''; options = @() },
+            [ordered]@{ name = 'ds'; label = 'InfluxDB'; type = 'datasource'; query = 'influxdb'; current = $(if ($Datasource) { [ordered]@{ selected = $true; text = $Datasource; value = $Datasource } } else { [ordered]@{} }); hide = 0; refresh = 1; regex = ''; options = @() },
             [ordered]@{ name = 'host'; label = 'Host'; type = 'query'; datasource = $DSREF
                 definition = 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"'; query = 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"'
                 current = [ordered]@{}; hide = 0; includeAll = $false; multi = $false; refresh = 1; regex = ''; sort = 1; options = @() }) }

@@ -50,7 +50,7 @@ This project does **not** install HWiNFO, InfluxDB or Grafana. You need:
 | **Windows 10/11** | PowerShell 5.1 (built in). Administrator rights to install the service. |
 | **HWiNFO64** | **Pro license** (the free version turns shared memory off after 12 hours), running in sensors mode. See the settings below. |
 | **InfluxDB 1.x** | Reachable from the PC, e.g. the Home Assistant InfluxDB add-on, Docker `influxdb:1.8`, or 1.11+. You need a database and a user with **WRITE** on it; [`setup-influxdb.ps1`](#2-create-the-database-and-users-optional) can create both. |
-| **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. |
+| **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically (see [below](#4-import-the-dashboard) for other names). |
 
 > [!NOTE]
 > InfluxDB 2.x/3.x (Flux/SQL) are not supported directly. InfluxDB 2.x can work through its
@@ -128,8 +128,17 @@ Pick one:
 
   Or pass `-GrafanaUrl` and `-GrafanaToken` to `install.ps1` so it imports in the same step.
 
-At the top of the dashboard, choose your InfluxDB datasource in the **InfluxDB** dropdown and your
-PC in the **Host** dropdown. Several PCs can share one database, and the dashboard filters by host.
+At the top of the dashboard, the **InfluxDB** dropdown picks the Grafana datasource and the
+**Host** dropdown picks the PC. Several PCs can share one database, and the dashboard filters by host.
+
+The dashboard opens on the datasource named **`PC Metrics`**. If yours has a different name,
+Grafana falls back to your default datasource, which may be the wrong one (for example Home
+Assistant's own database). Either:
+
+- generate the dashboard with your name: `.\install.ps1 ... -GrafanaDatasource 'My InfluxDB'`
+  (or `New-Dashboard.ps1 ... -Datasource 'My InfluxDB'`), or
+- pick it once in the dropdown, then **Save dashboard** with **Update default variable values**
+  ticked.
 
 ## What the installer does
 
@@ -368,7 +377,7 @@ The event log input is event-driven: it doesn't poll, so it costs nothing until 
 | `HWiNFO64 shared memory not found` | Start HWiNFO in sensors mode with **Shared Memory Support** on. Shared memory only exists while the sensors window is running (it can be minimized). |
 | `marked DEAD` | The free version's 12-hour shared-memory limit was reached, or HWiNFO closed. |
 | `401` / `403` / `404` from InfluxDB | Wrong password / the user has no WRITE grant / the database doesn't exist. See [setup-influxdb.ps1](#2-create-the-database-and-users-optional). |
-| Dashboard empty | Pick the right **InfluxDB** datasource and **Host** at the top. The datasource must use **InfluxQL**, not Flux. |
+| Dashboard empty | Pick the right **InfluxDB** datasource and **Host** at the top. The datasource must use **InfluxQL**, not Flux. If it keeps opening on the wrong datasource, see [Import the dashboard](#4-import-the-dashboard). |
 | A panel is missing | Your hardware or HWiNFO doesn't expose that reading, so the generator dropped it. Check the readings with `Get-HwinfoReadings`. |
 | New sensors don't show up after changing HWiNFO settings | Restart Telegraf: `Restart-Service telegraf`. The plugin reads the sensor list when it starts. |
 | `E! [inputs.execd] stderr: "... No config found. Loading default config for plugin hwinfo"` in `telegraf.log` | Harmless; the plugin prints this on every start. |

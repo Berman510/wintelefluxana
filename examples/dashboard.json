@@ -5836,7 +5836,9 @@
                                         "type":  "datasource",
                                         "query":  "influxdb",
                                         "current":  {
-
+                                                        "selected":  true,
+                                                        "text":  "PC Metrics",
+                                                        "value":  "PC Metrics"
                                                     },
                                         "hide":  0,
                                         "refresh":  1,

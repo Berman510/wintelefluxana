@@ -45,6 +45,7 @@ param(
     [string]$Interval = '10s',
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$DashboardTitle = 'Game Crash Troubleshooting',
+    [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [string]$GrafanaUrl,
     [securestring]$GrafanaToken,
@@ -112,7 +113,7 @@ Step 'Generating Telegraf config and Grafana dashboard'
 $genConf = Join-Path $OutputDir 'telegraf.conf'
 & (Join-Path $Scripts 'New-TelegrafConfig.ps1') -ProfilePath $profileFile -OutFile $genConf -InfluxUrl $InfluxUrl -Database $Database `
     -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
-& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid -WireView:$WireView
+& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid -WireView:$WireView -Datasource $GrafanaDatasource
 
 # ------------------------------------------------------------------ InfluxDB connectivity
 Step "Checking InfluxDB at $InfluxUrl"
