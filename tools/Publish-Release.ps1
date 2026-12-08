@@ -129,9 +129,17 @@ switch ($decision.Action) {
     'repair' { Invoke-Gh (@('release', 'upload', $tag, '--repo', $Repository) + $paths) | Out-Null }
 }
 if ($decision.Action -ne 'complete') {
-    $list = @(Invoke-Gh @('api', "repos/$Repository/releases?per_page=100") -Json)
-    $check = Get-ReleaseAction -Local $local -Remote (Get-RemoteState) -Sha $sha
-    if ($check.Action -notin 'resume', 'complete' -or ($check.Action -eq 'resume' -and $check.Upload.Count)) { throw "Uploaded assets do not verify: $($check.Reason)" }
+    # The releases list lags behind a create or upload by a few seconds (a draft has no tag to look up
+    # instead): read it again until the release and its assets show, for up to about a minute.
+    for ($try = 1; ; $try++) {
+        $list = @(Invoke-Gh @('api', "repos/$Repository/releases?per_page=100") -Json)
+        $check = Get-ReleaseAction -Local $local -Remote (Get-RemoteState) -Sha $sha
+        $ok = $check.Action -eq 'complete' -or ($check.Action -eq 'resume' -and -not $check.Upload.Count)
+        if ($ok -or $check.Action -eq 'conflict' -or $try -ge 7) { break }
+        Write-Host "Release not fully visible yet ($($check.Reason)); checking again in 10 s"
+        Start-Sleep -Seconds 10
+    }
+    if (-not $ok) { throw "Uploaded assets do not verify: $($check.Reason)" }
     Write-Host 'All assets uploaded and verified by hash.'
 }
 # Publish the draft (creates the tag at $sha) and set latest explicitly, every time: a retry fixes it too.
