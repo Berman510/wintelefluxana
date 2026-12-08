@@ -3,10 +3,29 @@
 Set-StrictMode -Version 2
 
 function ConvertTo-ReleaseVersion {
-    # 'v2026.12.08.41' / '2026.12.08.41' -> [version] for ordering; $null if not a release tag.
+    # 'v1.2.3' / '1.2.3' (semver MAJOR.MINOR.PATCH) -> [version] for ordering; $null if not a release tag.
     param([string]$Tag)
-    if ($Tag -match '^v?(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$') { return [version]::new([int]$Matches[1], [int]($Matches[2] + $Matches[3]), 0, [int]$Matches[4]) }
+    if ($Tag -match '^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) }
     $null
+}
+
+function Test-VersionBump {
+    <#
+    Checks the VERSION file of a change against the target branch and the released tags. Returns
+    the problems (empty = fine). Not changing VERSION is fine: the merge then releases nothing.
+    A changed VERSION must be MAJOR.MINOR.PATCH, higher than the branch's and than every release.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Version, [AllowEmptyString()][string]$BaseVersion, [string[]]$Tags = @())
+    $p = New-Object System.Collections.Generic.List[string]
+    $v = ConvertTo-ReleaseVersion $Version
+    if (-not $v) { $p.Add("VERSION '$Version' is not MAJOR.MINOR.PATCH (for example 1.4.0)"); return $p.ToArray() }
+    if ($Version -eq $BaseVersion) { return $p.ToArray() }
+    $base = ConvertTo-ReleaseVersion $BaseVersion
+    if ($base -and $v -le $base) { $p.Add("VERSION $Version is not higher than the target branch's $BaseVersion") }
+    if ($Tags -contains "v$Version") { $p.Add("v$Version is already released") }
+    $max = @($Tags | ForEach-Object { ConvertTo-ReleaseVersion $_ } | Where-Object { $_ } | Sort-Object -Descending) | Select-Object -First 1
+    if ($max -and $v -le $max -and -not ($Tags -contains "v$Version")) { $p.Add("VERSION $Version is not higher than the latest release v$max") }
+    $p.ToArray()
 }
 
 function Test-ReleaseTrigger {
@@ -102,4 +121,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh

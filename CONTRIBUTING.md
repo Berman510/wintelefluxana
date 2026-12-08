@@ -35,7 +35,7 @@ More in [docs/development.md](docs/development.md).
 - Dependency updates: see [updating a dependency](docs/development.md#updating-a-dependency).
 - Update `docs/` and [docs/roadmap.md](docs/roadmap.md) in the same PR.
 
-Every merge to `master` that passes CI is released automatically.
+`master` only changes through pull requests with green CI (squash-merged). To release your change, bump the `VERSION` file in the PR ([semver](https://semver.org): PATCH for fixes, MINOR for features, MAJOR when existing setups need action); the merge then publishes that version. Without a bump the change ships with the next release. Details: [branches, pull requests and versions](docs/development.md#branches-pull-requests-and-versions).
 
 ## Code style
 

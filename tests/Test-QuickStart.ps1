@@ -11,7 +11,7 @@ against the real "latest" URL. Everything else runs unchanged, in a separate Win
 process like a user's.
 
 .EXAMPLE
-.\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path dist).Path).AbsoluteUri -ExpectVersion 2026.12.08.42
+.\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path dist).Path).AbsoluteUri -ExpectVersion 1.2.0
 .\tests\Test-QuickStart.ps1                       # the real latest release on GitHub
 #>
 [CmdletBinding()]

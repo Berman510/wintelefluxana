@@ -122,9 +122,9 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 
 ## Releases and versioning
 
-Every push to `master` that passes the tests produces a GitHub Release automatically:
+A merge to `master` that bumps the version and passes the tests produces a GitHub Release automatically:
 
-- Version: `YYYY.MM.DD.N` (CalVer: date of the build, N = build number that day), also written to the `VERSION` file in the ZIP and shown by the installer and in generated files.
+- Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
 - Assets: `wintelefluxana-<version>.zip` (only the files needed to run it), its `.sha256`, and `dependencies.json` (every third-party component with version, URL, hash and license).
 - Release notes: the commits since the previous release.
 

@@ -1,6 +1,6 @@
 name: Release
 
-# Every master commit whose CI run completes successfully becomes a release (CI skips docs-only pushes and cancels a run when a newer commit arrives): version <commit UTC date>.<CI run number>.
+# A merge to master whose CI run succeeds is released when it bumped VERSION (semver): tag v<VERSION>.
 # tools/Publish-Release.ps1 verifies the CI run, rebuilds deterministically, checks the bytes against
 # the CI package job, publishes draft -> verified -> public, and sets "latest" by commit ancestry.
 # Re-running a failed Release run (or dispatching it with the CI run id) finishes a partial release.

@@ -6,9 +6,10 @@ release (draft -> upload -> verify -> publish) and sets "latest" by commit ances
 
 .DESCRIPTION
 Run by .github/workflows/release.yml with GH_TOKEN and GITHUB_REPOSITORY set, from a full-history
-checkout of the commit. Safe to re-run for the same CI run: the version (<commit date>.<CI run
-number>) and the bytes are the same every time, so a retry finishes a partial release instead of
-making a second one, and a published release is never overwritten with different contents.
+checkout of the commit. The version is the VERSION file (semver). When a release for that version
+already exists on an older commit, VERSION was not bumped by this merge: nothing is released.
+Safe to re-run: the version and the bytes are the same every time, so a retry finishes a partial
+release instead of making a second one, and a published release is never overwritten.
 Writes version=, tag=, latest= and action= to $env:GITHUB_OUTPUT when present.
 
 Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f ci_run_id=<id>).
@@ -42,8 +43,19 @@ function Invoke-GitQuiet {
     if ($LASTEXITCODE) { '' } else { ($o | Out-String).Trim() }
 }
 
-# ------------------------------------------------------------------ 1. trust the trigger
+# ------------------------------------------------------------------ 0. was VERSION bumped?
 $sha = (& git -C $repo rev-parse HEAD).Trim()
+$version = ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim()
+if (-not (ConvertTo-ReleaseVersion $version)) { throw "VERSION '$version' is not MAJOR.MINOR.PATCH." }
+$tag = "v$version"
+$null = Invoke-GitQuiet fetch --tags --force --quiet origin
+$tagSha = Invoke-GitQuiet rev-list -n 1 $tag
+if ($tagSha -and $tagSha -ne $sha -and (Test-Ancestor $tagSha $sha)) {
+    Write-Host "VERSION is $version, already released as $tag at $($tagSha.Substring(0, 7)); this merge did not bump it, so nothing is released."
+    Write-Output2 action skip; Write-Output2 latest false; return
+}
+
+# ------------------------------------------------------------------ 1. trust the trigger
 $run = Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId") -Json
 $jobs = @((Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId/jobs?per_page=100") -Json).jobs)
 $problems = @(Test-ReleaseTrigger -Run $run -Jobs $jobs -Repository $Repository -Branch $Branch -Sha $sha -RequiredJobs $RequiredJobs)
@@ -51,23 +63,21 @@ if ($problems.Count) { throw "Not releasing CI run ${CiRunId}:`n - $($problems -
 Write-Host "CI run $CiRunId (#$($run.run_number)) is a successful $Branch push of $sha with all required jobs green."
 
 # ------------------------------------------------------------------ 2. existing releases and their commits
-$null = Invoke-GitQuiet fetch --tags --force --quiet origin
 $list = @(Invoke-Gh @('api', "repos/$Repository/releases?per_page=100") -Json)
 $releases = @(foreach ($r in $list) {
     if (-not (ConvertTo-ReleaseVersion $r.tag_name)) { continue }
     $c = if ($r.draft) { "$($r.target_commitish)" } else { Invoke-GitQuiet rev-list -n 1 $r.tag_name }
     [pscustomobject]@{ Tag = $r.tag_name; Sha = $c; IsDraft = [bool]$r.draft; Id = $r.id }
 })
-$other = @($releases | Where-Object { -not $_.IsDraft -and $_.Sha -eq $sha -and $_.Tag -notlike "*.$($run.run_number)" })
-if ($other.Count) { Write-Host "Commit already released as $($other[0].Tag) (by another CI run); nothing to do."; Write-Output2 action skip; return }
+
 
 # ------------------------------------------------------------------ 3. deterministic build
 $prev = Select-PreviousRelease -Sha $sha -Releases $releases -IsAncestor ${function:Test-Ancestor}
-$b = @{ BuildNumber = [int]$run.run_number; OutDir = $OutDir; SmokeTest = $true }
+$b = @{ Version = $version; OutDir = $OutDir; SmokeTest = $true }
 if ($prev) { $b.PreviousTag = $prev.Tag }
 & (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
 $zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
-$version = $zip.BaseName.Substring('wintelefluxana-'.Length); $tag = "v$version"
+if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
 $names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json")
 $local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
 $zipHash = $local[$zip.Name]
