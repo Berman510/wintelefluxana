@@ -222,6 +222,13 @@ the last import wins. To keep panels for all your PCs:
    ```
 
    Or pass `-ExtraProfiles .\pc2-hardware-profile.json` to `install.ps1`.
+
+   No need to copy files: you can also build a profile for another PC from the data it's already
+   sending (it needs to have been running for a few minutes):
+
+   ```powershell
+   .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -HostName PC2 -OutFile .\output\PC2.json
+   ```
 3. Import that dashboard once. Panels for hardware the selected host doesn't have simply show no data.
 
 Use `-NoPrune` with `New-Dashboard.ps1` to keep every panel regardless of hardware.

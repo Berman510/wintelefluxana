@@ -3643,7 +3643,7 @@
                        "id":  503,
                        "type":  "timeseries",
                        "title":  "DIMM temperatures",
-                       "description":  "SPD hub temperature per DIMM (peak per interval). DDR5 errors become more likely above ~60-70 C, especially with EXPO/XMP or overclocks.",
+                       "description":  "Temperature per DIMM (peak per interval): DDR5 SPD hub, or the thermal sensor on DDR4 modules that have one. Memory errors become more likely above ~60-70 C, especially with EXPO/XMP or overclocks.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -4224,7 +4224,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^CPU \\[#0\\]: / AND \"readingName\" =~ /^CPU VDDCR_VDD Voltage \\(SVI\\d TFN\\)$|^CPU VDDCR_SOC Voltage \\(SVI\\d TFN\\)$|^CPU VDD_MISC Voltage \\(SVI\\d TFN\\)$|^Vcore$|^IA Cores Voltage$|^VID$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^CPU \\[#0\\]: / AND \"readingName\" =~ /^CPU VDDCR_VDD Voltage \\(SVI\\d TFN\\)$|^CPU VDDCR_SOC Voltage \\(SVI\\d TFN\\)$|^CPU VDD_MISC Voltage \\(SVI\\d TFN\\)$|^CPU Core Voltage \\(SVI\\d TFN\\)$|^SoC Voltage \\(SVI\\d TFN\\)$|^Vcore$|^IA Cores Voltage$|^VID$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -4235,7 +4235,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /\\((Nuvoton|ITE|Fintek|NCT\\d|IT\\d{4}|F\\d{5})/ AND \"readingName\" =~ /^Vcore$|^CPU VDDIO \\/ MC$|^VTT$|^CPU VDD2$|^VCCSA$|^VCCIO$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /\\((Nuvoton|ITE|Fintek|NCT\\d|IT\\d{4}|F\\d{5})/ AND \"readingName\" =~ /^Vcore$|^CPU VDDIO \\/ MC$|^CPU NB\\/SoC$|^DRAM$|^VTT$|^CPU VDD2$|^VCCSA$|^VCCIO$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -4333,7 +4333,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT min(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /\\((Nuvoton|ITE|Fintek|NCT\\d|IT\\d{4}|F\\d{5})/ AND \"readingName\" =~ /^\\+?5V$|^\\+?3\\.3V$|^3VCC$|^3VSB$|^AVCC3?$|^VSB$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT min(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /\\((Nuvoton|ITE|Fintek|NCT\\d|IT\\d{4}|F\\d{5})/ AND \"readingName\" =~ /^\\+?5V$|^\\+?3\\.3V$|^3VCC$|^3VSB$|^AVCC3?$|^AVSB$|^VSB$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }

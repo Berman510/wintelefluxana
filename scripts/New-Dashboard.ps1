@@ -45,7 +45,9 @@ $CPU   = Gen '^CPU \[#0\]: '
 $MB    = Gen '\((Nuvoton|ITE|Fintek|NCT\d|IT\d{4}|F\d{5})'   # motherboard Super I/O chip
 $SYS   = Gen '^System: '
 $MEMT  = Gen '^Memory Timings$'
-$DIMM  = Gen '^DDR\d DIMM '
+$DIMM  = Gen '^DDR\d DIMM '                          # DDR5 per-DIMM sensors (SPD hub temp, PMIC)
+$DIMMT = Gen '^DIMM Temperature Sensor$'            # DDR4 modules with a thermal sensor
+$RX_DIMMT = '^DIMM\[\d+\] Temperature'
 $SMART = Gen '^S\.M\.A\.R\.T\.: '
 $NV    = AnyProfile { $_.Gpu.NvidiaSmi }
 $PCIE  = AnyProfile { $_.Gpu.HasPcieCounters }
@@ -192,6 +194,7 @@ BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature ov
     HV 'max' 'temp' $CPU $RX_CPU_TEMP_MAIN 'CPU'
     HV 'max' 'temp' $CPU '^CPU IOD Hotspot$' 'CPU IOD hotspot'
     HV 'max' 'temp' $DIMM '^SPD Hub Temperature$' 'DIMM (hottest)'
+    HV 'max' 'temp' $DIMMT $RX_DIMMT 'DIMM (hottest)'
     HV 'max' 'temp' $MB '^VRM$|^VRM MOS$|^MOS$' 'Motherboard VRM'
     HV 'max' 'temp' $SMART '^Drive Temperature$' 'SSD (hottest)'
 ) 'celsius' 0 110 'green:0,orange:80,red:90' @(
@@ -311,8 +314,9 @@ TS 502 'Commit charge vs limit' 'Stacked: committed memory + remaining commit he
     (Ov 'byName' 'Virtual Memory Committed' @{ 'displayName' = 'Committed'; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'orange' } })
     (Ov 'byName' 'Virtual Memory Available' @{ 'displayName' = 'Headroom'; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'text' } })
 ) (TSCustom 'line' 40 'normal')
-TS 503 'DIMM temperatures' 'SPD hub temperature per DIMM (peak per interval). DDR5 errors become more likely above ~60-70 C, especially with EXPO/XMP or overclocks.' @(
+TS 503 'DIMM temperatures' 'Temperature per DIMM (peak per interval): DDR5 SPD hub, or the thermal sensor on DDR4 modules that have one. Memory errors become more likely above ~60-70 C, especially with EXPO/XMP or overclocks.' @(
     Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" = 'SPD Hub Temperature' GROUP BY time(`$__interval), ""sensorName"" fill(null)" '$tag_sensorName' (Has $DIMM '^SPD Hub Temperature$' 'temp')
+    HQ 'max' 'temp' $DIMMT $RX_DIMMT
 ) 'celsius' 0 $null 'green:0,orange:60,red:75'
 TS 504 'DIMM voltages' 'On-DIMM PMIC output rails (lowest per interval). VDD/VDDQ should sit at the EXPO/XMP voltage; dips under load can cause memory errors.' @(
     Q "SELECT min(""volt"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" =~ /^VDD \(SWA\) Voltage$|^VDDQ \(SWB\) Voltage$|^VPP \(SWC\) Voltage$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName - $tag_sensorName' (Has $DIMM '^VDD \(SWA\) Voltage$' 'volt')
@@ -333,11 +337,11 @@ TS 601 '12 V rails (lowest per interval)' 'Lowest 12 V reading per interval at t
     HQ 'min' 'volt' $GPU '^GPU 12VHPWR Voltage$|^GPU 16-pin HVPWR Voltage$|^GPU PCIe \+12V Input Voltage$|^GPU 8-pin #\d Input Voltage$'
 ) 'volt' 11.2 12.8 'red:0,orange:11.4,green:11.6'
 TS 602 'CPU / SoC / memory-controller voltages' 'CPU core and SoC/uncore rails from CPU telemetry, plus board-reported Vcore and memory-controller rails. Crashes at idle/light load with low Vcore = Curve Optimizer / undervolt too aggressive.' @(
-    HQ 'mean' 'volt' $CPU '^CPU VDDCR_VDD Voltage \(SVI\d TFN\)$|^CPU VDDCR_SOC Voltage \(SVI\d TFN\)$|^CPU VDD_MISC Voltage \(SVI\d TFN\)$|^Vcore$|^IA Cores Voltage$|^VID$'
-    HQ 'mean' 'volt' $MB '^Vcore$|^CPU VDDIO \/ MC$|^VTT$|^CPU VDD2$|^VCCSA$|^VCCIO$'
+    HQ 'mean' 'volt' $CPU '^CPU VDDCR_VDD Voltage \(SVI\d TFN\)$|^CPU VDDCR_SOC Voltage \(SVI\d TFN\)$|^CPU VDD_MISC Voltage \(SVI\d TFN\)$|^CPU Core Voltage \(SVI\d TFN\)$|^SoC Voltage \(SVI\d TFN\)$|^Vcore$|^IA Cores Voltage$|^VID$'
+    HQ 'mean' 'volt' $MB '^Vcore$|^CPU VDDIO \/ MC$|^CPU NB\/SoC$|^DRAM$|^VTT$|^CPU VDD2$|^VCCSA$|^VCCIO$'
 ) 'volt' $null $null 'green:0'
 TS 603 '5 V / 3.3 V rails (lowest per interval)' 'Secondary PSU rails. ATX allows +/-5%: 4.75-5.25 V and 3.14-3.47 V.' @(
-    HQ 'min' 'volt' $MB '^\+?5V$|^\+?3\.3V$|^3VCC$|^3VSB$|^AVCC3?$|^VSB$'
+    HQ 'min' 'volt' $MB '^\+?5V$|^\+?3\.3V$|^3VCC$|^3VSB$|^AVCC3?$|^AVSB$|^VSB$'
 ) 'volt' $null $null 'green:0'
 TS 604 'Motherboard / VRM temps' 'Board, CPU-socket, chipset and VRM temperatures (peak per interval). VRM above ~100 C can trigger PROCHOT throttling.' @(
     HQ 'max' 'temp' $MB '^Motherboard$|^CPU$|^VRM$|^VRM MOS$|^MOS$|^Chipset$|^PCH$|^System\d*$|^CPU Socket$'
