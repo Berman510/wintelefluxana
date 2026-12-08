@@ -31,6 +31,9 @@ function Get-InfluxVersion {
 
 function New-InfluxHeaders {
     <# Auth headers: basic auth for 1.x (when a username is given), "Token" for 2.x/3.x. #>
+    # The header itself must carry the plain secret; callers keep it as SecureString until here.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '')]
     param([int]$Major, [string]$Username, [string]$Password, [string]$Token)
     if ($Major -ge 2) {
         if (-not $Token) { throw "InfluxDB $Major.x needs an API token (-Token)." }
@@ -73,7 +76,7 @@ function Get-HttpErrorText($err) {
     <# Status code + server message from a failed Invoke-WebRequest. #>
     $code = if ($err.Exception.Response) { [int]$err.Exception.Response.StatusCode } else { 0 }
     $msg = "$($err.ErrorDetails.Message)"
-    try { $j = $msg | ConvertFrom-Json; if ($j.message) { $msg = $j.message } elseif ($j.error) { $msg = $j.error } } catch { }
+    try { $j = $msg | ConvertFrom-Json; if ($j.message) { $msg = $j.message } elseif ($j.error) { $msg = $j.error } } catch { Write-Verbose 'Error body is not JSON; using it as is.' }
     @{ Code = $code; Message = $(if ($msg) { $msg } else { $err.Exception.Message }) }
 }
 

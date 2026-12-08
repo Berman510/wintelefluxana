@@ -1,4 +1,4 @@
-{
+﻿{
     "GeneratedBy":  "wintelefluxana/scripts/Get-HardwareProfile.ps1",
     "GeneratedAt":  "2026-12-07T16:37:17",
     "ComputerName":  "MY-GAMING-PC",
@@ -10,7 +10,8 @@
                 "NvidiaSmi":  true,
                 "VramMB":  32607,
                 "PowerLimitW":  575,
-                "HasPcieCounters":  true
+                "HasPcieCounters":  true,
+                "NvidiaSmiIndex":  null
             },
     "Cpu":  {
                 "Vendor":  "AMD",
@@ -129,7 +130,8 @@
                                        "mpc-hc64",
                                        "CrashReportClient",
                                        "Vortex"
-                                   ]
+                                   ],
+                       "State":  "active"
                    },
     "Readings":  [
                      {
@@ -256,19 +258,19 @@
                          "Sensor":  "Aqua Computer Octo",
                          "Reading":  "Soft. Temperature 1",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "Aqua Computer Octo",
                          "Reading":  "Soft. Temperature 2",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (AMD Chipset)",
                          "Reading":  "Chipset 1 (xHCI)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
@@ -310,7 +312,7 @@
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
                          "Reading":  "CPU",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
@@ -322,7 +324,7 @@
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
                          "Reading":  "CPU Package",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
@@ -346,7 +348,7 @@
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
                          "Reading":  "Motherboard",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
@@ -424,7 +426,7 @@
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
                          "Reading":  "VRM",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
@@ -1108,61 +1110,61 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core0 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core1 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core2 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core3 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core4 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core5 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core6 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "Core7 (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU (Tctl/Tdie)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU CCD1 (Tdie)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1180,7 +1182,7 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU Die (average)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1198,13 +1200,13 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU IOD Average",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU IOD Hotspot",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1258,7 +1260,7 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU VDD_MISC VRM (SVI3 TFN)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1270,7 +1272,7 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU VDDCR_SOC VRM (SVI3 TFN)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1282,7 +1284,7 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "CPU VDDCR_VDD VRM (SVI3 TFN)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1312,7 +1314,7 @@
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
                          "Reading":  "L3 Cache (CCD1)",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
@@ -1396,7 +1398,7 @@
                          "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
                          "Reading":  "SPD Hub Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
@@ -1462,7 +1464,7 @@
                          "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
                          "Reading":  "SPD Hub Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
@@ -1642,19 +1644,19 @@
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Hot Spot Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory A0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory A1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
@@ -1672,25 +1674,25 @@
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory B0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory B1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory C0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory C1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
@@ -1714,67 +1716,67 @@
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory D0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory D1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory E0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory E1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory F0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory F1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory G0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory G1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory H0 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory H1 Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Memory Junction Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
@@ -1846,7 +1848,7 @@
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
                          "Reading":  "GPU Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
@@ -2236,7 +2238,7 @@
                          "Sensor":  "iGPU [#1]: AMD Radeon",
                          "Reading":  "GPU Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "iGPU [#1]: AMD Radeon",
@@ -2572,19 +2574,19 @@
                          "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
                          "Reading":  "Drive Temperature",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
                          "Reading":  "Drive Temperature 2",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
                          "Reading":  "Drive Temperature 3",
                          "Field":  "temp",
-                         "Unit":  "°C"
+                         "Unit":  "Â°C"
                      },
                      {
                          "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
@@ -2664,5 +2666,18 @@
                          "Field":  "other",
                          "Unit":  ""
                      }
-                 ]
+                 ],
+    "SchemaVersion":  1,
+    "GeneratorVersion":  "pre-release",
+    "Gpus":  [
+                 {
+                     "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 5090",
+                     "Vendor":  "NVIDIA",
+                     "Integrated":  false,
+                     "HasPcieCounters":  true
+                 }
+             ],
+    "WireView":  {
+                     "Detected":  false
+                 }
 }

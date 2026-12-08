@@ -16,10 +16,11 @@ the datasource named "PC Metrics" (change with New-Dashboard.ps1 -Datasource).
 param(
     [Parameter(Mandatory)][string]$GrafanaUrl,
     [Parameter(Mandatory)][securestring]$Token,
-    [string]$DashboardPath = (Join-Path $PSScriptRoot 'output\dashboard.json'),
+    [string]$DashboardPath,                   # default: .\output\dashboard.json
     [string]$FolderUid
 )
 $ErrorActionPreference = 'Stop'
+if (-not $DashboardPath) { $DashboardPath = Join-Path $PSScriptRoot 'output\dashboard.json' }
 $tok = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Token))
 $dash = Get-Content $DashboardPath -Raw | ConvertFrom-Json
 $dash.PSObject.Properties.Remove('id')

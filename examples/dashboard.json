@@ -25,6 +25,33 @@
                                          "query":  "SELECT \"Message\", \"Data_1\", \"Data_2\", \"Source\", \"EventID\" FROM \"win_eventlog\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"Source\" =~ /^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/",
                                          "textColumn":  "Message",
                                          "tagsColumn":  "Source,EventID"
+                                     },
+                                     {
+                                         "datasource":  {
+                                                            "type":  "influxdb",
+                                                            "uid":  "${ds}"
+                                                        },
+                                         "enable":  true,
+                                         "hide":  false,
+                                         "iconColor":  "blue",
+                                         "name":  "Configuration changes",
+                                         "query":  "SELECT \"title\", \"text\", \"category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                         "titleColumn":  "title",
+                                         "textColumn":  "text",
+                                         "tagsColumn":  "category"
+                                     },
+                                     {
+                                         "datasource":  {
+                                                            "type":  "influxdb",
+                                                            "uid":  "${ds}"
+                                                        },
+                                         "enable":  true,
+                                         "hide":  false,
+                                         "iconColor":  "purple",
+                                         "name":  "Benchmark sessions",
+                                         "query":  "SELECT \"text\", \"benchmark\", \"status\" FROM \"wtf_benchmark\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                         "textColumn":  "text",
+                                         "tagsColumn":  "benchmark,status"
                                      }
                                  ]
                     },
@@ -55,8 +82,8 @@
                    {
                        "id":  101,
                        "type":  "stat",
-                       "title":  "Game FPS (avg)",
-                       "description":  "Average presented FPS per game over the selected range (HWiNFO PresentMon). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.",
+                       "title":  "Game FPS (avg, sampled)",
+                       "description":  "Average of HWiNFO\u0027s PresentMon framerate samples per game over the selected range. Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -132,8 +159,8 @@
                    {
                        "id":  102,
                        "type":  "stat",
-                       "title":  "1% low FPS (avg)",
-                       "description":  "Average of the 1%-low framerate per game. A big gap to the average FPS means stutter.",
+                       "title":  "1% low FPS (sampled)",
+                       "description":  "Average of the 1%-low framerate HWiNFO computes over its recent frames, per game. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: use Start-Benchmark.ps1 -PresentMonPath for exact session values). A big gap to the average FPS means stutter.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -210,7 +237,7 @@
                        "id":  103,
                        "type":  "stat",
                        "title":  "GPU driver faults",
-                       "description":  "GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted: GPU overclock/undervolt, driver, power delivery - or a game bug that hangs the GPU.",
+                       "description":  "GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which. Counts only cover time this PC was reporting: check \"Telemetry coverage\" and the Collector health row before reading 0 as \"nothing happened\".",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -283,7 +310,7 @@
                        "id":  104,
                        "type":  "stat",
                        "title":  "Hardware errors (WHEA)",
-                       "description":  "WHEA-Logger events: hardware-reported errors (CPU cache/fabric, memory controller, PCIe). Any here while gaming points at CPU/RAM/fabric overclock or PBO/undervolt instability.",
+                       "description":  "WHEA-Logger events: errors reported by the hardware (CPU cache/fabric, memory controller, PCIe). Repeated ones while gaming suggest CPU/RAM/fabric overclock, PBO or undervolt instability; a single corrected error is not proof of a fault. Counts only cover time this PC was reporting: check \"Telemetry coverage\" and the Collector health row before reading 0 as \"nothing happened\".",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -356,7 +383,7 @@
                        "id":  105,
                        "type":  "stat",
                        "title":  "App crashes / hangs / power loss",
-                       "description":  "Application Error (crash), Application Hang, unexpected shutdown (EventLog 6008) and Kernel-Power 41 (reboot without clean shutdown = hard crash or power loss).",
+                       "description":  "Application Error (crash), Application Hang, unexpected shutdown (EventLog 6008) and Kernel-Power 41 (Windows restarted without a clean shutdown: a hard crash, a forced power-off or a power loss - the event alone does not say which). Counts only cover time this PC was reporting: check \"Telemetry coverage\" and the Collector health row before reading 0 as \"nothing happened\".",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -369,7 +396,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "events",
-                                           "query":  "SELECT count(\"Message\") FROM \"win_eventlog\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"Source\" =~ /^(Application Error|Application Hang|EventLog|Microsoft-Windows-Kernel-Power)$/",
+                                           "query":  "SELECT count(\"Message\") FROM \"win_eventlog\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"Source\" =~ /^(Application Error|Application Hang)$/ OR (\"Source\" = \u0027EventLog\u0027 AND \"EventID\" = \u00276008\u0027) OR (\"Source\" = \u0027Microsoft-Windows-Kernel-Power\u0027 AND \"EventID\" = \u002741\u0027))",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -428,8 +455,8 @@
                    {
                        "id":  106,
                        "type":  "stat",
-                       "title":  "PCIe recoveries under load",
-                       "description":  "GPU PCIe link retrains while the GPU was \u003e50% busy with the link steady at full speed (computed by the Telegraf starlark processor). Idle recoveries are normal power saving and are not counted. Non-zero = real link instability: reseat GPU, check riser/slot, try a lower PCIe gen in BIOS.",
+                       "title":  "Suspected PCIe recoveries under load",
+                       "description":  "GPU PCIe link retrains while the GPU was busy (\u003e= the load threshold) and the link was steady at its reference speed, from fresh readings (Telegraf starlark classifier). Recoveries during link-speed changes, at low load or without enough evidence are counted separately in the GPU row. Non-zero is a lead worth checking (reseat GPU, check riser/slot, try a lower PCIe gen), not proof of a hardware fault. Counts only cover time this PC was reporting: check \"Telemetry coverage\" and the Collector health row before reading 0 as \"nothing happened\".",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -442,7 +469,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "under load",
-                                           "query":  "SELECT sum(\"recoveries_under_load\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "query":  "SELECT sum(\"recoveries_under_load\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"gpu\" =~ /^${gpu:regex}: / OR \"gpu\" = \u0027\u0027)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -502,7 +529,7 @@
                        "id":  107,
                        "type":  "stat",
                        "title":  "PCIe link (best in range)",
-                       "description":  "Highest PCIe generation and lane width the GPU link reached (nvidia-smi). Should be your slot\u0027s max (e.g. Gen 5 x16) whenever the GPU was busy.",
+                       "description":  "Highest PCIe generation and lane width each NVIDIA GPU\u0027s link reached (nvidia-smi, per GPU index). Should be your slot\u0027s maximum (e.g. Gen 5 x16) whenever the GPU was busy; lower at idle is normal power saving.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -514,8 +541,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "A",
-                                           "alias":  "Gen",
-                                           "query":  "SELECT max(\"pcie_link_gen_current\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "alias":  "GPU $tag_index Gen",
+                                           "query":  "SELECT max(\"pcie_link_gen_current\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY \"index\"",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -525,8 +552,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "B",
-                                           "alias":  "Lanes",
-                                           "query":  "SELECT max(\"pcie_link_width_current\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "alias":  "GPU $tag_index Lanes",
+                                           "query":  "SELECT max(\"pcie_link_width_current\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY \"index\"",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -554,8 +581,8 @@
                                            "overrides":  [
                                                              {
                                                                  "matcher":  {
-                                                                                 "id":  "byName",
-                                                                                 "options":  "Lanes"
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Lanes/"
                                                                              },
                                                                  "properties":  [
                                                                                     {
@@ -566,8 +593,8 @@
                                                              },
                                                              {
                                                                  "matcher":  {
-                                                                                 "id":  "byName",
-                                                                                 "options":  "Gen"
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Gen/"
                                                                              },
                                                                  "properties":  [
                                                                                     {
@@ -605,7 +632,7 @@
                        "id":  108,
                        "type":  "stat",
                        "title":  "Peak power",
-                       "description":  "Highest GPU board power and CPU package power in the range.",
+                       "description":  "Highest GPU board power and CPU package power in the range (HWiNFO), and the GPU\u0027s current power limit as reported by the driver (nvidia-smi).",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -618,7 +645,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "GPU",
-                                           "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Power$|^Total Board Power \\(TBP\\)$|^GPU ASIC Power$/",
+                                           "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Power$|^Total Board Power \\(TBP\\)$|^GPU ASIC Power$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -632,6 +659,17 @@
                                            "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^CPU \\[#0\\]: / AND \"readingName\" =~ /^CPU PPT$|^CPU Package Power$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "GPU power limit",
+                                           "query":  "SELECT last(\"power_limit\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
                                        }
                                    ],
                        "fieldConfig":  {
@@ -642,7 +680,7 @@
                                                                                "mode":  "absolute",
                                                                                "steps":  [
                                                                                              {
-                                                                                                 "color":  "green",
+                                                                                                 "color":  "text",
                                                                                                  "value":  null
                                                                                              }
                                                                                          ]
@@ -685,7 +723,7 @@
                        "id":  109,
                        "type":  "bargauge",
                        "title":  "Peak temperatures (range)",
-                       "description":  "Highest reading of each key temperature over the selected range. Zoom the time picker to the minutes before a crash to see whether anything was running hot.",
+                       "description":  "Highest reading of each key temperature over the selected range. Zoom the time picker to the minutes before a crash to see whether anything was running hot. Colours are general guidance; each part\u0027s own limit is what matters (GPU: see the slowdown line in GPU temperatures).",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -698,7 +736,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "GPU core",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Temperature$/",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Temperature$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -709,7 +747,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "GPU hot spot",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Hot ?Spot Temperature$/",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Hot ?Spot Temperature$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -720,7 +758,7 @@
                                                           },
                                            "refId":  "C",
                                            "alias":  "GPU mem junction",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Memory Junction Temperature$/",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Memory Junction Temperature$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -731,7 +769,7 @@
                                                           },
                                            "refId":  "D",
                                            "alias":  "VRAM module (hottest)",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Memory [A-H][01] Temperature$/",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Memory [A-H][01] Temperature$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -999,7 +1037,7 @@
                        "id":  110,
                        "type":  "bargauge",
                        "title":  "Time spent limited / throttling (range)",
-                       "description":  "Percent of the range each limiter was active. GPU power/thermal and CPU thermal throttling should normally be ~0% (a little GPU power limiting in heavy scenes is OK). Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU \"Reliability Voltage\" is reported as always on by modern NVIDIA cards and is not shown.)",
+                       "description":  "Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU \"Reliability Voltage\" is reported as always on by modern NVIDIA cards and is not shown.)",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1012,7 +1050,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "GPU power limit",
-                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" = \u0027Performance Limit - Power\u0027",
+                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" = \u0027Performance Limit - Power\u0027",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -1023,7 +1061,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "GPU thermal limit",
-                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" = \u0027Performance Limit - Thermal\u0027",
+                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" = \u0027Performance Limit - Thermal\u0027",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -1034,7 +1072,7 @@
                                                           },
                                            "refId":  "C",
                                            "alias":  "GPU max voltage limit",
-                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" = \u0027Performance Limit - Max Operating Voltage\u0027",
+                                           "query":  "SELECT mean(\"other\")*100 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" = \u0027Performance Limit - Max Operating Voltage\u0027",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -1099,7 +1137,34 @@
                                                                       }
                                                         },
                                            "overrides":  [
-
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/power limit|max voltage/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "thresholds",
+                                                                                        "value":  {
+                                                                                                      "mode":  "absolute",
+                                                                                                      "steps":  [
+                                                                                                                    {
+                                                                                                                        "color":  "green",
+                                                                                                                        "value":  null
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "orange",
+                                                                                                                        "value":  50
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "red",
+                                                                                                                        "value":  101
+                                                                                                                    }
+                                                                                                                ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             }
                                                          ]
                                        },
                        "options":  {
@@ -1143,7 +1208,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "VRAM",
-                                           "query":  "SELECT max(\"usage\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Memory Usage$/",
+                                           "query":  "SELECT max(\"usage\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Memory Usage$/",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -1346,7 +1411,7 @@
                        "id":  114,
                        "type":  "gauge",
                        "title":  "Peak CPU limit use",
-                       "description":  "Highest of PPT / TDC / EDC as % of their limits (AMD). 100% = the CPU is held back by a power/current limit.",
+                       "description":  "Highest of PPT / TDC / EDC as % of their limits (AMD). 100% = the CPU is held back by a power/current limit, which is normal boost behaviour, not a fault.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1418,7 +1483,7 @@
                        "id":  115,
                        "type":  "stat",
                        "title":  "Peak pin current",
-                       "description":  "Highest current on any single 12V-2x6 pin in the range (Thermal Grizzly WireView). The connector is rated about 9.2 A per pin; one pin near or above that while the others are lower means an uneven load - check the cable and connector seating.",
+                       "description":  "Highest current on any single 12V-2x6 pin in the range (Thermal Grizzly WireView). The connector is rated about 9.2 A per pin; one pin near or above that while the others are lower means an uneven load - check the cable and connector seating. Informational: it does not replace the WireView\u0027s own protection.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1494,7 +1559,7 @@
                    {
                        "id":  902,
                        "type":  "row",
-                       "title":  "Gaming - frame rate, frame time, CPU vs GPU bound",
+                       "title":  "Collector \u0026 pipeline health - is this PC\u0027s telemetry complete?",
                        "collapsed":  false,
                        "panels":  [
 
@@ -1507,10 +1572,823 @@
                                    }
                    },
                    {
+                       "id":  1001,
+                       "type":  "stat",
+                       "title":  "Pipeline status (last 3 min)",
+                       "description":  "Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / \"No data\" = stale or missing: the collector, HWiNFO or the network is down (compare the two sources: Telegraf fresh + HWiNFO stale = HWiNFO stopped or its shared memory expired; both stale = Telegraf, the PC or the network is down). \"Last seen\" says how long ago.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "HWiNFO sensors",
+                                           "query":  "SELECT count(\"temp\") FROM \"hwinfo\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 3m",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Telegraf collector",
+                                           "query":  "SELECT count(\"metrics_gathered\") FROM \"internal_agent\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 3m",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "Windows counters",
+                                           "query":  "SELECT count(\"Percent_Processor_Time\") FROM \"win_cpu\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 3m",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "none",
+                                                            "noValue":  "NO DATA",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  1
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+                                                                             {
+                                                                                 "type":  "range",
+                                                                                 "options":  {
+                                                                                                 "from":  0.5,
+                                                                                                 "to":  1000000000000,
+                                                                                                 "result":  {
+                                                                                                                "text":  "OK",
+                                                                                                                "color":  "green",
+                                                                                                                "index":  0
+                                                                                                            }
+                                                                                             }
+                                                                             },
+                                                                             {
+                                                                                 "type":  "value",
+                                                                                 "options":  {
+                                                                                                 "0":  {
+                                                                                                           "text":  "NO RECENT DATA",
+                                                                                                           "color":  "red",
+                                                                                                           "index":  0
+                                                                                                       }
+                                                                                             }
+                                                                             }
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "value_and_name",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  8,
+                                       "x":  0,
+                                       "y":  15
+                                   }
+                   },
+                   {
+                       "id":  1002,
+                       "type":  "stat",
+                       "title":  "Last seen",
+                       "description":  "Time of the newest point from each source for this PC (searches the last 30 days). Windows events are sparse: days without one are normal.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "HWiNFO",
+                                           "query":  "SELECT last(\"temp\") FROM \"hwinfo\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 30d",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Telegraf",
+                                           "query":  "SELECT last(\"metrics_gathered\") FROM \"internal_agent\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 30d",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "Windows event",
+                                           "query":  "SELECT last(\"Message\") FROM \"win_eventlog\" WHERE \"host\" =~ /^$host$/ AND time \u003e now() - 30d",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "dateTimeFromNow",
+                                                            "noValue":  "never (30 d)",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "text",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  "/^Time$/"
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "value_and_name",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  7,
+                                       "x":  8,
+                                       "y":  15
+                                   }
+                   },
+                   {
+                       "id":  1003,
+                       "type":  "stat",
+                       "title":  "Telemetry coverage (range)",
+                       "description":  "Share of the selected time range with Windows counter data from this PC (expects one sample every 10 s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer).",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Coverage",
+                                           "query":  "SELECT count(\"System_Up_Time\") * 10 * 100 / $__range_s FROM \"win_system\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "percent",
+                                                            "noValue":  "NO DATA",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  50
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  95
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "auto",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  3,
+                                       "x":  15,
+                                       "y":  15
+                                   }
+                   },
+                   {
+                       "id":  1004,
+                       "type":  "stat",
+                       "title":  "Dropped / failed writes (range)",
+                       "description":  "Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. \"not collected\" = this PC\u0027s collector does not report its own health (re-run install.ps1).",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Dropped metrics",
+                                           "query":  "SELECT sum(\"d\") FROM (SELECT non_negative_difference(last(\"metrics_dropped\")) AS \"d\" FROM \"internal_write\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time(1m), \"output\")",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Write errors",
+                                           "query":  "SELECT sum(\"d\") FROM (SELECT non_negative_difference(last(\"write_errors\")) AS \"d\" FROM \"internal_write\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time(1m), \"output\")",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "Gather errors",
+                                           "query":  "SELECT sum(\"d\") FROM (SELECT non_negative_difference(last(\"gather_errors\")) AS \"d\" FROM \"internal_agent\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time(1m))",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "none",
+                                                            "noValue":  "not collected",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  1
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  1000
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "value_and_name",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  4,
+                                       "x":  18,
+                                       "y":  15
+                                   }
+                   },
+                   {
+                       "id":  1005,
+                       "type":  "stat",
+                       "title":  "Windows uptime",
+                       "description":  "Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Uptime",
+                                           "query":  "SELECT last(\"System_Up_Time\") FROM \"win_system\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "s",
+                                                            "noValue":  "NO DATA",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "text",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "auto",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "gridPos":  {
+                                       "h":  5,
+                                       "w":  2,
+                                       "x":  22,
+                                       "y":  15
+                                   }
+                   },
+                   {
+                       "id":  1006,
+                       "type":  "timeseries",
+                       "title":  "Collector throughput",
+                       "description":  "Metrics per second gathered by Telegraf and written to InfluxDB. Written dropping to 0 while gathered continues = InfluxDB/network problem (data is buffered until the buffer is full). Dropped (red) = data lost. A Telegraf restart resets its counters; that is not drawn as a drop.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "Gathered /s",
+                                           "query":  "SELECT non_negative_derivative(last(\"metrics_gathered\"), 1s) FROM \"internal_agent\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Written /s",
+                                           "query":  "SELECT non_negative_derivative(last(\"metrics_written\"), 1s) FROM \"internal_agent\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "Dropped /s",
+                                           "query":  "SELECT non_negative_derivative(last(\"metrics_dropped\"), 1s) FROM \"internal_agent\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "short",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "Dropped /s"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "red"
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             }
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  7,
+                                       "w":  8,
+                                       "x":  0,
+                                       "y":  20
+                                   }
+                   },
+                   {
+                       "id":  1007,
+                       "type":  "timeseries",
+                       "title":  "Output buffer fill",
+                       "description":  "How full Telegraf\u0027s output buffer is (peak per interval). It fills while InfluxDB is unreachable; at 100% the oldest metrics are dropped. The installer sizes it for about 5 minutes of outage.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_output",
+                                           "query":  "SELECT max(\"buffer_size\") * 100 / max(\"buffer_limit\") FROM \"internal_write\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval), \"output\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "percent",
+                                                            "min":  0,
+                                                            "max":  100,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  50
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  90
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  7,
+                                       "w":  8,
+                                       "x":  8,
+                                       "y":  20
+                                   }
+                   },
+                   {
+                       "id":  1008,
+                       "type":  "timeseries",
+                       "title":  "HWiNFO samples per interval (0 = gap)",
+                       "description":  "Number of HWiNFO temperature values received per interval. Zero or a missing stretch = a gap: HWiNFO closed or its shared memory expired (free version: 12 h), the plugin crashed, or the PC/collector was off.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "HWiNFO values",
+                                           "query":  "SELECT count(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(0)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "short",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  1
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "bars",
+                                                                           "fillOpacity":  60,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "never",
+                                                                           "spanNulls":  true,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  7,
+                                       "w":  8,
+                                       "x":  16,
+                                       "y":  20
+                                   }
+                   },
+                   {
+                       "id":  903,
+                       "type":  "row",
+                       "title":  "Gaming - frame rate, frame time, CPU vs GPU bound",
+                       "collapsed":  false,
+                       "panels":  [
+
+                                  ],
+                       "gridPos":  {
+                                       "h":  1,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  27
+                                   }
+                   },
+                   {
                        "id":  201,
                        "type":  "timeseries",
-                       "title":  "FPS (per game)",
-                       "description":  "PresentMon framerate per game. Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.",
+                       "title":  "FPS (per game, sampled)",
+                       "description":  "HWiNFO PresentMon framerate per game (each point is HWiNFO\u0027s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO\u0027s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1602,14 +2480,14 @@
                                        "h":  9,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  15
+                                       "y":  28
                                    }
                    },
                    {
                        "id":  202,
                        "type":  "timeseries",
                        "title":  "Frame time \u0026 pacing (per game, worst per interval)",
-                       "description":  "Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter, Animation Error = pacing irregularity. Uses the worst value per interval so spikes are not averaged away.",
+                       "description":  "Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter, Animation Error = pacing irregularity. Uses the worst sample per interval so spikes are not averaged away; single-frame hitches shorter than HWiNFO\u0027s window can still be smoothed out.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1701,14 +2579,14 @@
                                        "h":  9,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  15
+                                       "y":  28
                                    }
                    },
                    {
                        "id":  203,
                        "type":  "timeseries",
                        "title":  "CPU-bound vs GPU-bound (per game)",
-                       "description":  "PresentMon per-frame timings. GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.",
+                       "description":  "PresentMon per-frame timings (averaged by HWiNFO). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1800,11 +2678,11 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  24
+                                       "y":  37
                                    }
                    },
                    {
-                       "id":  903,
+                       "id":  904,
                        "type":  "row",
                        "title":  "GPU",
                        "collapsed":  false,
@@ -1815,14 +2693,14 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  32
+                                       "y":  45
                                    }
                    },
                    {
                        "id":  301,
                        "type":  "timeseries",
                        "title":  "GPU temperatures",
-                       "description":  "Core, hot spot and memory-junction temperature (peak per interval). Hot spot more than ~20 C above core suggests poor paste/mount.",
+                       "description":  "Core, hot spot and memory-junction temperature (peak per interval). Dashed red: the temperature at which the driver starts slowing the GPU (nvidia-smi), when reported. Hot spot more than ~20 C above core suggests poor paste/mount.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1835,7 +2713,18 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Temperature$|^GPU Hot ?Spot Temperature$|^GPU Memory Junction Temperature$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Temperature$|^GPU Hot ?Spot Temperature$|^GPU Memory Junction Temperature$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Slowdown threshold (GPU $tag_index)",
+                                           "query":  "SELECT last(\"temperature_slow_threshold\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval), \"index\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -1850,14 +2739,6 @@
                                                                                              {
                                                                                                  "color":  "green",
                                                                                                  "value":  null
-                                                                                             },
-                                                                                             {
-                                                                                                 "color":  "orange",
-                                                                                                 "value":  80
-                                                                                             },
-                                                                                             {
-                                                                                                 "color":  "red",
-                                                                                                 "value":  90
                                                                                              }
                                                                                          ]
                                                                            },
@@ -1898,7 +2779,35 @@
                                                                        }
                                                         },
                                            "overrides":  [
-
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Slowdown/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "red"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.fillOpacity",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.lineStyle",
+                                                                                        "value":  {
+                                                                                                      "fill":  "dash",
+                                                                                                      "dash":  [
+                                                                                                                   10,
+                                                                                                                   10
+                                                                                                               ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             }
                                                          ]
                                        },
                        "options":  {
@@ -1922,14 +2831,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  33
+                                       "y":  46
                                    }
                    },
                    {
                        "id":  302,
                        "type":  "timeseries",
                        "title":  "GPU power",
-                       "description":  "Board power and its rails (peak per interval). \"% of TDP\" (right axis): sustained ~100% = power-limited. Sharp transients just before a black screen/reboot point to PSU or 12V connector issues.",
+                       "description":  "Board power and its rails (peak per interval), with the power limit the driver currently enforces (dashed, nvidia-smi). Sitting at the limit is normal under heavy load. \"% of TDP\" (right axis). Sharp transients just before a black screen/reboot point to PSU or 12V connector issues.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -1942,7 +2851,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Power$|^Total Board Power \\(TBP\\)$|^GPU ASIC Power$|^GPU 12VHPWR Power$|^GPU 16-pin HVPWR Power$|^GPU PCIe \\+12V Input Power$|^GPU Core \\(NVVDD\\) Input Power \\(sum\\)$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT max(\"power\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Power$|^Total Board Power \\(TBP\\)$|^GPU ASIC Power$|^GPU 12VHPWR Power$|^GPU 16-pin HVPWR Power$|^GPU PCIe \\+12V Input Power$|^GPU Core \\(NVVDD\\) Input Power \\(sum\\)$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -1953,7 +2862,18 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^Total GPU Power \\[% of TDP\\]$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^Total GPU Power \\[% of TDP\\]$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "Power limit (GPU $tag_index)",
+                                           "query":  "SELECT last(\"power_limit\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval), \"index\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2033,6 +2953,35 @@
                                                                                                   }
                                                                                     }
                                                                                 ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Power limit/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "red"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.fillOpacity",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.lineStyle",
+                                                                                        "value":  {
+                                                                                                      "fill":  "dash",
+                                                                                                      "dash":  [
+                                                                                                                   10,
+                                                                                                                   10
+                                                                                                               ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
                                                              }
                                                          ]
                                        },
@@ -2057,7 +3006,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  33
+                                       "y":  46
                                    }
                    },
                    {
@@ -2077,7 +3026,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT mean(\"clock\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Clock$|^GPU Effective Clock$|^GPU Memory Clock$|^GPU Video Clock$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT mean(\"clock\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Clock$|^GPU Effective Clock$|^GPU Memory Clock$|^GPU Video Clock$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -2088,7 +3037,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Core Voltage$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT mean(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Core Voltage$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2182,7 +3131,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  41
+                                       "y":  54
                                    }
                    },
                    {
@@ -2202,7 +3151,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT mean(\"usage\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Core Load$|^GPU Memory Controller Load$|^GPU Bus Load$|^GPU D3D Usage$|^GPU Utilization$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT mean(\"usage\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Core Load$|^GPU Memory Controller Load$|^GPU Bus Load$|^GPU D3D Usage$|^GPU Utilization$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2282,14 +3231,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  41
+                                       "y":  54
                                    }
                    },
                    {
                        "id":  305,
                        "type":  "timeseries",
                        "title":  "VRAM in use",
-                       "description":  "Dedicated VRAM in use (peak per interval). Getting close to the card\u0027s total memory = VRAM exhaustion (stutter, texture pop-in, possible crash); see the Peak VRAM gauge for the percentage.",
+                       "description":  "Dedicated VRAM in use (peak per interval), with the card\u0027s total memory (dashed, nvidia-smi). Getting close to the total = VRAM exhaustion (stutter, texture pop-in, possible crash).",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -2302,7 +3251,18 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU D3D Memory Dedicated$|^GPU Memory Allocated$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU D3D Memory Dedicated$|^GPU Memory Allocated$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "Total VRAM (GPU $tag_index)",
+                                           "query":  "SELECT last(\"memory_total\") FROM \"nvidia_smi\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval), \"index\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2357,7 +3317,35 @@
                                                                        }
                                                         },
                                            "overrides":  [
-
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byRegexp",
+                                                                                 "options":  "/Total VRAM/"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "red"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.fillOpacity",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.lineStyle",
+                                                                                        "value":  {
+                                                                                                      "fill":  "dash",
+                                                                                                      "dash":  [
+                                                                                                                   10,
+                                                                                                                   10
+                                                                                                               ]
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             }
                                                          ]
                                        },
                        "options":  {
@@ -2381,7 +3369,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  49
+                                       "y":  62
                                    }
                    },
                    {
@@ -2401,7 +3389,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY \"readingName\"",
+                                           "query":  "SELECT max(\"temp\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY \"readingName\"",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2457,14 +3445,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  49
+                                       "y":  62
                                    }
                    },
                    {
                        "id":  307,
                        "type":  "state-timeline",
                        "title":  "GPU limit reasons",
-                       "description":  "What caps GPU boost at each moment (red = active). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve (normal briefly at high boost); Utilization = GPU not fully loaded (CPU-bound or menu/loading). Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.",
+                       "description":  "What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -2477,7 +3465,7 @@
                                                           },
                                            "refId":  "A",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT max(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -2488,7 +3476,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "Reliability Voltage (normal)",
-                                           "query":  "SELECT max(\"other\")*2 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" = \u0027Performance Limit - Reliability Voltage\u0027 GROUP BY time($__interval) fill(null)",
+                                           "query":  "SELECT max(\"other\")*2 FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" = \u0027Performance Limit - Reliability Voltage\u0027 GROUP BY time($__interval) fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2584,14 +3572,14 @@
                                        "h":  7,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  57
+                                       "y":  70
                                    }
                    },
                    {
                        "id":  308,
                        "type":  "timeseries",
                        "title":  "GPU PCIe link health",
-                       "description":  "Bars: PCIe link recoveries per interval, split into UNDER LOAD (red - link instability while gaming) and other (grey - normal idle power-saving speed changes, or the driver resetting the GPU after a fault), plus actual PCIe error counts. Line (right axis): link speed in GT/s. Only red bars or non-zero errors are a concern.",
+                       "description":  "Bars: PCIe link recoveries per interval by classification - SUSPECTED under load (red: GPU busy, link steady at its reference speed), during link-speed changes (grey: idle power saving, or a driver reset), at low load (blue), and unclassified (yellow: not enough fresh evidence, e.g. right after a restart or a data gap) - plus actual PCIe error counter increases (orange). Line (right axis): link speed in GT/s. Older data (before the classifier update) only has under load / other.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -2603,8 +3591,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "A",
-                                           "alias":  "Recoveries UNDER LOAD",
-                                           "query":  "SELECT sum(\"recoveries_under_load\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(0)",
+                                           "alias":  "Suspected (under load)",
+                                           "query":  "SELECT sum(\"recoveries_under_load\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"gpu\" =~ /^${gpu:regex}: / OR \"gpu\" = \u0027\u0027) GROUP BY time($__interval) fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -2614,8 +3602,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "B",
-                                           "alias":  "Recoveries (idle/speed change/reset)",
-                                           "query":  "SELECT sum(\"recoveries_other\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ GROUP BY time($__interval) fill(0)",
+                                           "alias":  "Link speed change / reset",
+                                           "query":  "SELECT sum(\"recoveries_link_transition\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"gpu\" =~ /^${gpu:regex}: / OR \"gpu\" = \u0027\u0027) GROUP BY time($__interval) fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -2625,8 +3613,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "C",
-                                           "alias":  "PCIe errors (all counters)",
-                                           "query":  "SELECT sum(\"d\") FROM (SELECT non_negative_difference(max(\"other\")) AS \"d\" FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^(Replay Count|Replay Rollover Count|Receiver Errors|Correctable Error Count|Non-Fatal Error Count|Fatal Error Count|Bad TLP Count|Bad DLLP Count|NAKs Received Count|NAKs Sent Count|LCRC Error Count|Unsupported Request Count|PCIe Lane [0-9]+ Errors)$/ GROUP BY time($__interval), \"readingName\") WHERE $timeFilter GROUP BY time($__interval) fill(0)",
+                                           "alias":  "Low load",
+                                           "query":  "SELECT sum(\"recoveries_low_load\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"gpu\" =~ /^${gpu:regex}: / OR \"gpu\" = \u0027\u0027) GROUP BY time($__interval) fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -2636,8 +3624,30 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "D",
+                                           "alias":  "Unclassified",
+                                           "query":  "SELECT sum(\"recoveries_unclassified\") FROM \"gpu_pcie_health\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND (\"gpu\" =~ /^${gpu:regex}: / OR \"gpu\" = \u0027\u0027) GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "E",
+                                           "alias":  "PCIe errors (all counters)",
+                                           "query":  "SELECT sum(\"d\") FROM (SELECT non_negative_difference(max(\"other\")) AS \"d\" FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^(Replay Count|Replay Rollover Count|Receiver Errors|Correctable Error Count|Non-Fatal Error Count|Fatal Error Count|Bad TLP Count|Bad DLLP Count|NAKs Received Count|NAKs Sent Count|LCRC Error Count|Unsupported Request Count|PCIe Lane [0-9]+ Errors)$/ GROUP BY time($__interval), \"readingName\") WHERE $timeFilter GROUP BY time($__interval) fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "F",
                                            "alias":  "Link speed",
-                                           "query":  "SELECT min(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^PCIe Link Speed$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT min(\"other\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^PCIe Link Speed$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -2695,7 +3705,7 @@
                                                              {
                                                                  "matcher":  {
                                                                                  "id":  "byName",
-                                                                                 "options":  "Recoveries UNDER LOAD"
+                                                                                 "options":  "Suspected (under load)"
                                                                              },
                                                                  "properties":  [
                                                                                     {
@@ -2710,7 +3720,7 @@
                                                              {
                                                                  "matcher":  {
                                                                                  "id":  "byName",
-                                                                                 "options":  "Recoveries (idle/speed change/reset)"
+                                                                                 "options":  "Link speed change / reset"
                                                                              },
                                                                  "properties":  [
                                                                                     {
@@ -2718,6 +3728,36 @@
                                                                                         "value":  {
                                                                                                       "mode":  "fixed",
                                                                                                       "fixedColor":  "text"
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "Low load"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "blue"
+                                                                                                  }
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "Unclassified"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "fixed",
+                                                                                                      "fixedColor":  "yellow"
                                                                                                   }
                                                                                     }
                                                                                 ]
@@ -2763,7 +3803,7 @@
                                                                                         "id":  "color",
                                                                                         "value":  {
                                                                                                       "mode":  "fixed",
-                                                                                                      "fixedColor":  "blue"
+                                                                                                      "fixedColor":  "purple"
                                                                                                   }
                                                                                     }
                                                                                 ]
@@ -2791,11 +3831,11 @@
                                        "h":  7,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  57
+                                       "y":  70
                                    }
                    },
                    {
-                       "id":  904,
+                       "id":  905,
                        "type":  "row",
                        "title":  "GPU power connector (WireView)",
                        "collapsed":  false,
@@ -2806,14 +3846,14 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  64
+                                       "y":  77
                                    }
                    },
                    {
                        "id":  361,
                        "type":  "timeseries",
                        "title":  "Pin currents (12V-2x6)",
-                       "description":  "Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.",
+                       "description":  "Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start. Software monitoring is informational: it cannot guarantee electrical safety and does not replace the WireView\u0027s own alarms or a correctly seated, rated cable.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -2913,14 +3953,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  65
+                                       "y":  78
                                    }
                    },
                    {
                        "id":  362,
                        "type":  "timeseries",
                        "title":  "Pin current imbalance",
-                       "description":  "Highest minus lowest pin current at the same moment (worst per interval). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.",
+                       "description":  "Highest minus lowest pin current at the same moment (worst per interval, compared within 10 s buckets). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector. Software monitoring is informational: it cannot guarantee electrical safety and does not replace the WireView\u0027s own alarms or a correctly seated, rated cable.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3020,7 +4060,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  65
+                                       "y":  78
                                    }
                    },
                    {
@@ -3185,14 +4225,14 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  73
+                                       "y":  86
                                    }
                    },
                    {
                        "id":  364,
                        "type":  "timeseries",
                        "title":  "Connector temperatures",
-                       "description":  "Every WireView temperature sensor (peak per interval): the two onboard sensors at the connector input and output, plus the two external probes if you connected them. A steady climb at constant load, or one sensor running well above the others, points to a hot pin or poor contact.",
+                       "description":  "Every WireView temperature sensor (peak per interval): the two onboard sensors at the connector input and output, plus the external probes if connected (an unconnected probe simply has no line). A steady climb at constant load, or one sensor running well above the others, points to a hot pin or poor contact.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3292,7 +4332,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  73
+                                       "y":  86
                                    }
                    },
                    {
@@ -3398,14 +4438,14 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  73
+                                       "y":  86
                                    }
                    },
                    {
                        "id":  366,
                        "type":  "state-timeline",
                        "title":  "WireView fault flags",
-                       "description":  "The WireView\u0027s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval). Any red here deserves a look at the cable and connector, even if the GPU kept running.",
+                       "description":  "The WireView\u0027s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval, empty = no data). Any red here deserves a look at the cable and connector, even if the GPU kept running. Software monitoring is informational: it cannot guarantee electrical safety and does not replace the WireView\u0027s own alarms or a correctly seated, rated cable.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3502,7 +4542,7 @@
                                        "h":  5,
                                        "w":  16,
                                        "x":  0,
-                                       "y":  81
+                                       "y":  94
                                    }
                    },
                    {
@@ -3602,11 +4642,11 @@
                                        "h":  5,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  81
+                                       "y":  94
                                    }
                    },
                    {
-                       "id":  905,
+                       "id":  906,
                        "type":  "row",
                        "title":  "CPU",
                        "collapsed":  false,
@@ -3617,14 +4657,14 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  86
+                                       "y":  99
                                    }
                    },
                    {
                        "id":  401,
                        "type":  "timeseries",
                        "title":  "CPU temperatures",
-                       "description":  "Control temperature, die/package and per-core temps (peak per interval). This CPU throttles around 95 C.",
+                       "description":  "Control temperature, die/package and per-core temps (peak per interval). This CPU family throttles around 95 C.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3724,7 +4764,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  87
+                                       "y":  100
                                    }
                    },
                    {
@@ -3823,14 +4863,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  87
+                                       "y":  100
                                    }
                    },
                    {
                        "id":  403,
                        "type":  "timeseries",
                        "title":  "CPU limit headroom (% of limit)",
-                       "description":  "How close the CPU is to each limit: PPT (package power), TDC (sustained current), EDC (peak current) and Thermal. 100% = that limit is holding clocks back. EDC at 100% around crashes can indicate an unstable PBO/Curve Optimizer setting.",
+                       "description":  "How close the CPU is to each limit: PPT (package power), TDC (sustained current), EDC (peak current) and Thermal. 100% = that limit is holding clocks back, which is normal boost behaviour. EDC at 100% exactly at crash times can point at an unstable PBO/Curve Optimizer setting.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -3931,7 +4971,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  95
+                                       "y":  108
                                    }
                    },
                    {
@@ -4042,7 +5082,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  95
+                                       "y":  108
                                    }
                    },
                    {
@@ -4165,14 +5205,14 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  103
+                                       "y":  116
                                    }
                    },
                    {
                        "id":  406,
                        "type":  "state-timeline",
                        "title":  "CPU throttling",
-                       "description":  "Red = active. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT EXT = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and power-limit-exceeded flags.",
+                       "description":  "Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT EXT = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -4281,11 +5321,11 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  103
+                                       "y":  116
                                    }
                    },
                    {
-                       "id":  906,
+                       "id":  907,
                        "type":  "row",
                        "title":  "System memory \u0026 DRAM",
                        "collapsed":  false,
@@ -4296,7 +5336,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  111
+                                       "y":  124
                                    }
                    },
                    {
@@ -4427,7 +5467,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  112
+                                       "y":  125
                                    }
                    },
                    {
@@ -4563,7 +5603,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  112
+                                       "y":  125
                                    }
                    },
                    {
@@ -4670,7 +5710,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  120
+                                       "y":  133
                                    }
                    },
                    {
@@ -4768,14 +5808,14 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  120
+                                       "y":  133
                                    }
                    },
                    {
                        "id":  505,
                        "type":  "state-timeline",
                        "title":  "DRAM PMIC fault flags",
-                       "description":  "DDR5 power-management-chip alarms per DIMM: over-temperature, over-voltage, under-voltage. Any red = memory power delivery tripped - a strong lead for random crashes.",
+                       "description":  "DDR5 power-management-chip alarms per DIMM: over-temperature, over-voltage, under-voltage (red = active, empty = no data). Any red = memory power delivery tripped - a strong lead for random crashes.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -4884,7 +5924,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  120
+                                       "y":  133
                                    }
                    },
                    {
@@ -4997,11 +6037,11 @@
                                        "h":  4,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  128
+                                       "y":  141
                                    }
                    },
                    {
-                       "id":  907,
+                       "id":  908,
                        "type":  "row",
                        "title":  "Power delivery, motherboard \u0026 cooling",
                        "collapsed":  false,
@@ -5012,7 +6052,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  132
+                                       "y":  145
                                    }
                    },
                    {
@@ -5043,7 +6083,7 @@
                                                           },
                                            "refId":  "B",
                                            "alias":  "$tag_readingName",
-                                           "query":  "SELECT min(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#\\d+\\]: / AND \"readingName\" =~ /^GPU 12VHPWR Voltage$|^GPU 16-pin HVPWR Voltage$|^GPU PCIe \\+12V Input Voltage$|^GPU 8-pin #\\d Input Voltage$/ GROUP BY time($__interval), \"readingName\" fill(null)",
+                                           "query":  "SELECT min(\"volt\") FROM \"hwinfo\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^${gpu:regex}: / AND \"readingName\" =~ /^GPU 12VHPWR Voltage$|^GPU 16-pin HVPWR Voltage$|^GPU PCIe \\+12V Input Voltage$|^GPU 8-pin #\\d Input Voltage$/ GROUP BY time($__interval), \"readingName\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -5131,7 +6171,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  133
+                                       "y":  146
                                    }
                    },
                    {
@@ -5240,7 +6280,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  133
+                                       "y":  146
                                    }
                    },
                    {
@@ -5338,7 +6378,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  141
+                                       "y":  154
                                    }
                    },
                    {
@@ -5445,14 +6485,14 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  141
+                                       "y":  154
                                    }
                    },
                    {
                        "id":  605,
                        "type":  "timeseries",
                        "title":  "Fans \u0026 pumps (RPM)",
-                       "description":  "Every fan/pump HWiNFO reports (motherboard headers, GPU, fan controllers). A fan or pump dropping to 0 RPM before a thermal crash is the smoking gun.",
+                       "description":  "Every fan/pump HWiNFO reports (motherboard headers, GPU, fan controllers). A fan or pump dropping to 0 RPM before a thermal crash is the smoking gun (some fans stop at idle on purpose).",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -5544,11 +6584,11 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  141
+                                       "y":  154
                                    }
                    },
                    {
-                       "id":  908,
+                       "id":  909,
                        "type":  "row",
                        "title":  "Storage",
                        "collapsed":  false,
@@ -5559,7 +6599,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  149
+                                       "y":  162
                                    }
                    },
                    {
@@ -5666,14 +6706,14 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  150
+                                       "y":  163
                                    }
                    },
                    {
                        "id":  702,
                        "type":  "timeseries",
-                       "title":  "Disk I/O (C:)",
-                       "description":  "Read/write throughput on the system drive. Heavy streaming right before a hitch/crash can indicate asset streaming or page-file pressure.",
+                       "title":  "Disk I/O (system drive)",
+                       "description":  "Read/write throughput on the Windows system drive. Heavy streaming right before a hitch/crash can indicate asset streaming or page-file pressure.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -5685,8 +6725,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "A",
-                                           "alias":  "Read",
-                                           "query":  "SELECT non_negative_derivative(mean(\"read_bytes\"), 1s) FROM \"diskio\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"name\" = \u0027C:\u0027 GROUP BY time($__interval) fill(null)",
+                                           "alias":  "Read $tag_name",
+                                           "query":  "SELECT non_negative_derivative(mean(\"read_bytes\"), 1s) FROM \"diskio\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"name\" =~ /^(C:)$/ GROUP BY time($__interval), \"name\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        },
@@ -5696,8 +6736,8 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "B",
-                                           "alias":  "Write",
-                                           "query":  "SELECT non_negative_derivative(mean(\"write_bytes\"), 1s) FROM \"diskio\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"name\" = \u0027C:\u0027 GROUP BY time($__interval) fill(null)",
+                                           "alias":  "Write $tag_name",
+                                           "query":  "SELECT non_negative_derivative(mean(\"write_bytes\"), 1s) FROM \"diskio\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"name\" =~ /^(C:)$/ GROUP BY time($__interval), \"name\" fill(null)",
                                            "rawQuery":  true,
                                            "resultFormat":  "time_series"
                                        }
@@ -5776,7 +6816,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  150
+                                       "y":  163
                                    }
                    },
                    {
@@ -5918,13 +6958,13 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  150
+                                       "y":  163
                                    }
                    },
                    {
-                       "id":  909,
+                       "id":  910,
                        "type":  "row",
-                       "title":  "Windows Event Log",
+                       "title":  "Windows Event Log \u0026 configuration changes",
                        "collapsed":  false,
                        "panels":  [
 
@@ -5933,14 +6973,14 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  157
+                                       "y":  170
                                    }
                    },
                    {
                        "id":  801,
                        "type":  "table",
                        "title":  "Windows Event Log (errors, GPU/hardware/power warnings)",
-                       "description":  "System and Application errors/criticals plus warnings from the GPU driver, Display (TDR), WHEA and Kernel-Power, newest first. Data_1/Data_2 hold details some drivers do not put in the message. Crash-relevant events are also drawn as red markers on every graph.",
+                       "description":  "System and Application errors/criticals, warnings from the GPU driver, Display (TDR), WHEA and Kernel-Power, and boot/shutdown events, newest first. Data_1/Data_2 hold details some drivers do not put in the message. Crash-relevant events are also drawn as red markers on every graph.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -6060,7 +7100,56 @@
                                        "h":  11,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  158
+                                       "y":  171
+                                   }
+                   },
+                   {
+                       "id":  802,
+                       "type":  "table",
+                       "title":  "Configuration changes \u0026 notes",
+                       "description":  "Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver/BIOS/Windows/hardware/power-limit changes), newest first. Also drawn as blue markers on every graph.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "query":  "SELECT \"title\" AS \"Change\", \"text\" AS \"Details\", \"kind\" AS \"Kind\", \"category\" AS \"Category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/ ORDER BY time DESC LIMIT 200",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "custom":  {
+                                                                           "align":  "auto",
+                                                                           "cellOptions":  {
+                                                                                               "type":  "auto"
+                                                                                           },
+                                                                           "inspect":  true
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "showHeader":  true,
+                                       "cellHeight":  "sm",
+                                       "footer":  {
+                                                      "show":  false
+                                                  }
+                                   },
+                       "gridPos":  {
+                                       "h":  7,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  182
                                    }
                    }
                ],
@@ -6109,6 +7198,29 @@
                                         "multi":  false,
                                         "refresh":  1,
                                         "regex":  "",
+                                        "sort":  1,
+                                        "options":  [
+
+                                                    ]
+                                    },
+                                    {
+                                        "name":  "gpu",
+                                        "label":  "GPU",
+                                        "type":  "query",
+                                        "datasource":  {
+                                                           "type":  "influxdb",
+                                                           "uid":  "${ds}"
+                                                       },
+                                        "definition":  "SHOW TAG VALUES FROM \"hwinfo\" WITH KEY = \"sensorName\" WHERE \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#[0-9]+\\]: /",
+                                        "query":  "SHOW TAG VALUES FROM \"hwinfo\" WITH KEY = \"sensorName\" WHERE \"host\" =~ /^$host$/ AND \"sensorName\" =~ /^d?GPU \\[#[0-9]+\\]: /",
+                                        "current":  {
+
+                                                    },
+                                        "hide":  0,
+                                        "includeAll":  false,
+                                        "multi":  false,
+                                        "refresh":  2,
+                                        "regex":  "/^(d?GPU \\[#[0-9]+\\]):/",
                                         "sort":  1,
                                         "options":  [
 

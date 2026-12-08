@@ -1,79 +1,149 @@
 <#
 .SYNOPSIS
-Removes the telegraf service and (unless -KeepFiles) its install folder.
-With -Local, also removes the InfluxDB and Grafana that install.ps1 -Local put on this PC.
+Removes what wintelefluxana installed on this PC, using the install manifest
+(C:\ProgramData\wintelefluxana\install-manifest.json) to know exactly what that is.
 
 .DESCRIPTION
-Without -Local, data in your InfluxDB server and the Grafana dashboard are not touched.
+Removed: the wintelefluxana Telegraf service, its program folder, its config (which holds the
+InfluxDB credentials), logs and backups; for a -Local install also the InfluxDB/Grafana
+scheduled tasks, their firewall rule and their program folders.
 
-With -Local: stops and removes the "wintelefluxana InfluxDB" / "wintelefluxana Grafana"
-scheduled tasks, the Grafana firewall rule and the programs in C:\Program Files\wintelefluxana.
-The collected data, Grafana settings and dashboard in C:\ProgramData\wintelefluxana are KEPT
-unless you also pass -RemoveData.
+Kept unless -RemoveData: the local InfluxDB data and Grafana settings/dashboards (-Local installs).
+Data in a remote InfluxDB/Grafana is never touched.
+
+Never removed: anything not recorded in the manifest. A service is only removed if it still
+runs the recorded program; every folder is checked (no drive roots or system folders, and it
+must sit inside the recorded install/data root) before it is deleted.
+
+Installs made before the manifest existed (service "telegraf" in C:\Program Files\Telegraf) are
+removed only when their telegraf.conf carries the wintelefluxana header.
+
+Exit codes: 0 done | 1 error | 2 not elevated.
 
 .EXAMPLE
-.\uninstall.ps1                       # Telegraf only
-.\uninstall.ps1 -Local                # + local InfluxDB/Grafana programs (data kept)
-.\uninstall.ps1 -Local -RemoveData    # everything, including the collected history
+.\uninstall.ps1                 # everything except local InfluxDB/Grafana data
+.\uninstall.ps1 -RemoveData     # also the local InfluxDB data and Grafana settings
+.\uninstall.ps1 -WhatIf         # show what would be removed
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$InstallDir = 'C:\Program Files\Telegraf',
-    [switch]$KeepFiles,
-    [switch]$Local,
     [switch]$RemoveData,
+    [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'),
+    [switch]$KeepFiles,                       # remove services/tasks only; leave program and data folders
+    [switch]$Local,                           # accepted for compatibility (the manifest says whether a local stack exists)
     [string]$LocalInstallRoot = (Join-Path $env:ProgramFiles 'wintelefluxana'),
-    [string]$LocalDataRoot = (Join-Path $env:ProgramData 'wintelefluxana'),
-    [string]$TaskPrefix = 'wintelefluxana'
+    [string]$TaskPrefix = 'wintelefluxana'    # pre-manifest -Local installs only
 )
 $ErrorActionPreference = 'Stop'
-Import-Module CimCmdlets -WhatIf:$false -ErrorAction SilentlyContinue   # avoids -WhatIf noise from the module auto-loading
+$wi = $WhatIfPreference; $WhatIfPreference = $false     # module loading would otherwise print -WhatIf noise
+Import-Module CimCmdlets -ErrorAction SilentlyContinue
+Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force
+$WhatIfPreference = $wi
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) { throw 'Run from an elevated PowerShell.' }
-$svc = Get-Service telegraf -ErrorAction SilentlyContinue
-if ($svc -and $PSCmdlet.ShouldProcess('telegraf service', 'Stop and remove')) {
-    if ($svc.Status -ne 'Stopped') { Stop-Service telegraf -Force }
-    & sc.exe delete telegraf | Out-Null
-    Write-Host 'Removed telegraf service'
-}
-if (-not $KeepFiles -and (Test-Path $InstallDir) -and $PSCmdlet.ShouldProcess($InstallDir, 'Delete folder')) {
-    Remove-Item $InstallDir -Recurse -Force
-    Write-Host "Deleted $InstallDir"
-}
+if (-not $isAdmin -and -not $WhatIfPreference) { Write-Host 'Run from an elevated PowerShell.' -ForegroundColor Red; exit 2 }
 
-if (-not $Local) {
-    if ($RemoveData) { Write-Warning '-RemoveData only applies together with -Local.' }
-    return
-}
-
-foreach ($name in "$TaskPrefix Grafana", "$TaskPrefix InfluxDB") {
-    if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess("scheduled task '$name'", 'Stop and remove')) {
-        Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $name -Confirm:$false
-        Write-Host "Removed scheduled task '$name'"
+function Info([string]$m) { Write-Host "  $m" }
+function Remove-OwnedService([string]$name, [string]$binary) {
+    $s = Get-ServiceInfo $name
+    if (-not $s) { return }
+    if ($binary -and $s.PathName -notlike "*$binary*") { Write-Warning "Service '$name' no longer runs $binary ($($s.PathName)); left untouched."; return }
+    if ($PSCmdlet.ShouldProcess("service '$name'", 'Stop and remove')) {
+        if ($s.State -ne 'Stopped') { Stop-Service -Name $name -Force }
+        $null = Invoke-Native 'sc.exe' @('delete', $name) "Removing service $name"
+        Info "Removed service '$name'"
     }
 }
-# Grafana's plugins run as separate processes: stop everything still running from the stack's folders.
-$roots = @($LocalInstallRoot, $LocalDataRoot) | ForEach-Object { $_.TrimEnd('\') + '\' }
-Get-CimInstance Win32_Process | Where-Object {
-    $p = $_.ExecutablePath; $p -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
-} | ForEach-Object { if ($PSCmdlet.ShouldProcess("$($_.Name) (pid $($_.ProcessId))", 'Stop')) { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
-Start-Sleep -Seconds 2
+function Stop-ProcessesUnder([string[]]$roots) {
+    $roots = @($roots | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' })
+    if (-not $roots.Count) { return }
+    Get-CimInstance Win32_Process | Where-Object {
+        $p = $_.ExecutablePath; $p -and @($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+    } | ForEach-Object { if ($PSCmdlet.ShouldProcess("$($_.Name) (pid $($_.ProcessId))", 'Stop')) { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+}
+function Remove-Folder([string]$path, [string[]]$under, [string]$what) {
+    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return }
+    if (-not (Test-SafeRemovalPath -Path $path -Under $under)) { Write-Warning "Not deleting '$path': it is not a safe, project-owned folder."; return }
+    if ($PSCmdlet.ShouldProcess($path, "Delete folder ($what)")) { Remove-SafePath -Path $path -Under $under; Info "Deleted $path" }
+}
 
-Get-NetFirewallRule -DisplayName "$TaskPrefix Grafana*" -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($PSCmdlet.ShouldProcess("firewall rule '$($_.DisplayName)'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Write-Host "Removed firewall rule '$($_.DisplayName)'" }
-}
-if ((Test-Path $LocalInstallRoot) -and $PSCmdlet.ShouldProcess($LocalInstallRoot, 'Delete folder')) {
-    Remove-Item $LocalInstallRoot -Recurse -Force
-    Write-Host "Deleted $LocalInstallRoot"
-}
-if (Test-Path $LocalDataRoot) {
-    if ($RemoveData) {
-        if ($PSCmdlet.ShouldProcess($LocalDataRoot, 'Delete folder (all collected data and Grafana settings)')) {
-            Remove-Item $LocalDataRoot -Recurse -Force
-            Write-Host "Deleted $LocalDataRoot"
+$failed = $false
+try {
+    $manifestPath = Get-WtfManifestPath -DataRoot $DataRoot
+    $m = Read-WtfManifest -Path $manifestPath
+    if ($m) {
+        Write-Host "Removing wintelefluxana $($m.version) ($($m.mode) install, recorded $($m.installedAt))" -ForegroundColor Cyan
+        foreach ($s in @($m.services)) { Remove-OwnedService $s.name $s.binary }
+        foreach ($t in @($m.scheduledTasks) | Where-Object { $_ }) {
+            if ((Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess("scheduled task '$t'", 'Stop and remove')) {
+                Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $t -Confirm:$false
+                Info "Removed scheduled task '$t'"
+            }
+        }
+        if ($m.mode -eq 'local') {
+            Stop-ProcessesUnder @($m.paths.localInfluxDb, $m.paths.localGrafana)   # Grafana plugins run as separate processes
+            if (-not $WhatIfPreference) { Start-Sleep -Seconds 2 }
+        }
+        foreach ($r in @($m.firewallRules) | Where-Object { $_ }) {
+            Get-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($PSCmdlet.ShouldProcess("firewall rule '$r'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Info "Removed firewall rule '$r'" }
+            }
+        }
+        if (-not $KeepFiles) {
+            $installRoot = $m.paths.installRoot; $dataRoot = $m.paths.dataRoot
+            Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files'
+            Remove-Folder $m.paths.localInfluxDb @($installRoot) 'local InfluxDB program files'
+            Remove-Folder $m.paths.localGrafana @($installRoot) 'local Grafana program files'
+            if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
+            # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
+            Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups'
+            if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) { Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue }
+            if ($RemoveData) { Remove-Folder $dataRoot $null 'all local data (InfluxDB history, Grafana settings)' }
+            elseif (@(Get-ChildItem -LiteralPath $dataRoot -Force -ErrorAction SilentlyContinue).Count) { Info "Kept $dataRoot (local InfluxDB data / Grafana settings). Re-run with -RemoveData to delete it." }
+            else { Remove-Folder $dataRoot $null 'empty data folder' }
         }
     } else {
-        Write-Host "Kept $LocalDataRoot (collected data, Grafana settings). Re-run with -RemoveData to delete it."
+        # ---- installs from before the manifest existed
+        $found = $false
+        $legacy = Get-ServiceInfo 'telegraf'
+        if ($legacy) {
+            $conf = Get-ServiceConfigPath $legacy.PathName
+            if (Test-WintelefluxanaConfig $conf) {
+                $found = $true
+                Write-Host "Removing the pre-manifest wintelefluxana install (service 'telegraf', $conf)" -ForegroundColor Cyan
+                Remove-OwnedService 'telegraf' $null
+                if (-not $KeepFiles) {
+                    $dir = Split-Path -Parent $conf
+                    $known = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|telegraf\.conf(\.bak-\d{8}-\d{6})?|telegraf(\.\d{4}-\d{2}-\d{2}-\d+)?\.log(\.\d+)?)$'
+                    $others = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $known })
+                    if ($others.Count) { Write-Warning "Left $dir in place: it contains files wintelefluxana did not create." } else { Remove-Folder $dir $null 'old Telegraf install' }
+                }
+            } else { Write-Warning "Service 'telegraf' is not a wintelefluxana install ($($legacy.PathName)); left untouched." }
+        }
+        foreach ($name in "$TaskPrefix Grafana", "$TaskPrefix InfluxDB") {
+            if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess("scheduled task '$name'", 'Stop and remove')) {
+                $found = $true
+                Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+                Info "Removed scheduled task '$name'"
+            }
+        }
+        if ($found -or $Local) {
+            Stop-ProcessesUnder @((Join-Path $LocalInstallRoot 'influxdb'), (Join-Path $LocalInstallRoot 'grafana'))
+            Get-NetFirewallRule -DisplayName "$TaskPrefix Grafana (TCP *)" -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($PSCmdlet.ShouldProcess("firewall rule '$($_.DisplayName)'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Info "Removed firewall rule '$($_.DisplayName)'" }
+            }
+            if (-not $KeepFiles) {
+                Remove-Folder (Join-Path $LocalInstallRoot 'influxdb') @($LocalInstallRoot) 'local InfluxDB program files'
+                Remove-Folder (Join-Path $LocalInstallRoot 'grafana') @($LocalInstallRoot) 'local Grafana program files'
+                if ($RemoveData) { Remove-Folder $DataRoot $null 'all local data' }
+                elseif (Test-Path -LiteralPath $DataRoot) { Info "Kept $DataRoot (collected data, Grafana settings). Re-run with -RemoveData to delete it." }
+            }
+        }
+        if (-not $found -and -not $Local) { Write-Host 'No wintelefluxana installation found on this PC.' }
     }
+} catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    $failed = $true
 }
+if ($failed) { exit 1 }

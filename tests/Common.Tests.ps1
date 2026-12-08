@@ -1,0 +1,122 @@
+# Unit tests for scripts/Wtf.Common.psm1 and scripts/HardwareProfile.psm1 (no admin, no network).
+BeforeAll {
+    $script:Repo = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'scripts\HardwareProfile.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    $script:Telegraf = Get-TestTelegraf
+}
+
+Describe 'TOML string escaping' {
+    $cases = @(
+        @{ V = 'plain' }, @{ V = 'with "quotes"' }, @{ V = 'back\slash' }, @{ V = 'dollar $HOME and ${VAR} and $$' },
+        @{ V = "tab`tnewline`nreturn`r" }, @{ V = 'unicode ' + [char]0xE9 + ' ' + [char]0xFC + ' ' + [char]0x6F22 + [char]0x5B57 }, @{ V = '' }, @{ V = 'ctrl' + [char]1 + 'x' }
+    )
+    It 'round-trips <V>' -TestCases $cases {
+        param($V)
+        ConvertFrom-TomlString (ConvertTo-TomlString $V) | Should -BeExactly $V
+    }
+    It 'doubles $ so Telegraf does not expand environment variables' {
+        ConvertTo-TomlString 'a$b' | Should -BeExactly '"a$$b"'
+    }
+    It 'survives Telegraf''s own parser for <V>' -TestCases $cases {
+        param($V)
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        if ($V -eq '') { Set-ItResult -Skipped -Because 'Telegraf drops empty tags'; return }
+        $body = "[agent]`n  omit_hostname = true`n[[inputs.mock]]`n  metric_name = ""m""`n  [inputs.mock.tags]`n    v = $(ConvertTo-TomlString $V)`n  [[inputs.mock.constant]]`n    name = ""x""`n    value = 1`n"
+        $m = @(Invoke-TelegrafOnce -Telegraf $script:Telegraf -ConfigBody $body)
+        $m[0].tags.v | Should -BeExactly $V
+    }
+}
+
+Describe 'Get-TelegrafSecret' {
+    It 'reads an escaped password and ignores the ${INFLUX_PASSWORD} placeholder' {
+        $d = New-TestDirectory 'sec'
+        $f = Join-Path $d 'a.conf'
+        Set-Content -LiteralPath $f -Value "  password = `"`${INFLUX_PASSWORD}`"`n" -Encoding utf8
+        Get-TelegrafSecret $f | Should -BeNullOrEmpty
+        Set-Content -LiteralPath $f -Value "[[outputs.influxdb]]`n  password = $(ConvertTo-TomlString 'p"w$1\')`n" -Encoding utf8
+        $s = Get-TelegrafSecret $f
+        $s.Kind | Should -Be 'password'; $s.Value | Should -BeExactly 'p"w$1\'
+    }
+}
+
+Describe 'URL checks' {
+    It 'rejects credentials in the URL' { { Protect-Url 'http://user:pw@host:8086' } | Should -Throw }
+    It 'rejects non-http schemes' { { Protect-Url 'ftp://host' } | Should -Throw }
+    It 'accepts http and https' { Protect-Url 'https://influx.example:8086/' | Should -Not -BeNullOrEmpty }
+    It 'flags plain http to a remote host as insecure' { Test-InsecureTransport 'http://influx.example:8086' | Should -BeTrue }
+    It 'does not flag https' { Test-InsecureTransport 'https://influx.example:8086' | Should -BeFalse }
+}
+
+Describe 'Test-SafeRemovalPath' {
+    $bad = @(
+        @{ P = '' }, @{ P = 'C:\' }, @{ P = 'C:' }, @{ P = $env:SystemRoot }, @{ P = $env:ProgramFiles }, @{ P = $env:ProgramData },
+        @{ P = $env:USERPROFILE }, @{ P = (Split-Path -Parent $env:USERPROFILE) }, @{ P = '\\server\share\x\y' }, @{ P = 'C:\Program Files\*' },
+        @{ P = (Join-Path $env:SystemRoot 'System32\drivers') }
+    )
+    It 'refuses <P>' -TestCases $bad { param($P) Test-SafeRemovalPath -Path $P | Should -BeFalse }
+    It 'accepts a project folder' { Test-SafeRemovalPath -Path (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf') | Should -BeTrue }
+    It 'enforces -Under' {
+        $root = Join-Path $env:ProgramData 'wintelefluxana'
+        Test-SafeRemovalPath -Path (Join-Path $root 'telegraf') -Under $root | Should -BeTrue
+        Test-SafeRemovalPath -Path (Join-Path $env:ProgramData 'Other\x') -Under $root | Should -BeFalse
+        Test-SafeRemovalPath -Path ($root + '-evil\x') -Under $root | Should -BeFalse
+        Test-SafeRemovalPath -Path (Join-Path $root '..\Other\x') -Under $root | Should -BeFalse
+    }
+}
+
+Describe 'Install manifest' {
+    It 'round-trips and carries no secrets' {
+        $d = New-TestDirectory 'man'
+        $p = Join-Path $d 'install-manifest.json'
+        $m = New-WtfManifest -Mode remote -Paths @{ installDir = 'C:\x'; dataDir = 'C:\y' } -Services @([ordered]@{ name = 'wintelefluxana-telegraf'; binary = 'C:\x\telegraf.exe' }) `
+            -Settings @{ influxUrl = 'http://h:8086'; username = 'u' }
+        Write-WtfManifest -Manifest $m -Path $p -SkipAcl
+        $r = Read-WtfManifest -Path $p
+        $r.product | Should -Be 'wintelefluxana'
+        $r.services[0].name | Should -Be 'wintelefluxana-telegraf'
+        $r.updatedAt | Should -Match 'Z$|[+-]\d\d:\d\d$'
+    }
+    It 'refuses to write a credential field' {
+        $d = New-TestDirectory 'man2'
+        $m = New-WtfManifest -Settings @{ password = 'x' }
+        { Write-WtfManifest -Manifest $m -Path (Join-Path $d 'm.json') -SkipAcl } | Should -Throw
+    }
+    It 'refuses a manifest from a newer schema' {
+        $d = New-TestDirectory 'man3'
+        $p = Join-Path $d 'm.json'
+        Set-Content -LiteralPath $p -Value '{"schemaVersion": 999, "product": "wintelefluxana"}'
+        { Read-WtfManifest -Path $p } | Should -Throw
+    }
+}
+
+Describe 'Hardware profiles' {
+    BeforeDiscovery { $profiles = @(Get-ChildItem (Join-Path (Split-Path -Parent $PSScriptRoot) 'tests\fixtures\profiles') -Filter *.json | ForEach-Object { @{ Path = $_.FullName; Name = $_.Name } }) }
+    It '<Name> loads, migrates to the current schema and validates' -TestCases $profiles {
+        param($Path)
+        $p = Read-HardwareProfile -Path $Path
+        $p.SchemaVersion | Should -Be 1
+        @(Test-HardwareProfile $p).Count | Should -Be 0
+        @($p.Readings).Count | Should -BeGreaterThan 50
+    }
+    It 'rejects a profile without readings' {
+        @(Test-HardwareProfile ([pscustomobject]@{ SchemaVersion = 1; ComputerName = 'X'; Readings = @() })).Count | Should -BeGreaterThan 0
+    }
+    It 'Protect-ProfileIdentity removes drive serials and the computer name' {
+        $p = [pscustomobject]@{ SchemaVersion = 1; ComputerName = 'SECRET-PC'; Readings = @(
+                [pscustomobject]@{ Sensor = 'S.M.A.R.T.: Samsung SSD 980 PRO 2TB (S9ZZ12345678X) [C:]'; Reading = 'Drive Temperature'; Field = 'temp' }
+                [pscustomobject]@{ Sensor = 'CPU [#0]: AMD Ryzen'; Reading = 'Core 0'; Field = 'clock' }) }
+        $j = Protect-ProfileIdentity -Profile $p | ConvertTo-Json -Depth 10
+        $j | Should -Not -Match 'S9ZZ12345678X'
+        $j | Should -Not -Match 'SECRET-PC'
+        $j | Should -Match 'Samsung SSD 980 PRO 2TB \(SERIAL\) \[C:\]'
+    }
+    It 'ConvertTo-HardwareProfile is deterministic apart from the timestamp' {
+        $r = @([pscustomobject]@{ SensorName = 'CPU [#0]: AMD Ryzen 7 9800X3D'; ReadingName = 'CPU (Tctl/Tdie)'; Type = 'temp'; Unit = 'C' }
+               [pscustomobject]@{ SensorName = 'dGPU [#0]: NVIDIA GeForce RTX 5090'; ReadingName = 'GPU Temperature'; Type = 'temp'; Unit = 'C' })
+        $a = ConvertTo-HardwareProfile -Readings $r -ComputerName X -SystemDrive C: -NvidiaSmiAvailable:$false | ConvertTo-Json -Depth 10
+        $b = ConvertTo-HardwareProfile -Readings $r -ComputerName X -SystemDrive C: -NvidiaSmiAvailable:$false | ConvertTo-Json -Depth 10
+        ($a -replace '"GeneratedAt":\s*"[^"]*"') | Should -BeExactly ($b -replace '"GeneratedAt":\s*"[^"]*"')
+    }
+}

@@ -1,0 +1,350 @@
+# Shared helpers for wintelefluxana: secrets, TOML escaping, restricted files, safe paths,
+# the installation manifest, pinned dependency downloads and native-process handling.
+# Windows PowerShell 5.1 compatible; no external modules.
+
+$script:RepoRoot = Split-Path -Parent $PSScriptRoot
+$script:AdminSids = @('S-1-5-18', 'S-1-5-32-544')     # LocalSystem, BUILTIN\Administrators
+
+# ------------------------------------------------------------------ version
+function Get-WtfVersion {
+    <# The release version (VERSION file written by the release build), else "dev". #>
+    $f = Join-Path $script:RepoRoot 'VERSION'
+    if (Test-Path $f) { $v = (Get-Content $f -TotalCount 1).Trim(); if ($v) { return $v } }
+    'dev'
+}
+
+# ------------------------------------------------------------------ secrets
+function ConvertFrom-SecureStringPlain {
+    <# SecureString -> plain string. Frees (and zeroes) the unmanaged BSTR copy immediately. #>
+    param([securestring]$SecureString)
+    if (-not $SecureString -or $SecureString.Length -eq 0) { return '' }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureString)
+    try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+function ConvertTo-TomlString {
+    <#
+    Quotes a value as a TOML basic string that Telegraf reads back unchanged:
+    TOML escapes for \ " and control characters, and "$" doubled because Telegraf expands
+    $VAR / ${VAR} in its config and turns "$$" into "$" (verified with Telegraf 1.40).
+    #>
+    param([AllowEmptyString()][string]$Value)
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('"')
+    foreach ($ch in $Value.ToCharArray()) {
+        switch ([int]$ch) {
+            0x5C { [void]$sb.Append('\\'); continue }
+            0x22 { [void]$sb.Append('\"'); continue }
+            0x24 { [void]$sb.Append('$$'); continue }
+            0x08 { [void]$sb.Append('\b'); continue }
+            0x09 { [void]$sb.Append('\t'); continue }
+            0x0A { [void]$sb.Append('\n'); continue }
+            0x0C { [void]$sb.Append('\f'); continue }
+            0x0D { [void]$sb.Append('\r'); continue }
+            default {
+                if ([int]$ch -lt 0x20 -or [int]$ch -eq 0x7F) { [void]$sb.AppendFormat('\u{0:X4}', [int]$ch) } else { [void]$sb.Append($ch) }
+            }
+        }
+    }
+    [void]$sb.Append('"')
+    $sb.ToString()
+}
+
+function ConvertFrom-TomlString {
+    <# Inverse of ConvertTo-TomlString (used to reuse the secret of an existing managed config). #>
+    param([Parameter(Mandatory)][string]$Quoted)
+    if ($Quoted.Length -lt 2 -or $Quoted[0] -ne '"' -or $Quoted[-1] -ne '"') { throw 'Not a TOML basic string.' }
+    $s = $Quoted.Substring(1, $Quoted.Length - 2)
+    $sb = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt $s.Length; $i++) {
+        $c = $s[$i]
+        if ($c -eq '$' -and $i + 1 -lt $s.Length -and $s[$i + 1] -eq '$') { [void]$sb.Append('$'); $i++; continue }
+        if ($c -ne '\') { [void]$sb.Append($c); continue }
+        $i++; if ($i -ge $s.Length) { throw 'Dangling escape in TOML string.' }
+        switch -CaseSensitive ($s[$i]) {
+            '\' { [void]$sb.Append('\') } '"' { [void]$sb.Append('"') } 'b' { [void]$sb.Append([char]8) }
+            't' { [void]$sb.Append("`t") } 'n' { [void]$sb.Append("`n") } 'f' { [void]$sb.Append([char]12) } 'r' { [void]$sb.Append("`r") }
+            'u' { [void]$sb.Append([char][Convert]::ToInt32($s.Substring($i + 1, 4), 16)); $i += 4 }
+            default { throw "Unsupported TOML escape \$($s[$i])." }
+        }
+    }
+    $sb.ToString()
+}
+
+function Get-TelegrafSecret {
+    <# Reads the password/token wintelefluxana wrote into an installed telegraf.conf (or $null). #>
+    param([Parameter(Mandatory)][string]$ConfigPath)
+    if (-not (Test-Path -LiteralPath $ConfigPath)) { return $null }
+    foreach ($line in [IO.File]::ReadAllLines($ConfigPath)) {
+        if ($line -match '^\s*(password|token)\s*=\s*("(?:[^"\\]|\\.)*")') {
+            $v = ConvertFrom-TomlString $Matches[2]
+            if ($v -and $v -notmatch '^\$\{INFLUX_') { return [pscustomobject]@{ Kind = $Matches[1]; Value = $v } }
+        }
+    }
+    $null
+}
+
+function Protect-Url {
+    <# Rejects URLs that embed credentials (user:pass@host) so they never reach logs or manifests. #>
+    param([Parameter(Mandatory)][string]$Url)
+    $u = $null
+    if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin 'http', 'https') { throw "Not an http(s) URL: '$Url'." }
+    if ($u.UserInfo) { throw 'Do not put credentials in the URL; pass -Username/-Password or -Token instead.' }
+    $Url.TrimEnd('/')
+}
+
+function Test-InsecureTransport {
+    <# True when credentials would cross the network unencrypted (http:// to a non-loopback host). #>
+    param([Parameter(Mandatory)][string]$Url)
+    $u = [uri]$Url
+    $u.Scheme -eq 'http' -and -not ($u.IsLoopback -or $u.Host -eq 'localhost')
+}
+
+# ------------------------------------------------------------------ files and ACLs
+function New-AdminOnlySecurity([switch]$Directory) {
+    $sec = if ($Directory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+    $sec.SetAccessRuleProtection($true, $false)
+    $inherit = if ($Directory) { [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
+    foreach ($sid in $script:AdminSids) {
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            (New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', $inherit, 'None', 'Allow')))
+    }
+    $sec
+}
+
+function New-RestrictedDirectory {
+    <#
+    Creates a directory readable only by SYSTEM and Administrators (ACL applied at creation, so
+    nothing is ever written into it with a broader ACL). An existing directory gets the same ACL.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$SkipAcl)
+    if ($SkipAcl) { [void][IO.Directory]::CreateDirectory($Path); return (Get-Item -LiteralPath $Path) }
+    if (Test-Path -LiteralPath $Path) { Set-Acl -LiteralPath $Path -AclObject (New-AdminOnlySecurity -Directory) }
+    else { [void][IO.Directory]::CreateDirectory($Path, (New-AdminOnlySecurity -Directory)) }
+    Get-Item -LiteralPath $Path
+}
+
+function Write-RestrictedFile {
+    <# Writes UTF-8 (no BOM) text to a file that is SYSTEM/Administrators-only BEFORE any byte is written. #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Content, [switch]$SkipAcl)
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($Content)
+    if ($SkipAcl) { [IO.File]::WriteAllBytes($Path, $bytes); return }
+    $fs = [IO.File]::Create($Path, 4096, [IO.FileOptions]::None, (New-AdminOnlySecurity))
+    try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+}
+
+function Write-Utf8File {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Content)
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+    [IO.File]::WriteAllText($Path, $Content, (New-Object Text.UTF8Encoding $false))
+}
+
+function Test-AdminOnlyAcl {
+    <# True when only SYSTEM/Administrators (and optionally TrustedInstaller) can write the path. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $allowed = $script:AdminSids + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $writeRights = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData'
+    foreach ($r in (Get-Acl -LiteralPath $Path).Access) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($r.IdentityReference)" }
+        if ($sid -in $allowed -or $sid -eq 'S-1-3-0') { continue }   # CREATOR OWNER only applies to new children
+        if (($r.FileSystemRights -band $writeRights) -ne 0) { return $false }
+    }
+    $true
+}
+
+# ------------------------------------------------------------------ path safety
+function Test-SafeRemovalPath {
+    <#
+    True only for paths that are safe to delete recursively: absolute, local, not a drive root,
+    not a system or profile directory (or a parent of one), and at least two levels deep.
+    Pass -Under to also require the path to sit inside one of the given roots.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Path, [string[]]$Under)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    if ($Path -match '[*?]' -or $Path -notmatch '^[A-Za-z]:\\') { return $false }   # fully qualified local paths only (not UNC, not drive-relative 'C:x')
+    try { $full = [IO.Path]::GetFullPath($Path).TrimEnd('\') } catch { return $false }
+    if (-not [IO.Path]::IsPathRooted($Path) -or $full -notmatch '^[A-Za-z]:\\') { return $false }
+    if (($full.Substring(3).Split('\') | Where-Object { $_ }).Count -lt 2) { return $false }
+    $protected = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:ProgramW6432,
+        $env:USERPROFILE, $env:PUBLIC, $env:APPDATA, $env:LOCALAPPDATA, (Split-Path -Parent $env:USERPROFILE),
+        (Join-Path $env:SystemDrive 'Users'), (Join-Path $env:SystemDrive 'Windows'), (Join-Path $env:SystemDrive 'Program Files'),
+        (Join-Path $env:SystemDrive 'Program Files (x86)'), (Join-Path $env:SystemDrive 'ProgramData')) |
+        Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') }
+    foreach ($p in $protected) {
+        if ($full -ieq $p) { return $false }
+        if ($p.StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }   # parent of a protected dir
+    }
+    if ($full.StartsWith([IO.Path]::GetFullPath($env:SystemRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($Under) {
+        $inside = $false
+        foreach ($root in $Under) {
+            $r = [IO.Path]::GetFullPath($root).TrimEnd('\')
+            if ($full -ieq $r -or $full.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase)) { $inside = $true }
+        }
+        if (-not $inside) { return $false }
+    }
+    $true
+}
+
+function Remove-SafePath {
+    <# Recursive delete guarded by Test-SafeRemovalPath; throws instead of deleting an unsafe path. #>
+    param([Parameter(Mandatory)][string]$Path, [string[]]$Under)
+    if (-not (Test-SafeRemovalPath -Path $Path -Under $Under)) { throw "Refusing to delete '$Path': not a safe, project-owned path." }
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force }
+}
+
+# ------------------------------------------------------------------ native processes
+function Invoke-Native {
+    <#
+    Runs a native program. Windows PowerShell 5.1 turns anything a program writes to stderr into an
+    error record, which $ErrorActionPreference = 'Stop' makes fatal - and Telegraf writes normal
+    warnings ("W! ...") to stderr. So run with 'Continue', capture everything, and judge by exit code.
+    #>
+    param([Parameter(Mandatory)][string]$Exe, [string[]]$Arguments, [string]$What = $Exe, [switch]$Quiet)
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $out = & $Exe @Arguments 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $eap }
+    if ($code -ne 0) {
+        if (-not $Quiet) { $out | Where-Object { $_ -match '\S' } | Select-Object -Last 15 | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow } }
+        throw "$What failed (exit code $code)."
+    }
+    $out
+}
+
+# ------------------------------------------------------------------ dependencies
+function Get-WtfDependency {
+    <# Pinned metadata for one dependency from dependencies.json. #>
+    param([Parameter(Mandatory)][string]$Name, [string]$ManifestPath = (Join-Path $script:RepoRoot 'dependencies.json'))
+    $all = (Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json).dependencies
+    $d = $all.$Name
+    if (-not $d) { throw "Unknown dependency '$Name' in $ManifestPath." }
+    $d
+}
+
+function Test-FileSignature {
+    <# Fails closed: the file must carry a valid Authenticode signature whose subject contains Publisher. #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Publisher)
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch [regex]::Escape($Publisher)) {
+        throw "Signature check failed for $(Split-Path -Leaf $Path): status $($sig.Status), signer '$($sig.SignerCertificate.Subject)', expected '$Publisher'."
+    }
+    $sig.SignerCertificate.Subject
+}
+
+function Save-WtfDependency {
+    <#
+    Downloads a pinned dependency into Directory and verifies it (fail-closed): SHA-256 of the
+    download, and the Authenticode publisher of the executable when the entry requires one.
+    Returns the path of the executable. -Version other than the pinned one is refused unless
+    -AllowUnpinned (then only the signature is checked, and only for signed dependencies).
+    #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Directory, [string]$Version, [switch]$AllowUnpinned, [string]$CachePath)
+    $d = Get-WtfDependency $Name
+    $url = $d.url; $sha = $d.sha256
+    if ($Version -and $Version -ne $d.version) {
+        if (-not $AllowUnpinned) { throw "$Name $Version is not the pinned version ($($d.version)); pass -AllowUnpinnedTelegraf to use it (signature still verified)." }
+        if (-not $d.signature.required) { throw "$Name has no code signature, so only the pinned version ($($d.version)) can be installed." }
+        $url = $url.Replace($d.version, $Version); $sha = $null
+        Write-Warning "$Name $Version is not pinned: only its code signature will be verified."
+    }
+    [void][IO.Directory]::CreateDirectory($Directory)
+    $file = Join-Path $Directory ([IO.Path]::GetFileName(([uri]$url).AbsolutePath))
+    # Optional local cache (tests/CI/offline re-installs): a cached file goes through exactly the same checks.
+    if (-not $CachePath -and $env:WTF_DOWNLOAD_CACHE) { $CachePath = Join-Path $env:WTF_DOWNLOAD_CACHE ([IO.Path]::GetFileName($file)) }
+    if ($CachePath -and (Test-Path -LiteralPath $CachePath)) { Copy-Item -LiteralPath $CachePath $file -Force }
+    else { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file }
+    if ($sha) {
+        $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        if ($got -ne $sha) { throw "$Name download SHA-256 mismatch (got $got, expected $sha). Aborting." }
+    }
+    $exe = $file
+    if ($d.archive -eq 'zip') {
+        $x = Join-Path $Directory "$Name-x"
+        Expand-Archive -LiteralPath $file -DestinationPath $x -Force
+        $leaf = Split-Path -Leaf $d.executable
+        $exe = Get-ChildItem -LiteralPath $x -Recurse -Filter $leaf | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $exe) { throw "$leaf not found in the $Name archive." }
+    }
+    if ($d.signature.required) { $null = Test-FileSignature -Path $exe -Publisher $d.signature.publisher }
+    [pscustomobject]@{ Name = $Name; Version = $(if ($Version) { $Version } else { $d.version }); Executable = $exe; Download = $file; Pinned = [bool]$sha }
+}
+
+# ------------------------------------------------------------------ installation manifest
+$script:ManifestSchema = 1
+function Get-WtfManifestPath { param([string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana')) Join-Path $DataRoot 'install-manifest.json' }
+
+function Read-WtfManifest {
+    param([string]$Path = (Get-WtfManifestPath))
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $m = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ($m.product -ne 'wintelefluxana') { throw "$Path is not a wintelefluxana manifest." }
+    if ([int]$m.schemaVersion -gt $script:ManifestSchema) { throw "$Path was written by a newer wintelefluxana (manifest schema $($m.schemaVersion)); use that version's uninstall.ps1." }
+    $m
+}
+
+function New-WtfManifest {
+    <# Builds the manifest object. Never pass secrets: only paths, names, versions and settings. #>
+    param([string]$Mode = 'remote', [hashtable]$Paths, [object[]]$Services = @(), [object[]]$ScheduledTasks = @(), [string[]]$FirewallRules = @(),
+          [hashtable]$Dependencies = @{}, [string[]]$ManagedFiles = @(), [string]$DashboardUid, [hashtable]$Settings = @{}, $Previous)
+    $now = [DateTime]::UtcNow.ToString('o')
+    [ordered]@{
+        schemaVersion  = $script:ManifestSchema
+        product        = 'wintelefluxana'
+        version        = Get-WtfVersion
+        installedAt    = $(if ($Previous -and $Previous.installedAt) { $Previous.installedAt } else { $now })
+        updatedAt      = $now
+        mode           = $Mode
+        paths          = $Paths
+        services       = @($Services)
+        scheduledTasks = @($ScheduledTasks)
+        firewallRules  = @($FirewallRules)
+        dependencies   = $Dependencies
+        managedFiles   = @($ManagedFiles)
+        dashboardUid   = $DashboardUid
+        settings       = $Settings
+    }
+}
+
+function Write-WtfManifest {
+    param([Parameter(Mandatory)]$Manifest, [string]$Path = (Get-WtfManifestPath), [switch]$SkipAcl)
+    $json = $Manifest | ConvertTo-Json -Depth 10
+    if ($json -match '(?i)"(password|token|secret)"\s*:') { throw 'Refusing to write a manifest that contains a credential field.' }
+    Write-RestrictedFile -Path $Path -Content $json -SkipAcl:$SkipAcl
+}
+
+# ------------------------------------------------------------------ Windows services
+function Get-ServiceInfo {
+    <# Name, state, start mode and binary path of a service (or $null). #>
+    param([Parameter(Mandatory)][string]$Name)
+    $s = Get-CimInstance Win32_Service -Filter "Name='$($Name -replace "'", "''")'" -ErrorAction SilentlyContinue
+    if (-not $s) { return $null }
+    [pscustomobject]@{ Name = $s.Name; State = $s.State; StartMode = $s.StartMode; PathName = $s.PathName; Account = $s.StartName
+        DelayedAutoStart = [bool](Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -Name DelayedAutostart -ErrorAction SilentlyContinue).DelayedAutostart }
+}
+
+function Get-ServiceConfigPath {
+    <# The --config path in a Telegraf service command line. #>
+    param([string]$PathName)
+    if ($PathName -match '--config\s+"([^"]+)"') { return $Matches[1] }
+    if ($PathName -match '--config\s+(\S+)') { return $Matches[1] }
+    $null
+}
+
+function Test-WintelefluxanaConfig {
+    <# True when a telegraf.conf was generated by wintelefluxana (header written by New-TelegrafConfig.ps1). #>
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    $head = Get-Content -LiteralPath $Path -TotalCount 3 -ErrorAction SilentlyContinue
+    [bool]($head | Where-Object { $_ -match '^# telegraf\.conf generated by wintelefluxana' })
+}
+
+Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
+    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Test-AdminOnlyAcl,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
+    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, Get-ServiceConfigPath, Test-WintelefluxanaConfig

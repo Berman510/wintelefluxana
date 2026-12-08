@@ -1,31 +1,39 @@
 <#
 .SYNOPSIS
-Installs Telegraf + the HWiNFO64 Telegraf plugin as a Windows service that ships
-hardware/gaming metrics to InfluxDB (1.x, 2.x or 3.x), and generates a Grafana
+Installs Telegraf + the HWiNFO64 Telegraf plugin as a Windows service ("wintelefluxana-telegraf")
+that ships hardware/gaming metrics to InfluxDB (1.x, 2.x or 3.x), and generates a Grafana
 dashboard tailored to this PC.
 
 .DESCRIPTION
 Prerequisites (not installed by this script):
   * HWiNFO64 running with "Shared Memory Support" enabled (HWiNFO Pro: no 12-hour limit)
-  * InfluxDB reachable from this PC (see setup-influxdb.ps1):
+  * InfluxDB reachable from this PC (see setup-influxdb.ps1), or -Local to install one here:
       1.x: a database and a user that can WRITE to it (-Username / -Password)
       2.x: a bucket and an API token that can write to it (-Token, -Organization)
       3.x: a database and an API token (-Token)
     The version is detected automatically; override with -InfluxVersion.
   * Grafana with an InfluxDB datasource using InfluxQL for that database/bucket
 
-What it does:
-  1. Reads HWiNFO shared memory and writes output\hardware-profile.json
-  2. Generates output\telegraf.conf and output\dashboard.json for this hardware
-  3. Checks it can write to InfluxDB with the given credentials
-  4. Downloads Telegraf (verifies InfluxData's code signature) and the
-     hwinfo-telegraf-plugin (verifies a pinned SHA-256)
-  5. Installs/updates the "telegraf" Windows service (auto start, restart on failure)
-  6. Verifies data arrives, and optionally imports the dashboard into Grafana
+Modes (see docs/operations.md):
+  (default)      Install, or upgrade/reconfigure an existing wintelefluxana install. Transactional:
+                 everything is downloaded, verified, generated and validated in a protected staging
+                 folder first; the running service is only stopped once the replacement is ready, and
+                 a failed start or failed delivery check restores the previous files, service settings
+                 and state.
+  -Upgrade       Same, re-using the settings recorded in the install manifest (no parameters needed).
+  -Repair        Like -Upgrade, but also re-uses the installed hardware profile (no re-detection).
+  -GenerateOnly  Offline: writes hardware-profile.json, telegraf.conf and dashboard.json to -OutputDir.
+                 Contacts nothing (except an unauthenticated version check when -InfluxVersion is
+                 'auto'), installs nothing, writes nothing to InfluxDB, needs no credentials or admin.
+  -Validate      Checks connectivity, credentials and write (and, with read access, read-back) to
+                 InfluxDB; changes nothing on this PC. Writes one marker point to InfluxDB.
+  -WhatIf        Discovers hardware, generates files and prints every action an install would take.
+  Uninstall: uninstall.ps1 (add -RemoveData to delete local data).
 
-Run with -GenerateOnly to just produce the config + dashboard without installing.
-No InfluxDB/Grafana server? -Local installs both on this PC (a separate machine is recommended;
-see README "Where to run InfluxDB and Grafana").
+Exit codes: 0 success (telemetry delivery verified) | 10 installed, delivery NOT verified (no read
+access; check Grafana) | 2 invalid parameters / preflight failed | 3 InfluxDB unreachable or rejected
+the credentials | 4 install failed and was rolled back | 5 install failed and the rollback was
+incomplete (manual action needed) | 6 conflict with an existing installation (nothing changed) | 1 other.
 
 .EXAMPLE
 .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf
@@ -35,22 +43,23 @@ see README "Where to run InfluxDB and Grafana").
 .\install.ps1 -InfluxUrl http://influx:8086 -Organization home
 
 .EXAMPLE
-# InfluxDB 3.x Core/Enterprise; prompts for the token
-.\install.ps1 -InfluxUrl http://influx:8181
+# Upgrade after downloading a new release (same settings, same credentials)
+.\install.ps1 -Upgrade
 
 .EXAMPLE
-.\install.ps1 -InfluxUrl http://influx:8086 -GrafanaUrl http://grafana:3000 -GrafanaToken (Read-Host -AsSecureString)
+# Move an install made before the namespaced service existed ("telegraf" in C:\Program Files\Telegraf)
+.\install.ps1 -InfluxUrl http://influx:8086 -MigrateLegacy
 
 .EXAMPLE
-.\install.ps1 -GenerateOnly -InfluxUrl http://influx:8086
+.\install.ps1 -GenerateOnly -InfluxUrl http://influx:8086 -InfluxVersion 1 -ProfilePath .\my-profile.json
 
 .EXAMPLE
 # No server: install InfluxDB + Grafana on this PC as well
 .\install.ps1 -Local
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$InfluxUrl,                             # your InfluxDB server (required unless -Local)
+    [string]$InfluxUrl,                             # your InfluxDB server (required unless -Local, -Upgrade or -Repair)
     [switch]$Local,                                 # install InfluxDB + Grafana on THIS PC instead (see README: remote is recommended)
     [switch]$GrafanaLan,                            # -Local: let other devices on your network open Grafana
     [securestring]$GrafanaAdminPassword,            # -Local: password for Grafana's "admin" user (prompted on first install)
@@ -58,252 +67,500 @@ param(
     [string]$Database = 'pcmetrics',                # 1.x/3.x database, 2.x bucket
     [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto',
     [string]$Username = 'telegraf',                 # 1.x only
-    [securestring]$Password,                        # 1.x only (prompted)
-    [securestring]$Token,                           # 2.x/3.x API token (prompted)
+    [securestring]$Password,                        # 1.x only (prompted; re-used from the installed config on upgrade)
+    [securestring]$Token,                           # 2.x/3.x API token (prompted; re-used on upgrade)
     [string]$Organization,                          # 2.x only (prompted)
-    [string]$InstallDir = 'C:\Program Files\Telegraf',
-    [string]$TelegrafVersion = '1.40.4',
-    [string]$OutputDir = (Join-Path $PSScriptRoot 'output'),
-    [string]$ProfilePath,                         # reuse an (edited) hardware-profile.json instead of re-detecting
-    [string[]]$ExtraProfiles,                     # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
-    [string]$Interval = '10s',
+    [string]$ReadUsername,                          # optional read-only 1.x user for the delivery check
+    [securestring]$ReadPassword,
+    [securestring]$ReadToken,                       # optional read token (2.x/3.x) for the delivery check
+    [string]$CaCertificate,                         # PEM file of a private CA for https:// InfluxDB (copied next to the config)
+    [string]$ServiceName = 'wintelefluxana-telegraf',
+    [string]$InstallDir = (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'),
+    [string]$DataDir = (Join-Path $env:ProgramData 'wintelefluxana\telegraf'),
+    [string]$TelegrafVersion,                       # default: the version pinned in dependencies.json
+    [switch]$AllowUnpinnedTelegraf,                 # allow a -TelegrafVersion that is not pinned (signature still verified)
+    [string]$OutputDir,                             # default: .\output next to this script
+    [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
+    [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
+    [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
+    [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
+    [int]$BufferLimit = 0,                          # 0 = sized for ~5 minutes of outage
+    [switch]$DiskBuffer,                            # keep unsent metrics on disk across Telegraf restarts
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$DashboardTitle = 'Gaming PC Health & Performance',
     [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [string]$GrafanaUrl,
     [securestring]$GrafanaToken,
-    [switch]$WireView,                            # include the Thermal Grizzly WireView Pro II panels before the device is detected
+    [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
+    [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
     [switch]$GenerateOnly,
-    [switch]$Force                                # replace an existing telegraf service/config (a backup is kept)
+    [switch]$Validate,
+    [switch]$Upgrade,
+    [switch]$Repair,
+    [switch]$MigrateLegacy,                         # replace the pre-2026-12 "telegraf" service made by wintelefluxana
+    [switch]$KeepLegacy,                            # leave that old service alone (both will report: not recommended)
+    [int]$VerifyTimeoutSec = 0,                     # 0 = max(90 s, 6 collection intervals)
+    [switch]$SkipVerify,
+    [switch]$Force                                  # take over an existing service named -ServiceName that is not recorded as wintelefluxana's
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$Scripts = Join-Path $PSScriptRoot 'scripts'
+if (-not $OutputDir) { $OutputDir = Join-Path $PSScriptRoot 'output' }
+Import-Module (Join-Path $Scripts 'Wtf.Common.psm1') -Force
+Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
+Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
 
-$PluginVersion = '1.2.0'
-$PluginUrl     = "https://github.com/zachstence/hwinfo-telegraf-plugin/releases/download/v$PluginVersion/hwinfo-telegraf-plugin-$PluginVersion.exe"
-$PluginSha256  = '27DD53BE33C5DD7F9CFC7A37E619EE010FE3BFF2A028F9E9AC2EB924A4634EBC'
-$TelegrafUrl   = "https://dl.influxdata.com/telegraf/releases/telegraf-$($TelegrafVersion)_windows_amd64.zip"
-$Scripts       = Join-Path $PSScriptRoot 'scripts'
+function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
+    # Prompts only when a person can answer; otherwise fails instead of hanging (scheduled/CI/remote runs).
+    if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) { Fail 2 "$Prompt is needed but there is no interactive console: pass $Flag." }
+    if ($Secure) { Read-Host $Prompt -AsSecureString } else { Read-Host $Prompt }
+}
+$Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
+$LegacyName = 'telegraf'
+$script:Actions = New-Object Collections.Generic.List[string]
 
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
-# Runs a native program. Windows PowerShell 5.1 turns anything a program writes to stderr into an
-# error record, which $ErrorActionPreference = 'Stop' makes fatal - and Telegraf writes normal
-# warnings ("W! ...") to stderr. So run with 'Continue', capture everything, and judge by exit code.
-function Invoke-Native([string]$exe, [string[]]$arguments, [string]$what) {
-    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
-    finally { $ErrorActionPreference = $eap }
-    if ($code -ne 0) {
-        $out | Where-Object { $_ -match '\S' } | Select-Object -Last 15 | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
-        throw "$what failed (exit code $code)."
+function Fail([int]$code, [string]$m) { $e = New-Object Exception $m; $e.Data['ExitCode'] = $code; throw $e }
+function Planned([string]$m) { $script:Actions.Add($m); if ($Plan) { Info "would: $m" } }
+
+$exitCode = 0
+$delivery = 'skipped'
+$secretsToScrub = New-Object Collections.Generic.List[string]
+try {
+    # ============================================================== settings / mode
+    $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
+    if ($modes.Count -gt 1) { Fail 2 'Use only one of -GenerateOnly, -Validate, -Upgrade, -Repair.' }
+    if ($MigrateLegacy -and $KeepLegacy) { Fail 2 'Use either -MigrateLegacy or -KeepLegacy.' }
+    $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
+    $manifest = $null
+    try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
+    if ($Upgrade -or $Repair) {
+        if (-not $manifest) {
+            Fail 2 "No wintelefluxana installation recorded in $ManifestPath. For a first install (or to move an install made before manifests existed, with -MigrateLegacy) pass -InfluxUrl or -Local."
+        }
+        # Settings not given on the command line come from the manifest.
+        $s = $manifest.settings
+        $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
+            Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
+            GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
+            RetentionDays = 'retentionDays' }
+        foreach ($k in $map.Keys) {
+            $v = $s.($map[$k])
+            if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
+        }
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan') {
+            $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
+            if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
+        }
+        if (-not $PSBoundParameters.ContainsKey('CaCertificate') -and $s.caCertificate -and (Test-Path -LiteralPath $s.caCertificate)) { $CaCertificate = $s.caCertificate }
+        if ($manifest.mode -eq 'local' -and -not $PSBoundParameters.ContainsKey('InfluxUrl')) { $Local = [switch]$true; $InfluxUrl = $null }
+        if ($Repair -and -not $ProfilePath) {
+            $installedProfile = Join-Path $DataDir 'hardware-profile.json'
+            if (Test-Path -LiteralPath $installedProfile) { $ProfilePath = $installedProfile }
+        }
+        Info "Using the settings recorded in $ManifestPath"
     }
-    $out
-}
-function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
-Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
+    $DataRoot = Split-Path -Parent $DataDir
+    $InstallRoot = Split-Path -Parent $InstallDir
+    $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
+    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
+    if ($CaCertificate -and -not (Test-Path -LiteralPath $CaCertificate)) { Fail 2 "CA certificate not found: $CaCertificate" }
+    if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
+    if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
+    if (-not $Local -and -not $InfluxUrl) { Fail 2 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.' }
+    if (-not (Test-SafeRemovalPath -Path $InstallDir) -or -not (Test-SafeRemovalPath -Path $DataDir)) {
+        Fail 2 "-InstallDir and -DataDir must be dedicated folders at least two levels deep (got '$InstallDir', '$DataDir')."
+    }
+    if (-not $TelegrafVersion) { $TelegrafVersion = (Get-WtfDependency 'telegraf').version }
 
-# ------------------------------------------------------------------ preflight
-Step 'Preflight'
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $GenerateOnly -and -not $isAdmin) { throw 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly.' }
-if (-not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue)) { throw 'HWiNFO64 is not running. Start it (sensors window) with Shared Memory Support enabled, then re-run.' }
-Ok 'HWiNFO64 is running'
-$hwTask = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and ($_.Actions.Execute -match 'HWiNFO') }
-$hwRun  = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
-          ForEach-Object { $_.PSObject.Properties.Value } | Where-Object { "$_" -match 'HWiNFO' }
-if (-not $hwTask -and -not $hwRun) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
+    # ============================================================== preflight
+    Step "Preflight (wintelefluxana $(Get-WtfVersion))"
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $installing = -not ($GenerateOnly -or $Validate -or $Plan)
+    if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
+    $needHwinfo = -not $ProfilePath -and -not $Validate
+    if ($needHwinfo -and -not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue)) { Fail 2 'HWiNFO64 is not running. Start it (sensors window) with Shared Memory Support enabled, or pass -ProfilePath.' }
+    if ($needHwinfo) { Ok 'HWiNFO64 is running' }
+    if ($installing -or $Plan) {
+        $hwTask = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and ($_.Actions.Execute -match 'HWiNFO') }
+        $hwRun  = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
+                  ForEach-Object { $_.PSObject.Properties.Value } | Where-Object { "$_" -match 'HWiNFO' }
+        if (-not $hwTask -and -not $hwRun) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
+    }
 
-$stack = $null
-if ($Local) {
-    if ($GenerateOnly) { throw '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
-    if ($InfluxUrl) { throw 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
-    Write-Warning ('-Local runs InfluxDB and Grafana on this gaming PC (about 400 MB of RAM, little CPU). A separate ' +
-        'machine (NAS, Home Assistant, home server) is recommended: it costs the PC nothing and keeps your history if this PC is reinstalled.')
-    $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; Force = $Force }
-    if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
-    $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
-    $InfluxUrl = $stack.InfluxUrl; $InfluxVersion = '1'; $Username = ''      # local InfluxDB only listens on 127.0.0.1, no auth
-    if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
-} elseif (-not $InfluxUrl) {
-    throw 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.'
-}
+    # ---- ownership: the target service, and the pre-manifest "telegraf" service
+    $current = Get-ServiceInfo $ServiceName
+    $ownedServices = @(if ($manifest) { @($manifest.services) | ForEach-Object { $_.name } })
+    if ($current -and $ServiceName -notin $ownedServices) {
+        $cfg = Get-ServiceConfigPath $current.PathName
+        if (Test-WintelefluxanaConfig $cfg) { Info "Service '$ServiceName' runs a wintelefluxana config; treating it as this project's." }
+        elseif (-not $Force -and $installing) { Fail 6 "A service named '$ServiceName' already exists and is not recorded as wintelefluxana's ($($current.PathName)). Nothing was changed. Use -ServiceName to pick another name, or -Force if it really is yours." }
+    }
+    $legacy = $null; $legacyConf = $null
+    if ($ServiceName -ne $LegacyName) {
+        $l = Get-ServiceInfo $LegacyName
+        if ($l) {
+            $lc = Get-ServiceConfigPath $l.PathName
+            if (-not (Test-WintelefluxanaConfig $lc)) {
+                if ($MigrateLegacy -and $Force) {
+                    Write-Warning "Replacing the 'telegraf' service although its config ($lc) was not generated by wintelefluxana (-MigrateLegacy -Force). Its config is backed up; its folder is only deleted if it holds nothing but Telegraf files."
+                    $legacy = $l; $legacyConf = $lc
+                } elseif ($MigrateLegacy) {
+                    Fail 6 ("The existing 'telegraf' service was not set up by wintelefluxana's generator ($($l.PathName)). If it is your own earlier setup and you want " +
+                        "it replaced, re-run with -MigrateLegacy -Force (it is backed up and restored if the install fails). Nothing was changed.")
+                } else { Info "A separate Telegraf service ('telegraf') exists and is not managed by wintelefluxana: it is left untouched." }
+            } elseif ($MigrateLegacy) { $legacy = $l; $legacyConf = $lc; Info "Will replace the previous wintelefluxana install (service 'telegraf', $lc)" }
+            elseif ($KeepLegacy) { Write-Warning "Leaving the old 'telegraf' service running: this PC will report its data twice." }
+            elseif ($installing) {
+                Fail 6 ("Found the previous wintelefluxana install (service 'telegraf', $lc). Re-run with -MigrateLegacy to replace it with " +
+                    "'$ServiceName' (its credentials are re-used, and it is restored if the new install fails), or -KeepLegacy to leave it running. Nothing was changed.")
+            } else { Info "Note: the previous wintelefluxana install (service 'telegraf') is still present; install with -MigrateLegacy to replace it." }
+        }
+    }
 
-Step "Checking InfluxDB at $InfluxUrl"
-$ver = Get-InfluxVersion -Url $InfluxUrl
-Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })"
-$major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
-if (-not $major) { throw "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
-if ($major -eq 1) {
-    if (-not $Password -and $Username) { $Password = Read-Host "InfluxDB 1.x password for user '$Username'" -AsSecureString }
-    $plainPw = Plain $Password; $plainToken = ''
-} else {
-    if (-not $Token) { $Token = Read-Host "InfluxDB $major.x API token (needs write access to '$Database')" -AsSecureString }
-    $plainToken = Plain $Token; $plainPw = ''
-    if ($major -eq 2 -and -not $Organization) { $Organization = Read-Host 'InfluxDB 2.x organization name' }
-}
-$influxHeaders = New-InfluxHeaders -Major $major -Username $Username -Password $plainPw -Token $plainToken
-if ($major -eq 3 -and $ver.Version -eq '3.x') {
-    try { $v3 = Get-InfluxVersion -Url $InfluxUrl -Headers $influxHeaders; if ($v3.Major -eq 3) { Info "Version $($v3.Version) ($($v3.Product))" } } catch { }
-}
-Info "Using the InfluxDB $major.x API"
+    # ============================================================== local stack
+    $stack = $null
+    if ($Local) {
+        Write-Warning ('-Local runs InfluxDB and Grafana on this gaming PC (about 400 MB of RAM, little CPU). A separate ' +
+            'machine (NAS, Home Assistant, home server) is recommended: it costs the PC nothing and keeps your history if this PC is reinstalled.')
+        if ($Plan -or $Validate) {
+            $InfluxUrl = 'http://127.0.0.1:8086'
+            Planned "install/upgrade local InfluxDB $((Get-WtfDependency influxdb).version) and Grafana $((Get-WtfDependency grafana).version) (scripts\Install-LocalStack.ps1)"
+        } else {
+            $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; Force = ($Force -or $Upgrade -or $Repair)
+                InstallRoot = $InstallRoot; DataRoot = $DataRoot }
+            if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
+            $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
+            $InfluxUrl = $stack.InfluxUrl
+        }
+        $InfluxVersion = '1'; $Username = ''        # the local InfluxDB only listens on 127.0.0.1, without auth
+        if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
+    }
+    if (Test-InsecureTransport $InfluxUrl) {
+        Write-Warning "$InfluxUrl is plain HTTP: InfluxDB credentials and metrics cross your network unencrypted. Use https:// if your InfluxDB supports it (see docs/security.md)."
+    }
 
-# ------------------------------------------------------------------ hardware profile + generated files
-Step 'Discovering hardware from HWiNFO shared memory'
-New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-if ($ProfilePath) { Copy-Item $ProfilePath (Join-Path $OutputDir 'hardware-profile.json') -Force; Info "Using existing profile $ProfilePath" }
-else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile (Join-Path $OutputDir 'hardware-profile.json') }
-$profileFile = Join-Path $OutputDir 'hardware-profile.json'
+    # ============================================================== InfluxDB version + credentials
+    Step "Checking InfluxDB at $InfluxUrl"
+    $ver = $null
+    if ($InfluxVersion -eq 'auto' -or -not $GenerateOnly) {
+        try { $ver = Get-InfluxVersion -Url $InfluxUrl }
+        catch {
+            if ($GenerateOnly) { Fail 2 "Could not reach $InfluxUrl to detect its version ($($_.Exception.Message)). Pass -InfluxVersion 1, 2 or 3 to generate offline." }
+            Fail 3 $_.Exception.Message
+        }
+        Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })"
+    } else { Info "Offline: using InfluxDB $InfluxVersion.x as given" }
+    $major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
+    if (-not $major) { Fail 2 "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
 
-Step 'Generating Telegraf config and Grafana dashboard'
-$genConf = Join-Path $OutputDir 'telegraf.conf'
-& (Join-Path $Scripts 'New-TelegrafConfig.ps1') -ProfilePath $profileFile -OutFile $genConf -InfluxUrl $InfluxUrl -Database $Database `
-    -InfluxVersion $major -Organization "$Organization" -Username $Username -InstallDir $InstallDir -Interval $Interval -Services $Services
-& (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath (@($profileFile) + @($ExtraProfiles | Where-Object { $_ })) -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid -WireView:$WireView -Datasource $GrafanaDatasource
+    $plainPw = ''; $plainToken = ''; $canRead = $false
+    if (-not $GenerateOnly) {
+        # Re-use the secret of the installed (or legacy) config when none is given (upgrade/repair/migration).
+        $existingConf = @((Join-Path $DataDir 'telegraf.conf'), $legacyConf) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        $existing = $null
+        if ($existingConf -and $isAdmin) { try { $existing = Get-TelegrafSecret -ConfigPath $existingConf } catch { Write-Verbose "Could not read the existing credentials from ${existingConf}: $_" } }
+        if ($major -eq 1) {
+            if ($Password) { $plainPw = ConvertFrom-SecureStringPlain $Password }
+            elseif ($existing -and $existing.Kind -eq 'password') { $plainPw = $existing.Value; Info "Re-using the InfluxDB password from $existingConf" }
+            elseif ($Username) { $plainPw = ConvertFrom-SecureStringPlain (Read-Answer "InfluxDB 1.x password for user '$Username'" -Secure -Flag '-Password') }
+        } else {
+            if ($Token) { $plainToken = ConvertFrom-SecureStringPlain $Token }
+            elseif ($existing -and $existing.Kind -eq 'token') { $plainToken = $existing.Value; Info "Re-using the InfluxDB token from $existingConf" }
+            else { $plainToken = ConvertFrom-SecureStringPlain (Read-Answer "InfluxDB $major.x API token (needs write access to '$Database')" -Secure -Flag '-Token') }
+            if ($major -eq 2 -and -not $Organization) { $Organization = Read-Answer 'InfluxDB 2.x organization name' -Flag '-Organization' }
+        }
+        foreach ($x in $plainPw, $plainToken) { if ($x) { $secretsToScrub.Add($x) } }
+        $influxHeaders = New-InfluxHeaders -Major $major -Username $Username -Password $plainPw -Token $plainToken
+        $readHeaders = $influxHeaders
+        if ($ReadToken) { $readHeaders = New-InfluxHeaders -Major ([math]::Max($major, 2)) -Token (ConvertFrom-SecureStringPlain $ReadToken) }
+        elseif ($ReadUsername) { $readHeaders = New-InfluxHeaders -Major 1 -Username $ReadUsername -Password (ConvertFrom-SecureStringPlain $ReadPassword) }
+        if ($major -eq 3 -and $ver -and $ver.Version -eq '3.x') {
+            try { $v3 = Get-InfluxVersion -Url $InfluxUrl -Headers $influxHeaders; if ($v3.Major -eq 3) { Info "Version $($v3.Version) ($($v3.Product))" } } catch { Write-Verbose "InfluxDB 3 version query failed: $_" }
+        }
+        Info "Using the InfluxDB $major.x API"
+    }
 
-# ------------------------------------------------------------------ InfluxDB connectivity
-Step 'Test write to InfluxDB'
-$who = if ($major -eq 1) { "User '$Username'" } else { 'The token' }
-$store = if ($major -eq 2) { "bucket '$Database' (organization '$Organization')" } else { "database '$Database'" }
-if ($major -eq 3) {
-    # InfluxDB 3 silently creates a missing database on write, so check the name first.
+    # ============================================================== connectivity (not in -GenerateOnly / -WhatIf)
+    if (-not $GenerateOnly -and -not $Plan) {
+        Step 'Test write to InfluxDB'
+        $who = if ($major -eq 1) { "User '$Username'" } else { 'The token' }
+        $store = if ($major -eq 2) { "bucket '$Database' (organization '$Organization')" } else { "database '$Database'" }
+        if ($major -eq 3) {
+            # InfluxDB 3 silently creates a missing database on write, so check the name first.
+            $names = @()
+            try {
+                $dbs = Invoke-RestMethod -Uri ($InfluxUrl + '/api/v3/configure/database?format=json') -Headers $influxHeaders -TimeoutSec 15
+                $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
+            } catch { Write-Verbose "Could not list InfluxDB 3 databases (the token may not allow it): $_" }
+            if ($names.Count -and $names -notcontains $Database) {
+                Fail 3 "Database '$Database' does not exist on this InfluxDB 3 server (found: $($names -join ', ')). Create it with setup-influxdb.ps1, or pass -Database with the right name."
+            }
+        }
+        try {
+            Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
+                -Lines "wintelefluxana_install,host=$env:COMPUTERNAME ok=1i"
+            Ok "$who can write to $store"
+        } catch {
+            $e = Get-HttpErrorText $_
+            switch ($e.Code) {
+                401 { Fail 3 "InfluxDB rejected the $(if ($major -eq 1) { "credentials for '$Username'" } else { 'token' }) (401): $($e.Message)" }
+                403 { Fail 3 "$who has no write permission on $store (403): $($e.Message)" }
+                404 { Fail 3 "Not found (404): $($e.Message). Create the $(if ($major -eq 2) { 'bucket' } else { 'database' }) with setup-influxdb.ps1, or check -Database$(if ($major -eq 2) { ' / -Organization' })." }
+                default { Fail 3 "Test write to InfluxDB failed: $($e.Message)" }
+            }
+        }
+        try { $null = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query 'SHOW MEASUREMENTS LIMIT 1' -Headers $readHeaders; $canRead = $true; Ok 'Read access available: delivery will be verified end to end' }
+        catch { Info 'No read access with these credentials: delivery can only be checked through the Telegraf log (pass -ReadUsername/-ReadPassword or -ReadToken to verify end to end).' }
+        if ($Validate) { Step 'Done (validate only: nothing was changed on this PC)'; exit 0 }
+    }
+
+    # ============================================================== hardware profile + generated files
+    Step 'Hardware profile'
+    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+    $profileFile = Join-Path $OutputDir 'hardware-profile.json'
+    if ($ProfilePath) {
+        $null = Read-HardwareProfile -Path $ProfilePath      # validates (throws a readable error)
+        if ((Resolve-Path -LiteralPath $ProfilePath).Path -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
+        Info "Using existing profile $ProfilePath"
+    } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
+
+    Step 'Generating Telegraf config and Grafana dashboard'
+    $genConf = Join-Path $OutputDir 'telegraf.conf'
+    $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
+    $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
+        Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
+        DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+    & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
+    $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
+    & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
+        -WireView:$WireView -PresentMon:$PresentMon -Datasource $GrafanaDatasource
+
+    if ($GenerateOnly) {
+        Step 'Done (generate only)'
+        Info "Files are in $OutputDir. Nothing was installed, started or written to InfluxDB."
+        exit 0
+    }
+
+    # ============================================================== plan (-WhatIf)
+    $installedConf = Join-Path $DataDir 'telegraf.conf'
+    Step 'Planned actions'
+    Planned "download Telegraf $TelegrafVersion and hwinfo-telegraf-plugin $((Get-WtfDependency 'hwinfo-telegraf-plugin').version), verify SHA-256 / signature"
+    Planned "stage binaries and $installedConf (with credentials, SYSTEM/Administrators only) and validate them with telegraf --test"
+    if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
+    if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
+    Planned "copy binaries to $InstallDir and the config to $installedConf"
+    Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
+    if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
+    if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
+    Planned "write the install manifest $ManifestPath"
+    if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
+
+    # ============================================================== stage (download, verify, validate)
+    Step 'Staging (nothing running is touched yet)'
+    $null = New-RestrictedDirectory -Path $DataRoot
+    $null = New-RestrictedDirectory -Path $DataDir
+    $null = New-RestrictedDirectory -Path (Join-Path $DataDir 'logs')
+    $stage = (New-RestrictedDirectory -Path (Join-Path $DataRoot ('staging-' + [guid]::NewGuid().ToString('N').Substring(0, 12)))).FullName
+    $backup = $null; $transaction = $null
     try {
-        $dbs = Invoke-RestMethod -Uri ($InfluxUrl.TrimEnd('/') + '/api/v3/configure/database?format=json') -Headers $influxHeaders -TimeoutSec 15
-        $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
-        if ($names.Count -and $names -notcontains $Database) {
-            throw "Database '$Database' does not exist on this InfluxDB 3 server (found: $($names -join ', ')). Create it with setup-influxdb.ps1, or pass -Database with the right name."
+        $tg = Save-WtfDependency -Name 'telegraf' -Directory (Join-Path $stage 'dl') -Version $TelegrafVersion -AllowUnpinned:$AllowUnpinnedTelegraf
+        Ok "Telegraf $($tg.Version): $(if ($tg.Pinned) { 'SHA-256 verified, ' })signed by InfluxData"
+        $plug = Save-WtfDependency -Name 'hwinfo-telegraf-plugin' -Directory (Join-Path $stage 'dl')
+        Ok "hwinfo-telegraf-plugin $($plug.Version): SHA-256 verified"
+        $bin = Join-Path $stage 'bin'; [void][IO.Directory]::CreateDirectory($bin)
+        Copy-Item -LiteralPath $tg.Executable (Join-Path $bin 'telegraf.exe')
+        Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe')
+
+        $conf = Get-Content -LiteralPath $genConf -Raw
+        $conf = $conf.Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only', "password = $(ConvertTo-TomlString $plainPw)")
+        $conf = $conf.Replace('token = "${INFLUX_TOKEN}"   # install.ps1 puts the real token in the installed copy only', "token = $(ConvertTo-TomlString $plainToken)")
+        if ($conf -match '\$\{INFLUX_(PASSWORD|TOKEN)\}') { Fail 1 'Could not insert the InfluxDB credentials into telegraf.conf' }
+        $stagedConf = Join-Path $stage 'telegraf.conf'
+        Write-RestrictedFile -Path $stagedConf -Content $conf
+        if ($CaCertificate) { Write-RestrictedFile -Path (Join-Path $stage 'influxdb-ca.pem') -Content (Get-Content -LiteralPath $CaCertificate -Raw) }
+        $null = Invoke-Native -Exe (Join-Path $bin 'telegraf.exe') -Arguments @('--config', $stagedConf, '--test', '--input-filter', 'cpu') -What 'Validating the staged telegraf.conf (telegraf --test)'
+        Ok 'Telegraf accepted the staged config'
+
+        # ========================================================== transaction
+        Step "Installing service '$ServiceName'"
+        $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false }
+        $existingFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem')) |
+            Where-Object { Test-Path -LiteralPath $_ }
+        if ($existingFiles) {
+            $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
+            foreach ($f in $existingFiles) { Copy-Item -LiteralPath $f (Join-Path $backup (Split-Path -Leaf $f)) }
+            Info "Backed up the current install to $backup"
         }
-    } catch { if ("$_" -match 'does not exist on this') { throw } }
-}
-try {
-    Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
-        -Lines "wintelefluxana_install,host=$env:COMPUTERNAME ok=1i"
-    Ok "$who can write to $store"
+        $transaction.Backup = $backup
+        if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
+        if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
+
+        [void][IO.Directory]::CreateDirectory($InstallDir)
+        if (-not (Test-AdminOnlyAcl $InstallDir)) { Fail 4 "$InstallDir can be modified by non-administrators; the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
+        Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
+        Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
+        Write-RestrictedFile -Path $installedConf -Content $conf
+        if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
+        Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
+        Ok "Installed to $InstallDir; config $installedConf (SYSTEM and Administrators only)"
+
+        $tgExe = Join-Path $InstallDir 'telegraf.exe'
+        $binPath = "`"$tgExe`" --config `"$installedConf`" --service-name $ServiceName"
+        if (-not $current) {
+            $null = Invoke-Native 'sc.exe' @('create', $ServiceName, 'binPath=', $binPath, 'start=', 'delayed-auto', 'DisplayName=', 'wintelefluxana Telegraf') "Registering the $ServiceName service"
+            $transaction.ServiceCreated = $true
+        } else {
+            $null = Invoke-Native 'sc.exe' @('config', $ServiceName, 'binPath=', $binPath, 'start=', 'delayed-auto', 'obj=', 'LocalSystem') "Updating the $ServiceName service"
+        }
+        $null = Invoke-Native 'sc.exe' @('description', $ServiceName, 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).') 'Setting the service description'
+        $null = Invoke-Native 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
+        $startedAt = [DateTime]::UtcNow
+        Start-Service -Name $ServiceName
+        Start-Sleep -Seconds 10
+        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting. See $(Join-Path $DataDir 'logs\telegraf.log')." }
+        Ok "'$ServiceName' is running (delayed auto-start, restarts on failure)"
+
+        # ========================================================== verify delivery
+        if (-not $SkipVerify) {
+            $timeout = if ($VerifyTimeoutSec -gt 0) { $VerifyTimeoutSec } else {
+                $iv = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 10 }
+                [math]::Max(90, 6 * $iv) }
+            Step "Verifying that new data reaches InfluxDB (up to $timeout s)"
+            $hostRx = ('^' + [regex]::Escape($env:COMPUTERNAME) + '$') -replace '/', '\/'
+            $delivery = 'unverified'; $deadline = $startedAt.AddSeconds($timeout)
+            $log = Join-Path $DataDir 'logs\telegraf.log'
+            while ([DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Seconds 5
+                $since = [int]([DateTime]::UtcNow - $startedAt).TotalSeconds + 1
+                if ($canRead) {
+                    try {
+                        $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders `
+                            -Query "SELECT count(*) FROM ""hwinfo"" WHERE ""host"" =~ /(?i)$hostRx/ AND time > now() - $($since)s"
+                        $n = 0; if ($r.series) { $n = (@($r.series[0].values[0]) | Select-Object -Skip 1 | Where-Object { $_ } | Measure-Object -Sum).Sum }
+                        if ($n -gt 0) { $delivery = 'verified'; Ok "$n new HWiNFO values arrived from $env:COMPUTERNAME since the service started"; break }
+                    } catch { Write-Verbose "Verification query failed (will retry): $_" }
+                }
+                $errs = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match ' E! ' -and $_ -match 'outputs\.' })
+                if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
+                if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
+            }
+            if ($canRead -and $delivery -ne 'verified') { Fail 4 "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." }
+            if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
+        }
+        $transaction.Committed = $true
+    } catch {
+        $failure = $_
+        if ($transaction -and -not $transaction.Committed) {
+            Write-Host ''; Write-Host '==> Rolling back' -ForegroundColor Yellow
+            $rbErrors = @()
+            try { if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) { Stop-Service -Name $ServiceName -Force -ErrorAction Stop } } catch { $rbErrors += "stop ${ServiceName}: $_" }
+            try {
+                if ($transaction.ServiceCreated) { $null = Invoke-Native 'sc.exe' @('delete', $ServiceName) 'Removing the new service' -Quiet; Info "Removed the new '$ServiceName' service" }
+                elseif ($transaction.Previous) {
+                    $p = $transaction.Previous
+                    $start = switch ($p.StartMode) { 'Auto' { if ($p.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } 'Disabled' { 'disabled' } default { 'delayed-auto' } }
+                    $null = Invoke-Native 'sc.exe' @('config', $ServiceName, 'binPath=', $p.PathName, 'start=', $start) 'Restoring the service settings' -Quiet
+                }
+            } catch { $rbErrors += "service: $_" }
+            try {
+                if ($transaction.Backup) {
+                    foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {
+                        $dest = if ($f.Name -like '*.exe') { Join-Path $InstallDir $f.Name } else { Join-Path $DataDir $f.Name }
+                        if ($f.Name -eq 'telegraf.conf') { Write-RestrictedFile -Path $dest -Content ([IO.File]::ReadAllText($f.FullName)) } else { Copy-Item -LiteralPath $f.FullName $dest -Force }
+                    }
+                    Info "Restored files from $($transaction.Backup)"
+                } elseif (-not $transaction.InstallDirExisted) {
+                    Remove-SafePath -Path $InstallDir -Under $InstallRoot
+                    if (Test-Path -LiteralPath $installedConf) { Remove-Item -LiteralPath $installedConf -Force }
+                }
+            } catch { $rbErrors += "files: $_" }
+            try { if ($transaction.Previous -and $transaction.Previous.State -eq 'Running') { Start-Service -Name $ServiceName; Info "Restarted the previous '$ServiceName'" } } catch { $rbErrors += "restart: $_" }
+            try { if ($transaction.LegacyStopped) { Start-Service -Name $LegacyName; Info "Restarted the old 'telegraf' service" } } catch { $rbErrors += "legacy: $_" }
+            if ($rbErrors) {
+                $rbErrors | ForEach-Object { Write-Warning "Rollback: $_" }
+                Fail 5 "$($failure.Exception.Message) The rollback was incomplete; see the warnings above. Backup: $($transaction.Backup)"
+            }
+            $code = $failure.Exception.Data['ExitCode']; if (-not $code -or $code -lt 4) { $code = 4 }
+            Fail $code "$($failure.Exception.Message) (rolled back to the previous state)"
+        }
+        throw
+    } finally {
+        if ($stage) { try { Remove-SafePath -Path $stage -Under $DataRoot } catch { Write-Warning "Could not remove the staging folder ${stage}: $_" } }
+    }
+
+    # ============================================================== legacy cleanup (after success)
+    if ($legacy) {
+        Step "Removing the old 'telegraf' service"
+        $legacyDir = Split-Path -Parent $legacyConf
+        $lb = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\legacy-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
+        Copy-Item -LiteralPath $legacyConf (Join-Path $lb 'telegraf.conf')
+        $null = Invoke-Native 'sc.exe' @('delete', $LegacyName) "Removing the old 'telegraf' service"
+        Ok "Removed service 'telegraf' (its config is kept in $lb)"
+        $known = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|telegraf\.conf(\.bak-\d{8}-\d{6})?|telegraf(\.\d{4}-\d{2}-\d{2}-\d+)?\.log(\.\d+)?)$'
+        $others = @(Get-ChildItem -LiteralPath $legacyDir -Force | Where-Object { $_.Name -notmatch $known })
+        if ($others.Count) { Info "Left $legacyDir in place: it contains files wintelefluxana did not create ($(($others | Select-Object -First 3 -ExpandProperty Name) -join ', '))." }
+        elseif (Test-SafeRemovalPath -Path $legacyDir) { Remove-SafePath -Path $legacyDir; Ok "Deleted $legacyDir" }
+    }
+
+    # ============================================================== commit: manifest, old backups
+    $backupsDir = Join-Path $DataDir 'backups'
+    if (Test-Path -LiteralPath $backupsDir) {
+        Get-ChildItem -LiteralPath $backupsDir -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name -Descending | Select-Object -Skip 3 |
+            ForEach-Object { Remove-SafePath -Path $_.FullName -Under $backupsDir }
+    }
+    $svcList = @([ordered]@{ name = $ServiceName; binary = (Join-Path $InstallDir 'telegraf.exe') })
+    $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion; 'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
+    if ($stack) {
+        $tasks = @($stack.InfluxTask, $stack.GrafanaTask)
+        if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
+        $deps.influxdb = (Get-WtfDependency influxdb).version; $deps.grafana = (Get-WtfDependency grafana).version
+    }
+    $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
+        interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
+        dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
+        installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
+        retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan }
+    $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
+    if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
+    $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
+        -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
+        -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
+    Write-WtfManifest -Manifest $m -Path $ManifestPath
+    Ok "Recorded the installation in $ManifestPath"
+
+    # ============================================================== Grafana
+    $dashFile = Join-Path $OutputDir 'dashboard.json'
+    if ($stack) {
+        Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
+        Ok 'Dashboard provisioned into the local Grafana (it appears within 30 seconds)'
+    } elseif ($GrafanaUrl -and $GrafanaToken) {
+        Step "Importing dashboard into Grafana at $GrafanaUrl"
+        & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
+    }
+
+    Step 'Done'
+    Info "Telegraf:   $InstallDir (service '$ServiceName')"
+    Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"
+    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json)"
+    if ($stack) {
+        Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
+        Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  (user 'admin'; task '$($stack.GrafanaTask)')"
+        if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
+    } elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
+    if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
-    $e = Get-HttpErrorText $_
-    switch ($e.Code) {
-        401 { throw "InfluxDB rejected the $(if ($major -eq 1) { "credentials for '$Username'" } else { 'token' }) (401): $($e.Message)" }
-        403 { throw "$who has no write permission on $store (403): $($e.Message)" }
-        404 { throw "Not found (404): $($e.Message). Create the $(if ($major -eq 2) { 'bucket' } else { 'database' }) with setup-influxdb.ps1, or check -Database$(if ($major -eq 2) { ' / -Organization' })." }
-        default { throw "Test write to InfluxDB failed: $($e.Message)" }
-    }
-}
-
-if ($GenerateOnly) {
-    Step 'Done (generate only)'
-    Info "Files are in $OutputDir. Nothing was installed."
-    return
-}
-
-# ------------------------------------------------------------------ downloads
-Step 'Downloading Telegraf and the HWiNFO plugin'
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("wintelefluxana-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmp | Out-Null
-try {
-    $zip = Join-Path $tmp 'telegraf.zip'
-    Info $TelegrafUrl
-    Invoke-WebRequest -UseBasicParsing -Uri $TelegrafUrl -OutFile $zip
-    Expand-Archive $zip -DestinationPath (Join-Path $tmp 'telegraf') -Force
-    $tgExe = Get-ChildItem (Join-Path $tmp 'telegraf') -Recurse -Filter telegraf.exe | Select-Object -First 1
-    if (-not $tgExe) { throw 'telegraf.exe not found in the downloaded archive' }
-    $sig = Get-AuthenticodeSignature $tgExe.FullName
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'InfluxData') {
-        throw "telegraf.exe signature check failed ($($sig.Status), $($sig.SignerCertificate.Subject)). Aborting."
-    }
-    Ok "Telegraf $TelegrafVersion downloaded; signed by InfluxData"
-
-    $plug = Join-Path $tmp 'hwinfo-telegraf-plugin.exe'
-    Info $PluginUrl
-    Invoke-WebRequest -UseBasicParsing -Uri $PluginUrl -OutFile $plug
-    $hash = (Get-FileHash $plug -Algorithm SHA256).Hash
-    if ($hash -ne $PluginSha256) { throw "hwinfo-telegraf-plugin SHA-256 mismatch (got $hash, expected $PluginSha256). Aborting." }
-    Ok "hwinfo-telegraf-plugin v$PluginVersion downloaded; SHA-256 verified"
-
-    # -------------------------------------------------------------- service install
-    Step "Installing to $InstallDir"
-    $svc = Get-Service telegraf -ErrorAction SilentlyContinue
-    $installedConf = Join-Path $InstallDir 'telegraf.conf'
-    if ($svc -or (Test-Path $installedConf)) {
-        if (-not $Force) { throw "A telegraf service/config already exists. Re-run with -Force to replace it (the old telegraf.conf is backed up)." }
-        if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service telegraf -Force; Info 'Stopped existing telegraf service' }
-        if (Test-Path $installedConf) {
-            $bak = "$installedConf.bak-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
-            Copy-Item $installedConf $bak; Info "Backed up existing config to $bak"
-        }
-    }
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Copy-Item $tgExe.FullName (Join-Path $InstallDir 'telegraf.exe') -Force
-    Copy-Item $plug (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
-
-    # Installed copy carries the real password/token; restrict it to SYSTEM + Administrators.
-    function TomlEsc([string]$s) { $s -replace '\\', '\\' -replace '"', '\"' }
-    $conf = (Get-Content $genConf -Raw).
-        Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only', "password = ""$(TomlEsc $plainPw)""").
-        Replace('token = "${INFLUX_TOKEN}"   # install.ps1 puts the real token in the installed copy only', "token = ""$(TomlEsc $plainToken)""")
-    if ($conf -match '\$\{INFLUX_(PASSWORD|TOKEN)\}') { throw 'Could not insert the InfluxDB credentials into telegraf.conf' }
-    [IO.File]::WriteAllText($installedConf, $conf, (New-Object Text.UTF8Encoding $false))
-    $acl = New-Object Security.AccessControl.FileSecurity
-    $acl.SetAccessRuleProtection($true, $false)
-    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
-    }
-    Set-Acl $installedConf $acl
-    Ok 'telegraf.conf installed (readable only by SYSTEM and Administrators)'
-
-    $tgInstalled = Join-Path $InstallDir 'telegraf.exe'
-    $null = Invoke-Native $tgInstalled @('--config', $installedConf, '--test', '--input-filter', 'cpu') 'Validating telegraf.conf (telegraf --test)'
-    Ok 'Telegraf accepted the config'
-
-    if (-not (Get-Service telegraf -ErrorAction SilentlyContinue)) {
-        $null = Invoke-Native $tgInstalled @('--service', 'install', '--service-name', 'telegraf', '--config', $installedConf) 'Registering the telegraf service'
-        Info 'Registered telegraf service'
-    } else {
-        # make sure the existing service points at this install
-        $null = Invoke-Native 'sc.exe' @('config', 'telegraf', 'binPath=', "`"$tgInstalled`" --config `"$installedConf`" --service-name telegraf") 'Updating the telegraf service path'
-    }
-    $null = Invoke-Native 'sc.exe' @('config', 'telegraf', 'start=', 'delayed-auto') 'Setting delayed auto-start'
-    $null = Invoke-Native 'sc.exe' @('failure', 'telegraf', 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
-    Start-Service telegraf
-    Ok 'telegraf service started (delayed auto-start, restarts on failure)'
+    $code = $_.Exception.Data['ExitCode']; if (-not $code) { $code = 1 }
+    $msg = $_.Exception.Message
+    foreach ($s in $secretsToScrub) { if ($s.Length -ge 4) { $msg = $msg.Replace($s, '********') } }
+    Write-Host ''; Write-Host "ERROR: $msg" -ForegroundColor Red
+    $exitCode = [int]$code
 } finally {
-    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    $plainPw = $null; $plainToken = $null
 }
-
-# ------------------------------------------------------------------ verify
-Step 'Verifying data reaches InfluxDB (about 30 seconds)'
-Start-Sleep -Seconds 30
-$verified = $false
-try {
-    $q = "SELECT count(""temp"") FROM ""hwinfo"" WHERE time > now() - 1m AND ""host"" = '$env:COMPUTERNAME'"
-    $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $influxHeaders
-    $n = $r.series[0].values[0][1]
-    if ($n -gt 0) { Ok "$n HWiNFO temperature points received in the last minute"; $verified = $true }
-} catch { Info "Could not read back from InfluxDB (the $(if ($major -eq 1) { 'user' } else { 'token' }) may only be allowed to write) - checking the Telegraf log instead." }
-if (-not $verified) {
-    $log = Join-Path $InstallDir 'telegraf.log'
-    $errs = Get-Content $log -ErrorAction SilentlyContinue | Select-String ' E! ' | Where-Object { $_ -notmatch 'No config found' } | Select-Object -Last 5
-    if ($errs) { Write-Warning "Telegraf logged errors:"; $errs | ForEach-Object { Write-Warning $_.Line } }
-    else { Info "No errors in $log. Check Grafana in a minute." }
-}
-
-# ------------------------------------------------------------------ Grafana
-$dashFile = Join-Path $OutputDir 'dashboard.json'
-if ($stack) {
-    Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
-    Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)"
-} elseif ($GrafanaUrl -and $GrafanaToken) {
-    Step "Importing dashboard into Grafana at $GrafanaUrl"
-    & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
-}
-
-Step 'Done'
-Info "Telegraf:   $InstallDir (service 'telegraf', log telegraf.log)"
-Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json)"
-if ($stack) {
-    Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
-    Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  (user 'admin'; task '$($stack.GrafanaTask)')"
-    if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
-} elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
+exit $exitCode

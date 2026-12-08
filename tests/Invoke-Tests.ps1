@@ -1,0 +1,46 @@
+<#
+.SYNOPSIS
+Runs the Pester 5 test suite (and optionally PSScriptAnalyzer). Used by CI and locally.
+
+.EXAMPLE
+.\tests\Invoke-Tests.ps1
+.\tests\Invoke-Tests.ps1 -Analyze -CI       # also lint; exit non-zero on any failure
+$env:WTF_TELEGRAF = 'C:\path\telegraf.exe'; .\tests\Invoke-Tests.ps1   # Telegraf-backed tests
+
+Tests that need telegraf.exe are skipped when none is found (WTF_TELEGRAF, the wintelefluxana
+install, or C:\Program Files\Telegraf).
+#>
+[CmdletBinding()]
+param(
+    [string]$PesterPath,                 # Pester.psd1 to load (default: Pester 5+ from PSModulePath)
+    [string]$AnalyzerPath,               # PSScriptAnalyzer.psd1 to load
+    [switch]$Analyze,
+    [switch]$CI,
+    [string]$ResultPath                  # NUnit XML output (CI artifact)
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+if ($PesterPath) { Import-Module $PesterPath -Force } else { Import-Module Pester -MinimumVersion 5.5 -Force }
+
+$c = New-PesterConfiguration
+$c.Run.Path = $PSScriptRoot
+$c.Run.PassThru = $true
+$c.Output.Verbosity = 'Detailed'
+if ($ResultPath) { $c.TestResult.Enabled = $true; $c.TestResult.OutputPath = $ResultPath; $c.TestResult.OutputFormat = 'NUnitXml' }
+$r = Invoke-Pester -Configuration $c
+$failed = $r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount
+
+if ($Analyze) {
+    if ($AnalyzerPath) { Import-Module $AnalyzerPath -Force } else { Import-Module PSScriptAnalyzer -Force }
+    $settings = Join-Path $repo 'PSScriptAnalyzerSettings.psd1'
+    $issues = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1 | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+        ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings } |
+        # Pester: variables set in BeforeDiscovery are used by -TestCases; test data uses fixed computer names.
+        Where-Object { -not ($_.ScriptPath -match '\\tests\\' -and $_.RuleName -in 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingComputerNameHardcoded') })
+    $issues | Sort-Object ScriptName, Line | Format-Table -AutoSize Severity, RuleName, ScriptName, Line, Message | Out-String -Width 220 | Write-Host
+    $errors = @($issues | Where-Object Severity -eq 'Error').Count
+    Write-Host "PSScriptAnalyzer: $($issues.Count) findings, $errors errors"
+    $failed += $errors
+}
+Write-Host "Passed $($r.PassedCount), failed $($r.FailedCount), skipped $($r.SkippedCount)"
+if ($CI -and $failed) { exit 1 }

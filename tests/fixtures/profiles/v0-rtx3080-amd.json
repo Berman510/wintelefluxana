@@ -1,0 +1,2657 @@
+{
+    "GeneratedBy":  "wintelefluxana/scripts/Get-ProfileFromInflux.ps1",
+    "GeneratedAt":  "2026-12-07T17:19:30",
+    "ComputerName":  "TEST-RTX3080-PC",
+    "SystemDrive":  "C:",
+    "Gpu":  {
+                "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                "Vendor":  "NVIDIA",
+                "NvidiaSmi":  true,
+                "HasPcieCounters":  true
+            },
+    "Cpu":  {
+                "Vendor":  "AMD"
+            },
+    "PresentMon":  {
+                       "Enabled":  true,
+                       "Exclude":  [
+
+                                   ]
+                   },
+    "Readings":  [
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "",
+                         "Field":  "none",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "+12V",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "+12V Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "+3.3V",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "+5V",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "+5V Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "3VSB",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "AVSB",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Air Volume",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Average Active Core Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Average Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Bad DLLP Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Bad TLP Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Bus Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "CPU",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU (Tctl/Tdie)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "CPU +1.8V",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU CCD1 (Tdie)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Core Current (SVI2 TFN)",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Core Power (SVI2 TFN)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Core VID (Effective)",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Core Voltage (SVI2 TFN)",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Die (average)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU EDC",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU EDC Limit",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU IOD Average",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU IOD Hotspot",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "CPU NB/SoC",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU PPT",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU PPT Limit",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU Package Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU SoC Power (SVI2 TFN)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "CPU Socket",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU TDC",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "CPU TDC Limit",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (AMD X570)",
+                         "Reading":  "Chipset",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "Chipset",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "NUC126",
+                         "Reading":  "Chipset SoC",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Command Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "Conductivity",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 0 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 0 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 Clock (perf #1/1)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 0 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 0 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 1 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 1 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 Clock (perf #3/4)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 1 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 1 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 2 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 2 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 2 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 Clock (perf #5/6)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 2 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 2 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 3 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 3 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 3 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 Clock (perf #1/2)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 3 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 3 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 4 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 4 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 4 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 Clock (perf #4/5)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 4 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 4 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 5 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 5 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 5 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 Clock (perf #7/8)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 5 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 5 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 6 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 6 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 6 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 Clock (perf #6/7)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 6 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 6 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 7 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 7 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Core 7 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 Clock (perf #2/3)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core 7 Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Core 7 VID",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core+SoC Power (SVI2 TFN)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core0 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core1 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core2 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core3 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core4 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core5 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core6 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Core7 (CCD1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Correctable Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "Current (IIN)",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "Current (IOUT)",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "DIMM Temperature Sensor",
+                         "Reading":  "DIMM[2] Temperature (P0 CHANNEL A/DIMM 1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "DIMM Temperature Sensor",
+                         "Reading":  "DIMM[3] Temperature (P0 CHANNEL B/DIMM 1)",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "DRAM",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "DRAM Read Bandwidth",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "DRAM Write Bandwidth",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Available Spare",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Available Spare",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Failure",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Failure",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Remaining Life",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Remaining Life",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Temperature 2",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature 2",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Temperature 3",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature 3",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Drive Warning",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Warning",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "Exhaust Fans",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Fan 4",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Fatal Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Fill Level",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "Flow",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMark.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [3DMarkSteelNomad.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Frequency Limit - Global",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #1 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #1 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #2 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #2 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #3 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU 8-pin #3 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Bus Load",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core (NVVDD) Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core (NVVDD) Output Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core (NVVDD) Output Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core (NVVDD1) Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core (NVVDD2) Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core Load",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Core Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Crossbar Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Crossbar Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU D3D Memory Dedicated",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU D3D Memory Dynamic",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU D3D Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU FBVDD Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Fan1",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Fan2",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Hot Spot Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Input PP Source Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory A0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory A1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Allocated",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Available",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory B0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory B1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Controller Load",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory D0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory D1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory E0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory E1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory F0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory F1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Junction Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Memory Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc0 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc0 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc1 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc1 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc2 Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc2 Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Misc3 Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU PCIe +12V Input Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU PCIe +12V Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Power Limit (max)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Power Limit (rated)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU SRAM Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU SRAM Output Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU SRAM Output Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU System Domain Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Thermal Limit",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU VR Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Video Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Video Decode 0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Video Encode 0 Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "GPU Video Engine Load",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "GPU2",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Infinity Fabric Clock (FCLK)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "L3 Cache (CCD1)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "LCRC Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Leakage Indicator",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "MEM1",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "MEM2",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "MEM3",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "MOS",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Max CPU/Thread Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock Ratio",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Memory Controller Clock (UCLK)",
+                         "Field":  "clock",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "NAKs Received Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "NAKs Sent Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Non-Fatal Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 0 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 1 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 10 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 11 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 12 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 13 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 14 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 15 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 2 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 3 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 4 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 5 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 6 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 7 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 8 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Lane 9 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "PCIe Link Speed",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "PWM Controller",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "PWR1",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "PWR2",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "PWR3",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "PWR4",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897): EVGA iCX",
+                         "Reading":  "PWR5",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: C-State Residency",
+                         "Reading":  "Package C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Page File Total",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Page File Usage",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Page File Used",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - Max Operating Voltage",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - Power",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - Reliability Voltage",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - SLI GPUBoost Sync",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - Thermal",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Performance Limit - Utilization",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Physical Memory Available",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Physical Memory Load",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Physical Memory Used",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "Power (Input)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "Power (POUT)",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Power Reporting Deviation (Accuracy)",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "Power Stage Max",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Pressure",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Pressure Leak Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Pressure Leak Rate State",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "Pump",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "Pump Power",
+                         "Field":  "power",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Pump Pressure",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "Pump Voltage",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Read Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Read Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Read Total",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Total",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Receiver Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Recovery Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Replay Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Replay Rollover Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "SoC Current (SVI2 TFN)",
+                         "Field":  "current",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "SoC Voltage (SVI2 TFN)",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "System",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "System 2",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "System 5",
+                         "Field":  "fan",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "NUC126",
+                         "Reading":  "T_SEN1",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tcas",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Thermal Limit",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Thermal Throttling (HTC)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Thermal Throttling (PROCHOT CPU)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X: Enhanced",
+                         "Reading":  "Thermal Throttling (PROCHOT EXT)",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Total Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Total CPU Usage",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: AMD Ryzen 7 5800X",
+                         "Reading":  "Total CPU Utility",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Total GPU Power (normalized) [% of TDP]",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Total GPU Power [% of TDP]",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Total Host Reads",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Host Reads",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Total Host Writes",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Host Writes",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Total Volume",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tras",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trc",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trcd",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trfc",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trp",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 3080: EVGA RTX 3080 FTW3 ULTRA GAMING LHR (10G-P5-3897)",
+                         "Reading":  "Unsupported Request Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Usage 1",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "NUC126",
+                         "Reading":  "V1",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "NUC126",
+                         "Reading":  "V2",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "VBAT",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "VCC",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "VCC5",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "VCC5 USB",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "VIN6",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "VIN7",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "VR VIN",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "VR VOUT",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "VREF",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269)",
+                         "Reading":  "VRM Efficiency",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "VTT",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Nuvoton NCT6687D)",
+                         "Reading":  "Vcore",
+                         "Field":  "volt",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Virtual Memory Available",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Virtual Memory Committed",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: MSI MS-7D52",
+                         "Reading":  "Virtual Memory Load",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Volume Change",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "Water Flow",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "Water Quality",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer D5 Next",
+                         "Reading":  "Water Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer highflow NEXT",
+                         "Reading":  "Water Temperature",
+                         "Field":  "temp",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Aqua Computer Leakshield",
+                         "Reading":  "Water Volume",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Write Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Activity",
+                         "Field":  "usage",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Write Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Rate",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 970 EVO Plus 1TB (SERIAL) [D:]",
+                         "Reading":  "Write Total",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Total",
+                         "Field":  "other",
+                         "Unit":  ""
+                     }
+                 ]
+}

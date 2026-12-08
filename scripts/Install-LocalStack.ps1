@@ -47,14 +47,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 
-# ------------------------------------------------------------------ pinned versions
-$InfluxVersion  = '1.13.2'
-$InfluxZipUrl   = "https://dl.influxdata.com/influxdb/releases/v$InfluxVersion/influxdb-$InfluxVersion-windows_amd64.zip"
-$InfluxSha256   = '5E61905D8A50D1775AE329183A1C2B4F798ABD6328B812A7BF27870AE2FE87BB'
-$GrafanaVersion = '13.3.2'
-$GrafanaZipUrl  = "https://dl.grafana.com/oss/release/grafana-$GrafanaVersion.windows-amd64.zip"
-$GrafanaSha256  = '29137867C59D769B256959B264EE82E02B11CF87E44403BC58EBD2F230302319'
+# ------------------------------------------------------------------ pinned versions (dependencies.json)
+$InfluxVersion  = (Get-WtfDependency 'influxdb').version
+$GrafanaVersion = (Get-WtfDependency 'grafana').version
 
 # Grafana data-source plugins with a backend process; none of them is used by this dashboard.
 $UnusedPlugins = @('cloudwatch', 'elasticsearch', 'grafana-azure-monitor-datasource', 'grafana-postgresql-datasource',
@@ -64,34 +61,26 @@ $UnusedPlugins = @('cloudwatch', 'elasticsearch', 'grafana-azure-monitor-datasou
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
-function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
+function Plain([securestring]$s) { ConvertFrom-SecureStringPlain $s }
 function Fwd([string]$p) { $p.Replace('\', '/') }
-function Write-Text([string]$path, [string]$text) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+function Write-Text([string]$path, [string]$text) { Write-Utf8File -Path $path -Content $text }
+function Install-Program([string]$name, [string]$version, [string]$srcDir, [string]$dest, [string]$task, [string[]]$roots) {
+    # Replaces a program folder, keeping the old one aside until the new version has started (see Undo-Program).
+    Stop-StackTask $task $roots
+    $old = $null
+    if (Test-Path -LiteralPath $dest) { $old = "$dest.previous"; Remove-SafePath -Path $old -Under @($InstallRoot); Move-Item -LiteralPath $dest $old }
+    [void][IO.Directory]::CreateDirectory($dest)
+    Copy-Item (Join-Path $srcDir '*') $dest -Recurse -Force
+    Ok "$name $version installed to $dest (SHA-256 verified)"
+    $old
 }
-function Protect-Path([string]$path) {
-    # SYSTEM + Administrators only (config files hold the Grafana admin password on first start)
-    $acl = Get-Acl $path
-    $acl.SetAccessRuleProtection($true, $false)
-    @($acl.Access) | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-    $inherit = if ((Get-Item $path).PSIsContainer) { 'ContainerInherit,ObjectInherit' } else { 'None' }
-    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', $inherit, 'None', 'Allow')))
-    }
-    Set-Acl $path $acl
-}
-function Get-Verified([string]$url, [string]$sha, [string]$dir) {
-    $zip = Join-Path $dir (Split-Path $url -Leaf)
-    Info $url
-    (New-Object Net.WebClient).DownloadFile($url, $zip)
-    $got = (Get-FileHash $zip -Algorithm SHA256).Hash
-    if ($got -ne $sha) { throw "SHA-256 mismatch for $(Split-Path $url -Leaf) (got $got, expected $sha). Aborting." }
-    $x = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($zip))
-    Expand-Archive $zip -DestinationPath $x -Force
-    $x
-}
-function Stop-StackTask([string]$name, [string[]]$roots) {
+function Undo-Program([string]$dest, [string]$old, [string]$task, [string[]]$roots) {
+    if (-not $old -or -not (Test-Path -LiteralPath $old)) { return $false }
+    Stop-StackTask $task $roots
+    Remove-SafePath -Path $dest -Under @($InstallRoot)
+    Move-Item -LiteralPath $old $dest
+    $true
+}function Stop-StackTask([string]$name, [string[]]$roots) {
     # Stops the task and every process running from its folders. Grafana's data-source plugins run as
     # separate processes that keep running (orphaned) if only grafana.exe is stopped.
     if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
@@ -146,43 +135,44 @@ foreach ($p in @($InfluxPort, ($InfluxPort + 2), $GrafanaPort)) {
 }
 $haveInflux = Test-Path $influxExe; $haveGrafana = Test-Path $grafanaExe
 $firstGrafanaStart = -not (Test-Path (Join-Path $grafanaData 'data\grafana.db'))
-if ($firstGrafanaStart -and -not $GrafanaAdminPassword) {
-    $GrafanaAdminPassword = Read-Host 'Choose a password for the Grafana "admin" user' -AsSecureString
+if ($firstGrafanaStart -and -not $ConfigOnly) {
+    if (-not $GrafanaAdminPassword) { $GrafanaAdminPassword = Read-Host 'Choose a password for the Grafana "admin" user' -AsSecureString }
+    $gp = Plain $GrafanaAdminPassword
+    if ($gp.Length -lt 8) { throw 'Use a Grafana admin password of at least 8 characters.' }
+    # It goes into grafana.ini (go-ini """quoted""", ${VAR}/$__env{} are expanded by Grafana) for the first start only.
+    if ($gp -match '"""|[\r\n]|\$\{|\$__') { throw 'The Grafana admin password cannot contain """, a line break, "${" or "$__". Choose another one (you can change it in Grafana later).' }
+    $gp = $null
 }
-if ($firstGrafanaStart -and (Plain $GrafanaAdminPassword).Length -lt 8) { throw 'Use a Grafana admin password of at least 8 characters.' }
 
-# ------------------------------------------------------------------ downloads
+# ------------------------------------------------------------------ downloads (verified before anything running is touched)
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('wintelefluxana-local-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmp | Out-Null
+[void][IO.Directory]::CreateDirectory($tmp)
+$influxPrev = $null; $grafanaPrev = $null; $influxSrc = $null; $grafanaSrc = $null
 try {
     if (-not $haveInflux -or $Force) {
         Step "Downloading InfluxDB $InfluxVersion"
-        $x = Get-Verified $InfluxZipUrl $InfluxSha256 $tmp
-        $src = (Get-ChildItem $x -Recurse -Filter influxd.exe | Select-Object -First 1).DirectoryName
-        Stop-StackTask $influxTask @($influxHome)
-        New-Item -ItemType Directory -Force -Path $influxHome | Out-Null
-        Copy-Item (Join-Path $src '*') $influxHome -Recurse -Force
-        Ok "InfluxDB $InfluxVersion installed to $influxHome (SHA-256 verified)"
+        $d = Save-WtfDependency -Name 'influxdb' -Directory $tmp
+        $influxSrc = Split-Path -Parent $d.Executable
     } else { Ok "InfluxDB already installed in $influxHome (use -Force to reinstall)" }
-
     if (-not $haveGrafana -or $Force) {
         Step "Downloading Grafana $GrafanaVersion (about 500 MB)"
-        $x = Get-Verified $GrafanaZipUrl $GrafanaSha256 $tmp
-        $src = (Get-ChildItem $x -Directory | Select-Object -First 1).FullName
-        Stop-StackTask $grafanaTask @($grafanaHome, $grafanaData)
-        if (Test-Path $grafanaHome) { Remove-Item $grafanaHome -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path $grafanaHome | Out-Null
-        Copy-Item (Join-Path $src '*') $grafanaHome -Recurse -Force
-        Ok "Grafana $GrafanaVersion installed to $grafanaHome (SHA-256 verified)"
+        $d = Save-WtfDependency -Name 'grafana' -Directory $tmp
+        $grafanaSrc = Split-Path -Parent (Split-Path -Parent $d.Executable)     # ...\grafana-x.y.z\bin\grafana.exe
     } else { Ok "Grafana already installed in $grafanaHome (use -Force to reinstall)" }
+    if (-not $ConfigOnly) {
+        if ($influxSrc) { $influxPrev = Install-Program 'InfluxDB' $InfluxVersion $influxSrc $influxHome $influxTask @($influxHome) }
+        if ($grafanaSrc) { $grafanaPrev = Install-Program 'Grafana' $GrafanaVersion $grafanaSrc $grafanaHome $grafanaTask @($grafanaHome, $grafanaData) }
+    } else {
+        if ($influxSrc) { [void][IO.Directory]::CreateDirectory($influxHome); Copy-Item (Join-Path $influxSrc '*') $influxHome -Recurse -Force }
+        if ($grafanaSrc) { [void][IO.Directory]::CreateDirectory($grafanaHome); Copy-Item (Join-Path $grafanaSrc '*') $grafanaHome -Recurse -Force }
+    }
 } finally {
-    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-SafePath -Path $tmp
 }
-
 # ------------------------------------------------------------------ InfluxDB
 Step 'Configuring InfluxDB'
-New-Item -ItemType Directory -Force -Path $influxData | Out-Null
-if (-not $ConfigOnly) { Protect-Path $DataRoot }
+$null = New-RestrictedDirectory -Path $DataRoot -SkipAcl:$ConfigOnly
+[void][IO.Directory]::CreateDirectory($influxData)
 Write-Text $influxConf @"
 # Generated by wintelefluxana (scripts\Install-LocalStack.ps1). Tuned for low overhead on a gaming PC.
 reporting-disabled = true
@@ -226,9 +216,12 @@ Step 'Configuring Grafana'
 foreach ($d in 'data', 'logs', 'plugins', 'provisioning\datasources', 'provisioning\dashboards', 'provisioning\plugins', 'provisioning\alerting', 'dashboards') {
     New-Item -ItemType Directory -Force -Path (Join-Path $grafanaData $d) | Out-Null
 }
-function Write-GrafanaIni([string]$adminPassword) {
-    $pwLine = if ($adminPassword) { "admin_password = """ + $adminPassword.Replace('"', '\"') + '"' } else { '; admin password was set on first start; change it in Grafana' }
-    Write-Text $grafanaIni @"
+function Write-GrafanaIni {
+    # grafana.ini needs the plain text (first start only; written to an admin-only file).
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '')]
+    param([string]$adminPassword)
+    $pwLine = if ($adminPassword) { 'admin_password = """' + $adminPassword + '"""' } else { '; admin password is only written here for the first start, then removed; change it in Grafana' }
+    Write-RestrictedFile -Path $grafanaIni -SkipAcl:$ConfigOnly -Content @"
 ; Generated by wintelefluxana (scripts\Install-LocalStack.ps1)
 [paths]
 data = $(Fwd (Join-Path $grafanaData 'data'))
@@ -267,7 +260,7 @@ preinstall_disabled = true
 disable_plugins = $($UnusedPlugins -join ',')
 "@
 }
-Write-GrafanaIni $(if ($firstGrafanaStart) { Plain $GrafanaAdminPassword } else { '' })
+Write-GrafanaIni $(if ($firstGrafanaStart -and -not $ConfigOnly) { Plain $GrafanaAdminPassword } else { '' })
 Write-Text (Join-Path $provDir 'datasources\wintelefluxana.yaml') @"
 # Generated by wintelefluxana: the local InfluxDB, named to match the dashboard's default.
 apiVersion: 1
@@ -307,13 +300,20 @@ if ($ConfigOnly) {
     Info "Create the database once InfluxDB runs: CREATE DATABASE ""$Database""$(if ($RetentionDays -gt 0) { " WITH DURATION $($RetentionDays)d" })"
     return [pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxConfig = $influxConf; GrafanaConfig = $grafanaIni }
 }
-if (-not $ConfigOnly) { Protect-Path $DataRoot }
-
 # ------------------------------------------------------------------ start
 Step 'Starting InfluxDB and Grafana'
 Stop-StackTask $influxTask @($influxHome)
 Register-StackTask $influxTask $influxExe "-config `"$influxConf`"" $influxHome 'wintelefluxana: local InfluxDB for HWiNFO/Telegraf metrics'
-if (-not (Wait-Http "$influxUrl/ping" 60)) { throw "InfluxDB did not start. Run `"$influxExe`" -config `"$influxConf`" in a console to see why." }
+if (-not (Wait-Http "$influxUrl/ping" 60)) {
+    # Note: if the new version already rewrote the data files, starting the previous version may not work (InfluxDB does not
+    # promise downgrades); the data folder is left as it is either way.
+    if (Undo-Program $influxHome $influxPrev $influxTask @($influxHome)) {
+        Start-ScheduledTask -TaskName $influxTask
+        throw "InfluxDB $InfluxVersion did not start; the previous InfluxDB program files were restored and started. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
+    }
+    throw "InfluxDB did not start. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
+}
+if ($influxPrev) { Remove-SafePath -Path $influxPrev -Under @($InstallRoot) }
 Ok "InfluxDB running at $influxUrl (task '$influxTask')"
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
@@ -328,7 +328,14 @@ if ($dbs -notcontains $Database) {
 
 Stop-StackTask $grafanaTask @($grafanaHome, $grafanaData)
 Register-StackTask $grafanaTask $grafanaExe "server --homepath `"$grafanaHome`" --config `"$grafanaIni`"" $grafanaHome 'wintelefluxana: local Grafana'
-if (-not (Wait-Http "$grafanaUrl/api/health" 120)) { throw "Grafana did not start. See $(Join-Path $grafanaData 'logs\grafana.log')." }
+if (-not (Wait-Http "$grafanaUrl/api/health" 120)) {
+    if (Undo-Program $grafanaHome $grafanaPrev $grafanaTask @($grafanaHome, $grafanaData)) {
+        Start-ScheduledTask -TaskName $grafanaTask
+        throw "Grafana $GrafanaVersion did not start; the previous Grafana program files were restored and started. See $(Join-Path $grafanaData 'logs\grafana.log')."
+    }
+    throw "Grafana did not start. See $(Join-Path $grafanaData 'logs\grafana.log')."
+}
+if ($grafanaPrev) { Remove-SafePath -Path $grafanaPrev -Under @($InstallRoot) }
 Ok "Grafana running at $grafanaUrl (task '$grafanaTask')"
 if ($firstGrafanaStart) {
     # The admin password only matters for the first start (it creates the admin user): take it out of the file again.
@@ -338,6 +345,7 @@ if ($firstGrafanaStart) {
     Write-GrafanaIni ''
 }
 
+$rule = $null
 if ($GrafanaLan) {
     $rule = "$TaskPrefix Grafana (TCP $GrafanaPort)"
     if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
@@ -346,4 +354,5 @@ if ($GrafanaLan) {
     Ok "Grafana is reachable from your local network on port $GrafanaPort (firewall rule '$rule', Private networks only)"
 }
 
-[pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxTask = $influxTask; GrafanaTask = $grafanaTask }
+[pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxTask = $influxTask; GrafanaTask = $grafanaTask
+    FirewallRule = $rule; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot }

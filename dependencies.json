@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "_comment": "Pinned third-party downloads. install.ps1 and scripts/Install-LocalStack.ps1 read this file; see docs/dependencies.md for how to update an entry. Verification is fail-closed: a download whose SHA-256 or signature does not match is rejected.",
+  "dependencies": {
+    "telegraf": {
+      "version": "1.40.4",
+      "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_windows_amd64.zip",
+      "sha256": "6D0432C641F68CAAE2B8AF416ACCBCBC62497C85E534DFFBCA82652DD336E8BE",
+      "archive": "zip",
+      "executable": "telegraf.exe",
+      "signature": { "required": true, "publisher": "InfluxData" },
+      "license": "MIT",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/influxdata/telegraf",
+      "usedBy": ["install.ps1"]
+    },
+    "hwinfo-telegraf-plugin": {
+      "version": "1.2.0",
+      "url": "https://github.com/zachstence/hwinfo-telegraf-plugin/releases/download/v1.2.0/hwinfo-telegraf-plugin-1.2.0.exe",
+      "sha256": "27DD53BE33C5DD7F9CFC7A37E619EE010FE3BFF2A028F9E9AC2EB924A4634EBC",
+      "archive": "none",
+      "executable": "hwinfo-telegraf-plugin.exe",
+      "signature": { "required": false, "publisher": null, "_note": "Not code-signed upstream; the pinned SHA-256 is the only check." },
+      "license": "MIT",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/zachstence/hwinfo-telegraf-plugin",
+      "usedBy": ["install.ps1"]
+    },
+    "influxdb": {
+      "version": "1.13.2",
+      "url": "https://dl.influxdata.com/influxdb/releases/v1.13.2/influxdb-1.13.2-windows_amd64.zip",
+      "sha256": "5E61905D8A50D1775AE329183A1C2B4F798ABD6328B812A7BF27870AE2FE87BB",
+      "archive": "zip",
+      "executable": "influxd.exe",
+      "signature": { "required": false, "publisher": null, "_note": "InfluxData does not sign the Windows InfluxDB binaries; the pinned SHA-256 is the only check." },
+      "license": "MIT",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/influxdata/influxdb",
+      "usedBy": ["scripts/Install-LocalStack.ps1"]
+    },
+    "grafana": {
+      "version": "13.3.2",
+      "url": "https://dl.grafana.com/oss/release/grafana-13.3.2.windows-amd64.zip",
+      "sha256": "29137867C59D769B256959B264EE82E02B11CF87E44403BC58EBD2F230302319",
+      "archive": "zip",
+      "executable": "bin/grafana.exe",
+      "signature": { "required": false, "publisher": null, "_note": "Grafana does not sign the Windows OSS zip; the pinned SHA-256 is the only check." },
+      "license": "AGPL-3.0",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/grafana/grafana",
+      "usedBy": ["scripts/Install-LocalStack.ps1"]
+    }
+  },
+  "containerImages": {
+    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer).",
+    "influxdb1": "influxdb:1.13.2-alpine",
+    "influxdb2": "influxdb:2.10.1-alpine",
+    "influxdb3": "influxdb:3.12.3-core",
+    "grafana": "grafana/grafana:13.3.2"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "under_load":      [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 2, "classification": "under_load", "recoveries_under_load": 2, "recoveries_other": 0 }],
+  "link_transition": [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 1, "classification": "link_transition", "recoveries_link_transition": 1, "recoveries_other": 1 }],
+  "low_load":        [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 1, "classification": "low_load", "recoveries_low_load": 1 }],
+  "missing_load":    [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 1, "classification": "unclassified", "recoveries_unclassified": 1 }],
+  "stale_load":      [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 1, "classification": "unclassified", "recoveries_unclassified": 1 }],
+  "startup":         [],
+  "counter_reset":   [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 0, "counter_reset": 1 }],
+  "out_of_order":    [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 1 }],
+  "gap":             [{ "gpu": "dGPU [#0]: Test GPU", "recoveries": 3, "classification": "unclassified", "recoveries_unclassified": 3 }],
+  "two_gpus":        [{ "gpu": "GPU [#1]: Other GPU", "recoveries": 1, "classification": "under_load", "recoveries_under_load": 1 }]
+}

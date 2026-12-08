@@ -1,63 +1,98 @@
 <#
 .SYNOPSIS
-Builds a hardware profile for a PC from the HWiNFO data it already sends to
-InfluxDB, so you can include other PCs in the shared dashboard without copying
-files between machines.
+Builds hardware profiles (schema v1) for PCs from the HWiNFO data they already send to InfluxDB,
+so New-Dashboard.ps1 can include every PC without copying files between machines.
 
 .DESCRIPTION
-The profile only carries what New-Dashboard.ps1 needs (which readings exist,
-NVIDIA / PCIe counters / PresentMon availability). Telegraf configs must still
-be generated on each PC with Get-HardwareProfile.ps1 / install.ps1.
+Uses the same profile builder as Get-HardwareProfile.ps1 (scripts\HardwareProfile.psm1), fed with
+the latest value of every HWiNFO reading the host reported in the last -Minutes, plus its
+nvidia-smi rows (GPU index, name, VRAM, power limit) when present.
+
+What it cannot know from InfluxDB: the Windows version, and whether a reading exists that the
+PC has not reported in the window. Telegraf configs must still be generated on each PC itself
+(install.ps1 / Get-HardwareProfile.ps1), from live HWiNFO data.
+
+Credentials: InfluxQL read access is enough (-Username/-Password for 1.x, -Token for 2.x/3.x).
+TLS certificate validation is never disabled.
 
 .EXAMPLE
 .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -HostName PC2 -OutFile .\output\PC2.json
-.\scripts\New-Dashboard.ps1 -ProfilePath .\output\hardware-profile.json, .\output\PC2.json -OutFile .\output\dashboard.json
+.\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -AllHosts -OutDir .\output\profiles
+.\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'One')]
 param(
     [Parameter(Mandatory)][string]$InfluxUrl,
-    [Parameter(Mandatory)][string]$HostName,
-    [Parameter(Mandatory)][string]$OutFile,
+    [Parameter(Mandatory, ParameterSetName = 'One')][string]$HostName,
+    [Parameter(Mandatory, ParameterSetName = 'One')][string]$OutFile,
+    [Parameter(Mandatory, ParameterSetName = 'All')][switch]$AllHosts,
+    [Parameter(Mandatory, ParameterSetName = 'All')][string]$OutDir,
     [string]$Database = 'pcmetrics',
     [string]$Username,                 # InfluxDB 1.x
     [securestring]$Password,           # InfluxDB 1.x
     [securestring]$Token,              # InfluxDB 2.x / 3.x (a read token is enough)
-    [int]$Minutes = 30
+    [ValidateRange(1, 43200)][int]$Minutes = 30,
+    [switch]$Redact                    # replace drive serials and host names (for sharing the files)
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
-function Plain([securestring]$s) { if (-not $s) { return '' }; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
-if ($Username -and -not $Password) { $Password = Read-Host "InfluxDB password for '$Username'" -AsSecureString }
-$h = if ($Token) { New-InfluxHeaders -Major 2 -Token (Plain $Token) } else { New-InfluxHeaders -Major 1 -Username $Username -Password (Plain $Password) }
-function Q([string]$q) { Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $h }
-$hq = $HostName -replace "'", "\'"
-$res = Q "SELECT last(*) FROM ""hwinfo"" WHERE ""host"" = '$hq' AND time > now() - $($Minutes)m GROUP BY ""sensorName"", ""readingName"""
-if (-not $res.series) { throw "No HWiNFO data for host '$HostName' in the last $Minutes minutes." }
-$readings = foreach ($s in $res.series) {
-    $v = $s.values[0]; $field = 'none'
-    for ($i = 1; $i -lt $s.columns.Count; $i++) { if ($null -ne $v[$i]) { $field = $s.columns[$i] -replace '^last_', ''; break } }
-    [ordered]@{ Sensor = $s.tags.sensorName; Reading = $s.tags.readingName; Field = $field; Unit = '' }
+Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
+$InfluxUrl = Protect-Url $InfluxUrl
+if (Test-InsecureTransport $InfluxUrl) { Write-Warning "$InfluxUrl is plain http: credentials cross the network unencrypted." }
+if ($Username -and -not $Password) {
+    if ([Console]::IsInputRedirected) { throw "-Password is required for user '$Username' when there is no interactive console." }
+    $Password = Read-Host "InfluxDB password for '$Username'" -AsSecureString
 }
-$sensors = @($readings | ForEach-Object { $_.Sensor } | Select-Object -Unique)
-$gpuName = $sensors | Where-Object { $_ -match '^d?GPU \[#\d+\]: ' } | Select-Object -First 1
-$cpuName = $sensors | Where-Object { $_ -match '^CPU \[#0\]: ' } | Select-Object -First 1
-$nv = [bool](Q "SELECT count(""temperature_gpu"") FROM ""nvidia_smi"" WHERE ""host"" = '$hq' AND time > now() - $($Minutes)m").series
+$h = if ($Token) { New-InfluxHeaders -Major 2 -Token (ConvertFrom-SecureStringPlain $Token) }
+     else { New-InfluxHeaders -Major 1 -Username $Username -Password (ConvertFrom-SecureStringPlain $Password) }
+function Invoke-Q([string]$q) { Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $h }
+function ConvertTo-InfluxString([string]$s) { $s.Replace('\', '\\').Replace("'", "\'") }
 
-$profile = [ordered]@{
-    GeneratedBy  = 'wintelefluxana/scripts/Get-ProfileFromInflux.ps1'
-    GeneratedAt  = (Get-Date).ToString('s')
-    ComputerName = $HostName
-    SystemDrive  = 'C:'
-    Gpu = [ordered]@{
-        Sensor          = $gpuName
-        Vendor          = if ($gpuName -match 'NVIDIA|GeForce|RTX') { 'NVIDIA' } elseif ($gpuName -match 'AMD|Radeon') { 'AMD' } else { 'Unknown' }
-        NvidiaSmi       = $nv
-        HasPcieCounters = [bool]($readings | Where-Object { $_.Sensor -eq $gpuName -and $_.Reading -eq 'Recovery Count' })
+function Get-HostProfile([string]$name) {
+    $hq = ConvertTo-InfluxString $name
+    $win = "time > now() - $($Minutes)m"
+    $res = Invoke-Q "SELECT last(*) FROM ""hwinfo"" WHERE ""host"" = '$hq' AND $win GROUP BY ""sensorName"", ""readingName"", ""unit"""
+    if (-not $res.series) { throw "No HWiNFO data for host '$name' in the last $Minutes minutes (is that PC on, with HWiNFO running?)." }
+    $readings = foreach ($s in $res.series) {
+        if (-not $s.tags.sensorName) { continue }     # rows from other/older collectors without HWiNFO tags
+        $v = $s.values[0]; $field = 'none'
+        for ($i = 1; $i -lt $s.columns.Count; $i++) { if ($null -ne $v[$i]) { $field = $s.columns[$i] -replace '^last_', ''; break } }
+        [pscustomobject]@{ SensorName = $s.tags.sensorName; ReadingName = "$($s.tags.readingName)"; Type = $field; Unit = "$($s.tags.unit)" }
     }
-    Cpu        = [ordered]@{ Vendor = if ($cpuName -match 'AMD|Ryzen') { 'AMD' } elseif ($cpuName -match 'Intel') { 'Intel' } else { 'Unknown' } }
-    PresentMon = [ordered]@{ Enabled = [bool]($sensors | Where-Object { $_ -match '^PresentMon \[' }); Exclude = @() }
-    Readings   = @($readings)
+    $smi = Invoke-Q "SELECT last(""memory_total"") AS ""mem"", last(""power_limit"") AS ""pl"" FROM ""nvidia_smi"" WHERE ""host"" = '$hq' AND $win GROUP BY ""index"", ""name"""
+    $gpus = @(foreach ($s in @($smi.series)) {
+        if (-not $s) { continue }
+        [pscustomobject]@{ Index = [int]$s.tags.index; Name = $s.tags.name; MemoryMB = $s.values[0][1]; PowerLimitW = $s.values[0][2] }
+    })
+    $p = ConvertTo-HardwareProfile -Readings @($readings) -ComputerName $name -SystemDrive 'C:' -NvidiaSmiGpus $gpus `
+        -NvidiaSmiAvailable ($gpus.Count -gt 0) -GeneratorVersion ("$(Get-WtfVersion) (from InfluxDB)")
+    if ($Redact) { $p = Protect-ProfileIdentity -HardwareProfile $p -ComputerName ('PC-' + ([Math]::Abs($name.GetHashCode()) % 10000)) }
+    $p
 }
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
-[IO.File]::WriteAllText($OutFile, ($profile | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
-Write-Host "Profile for $HostName written to $OutFile ($(@($readings).Count) readings, $($sensors.Count) sensors)"
+
+function Save-Profile($p, [string]$path) {
+    $problems = @(Test-HardwareProfile -HardwareProfile $p)
+    if ($problems.Count) { Write-Warning ("Profile for $($p.ComputerName) has problems:`n  - " + ($problems -join "`n  - ")) }
+    $dir = Split-Path -Parent ([IO.Path]::GetFullPath($path))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Write-Utf8File -Path $path -Content ($p | ConvertTo-Json -Depth 10)
+    Write-Host ("Profile for {0} written to {1} ({2} readings, GPU: {3}, PresentMon: {4})" -f $p.ComputerName, $path, @($p.Readings).Count, $p.Gpu.Sensor, $p.PresentMon.State)
+}
+
+if ($AllHosts) {
+    $tv = Invoke-Q "SHOW TAG VALUES FROM ""hwinfo"" WITH KEY = ""host"" WHERE time > now() - $($Minutes)m"
+    $hosts = @($tv.series | ForEach-Object { $_.values } | ForEach-Object { $_[1] } | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $hosts.Count) { throw "No host sent HWiNFO data in the last $Minutes minutes." }
+    $failures = 0
+    foreach ($n in $hosts) {
+        try {
+            $p = Get-HostProfile $n
+            $file = ($p.ComputerName -replace '[^A-Za-z0-9_.-]', '_') + '.json'
+            Save-Profile $p (Join-Path $OutDir $file)
+        } catch { $failures++; Write-Warning "Skipped ${n}: $($_.Exception.Message)" }
+    }
+    if ($failures -eq $hosts.Count) { throw 'No profile could be built.' }
+} else {
+    Save-Profile (Get-HostProfile $HostName) $OutFile
+}
