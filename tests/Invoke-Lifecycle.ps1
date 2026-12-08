@@ -1,0 +1,130 @@
+<#
+.SYNOPSIS
+Install lifecycle test: really installs, upgrades, rolls back and uninstalls the Telegraf service.
+For CI runners (throw-away Windows VMs). Needs an elevated shell.
+
+.DESCRIPTION
+Uses a temporary InfluxDB 1.x without authentication (so the installer has read access and
+verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
+1. install with delivery verification: no HWiNFO data can arrive on a CI runner, so the
+   verification fails and the installer must roll back completely (exit 4, nothing left behind);
+2. install with -SkipVerify: service running, admin-only config, manifest written, and
+   Telegraf's own metrics really reaching InfluxDB;
+3. -Upgrade -SkipVerify: backup made, service running;
+4. -Upgrade with verification (fails again): rolled back to the previous, still running install;
+5. uninstall: service, program folder and manifest gone.
+
+Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a real service
+under C:\Program Files\wintelefluxana.
+#>
+[CmdletBinding()]
+param([switch]$AllowOnThisMachine, [string]$ResultPath)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This test installs a real Windows service. It runs in CI; pass -AllowOnThisMachine to run it here anyway.' }
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) { throw 'Run from an elevated shell.' }
+$repo = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
+$svc = 'wintelefluxana-telegraf'
+$installDir = Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'
+$dataDir = Join-Path $env:ProgramData 'wintelefluxana\telegraf'
+$manifest = Get-WtfManifestPath
+if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-lc-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$results = New-Object Collections.Generic.List[object]
+function Test-Step([string]$Name, [scriptblock]$Body) {
+    try { $d = & $Body; $ok = $true } catch { $ok = $false; $d = "$_" }
+    $results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$d" })
+    Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
+}
+function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
+function Invoke-Installer([string[]]$Arguments) {
+    $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'install.ps1') @Arguments *> $log
+    $code = $LASTEXITCODE
+    Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code"
+    if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "      $_" } }
+    $code
+}
+
+# ------------------------------------------------------------------ temporary InfluxDB 1.x
+$port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"
+$exe = (Save-WtfDependency -Name influxdb -Directory (Join-Path $work 'dl')).Executable
+$d = (Join-Path $work 'influx').Replace('\', '/')
+$conf = Join-Path $work 'influxdb.conf'
+[IO.File]::WriteAllText($conf, "reporting-disabled = true`nbind-address = ""127.0.0.1:$(Get-FreeTcpPort)""`n[meta]`n  dir = ""$d/meta""`n[data]`n  dir = ""$d/data""`n  wal-dir = ""$d/wal""`n[http]`n  bind-address = ""127.0.0.1:$port""`n  log-enabled = false`n[logging]`n  level = ""warn""`n")
+$influx = Start-Process -FilePath $exe -ArgumentList @('-config', "`"$conf`"") -PassThru -WindowStyle Hidden
+try {
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($true) { try { $null = Invoke-WebRequest -UseBasicParsing -Uri "$url/ping" -TimeoutSec 3; break } catch { if ((Get-Date) -gt $deadline) { throw 'InfluxDB did not start' }; Start-Sleep -Milliseconds 500 } }
+    $null = Invoke-InfluxQL -Url $url -Query 'CREATE DATABASE pcmetrics' -Post
+    $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
+    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive')
+
+    Test-Step 'failed verification rolls a fresh install back completely' {
+        $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30'))
+        Assert ($code -eq 4) "exit $code, expected 4"
+        Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service left behind'
+        Assert (-not (Test-Path (Join-Path $installDir 'telegraf.exe'))) 'telegraf.exe left behind'
+        Assert (-not (Test-Path $manifest)) 'manifest written for a failed install'
+        'exit 4, nothing left'
+    }
+    Test-Step 'install with -SkipVerify' {
+        $code = Invoke-Installer ($base + @('-SkipVerify'))
+        Assert ($code -in 0, 10) "exit $code"
+        Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+        $cfg = Join-Path $dataDir 'telegraf.conf'
+        Assert (Test-AdminOnlyAcl $cfg) 'telegraf.conf is readable by non-administrators'
+        Assert ((Get-Content $cfg -Raw) -notmatch '\$\{INFLUX_') 'placeholder left in the installed config'
+        Assert (Test-Path (Join-Path $installDir 'Watch-ConfigChanges.ps1')) 'config watcher not installed'
+        $m = Read-WtfManifest -Path $manifest
+        Assert ($m -and @($m.services | ForEach-Object { $_.name }) -contains $svc) 'manifest missing or without the service'
+        "exit $code"
+    }
+    Test-Step 'the service delivers its own metrics to InfluxDB' {
+        $deadline = (Get-Date).AddSeconds(90); $n = 0
+        while ((Get-Date) -lt $deadline -and -not $n) {
+            Start-Sleep -Seconds 5
+            $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Query "SELECT count(""metrics_gathered"") FROM ""internal_agent"" WHERE time > now() - 5m"
+            if ($r.series) { $n = $r.series[0].values[0][1] }
+        }
+        Assert ($n -gt 0) 'no internal_agent points within 90 s'
+        "$n internal_agent points"
+    }
+    Test-Step 'upgrade with -SkipVerify keeps a backup' {
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out2'))
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (@(Get-ChildItem (Join-Path $dataDir 'backups') -Directory -ErrorAction SilentlyContinue).Count -ge 1) 'no backup folder'
+        Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+        "exit $code"
+    }
+    Test-Step 'failed upgrade rolls back to the previous running install' {
+        $before = (Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash
+        $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', '30', '-Interval', '15s', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out3'))
+        Assert ($code -eq 4) "exit $code, expected 4"
+        Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+        Assert ((Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash -eq $before) 'config not restored'
+        'exit 4, previous config restored and running'
+    }
+    Test-Step 'uninstall removes everything it installed' {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'uninstall.ps1') -Confirm:$false *> (Join-Path $work 'uninstall.log')
+        $code = $LASTEXITCODE
+        Assert ($code -eq 0) "exit $code"
+        Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'
+        Assert (-not (Test-Path $installDir)) "$installDir still exists"
+        Assert (-not (Test-Path $manifest)) 'manifest still exists'
+        'exit 0'
+    }
+} finally {
+    if ($influx -and -not $influx.HasExited) { Stop-Process -Id $influx.Id -Force }
+    if (Get-Service $svc -ErrorAction SilentlyContinue) { Write-Warning "Cleaning up $svc after a failure"; Stop-Service $svc -Force -ErrorAction SilentlyContinue; & sc.exe delete $svc | Out-Null }
+}
+$failed = @($results | Where-Object { -not $_.Passed })
+Write-Host ("Lifecycle: {0} passed, {1} failed" -f ($results.Count - $failed.Count), $failed.Count)
+if ($ResultPath) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($ResultPath), (ConvertTo-Json -InputObject ([object[]]$results.ToArray()) -Depth 3), (New-Object Text.UTF8Encoding $false)) }
+if ($failed.Count) { Get-ChildItem $work -Filter *.log | ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 40 } }
+exit $(if ($failed.Count) { 1 } else { 0 })

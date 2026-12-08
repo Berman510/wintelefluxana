@@ -13,14 +13,13 @@ Last updated: 2026-12-08
 
 ## Next up
 
-1. Optional Grafana alert provisioning (section 7).
-2. Integration tests against InfluxDB 1/2/3 and Grafana (section 11): temporary servers, synthetic telemetry (`tests/Fixtures.psm1`), every dashboard query, the scripts that read InfluxDB.
-3. Docker Compose examples for the server side (section 13).
-4. CI (tests, lint, artifact validation, install lifecycle on a Windows runner) and automatic CalVer releases (sections 11-12); `docs/development.md`.
-5. Doc link check in the test suite.
-6. Screenshots from a running Grafana (needs the maintainer, see [screenshots](screenshots.md)).
-7. Performance measurement on real hardware with the current defaults ([procedure](performance.md)).
-8. Try a benchmark session with a real PresentMon capture (`-PresentMonPath`); only the sampled path and synthetic CSVs are tested so far.
+1. Watch the first CI run on GitHub and fix what only shows up on a clean runner (lifecycle job: real service install/rollback/uninstall has only run in CI).
+2. Confirm the first automatic release (tag, ZIP, checksum, SBOM, notes) and the README download steps against it.
+3. Test the alert provisioning *file* path (copy into `provisioning/alerting`): only the API path is exercised by the integration test.
+4. Screenshots from a running Grafana (needs the maintainer, see [screenshots](screenshots.md)).
+5. Performance measurement on real hardware with the current defaults ([procedure](performance.md)).
+6. Try a benchmark session with a real PresentMon capture (`-PresentMonPath`); only the sampled path and synthetic CSVs are tested so far.
+7. Dashboard structure tests beyond ids/layout/time bounds (for example every panel description present, units set).
 
 ## Future ideas
 
@@ -89,7 +88,7 @@ Last updated: 2026-12-08
 | Credentials in URLs rejected | done | `Protect-Url` (tested) |
 | Privilege model review + docs | done | [security](security.md) |
 | Centralised dependency metadata (`dependencies.json`), fail-closed verification | done | SHA-256 for every download, Authenticode for signed ones; `-AllowUnpinnedTelegraf` is explicit |
-| Dependency update process doc | todo | goes in `docs/development.md` |
+| Dependency update process doc | done | [development](development.md#updating-a-dependency) |
 
 ## 3. Collector health
 
@@ -127,7 +126,7 @@ Last updated: 2026-12-08
 |---|---|---|
 | 6 Query correctness review | partial | sampled lows labelled; every query run against a real InfluxDB for two hosts (0 errors); fill(0) only on the gap panel |
 | 6.4 WireView wording/safety disclaimers | done | |
-| 7 Optional Grafana alert provisioning | todo | |
+| 7 Optional Grafana alert provisioning | done | `scripts/New-GrafanaAlerts.ps1` (9 rules, per-host, no-data = OK; API push or provisioning file); every rule query run on InfluxDB 1/2/3; pushed to Grafana 13.3.2 and evaluated without errors; a planted GPU driver event fires its alert; [docs](alerting.md). File path not exercised yet |
 | 8 Benchmark sessions + comparison dashboard + exports | partial | `Start-/Stop-/Get-/Compare-Benchmark.ps1`, `scripts/Benchmark.psm1`; exact statistics from a PresentMon CSV (unit-tested with synthetic captures), sampled values from HWiNFO; telemetry summary queried from a real InfluxDB; config snapshot per session; exports csv/json/md; "Benchmark sessions" table on the dashboard. Not yet run with a real PresentMon capture |
 | 9 Config change tracking + Add-Annotation | done | `Watch-ConfigChanges.ps1` runs as a Telegraf `inputs.exec` every 10 min (verified through Telegraf 1.40.4); `Add-Annotation.ps1`; snapshot comparison and line protocol unit-tested; [docs](annotations.md) |
 | 10 Incident reports, evidence vs inference, redaction, bundle | done | `Get-IncidentReport.ps1` + rules in `scripts/Incident.psm1` (unit-tested); run against a real InfluxDB with `-Redact -Bundle`; [docs](incidents.md) |
@@ -136,18 +135,18 @@ Last updated: 2026-12-08
 
 | Item | Status | Notes |
 |---|---|---|
-| Pester suite + fixtures | partial | `tests/Invoke-Tests.ps1`; 101 passing (PCIe classifier, TOML and line protocol through Telegraf, safe paths, manifest, profiles, redaction, TUI, snapshots, frame-time statistics, incident rules). Dashboard structure and generation tests todo |
+| Pester suite + fixtures | partial | `tests/Invoke-Tests.ps1`; 130 passing (PCIe classifier, TOML and line protocol through Telegraf, safe paths, manifest, profiles, redaction, TUI, snapshots, frame-time statistics, incident rules, doc links and anchors, JSON, dependency pins, generated dashboard structure) |
 | PSScriptAnalyzer | done | `PSScriptAnalyzerSettings.psd1` (exclusions explained); 0 errors, 2 known false-positive warnings |
-| JSON/TOML/YAML validation | todo | |
-| Integration tests (InfluxDB 1/2/3, Grafana) | todo | |
-| GitHub Actions CI | todo | |
-| Automatic releases (CalVer, ZIP, checksums, SBOM, notes, smoke test) | todo | |
+| JSON/TOML/YAML validation | done | every JSON parsed in `tests/Repo.Tests.ps1`; TOML through Telegraf; YAML (`yq`) and compose (`docker compose config`) in CI |
+| Integration tests (InfluxDB 1/2/3, Grafana) | done | `tests/Invoke-Integration.ps1`: 110 dashboard queries with 0 errors on 1.13/2.10/3.12 and through Grafana, incident report, benchmark telemetry, annotations, alerts (29 steps) |
+| GitHub Actions CI | partial | `.github/workflows/ci.yml`: unit+lint, integration, install lifecycle (`tests/Invoke-Lifecycle.ps1`), package smoke test, compose validation and a live 1.x stack; actions pinned by SHA, read-only permissions. Not yet seen running |
+| Automatic releases (CalVer, ZIP, checksums, SBOM, notes, smoke test) | partial | `.github/workflows/release.yml` + `tools/Build-Release.ps1` (allowlist, VERSION, sha256, CycloneDX SBOM, notes); local build + smoke test pass; first real release pending |
 
 ## 13-15. Deployment, performance, docs
 
 | Item | Status | Notes |
 |---|---|---|
-| Docker Compose examples | todo | image tags already pinned in `dependencies.json` |
+| Docker Compose examples | partial | `deploy/influxdb1`, `2`, `3` with provisioned datasource; images checked against `dependencies.json` by a test; validated and started in CI (not runnable here: no Docker) |
 | Performance measurement procedure | done | [performance](performance.md); the measurement itself is in Next up |
 | README restructure, release download instructions, architecture diagram | done | README is an overview; details in `docs/` |
 | CONTRIBUTING / SECURITY / templates | done | issue forms: bug, hardware compatibility, feature |

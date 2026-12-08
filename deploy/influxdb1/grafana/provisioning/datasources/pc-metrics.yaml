@@ -1,0 +1,16 @@
+# The datasource the wintelefluxana dashboard and alert rules use (read-only InfluxDB user).
+apiVersion: 1
+datasources:
+  - name: PC Metrics
+    uid: wintelefluxana-pc-metrics
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    isDefault: true
+    user: grafana
+    jsonData:
+      dbName: pcmetrics
+      httpMode: GET
+      version: InfluxQL
+    secureJsonData:
+      password: $GRAFANA_INFLUX_PASSWORD

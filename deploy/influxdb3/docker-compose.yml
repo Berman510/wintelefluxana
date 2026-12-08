@@ -1,0 +1,40 @@
+# InfluxDB 3 Core + Grafana for wintelefluxana. See ../README.md.
+# Start:  cp .env.example .env  &&  docker compose up -d influxdb
+#         docker compose exec influxdb influxdb3 create token --admin     (copy the token into .env)
+#         docker compose up -d
+name: wintelefluxana-influxdb3
+services:
+  influxdb:
+    image: influxdb:3.12.3-core
+    restart: unless-stopped
+    ports:
+      - "8181:8181"
+    command:
+      - influxdb3
+      - serve
+      - --node-id=node0
+      - --object-store=file
+      - --data-dir=/var/lib/influxdb3/data
+      - --disable-telemetry-upload
+    volumes:
+      - influxdb-data:/var/lib/influxdb3
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GRAFANA_INFLUX_TOKEN: ${INFLUXDB_TOKEN:-}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - influxdb
+
+volumes:
+  influxdb-data:
+  grafana-data:

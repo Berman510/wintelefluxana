@@ -1,0 +1,10 @@
+# Loads the wintelefluxana dashboard from this folder: copy output\dashboard.json here
+# (as wintelefluxana.json), or import it in Grafana instead (Dashboards > New > Import).
+apiVersion: 1
+providers:
+  - name: wintelefluxana
+    type: file
+    allowUiUpdates: true
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards

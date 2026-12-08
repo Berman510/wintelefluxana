@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  test:
+    name: Unit tests and lint
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Pester and PSScriptAnalyzer (pinned)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = Join-Path $env:RUNNER_TEMP 'psmodules'
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Save-Module Pester -RequiredVersion 5.7.1 -Path $m -Force
+          Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $m -Force
+      - name: Download the pinned Telegraf (verified like the installer does)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\scripts\Wtf.Common.psm1
+          $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
+          "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Pester and PSScriptAnalyzer
+        shell: powershell
+        run: |
+          $m = Join-Path $env:RUNNER_TEMP 'psmodules'
+          .\tests\Invoke-Tests.ps1 -CI -Analyze -ResultPath test-results.xml `
+            -PesterPath "$m\Pester\5.7.1\Pester.psd1" -AnalyzerPath "$m\PSScriptAnalyzer\1.24.0\PSScriptAnalyzer.psd1"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
+
+  integration:
+    name: Integration (InfluxDB 1/2/3, Grafana)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/wtf-downloads
+          key: wtf-downloads-${{ hashFiles('dependencies.json') }}
+      - name: Fill the download cache
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\scripts\Wtf.Common.psm1
+          $cache = Join-Path $env:RUNNER_TEMP 'wtf-downloads'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          foreach ($n in 'influxdb', 'influxdb2-test', 'influxdb3-test', 'grafana') {
+            $file = Join-Path $cache ([IO.Path]::GetFileName(([uri](Get-WtfDependency $n).url).AbsolutePath))
+            if (-not (Test-Path $file)) { $d = Save-WtfDependency -Name $n -Directory (Join-Path $env:RUNNER_TEMP "fill-$n"); Copy-Item $d.Download $file }
+          }
+          "WTF_DOWNLOAD_CACHE=$cache" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run
+        shell: powershell
+        run: |
+          .\tests\Invoke-Integration.ps1 -ResultPath integration-results.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: integration-results
+          path: integration-results.json
+
+  lifecycle:
+    name: Install lifecycle (install, rollback, upgrade, uninstall)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run
+        shell: powershell
+        run: |
+          .\tests\Invoke-Lifecycle.ps1 -ResultPath lifecycle-results.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lifecycle-results
+          path: lifecycle-results.json
+
+  package:
+    name: Release package (build + smoke test)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Build and smoke-test
+        shell: powershell
+        run: |
+          .\tools\Build-Release.ps1 -OutDir dist -SmokeTest
+          if (-not $?) { exit 1 }
+
+  deploy:
+    name: Docker Compose examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate every compose file
+        run: |
+          set -euo pipefail
+          for d in deploy/influxdb1 deploy/influxdb2 deploy/influxdb3; do
+            cp "$d/.env.example" "$d/.env"
+            sed -i 's/^INFLUXDB_TOKEN=$/INFLUXDB_TOKEN=ci-placeholder/' "$d/.env"
+            docker compose -f "$d/docker-compose.yml" --env-file "$d/.env" config --quiet
+            echo "ok: $d"
+          done
+          for f in $(find deploy .github -name '*.yml' -o -name '*.yaml'); do yq eval '.' "$f" > /dev/null; echo "yaml ok: $f"; done
+      - name: Start InfluxDB 1.x + Grafana and check the provisioned datasource
+        working-directory: deploy/influxdb1
+        run: |
+          set -euo pipefail
+          docker compose up -d --wait --wait-timeout 180
+          pw=$(grep '^GRAFANA_ADMIN_PASSWORD=' .env | cut -d= -f2-)
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/api/health && break; sleep 2; done
+          curl -fsS -u "admin:$pw" http://127.0.0.1:3000/api/datasources/uid/wintelefluxana-pc-metrics/health | tee health.json
+          grep -q '"status":"OK"' health.json
+          tpw=$(grep '^TELEGRAF_PASSWORD=' .env | cut -d= -f2-)
+          curl -fsS -u "telegraf:$tpw" -XPOST 'http://127.0.0.1:8086/write?db=pcmetrics' --data-binary 'ci_check value=1'
+      - name: Logs on failure
+        if: failure()
+        working-directory: deploy/influxdb1
+        run: docker compose logs --no-color | tail -100
+      - name: Stop
+        if: always()
+        working-directory: deploy/influxdb1
+        run: docker compose down -v

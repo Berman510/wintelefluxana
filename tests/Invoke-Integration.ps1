@@ -1,0 +1,318 @@
+<#
+.SYNOPSIS
+Integration tests against real, temporary InfluxDB 1.x / 2.x / 3.x servers and Grafana.
+
+.DESCRIPTION
+For each InfluxDB version:
+1. downloads the pinned server (dependencies.json, SHA-256 verified; $env:WTF_DOWNLOAD_CACHE is used
+   when set) and starts it on a free loopback port with a throw-away data folder;
+2. writes synthetic telemetry generated from a fixture hardware profile (tests/Fixtures.psm1):
+   every HWiNFO reading, nvidia_smi, Windows counters, collector self-monitoring, two Windows events,
+   PCIe recoveries, an annotation and a benchmark result;
+3. runs every query of the generated dashboard (0 errors required; key panels must return data);
+4. runs the scripts that read InfluxDB: Get-IncidentReport.ps1 (expected findings), the benchmark
+   telemetry summary, Add-Annotation.ps1 (write + read back).
+With Grafana (1.x only), the dashboard is imported through the API and its queries are run
+through Grafana's own query endpoint, so Grafana's macro expansion ($timeFilter, $__interval) is
+exercised as well.
+
+Nothing outside the work folder is changed; every server is stopped at the end (-Keep leaves them).
+Exit code: 0 = all passed, 1 = failures.
+
+.EXAMPLE
+.\tests\Invoke-Integration.ps1
+.\tests\Invoke-Integration.ps1 -Versions 1 -Grafana:$false
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('1', '2', '3')][string[]]$Versions = @('1', '2', '3'),
+    [bool]$Grafana = $true,
+    [string]$WorkDir,
+    [string]$ResultPath,              # JSON summary (CI artifact)
+    [switch]$Keep
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\Benchmark.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
+Import-Module (Join-Path $repo 'scripts\HardwareProfile.psm1') -Force
+if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+$WorkDir = (Resolve-Path $WorkDir).Path
+Write-Host "Work folder: $WorkDir"
+
+$script:Results = New-Object Collections.Generic.List[object]
+$script:Procs = New-Object Collections.Generic.List[object]
+function Test-Step([string]$Name, [scriptblock]$Body, [bool]$If = $true) {
+    # Returns $true when the step passed. -If $false records it as skipped (a prerequisite failed).
+    if (-not $If) {
+        $script:Results.Add([pscustomobject]@{ Name = $Name; Passed = $false; Detail = 'skipped: an earlier step failed'; Seconds = 0 })
+        Write-Host "  [-] $Name - skipped (an earlier step failed)" -ForegroundColor Red
+        return $false
+    }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try { $detail = & $Body; $ok = $true } catch { $ok = $false; $detail = "$_" }
+    $script:Results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$detail"; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) })
+    Write-Host ("  [{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($detail) { " - $detail" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
+    $ok
+}
+function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
+function Wait-Url([string]$Url, [int]$Seconds = 60, [hashtable]$Headers = @{}) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        try { $null = Invoke-WebRequest -UseBasicParsing -Uri $Url -Headers $Headers -TimeoutSec 5; return $true }
+        catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { return $true }; Start-Sleep -Milliseconds 500 }
+    }
+    $false
+}
+function Start-Server([string]$Name, [string]$Exe, [string[]]$Arguments, [hashtable]$Environment = @{}) {
+    $saved = @{}
+    foreach ($k in $Environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Environment[$k]) }
+    try {
+        $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru -WindowStyle Hidden -WorkingDirectory (Split-Path -Parent $Exe) `
+            -RedirectStandardOutput (Join-Path $WorkDir "$Name.out") -RedirectStandardError (Join-Path $WorkDir "$Name.err")
+    } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+    $script:Procs.Add($p); $p
+}
+function Get-Server([string]$Dependency) {
+    $dir = Join-Path $WorkDir "dl-$Dependency"
+    (Save-WtfDependency -Name $Dependency -Directory $dir).Executable
+}
+function Quote([string]$a) { if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"') + '"' } else { $a } }
+
+# ------------------------------------------------------------------ fixture data and dashboard
+$profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
+$hwProfile = Read-HardwareProfile -Path $profilePath
+$hostName = 'IT-TEST-PC'
+$end = (Get-Date).AddSeconds(-30)
+$lines = @(New-FixtureTelemetry -HardwareProfile $hwProfile -HostName $hostName -Minutes 20 -StepSeconds 10 -End $end)
+$lines += ConvertTo-LineProtocol -Measurement 'gpu_pcie_health' -Tags ([ordered]@{ host = $hostName; gpu = '0' }) -Fields ([ordered]@{ recoveries = [long]2; recoveries_under_load = [long]1; recoveries_link_transition = [long]1; recoveries_low_load = [long]0; recoveries_unclassified = [long]0; recoveries_other = [long]1 }) -Timestamp $end.AddMinutes(-8)
+$lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $hostName; category = 'gpu-driver'; kind = 'detected' }) -Fields ([ordered]@{ title = 'GPU 0 driver changed'; text = '591.44 -> 596.02' }) -Timestamp $end.AddMinutes(-15)
+$lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $hostName; benchmark = 'IT bench'; session = 'it-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'Benchmark completed: IT bench'; fps_avg = 120.5; fps_1pct_low = 88.1; gpu_temp_max_c = 70.0; exact = $true }) -Timestamp $end.AddMinutes(-5)
+Write-Host "Fixture: $($lines.Count) points for $hostName"
+$dashPath = Join-Path $WorkDir 'dashboard.json'
+& (Join-Path $repo 'scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
+$dash = Get-Content -LiteralPath $dashPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$alertPath = Join-Path $WorkDir 'alerts.yaml'
+& (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView 6>$null | Out-Null
+$alertRules = @(((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n" | ConvertFrom-Json).groups[0].rules)
+Write-Host "Alert rules: $($alertRules.Count)"
+$targets = foreach ($p in @($dash.panels) + @($dash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
+    if ($p.PSObject.Properties['targets']) { foreach ($t in $p.targets) { if ($t.PSObject.Properties['query']) { [pscustomobject]@{ Panel = $p.id; Title = $p.title; RefId = $t.refId; Query = $t.query; Format = $t.resultFormat } } } }
+}
+$targets = @($targets)
+Write-Host "Dashboard: $($targets.Count) queries"
+$gpuRegex = [regex]::Escape('dGPU [#0]')
+function Expand-Query([string]$q, [string]$timeFilter) {
+    $q.Replace('${gpu:regex}', $gpuRegex).Replace('$timeFilter', $timeFilter).Replace('$__interval', '30s').Replace('$__range_s', '1500') `
+        -replace '/\^\$host\$/', "/^$hostName$/"
+}
+# Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
+$mustHaveData = @(1001, 301, 401, 801, 802, 803)
+
+# ------------------------------------------------------------------ per-version servers
+$conns = @{}
+foreach ($v in $Versions) {
+    Write-Host ''; Write-Host "InfluxDB $v.x" -ForegroundColor Cyan
+    $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"; $data = Join-Path $WorkDir "influx$v"
+    New-Item -ItemType Directory -Force -Path $data | Out-Null
+    $token = $null; $db = 'pcmetrics'; $org = $null
+    $up = Test-Step "InfluxDB $v.x starts" {
+        switch ($v) {
+            '1' {
+                $exe = Get-Server 'influxdb'
+                $conf = Join-Path $data 'influxdb.conf'; $f = { param($p) $p.Replace('\', '/') }
+                [IO.File]::WriteAllText($conf, "reporting-disabled = true`nbind-address = ""127.0.0.1:$(Get-FreeTcpPort)""`n[meta]`n  dir = ""$(& $f "$data\meta")""`n[data]`n  dir = ""$(& $f "$data\data")""`n  wal-dir = ""$(& $f "$data\wal")""`n  query-log-enabled = false`n[http]`n  bind-address = ""127.0.0.1:$port""`n  log-enabled = false`n[logging]`n  level = ""warn""`n")
+                $null = Start-Server 'influxd1' $exe @('-config', (Quote $conf))
+                Assert (Wait-Url "$url/ping") 'no answer on /ping'
+                $null = Invoke-InfluxQL -Url $url -Query "CREATE DATABASE $db" -Post
+            }
+            '2' {
+                $exe = Get-Server 'influxdb2-test'
+                $null = Start-Server 'influxd2' $exe @('--http-bind-address', "127.0.0.1:$port", '--bolt-path', (Quote "$data\influxd.bolt"), '--engine-path', (Quote "$data\engine"), '--reporting-disabled', '--log-level', 'error')
+                Assert (Wait-Url "$url/health") 'no answer on /health'
+                # /health answers while the server is still starting; setup is refused (503) until /ready says so.
+                $deadline = (Get-Date).AddSeconds(60)
+                while ($true) {
+                    try { if ((Invoke-RestMethod "$url/ready" -TimeoutSec 5).status -eq 'ready') { break } } catch { Write-Verbose "not ready yet: $_" }
+                    if ((Get-Date) -gt $deadline) { throw 'not ready after 60 s' }
+                    Start-Sleep -Milliseconds 500
+                }
+                $s = Invoke-RestMethod -Method Post -Uri "$url/api/v2/setup" -ContentType 'application/json' -Body (@{ username = 'admin'; password = 'IntegrationAdmin1'; org = 'home'; bucket = $db } | ConvertTo-Json)
+                $script:tk2 = $s.auth.token; $script:org2 = $s.org
+                $h = @{ Authorization = "Token $($s.auth.token)" }
+                # InfluxQL (/query) on 2.x needs a database/retention-policy mapping to the bucket.
+                $null = Invoke-RestMethod -Method Post -Uri "$url/api/v2/dbrps" -Headers $h -ContentType 'application/json' -Body (@{ bucketID = $s.bucket.id; orgID = $s.org.id; database = $db; retention_policy = 'autogen'; default = $true } | ConvertTo-Json)
+            }
+            '3' {
+                $exe = Get-Server 'influxdb3-test'
+                $null = Start-Server 'influxdb3' $exe @('serve', '--node-id', 'it', '--object-store', 'file', '--data-dir', (Quote "$data\store"), '--http-bind', "127.0.0.1:$port", '--disable-telemetry-upload')
+                Assert (Wait-Url "$url/health" 90) 'no answer on /health'
+                $script:tk3 = (Invoke-RestMethod -Method Post -Uri "$url/api/v3/configure/token/admin" -ContentType 'application/json' -Body '{}').token
+                Assert ([bool]$script:tk3) 'no admin token'
+            }
+        }
+        "$url"
+    }
+    if (-not $up) { continue }
+    if ($v -eq '2') { $token = $script:tk2; $org = $script:org2.name }
+    if ($v -eq '3') { $token = $script:tk3 }
+    $sec = if ($token) { ConvertTo-SecureString $token -AsPlainText -Force } else { $null }
+    $conn = $null; $script:conn = $null
+    $null = Test-Step "InfluxDB $v.x: connect and detect the version" {
+        $detected = (Get-InfluxVersion -Url $url).Major
+        Assert ($detected -eq [int]$v) "detected $detected"
+        $script:conn = Connect-WtfInflux -InfluxUrl $url -InfluxVersion $v -Database $db -Organization $org -Token $sec -DataRoot (Join-Path $WorkDir 'no-install')
+        "major $detected"
+    }
+    $conn = $script:conn
+    if (-not $conn) { continue }
+    $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
+    $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
+        for ($i = 0; $i -lt $lines.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $lines[$i..([math]::Min($i + 4999, $lines.Count - 1))] }
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
+        $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]
+        Assert ($n -ge 100) "only $n uptime points readable"
+        "$($lines.Count) points"
+    }
+    $null = Test-Step "InfluxDB $v.x: every dashboard query runs" {
+        $tf = "time > now() - 30m"
+        $errors = @(); $withData = @{}
+        foreach ($t in $targets) {
+            if (-not $withData.ContainsKey($t.Panel)) { $withData[$t.Panel] = $false }
+            try {
+                $r = Invoke-WtfQuery -Connection $conn -Query (Expand-Query $t.Query $tf)
+                if ($r.PSObject.Properties['series'] -and $r.series) { $withData[$t.Panel] = $true }
+            } catch { $errors += "panel $($t.Panel) '$($t.Title)' $($t.RefId): $(Get-HttpErrorText $_)" }
+        }
+        $noData = @($mustHaveData | Where-Object { $withData.ContainsKey($_) -and -not $withData[$_] })
+        Assert (-not $errors.Count) ("$($errors.Count) query errors: " + (($errors | Select-Object -First 5) -join ' | '))
+        Assert (-not $noData.Count) "no data in panels $($noData -join ', ')"
+        $n = @($withData.Values | Where-Object { $_ }).Count
+        "$($targets.Count) queries, 0 errors, $n of $($withData.Count) panels with data"
+    }
+    $null = Test-Step "InfluxDB $v.x: every alert rule query runs" {
+        $errors = @()
+        foreach ($r in $alertRules) {
+            $q = $r.data[0].model.query.Replace('$timeFilter', 'time > now() - 30m')
+            try { $null = Invoke-WtfQuery -Connection $conn -Query $q } catch { $errors += "$($r.uid): $(Get-HttpErrorText $_)" }
+        }
+        Assert (-not $errors.Count) ("$($errors.Count) errors: " + ($errors -join ' | '))
+        "$($alertRules.Count) rules"
+    }
+    $common = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $db }
+    if ($org) { $common.Organization = $org }
+    if ($sec) { $common.Token = $sec }
+    $null = Test-Step "InfluxDB $v.x: incident report finds the planted events" {
+        $out = Join-Path $WorkDir "incident$v"
+        & (Join-Path $repo 'scripts\Get-IncidentReport.ps1') -Start $end.AddMinutes(-20) -End $end -HostName $hostName -OutDir $out -Redact -Bundle @common 6>$null | Out-Null
+        $j = Get-ChildItem $out -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
+        $titles = @($j.findings | ForEach-Object Title)
+        foreach ($want in 'GPU driver fault or timeout', 'Hardware errors reported (WHEA)', 'Suspected PCIe link recoveries under load', 'Configuration changed before the incident') {
+            Assert ($titles -contains $want) "missing finding '$want' (got: $($titles -join '; '))"
+        }
+        Assert ($j.coveragePct -ge 90) "coverage $($j.coveragePct)%"
+        Assert (@(Get-ChildItem $out -Filter *.zip).Count -eq 1) 'no bundle'
+        $md = Get-ChildItem $out -Filter *.md | Get-Content -Raw
+        Assert ($md -notmatch [regex]::Escape($hostName)) 'host name not redacted'
+        "$($titles.Count) findings, coverage $($j.coveragePct)%"
+    }
+    $null = Test-Step "InfluxDB $v.x: benchmark telemetry summary" {
+        $t = Get-BenchmarkTelemetry -Connection $conn -HostName $hostName -Start $end.AddMinutes(-10) -End $end
+        foreach ($k in 'gpu_temp_max_c', 'gpu_power_avg_w', 'cpu_temp_max_c', 'samples') { Assert ($t.Contains($k)) "missing $k (got: $($t.Keys -join ', '))" }
+        "$($t.Count) values, $($t['samples']) samples"
+    }
+    $null = Test-Step "InfluxDB $v.x: Add-Annotation writes a readable marker" {
+        & (Join-Path $repo 'scripts\Add-Annotation.ps1') "IT note $v" -Text 'integration' -Category fix -HostName $hostName @common 6>$null | Out-Null
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
+        Assert ($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" })) 'annotation not found'
+    }
+}
+
+# ------------------------------------------------------------------ Grafana (against InfluxDB 1.x)
+if ($Grafana -and $conns.ContainsKey('1')) {
+    Write-Host ''; Write-Host 'Grafana' -ForegroundColor Cyan
+    $gport = Get-FreeTcpPort; $gurl = "http://127.0.0.1:$gport"; $gpw = 'It-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+    $gh = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$gpw")) }
+    $gUp = Test-Step 'Grafana starts' {
+        $exe = Get-Server 'grafana'
+        $home_ = Split-Path -Parent (Split-Path -Parent $exe)
+        $gd = Join-Path $WorkDir 'grafana'; foreach ($sub in 'data', 'logs', 'plugins') { New-Item -ItemType Directory -Force -Path (Join-Path $gd $sub) | Out-Null }
+        $f = { param($p) $p.Replace('\', '/') }
+        $ini = Join-Path $gd 'grafana.ini'
+        [IO.File]::WriteAllText($ini, "[paths]`ndata = $(& $f "$gd\data")`nlogs = $(& $f "$gd\logs")`nplugins = $(& $f "$gd\plugins")`n[server]`nhttp_addr = 127.0.0.1`nhttp_port = $gport`n[analytics]`nreporting_enabled = false`ncheck_for_updates = false`ncheck_for_plugin_updates = false`n[plugins]`npreinstall_disabled = true`n[log]`nmode = file`nlevel = warn`n")
+        $null = Start-Server 'grafana' $exe @('server', '--homepath', (Quote $home_), '--config', (Quote $ini)) @{ GF_SECURITY_ADMIN_PASSWORD = $gpw }
+        Assert (Wait-Url "$gurl/api/health" 180) 'no answer on /api/health'
+        (Invoke-RestMethod "$gurl/api/health").version
+    }
+    $dsUid = 'wtf-it-influx'
+    $gImported = Test-Step 'Grafana: datasource and dashboard import' -If $gUp -Body {
+        $ds = @{ name = 'PC Metrics'; uid = $dsUid; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true; jsonData = @{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }
+        $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/datasources" -Headers $gh -ContentType 'application/json' -Body ($ds | ConvertTo-Json -Depth 4)
+        $body = [Text.Encoding]::UTF8.GetBytes((@{ dashboard = $dash; overwrite = $true } | ConvertTo-Json -Depth 64 -Compress))
+        $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body $body
+        Assert ($r.status -eq 'success') "import: $($r | ConvertTo-Json -Compress)"
+        $back = Invoke-RestMethod -Uri "$gurl/api/dashboards/uid/$($r.uid)" -Headers $gh
+        $n = @($back.dashboard.panels).Count
+        Assert ($n -ge 10) "only $n panels after import"
+        "uid $($r.uid), $n top-level panels"
+    }
+    $null = Test-Step 'Grafana: every dashboard query runs through Grafana' -If $gImported -Body {
+        $from = [string][long](([DateTimeOffset]$end.AddMinutes(-25)).ToUnixTimeMilliseconds()); $to = [string][long](([DateTimeOffset]$end.AddMinutes(1)).ToUnixTimeMilliseconds())
+        $errors = @()
+        foreach ($t in $targets) {
+            # Grafana's backend expands $timeFilter and $__interval; the browser fills in the dashboard variables and $__range_s.
+            $q = $t.Query.Replace('${gpu:regex}', $gpuRegex).Replace('$__range_s', '1560') -replace '/\^\$host\$/', "/^$hostName$/"
+            $req = @{ from = $from; to = $to; queries = @(@{ refId = 'A'; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = $q; rawQuery = $true; resultFormat = $t.Format; intervalMs = 30000; maxDataPoints = 500 }) }
+            try {
+                $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))
+                $res = $r.results.A
+                if ($res.PSObject.Properties['error'] -and $res.error) { $errors += "panel $($t.Panel) $($t.RefId): $(if ($res.error -is [string]) { $res.error } else { $res.error | ConvertTo-Json -Compress -Depth 4 })" }
+            } catch { $errors += "panel $($t.Panel) $($t.RefId): $(Get-HttpErrorText $_)" }
+        }
+        Assert (-not $errors.Count) ("$($errors.Count) errors: " + (($errors | Select-Object -First 5) -join ' | '))
+        "$($targets.Count) queries, 0 errors"
+    }
+}
+
+if ($Grafana -and $conns.ContainsKey('1')) {
+    $null = Test-Step 'Grafana: alert rules are accepted and evaluate without errors' -If ([bool]$gImported) -Body {
+        $cred = New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force)
+        # A fresh GPU driver fault: the "GPU driver fault" rule must fire for this host.
+        Write-WtfPoint -Connection $conns['1'].Conn -Lines (ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $hostName; Source = 'nvlddmkm'; EventID = '153'; Level = '2'; LevelText = 'Error'; Channel = 'System' }) -Fields @{ Message = 'synthetic fresh event' } -Timestamp (Get-Date))
+        & (Join-Path $repo 'scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView 6>$null | Out-Null
+        $deadline = (Get-Date).AddSeconds(150); $rules = @()
+        while ((Get-Date) -lt $deadline) {
+            $groups = (Invoke-RestMethod -Uri "$gurl/api/prometheus/grafana/api/v1/rules" -Headers $gh -TimeoutSec 30).data.groups
+            $rules = @($groups | Where-Object { $_.name -eq 'PC health' } | ForEach-Object { $_.rules })
+            if ($rules.Count -and -not @($rules | Where-Object { -not $_.lastEvaluation -or $_.lastEvaluation -like '0001-*' }).Count -and @($rules | Where-Object { $_.name -eq 'GPU driver fault or timeout' -and $_.state -eq 'firing' }).Count) { break }
+            Start-Sleep -Seconds 5
+        }
+        Assert ($rules.Count -eq $alertRules.Count) "$($rules.Count) of $($alertRules.Count) rules loaded"
+        $bad = @($rules | Where-Object { $_.health -eq 'error' } | ForEach-Object { "$($_.name): $($_.lastError)" })
+        Assert (-not $bad.Count) ($bad -join ' | ')
+        $firing = @($rules | Where-Object { $_.state -eq 'firing' -or $_.state -eq 'pending' } | ForEach-Object name)
+        Assert ($firing -contains 'GPU driver fault or timeout') "the planted GPU driver fault did not fire (firing: $($firing -join ', '))"
+        "$($rules.Count) rules evaluated; firing/pending on fixture data: $(if ($firing) { $firing -join ', ' } else { 'none' })"
+    }
+}
+# ------------------------------------------------------------------ teardown and summary
+if (-not $Keep) {
+    foreach ($p in $script:Procs) {
+        try {
+            # Grafana starts plugin helper processes; stop the whole tree.
+            Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $null = $p.WaitForExit(10000) }
+        } catch { Write-Verbose "Stopping $($p.Id): $_" }
+    }
+    Start-Sleep -Seconds 1
+    try { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction Stop } catch { Write-Warning "Could not remove $WorkDir : $_" }
+} else { Write-Host "Servers left running (-Keep): PIDs $(@($script:Procs | ForEach-Object Id) -join ', '); work folder $WorkDir" }
+$failed = @($script:Results | Where-Object { -not $_.Passed })
+Write-Host ''
+Write-Host ("Integration: {0} passed, {1} failed" -f ($script:Results.Count - $failed.Count), $failed.Count) -ForegroundColor $(if ($failed.Count) { 'Red' } else { 'Green' })
+if ($ResultPath) { [IO.File]::WriteAllText([IO.Path]::GetFullPath($ResultPath), (ConvertTo-Json -InputObject ([object[]]($script:Results | Select-Object Name, Passed, Detail, Seconds)) -Depth 3), (New-Object Text.UTF8Encoding $false)) }
+exit $(if ($failed.Count) { 1 } else { 0 })

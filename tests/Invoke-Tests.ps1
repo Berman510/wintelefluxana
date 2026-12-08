@@ -36,8 +36,8 @@ if ($Analyze) {
     $issues = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1 | Where-Object FullName -notmatch '\\(output|\.git)\\' |
         ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings } |
         # Pester: variables set in BeforeDiscovery are used by -TestCases; test data uses fixed computer names
-        # and known throw-away passwords.
-        Where-Object { -not ($_.ScriptPath -match '\\tests\\' -and $_.RuleName -in 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingComputerNameHardcoded', 'PSAvoidUsingConvertToSecureStringWithPlainText') })
+        # and known throw-away passwords; -TestCases parameters are often only used in test names.
+        Where-Object { -not ($_.ScriptPath -match '\\tests\\' -and $_.RuleName -in 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingComputerNameHardcoded', 'PSAvoidUsingConvertToSecureStringWithPlainText', 'PSReviewUnusedParameter') })
     $issues | Sort-Object ScriptName, Line | Format-Table -AutoSize Severity, RuleName, ScriptName, Line, Message | Out-String -Width 220 | Write-Host
     $errors = @($issues | Where-Object Severity -eq 'Error').Count
     Write-Host "PSScriptAnalyzer: $($issues.Count) findings, $errors errors"

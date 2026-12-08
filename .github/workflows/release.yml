@@ -1,0 +1,65 @@
+name: Release
+
+# Every commit on master that passes CI becomes a release (CalVer YYYY.MM.DD.N).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write          # create the tag and the release; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Skip if this commit is already released
+        id: check
+        shell: powershell
+        run: |
+          $tags = @(git tag --points-at HEAD | Where-Object { $_ -match '^v\d{4}\.\d{2}\.\d{2}\.\d+$' })
+          "skip=$([bool]$tags.Count)".ToLower() | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Version
+        id: version
+        if: steps.check.outputs.skip != 'true'
+        shell: powershell
+        run: |
+          $day = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd')
+          $n = @(git tag --list "v$day.*").Count + 1
+          $prev = @(git tag --list 'v*' --sort=-creatordate | Where-Object { $_ -match '^v\d{4}\.\d{2}\.\d{2}\.\d+$' } | Select-Object -First 1)
+          "version=$day.$n" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "previous=$($prev -join '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Build and smoke-test
+        if: steps.check.outputs.skip != 'true'
+        shell: powershell
+        run: |
+          $a = @{ Version = '${{ steps.version.outputs.version }}'; OutDir = 'dist'; SmokeTest = $true }
+          if ('${{ steps.version.outputs.previous }}') { $a.PreviousTag = '${{ steps.version.outputs.previous }}' }
+          .\tools\Build-Release.ps1 @a
+          if (-not $?) { exit 1 }
+      - name: Publish
+        if: steps.check.outputs.skip != 'true'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $n = "wintelefluxana-$env:VERSION"
+          gh release create "v$env:VERSION" --target $env:SHA --title "wintelefluxana $env:VERSION" --notes-file "dist\$n.notes.md" `
+            "dist\$n.zip" "dist\$n.zip.sha256" "dist\$n.sbom.cdx.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
