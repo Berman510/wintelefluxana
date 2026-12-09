@@ -75,6 +75,9 @@ can run the installer yourself from an elevated PowerShell.
 
 - Runs as the signed-in user, not elevated (it refuses to run as administrator), one copy per
   Windows session. There is no privileged helper in this phase.
+- No console window: the sign-in task starts Windows PowerShell through Windows' own
+  `conhost.exe --headless` (Windows 10 2004 and later), because `-WindowStyle Hidden` is ignored
+  when Windows Terminal is the default terminal.
 - Its program files (`C:\Program Files\wintelefluxana\tray`) and the status folder can be read by
   users and changed only by administrators; the installer checks this and rolls back otherwise.
 - It opens only `http` and `https` links, without user names or passwords in them.
