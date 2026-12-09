@@ -34,6 +34,7 @@ param(
     [ValidateRange(1, 100)][double]$PcieLoadThreshold = 50,
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$CaCertificate,                           # PEM file of a private CA for https:// InfluxDB (TLS validation stays on)
+    [string]$StatusFile,                              # tray: also write Telegraf's own health counters (allow-listed) to this file
     [switch]$SkipEventLog,
     [switch]$NoConfigWatch                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
 )
@@ -106,6 +107,20 @@ if ($InfluxVersion -eq 1) {
 }
 if ($CaCertificate) { W "  tls_ca = $(TomlStr $CaCertificate)   # private CA; certificate validation stays on" }
 W
+if ($StatusFile) {
+    W '# Collector health for the tray (docs/tray-design.md): Telegraf''s own counters only, in a file'
+    W '# every user can read. Explicit allow-lists: no host name, versions, global tags or other fields.'
+    W '# Small and bounded: about 100 bytes/s, rotated at 256 KB with one older file kept.'
+    W '[[outputs.file]]'
+    W "  files = [$(TomlStr $StatusFile)]"
+    W '  namepass = ["internal_agent", "internal_gather", "internal_write"]'
+    W '  fieldinclude = ["metrics_gathered", "metrics_written", "metrics_dropped", "buffer_size", "buffer_limit", "errors", "write_errors", "gather_errors"]'
+    W '  taginclude = ["output", "input", "alias", "wtf_collector"]'
+    W '  data_format = "json"'
+    W '  rotation_max_size = "256KB"'
+    W '  rotation_max_archives = 1'
+    W
+}
 
 $gpuWithPcie = @($P.Readings | Where-Object { $_.Sensor -match '^d?GPU \[#\d+\]: ' -and $_.Reading -eq 'Recovery Count' })
 if ($gpuWithPcie.Count) {

@@ -10,9 +10,10 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
    verification fails and the installer must roll back completely (exit 4, nothing left behind);
 2. install with -SkipVerify: service running, admin-only config, manifest written, and
    Telegraf's own metrics really reaching InfluxDB;
-3. -Upgrade -SkipVerify: backup made, service running;
+3. -Upgrade -SkipVerify: backup made, service running; -Tray: public status and tray files, a limited task;
 4. -Upgrade with verification (fails again): rolled back to the previous, still running install;
-5. uninstall: service, program folder and manifest gone.
+   the tray kept through a rolled-back upgrade, removed with -Tray false, added again;
+5. uninstall: service, program folder, tray and manifest gone.
 
 Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a real service
 under C:\Program Files\wintelefluxana.
@@ -29,11 +30,34 @@ $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 $svc = 'wintelefluxana-telegraf'
+$trayTask = 'wintelefluxana-tray'
+$trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
+$statusDir = Join-Path $env:ProgramData 'wintelefluxana\status'
 $installDir = Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'
 $dataDir = Join-Path $env:ProgramData 'wintelefluxana\telegraf'
 $manifest = Get-WtfManifestPath
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
+if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
+function Test-TrayInstalled {
+    # Public files only administrators can change, a task that starts the tray for one user, not elevated.
+    $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue
+    Assert ([bool]$task) 'no tray task'
+    Assert ($task.Principal.RunLevel -eq 'Limited' -and $task.Principal.LogonType -eq 'Interactive') "tray task runs $($task.Principal.RunLevel)/$($task.Principal.LogonType)"
+    Assert (@($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1) 'tray task does not start at sign-in'
+    foreach ($d in $trayDir, $statusDir) {
+        $why = Find-TrayPathProblem -Path $d
+        Assert (-not $why) "non-administrators could change ${d}: $why"
+        $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
+        Assert ($users.Count -ge 1) "Users cannot read $d"
+    }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
+    Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
+    $m = Read-WtfManifest -Path $manifest
+    Assert ($m.settings.tray -and $m.paths.trayDir -and @($m.scheduledTasks) -contains $trayTask) 'tray not recorded in the manifest'
+}
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-lc-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -70,12 +94,24 @@ $wrapper = Join-Path $work 'run-install.ps1'
 `$h = @{}
 for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     `$k = "`$(`$args[`$i])".TrimStart('-')
-    if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$h[`$k] = `$args[`$i + 1]; `$i++ } else { `$h[`$k] = `$true }
+    if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
 }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
 & '$(Join-Path $repo 'src\install.ps1')' @h
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding `$false))
+
+# ------------------------------------------------------------------ downloads once for all installer runs
+# The installer reads WTF_DOWNLOAD_CACHE (inherited by its child process) and checks a cached file
+# exactly like a download (SHA-256, signature); without it every run downloads Telegraf again.
+if (-not $env:WTF_DOWNLOAD_CACHE) {
+    $env:WTF_DOWNLOAD_CACHE = Join-Path $work 'cache'
+    [void][IO.Directory]::CreateDirectory($env:WTF_DOWNLOAD_CACHE)
+    foreach ($n in 'telegraf', 'hwinfo-telegraf-plugin') {
+        $dl = Save-WtfDependency -Name $n -Directory (Join-Path $work "fill-$n")
+        Copy-Item -LiteralPath $dl.Download -Destination $env:WTF_DOWNLOAD_CACHE
+    }
+}
 
 # ------------------------------------------------------------------ temporary InfluxDB 1.x (authentication on, like a real server)
 $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"
@@ -146,6 +182,25 @@ try {
         Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
         "exit $code"
     }
+    Test-Step 'upgrade adds the tray: public allow-listed status, read-only for users, a task that is not elevated' {
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-Tray', '-TrayUser', $env:USERNAME, '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-tray'))
+        Assert ($code -in 0, 10) "exit $code"
+        Test-TrayInstalled
+        $sf = Join-Path $statusDir 'collector.json'
+        # What the tray would show, from the real service writing to the real (test) InfluxDB.
+        $deadline = (Get-Date).AddSeconds(90); $h = $null
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+            $st = Read-TrayStatusFile -Path $sf
+            $h = Get-TrayHealth -Records $st.Records -ServiceState "$((Get-Service $svc).Status)" -StatusFileExists $st.Exists
+            if ($h.Collector.State -eq 'Healthy' -and $h.InfluxDB.State -eq 'Healthy') { break }
+        }
+        Assert ($h.Collector.State -eq 'Healthy') "collector: $($h.Collector.State) ($($h.Collector.Detail))"
+        Assert ($h.InfluxDB.State -eq 'Healthy') "InfluxDB: $($h.InfluxDB.State) ($($h.InfluxDB.Detail))"
+        $raw = Get-Content -LiteralPath $sf -Raw
+        Assert ($raw -notmatch [regex]::Escape($telegrafPw) -and $raw -notmatch [regex]::Escape(":$port") -and $raw -notmatch '(?i)"host"|pcmetrics') 'the status file carries the host, the database, its address or a credential'
+        "exit $code; collector $($h.Collector.Detail); InfluxDB $($h.InfluxDB.Detail)"
+    }
     Test-Step 'failed upgrade rolls back to the previous running install' {
         $before = (Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash
         $manifestBefore = (Get-FileHash $manifest).Hash
@@ -162,7 +217,21 @@ try {
         $diff = @(Compare-ServiceInfo -Expected $svcBefore -Actual (Get-ServiceInfo $svc))
         Assert (-not $diff.Count) "service settings not restored: $($diff -join '; ')"
         Assert (-not (Test-Path (Join-Path (Split-Path -Parent $manifest) 'install-transaction.json'))) 'transaction record left behind after a clean rollback'
-        'exit 4; config, manifest, description and recovery actions restored; running'
+        Test-TrayInstalled
+        'exit 4; config, manifest, description, recovery actions and the tray restored; running'
+    }
+    Test-Step 'upgrade with -Tray false removes the tray, and -Tray adds it again' {
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-Tray', 'false', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-notray'))
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task left behind'
+        Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders left behind'
+        Assert ((Get-Content (Join-Path $dataDir 'telegraf.conf') -Raw) -notmatch 'outputs\.file') 'status output still configured'
+        $m = Read-WtfManifest -Path $manifest
+        Assert (-not $m.settings.tray -and @($m.scheduledTasks) -notcontains $trayTask) 'manifest still records the tray'
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-Tray', '-TrayUser', $env:USERNAME, '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-tray2'))
+        Assert ($code -in 0, 10) "exit $code (adding it again)"
+        Test-TrayInstalled
+        'removed, then added again'
     }
     Test-Step 'uninstall removes everything it installed' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
@@ -171,11 +240,15 @@ try {
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'
         Assert (-not (Test-Path $installDir)) "$installDir still exists"
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
+        Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
+        Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
+        Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'exit 0'
     }
 } finally {
     if ($influx -and -not $influx.HasExited) { Stop-Process -Id $influx.Id -Force }
     if (Get-Service $svc -ErrorAction SilentlyContinue) { Write-Warning "Cleaning up $svc after a failure"; Stop-Service $svc -Force -ErrorAction SilentlyContinue; & sc.exe delete $svc | Out-Null }
+    if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false }
 }
 $failed = @($results | Where-Object { -not $_.Passed })
 Write-Host ("Lifecycle: {0} passed, {1} failed" -f ($results.Count - $failed.Count), $failed.Count)

@@ -1,0 +1,235 @@
+# The tray's logic (src/scripts/Tray.psm1) and the collector status output it reads
+# (New-TelegrafConfig.ps1 -StatusFile), including a run of the real Telegraf binary.
+BeforeDiscovery { $script:isAdminDiscovery = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Tray.psm1') -Force
+    $script:Telegraf = Get-TestTelegraf
+    $script:T0 = 1796797500L
+    function New-Rec([string]$Name, [long]$Ts, [hashtable]$Tags, [hashtable]$Fields) { [pscustomobject]@{ name = $Name; timestamp = $Ts; tags = [pscustomobject]$Tags; fields = [pscustomobject]$Fields } }
+    # One collection interval: the records Telegraf writes for it.
+    function New-Interval([long]$Ts, [double]$Hw = 100, [double]$Written = 50, [double]$Errors = 0, [double]$Dropped = 0, [double]$FileWritten = 20, [double]$Buffer = 0) {
+        New-Rec 'internal_agent' $Ts @{ wtf_collector = 'wintelefluxana' } @{ metrics_gathered = $Hw + 10; metrics_written = $Written + $FileWritten }
+        New-Rec 'internal_gather' $Ts @{ input = 'execd'; alias = 'hwinfo'; wtf_collector = 'wintelefluxana' } @{ metrics_gathered = $Hw; errors = 0 }
+        New-Rec 'internal_write' $Ts @{ output = 'influxdb'; wtf_collector = 'wintelefluxana' } @{ metrics_written = $Written; errors = $Errors; metrics_dropped = $Dropped; buffer_size = $Buffer; buffer_limit = 1000 }
+        New-Rec 'internal_write' $Ts @{ output = 'file'; wtf_collector = 'wintelefluxana' } @{ metrics_written = $FileWritten; errors = 0; metrics_dropped = 0; buffer_size = 0; buffer_limit = 1000 }
+    }
+    function Get-Now([long]$Ts) { [DateTimeOffset]::FromUnixTimeSeconds($Ts) }
+    function Write-Lines([string]$Path, [object[]]$Records, [string]$Tail = '') {
+        $text = (($Records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 4 }) -join "`n") + "`n" + $Tail
+        [IO.File]::WriteAllText($Path, $text)
+    }
+}
+
+Describe 'Tray health (Get-TrayHealth)' {
+    It 'is healthy when the service runs, status is fresh, HWiNFO readings increase and InfluxDB writes' {
+        $r = @(New-Interval $T0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 120)
+        $h = Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 15))
+        $h.Collector.State | Should -Be Healthy; $h.HWiNFO.State | Should -Be Healthy; $h.InfluxDB.State | Should -Be Healthy
+        $h.HWiNFO.Detail | Should -Match '150 readings'
+        $h.Overall | Should -Be Healthy
+    }
+    It 'reports a stopped or missing service as unavailable, and does not guess the rest' {
+        $r = @(New-Interval $T0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 120)
+        $h = Get-TrayHealth -Records $r -ServiceState Stopped -Now (Get-Now ($T0 + 15))
+        $h.Collector.State | Should -Be Unavailable; $h.Collector.Detail | Should -Match 'stopped'
+        $h.HWiNFO.State | Should -Be Unknown; $h.InfluxDB.State | Should -Be Unknown; $h.Overall | Should -Be Unavailable
+        (Get-TrayHealth -Records @() -ServiceState Missing).Collector.Detail | Should -Match 'not installed'
+    }
+    It 'reports old status as stale, not healthy' {
+        $r = @(New-Interval $T0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 120)
+        $h = Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 200))
+        $h.Collector.State | Should -Be Stale; $h.InfluxDB.State | Should -Be Unknown
+    }
+    It 'reports HWiNFO as degraded when its count stops increasing (closed, or Free''s 12-hour limit)' {
+        $r = @(New-Interval $T0 -Hw 500) + @(New-Interval ($T0 + 10) -Hw 500 -Written 120)
+        $h = Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))
+        $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match '12 h'
+    }
+    It 'says unknown, not healthy, after a counter reset (Telegraf restarted)' {
+        $r = @(New-Interval $T0 -Hw 5000 -Written 4000) + @(New-Interval ($T0 + 10) -Hw 30 -Written 10)
+        $h = Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))
+        $h.HWiNFO.State | Should -Be Unknown; $h.InfluxDB.State | Should -Be Unknown
+    }
+    It 'does not call InfluxDB healthy because the status file output succeeds' {
+        # InfluxDB down: its writes stall with errors, while the file output keeps writing.
+        $r = @(New-Interval $T0 -Written 100 -Errors 2 -FileWritten 20) + @(New-Interval ($T0 + 10) -Hw 250 -Written 100 -Errors 3 -FileWritten 40 -Buffer 400)
+        $h = Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))
+        $h.InfluxDB.State | Should -Be Degraded; $h.InfluxDB.Detail | Should -Match 'cannot write.*40% full'
+        $h.Overall | Should -Be Degraded
+    }
+    It 'reports dropped data, and an idle output as unknown rather than healthy' {
+        $r = @(New-Interval $T0 -Written 100 -Dropped 0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 100 -Dropped 50 -Buffer 1000)
+        (Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))).InfluxDB.Detail | Should -Match 'dropped'
+        $r = @(New-Interval $T0 -Written 100) + @(New-Interval ($T0 + 10) -Hw 250 -Written 100)
+        (Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))).InfluxDB.State | Should -Be Unknown
+    }
+    It 'needs two samples, and says when HWiNFO is not part of the configuration' {
+        $h = Get-TrayHealth -Records @(New-Interval $T0) -ServiceState Running -Now (Get-Now ($T0 + 2))
+        $h.HWiNFO.Detail | Should -Match 'second sample'; $h.InfluxDB.Detail | Should -Match 'second sample'
+        $r = @(New-Interval $T0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 120) | Where-Object { $_.tags.alias -ne 'hwinfo' }
+        (Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 12))).HWiNFO.State | Should -Be Unsupported
+        (Get-TrayHealth -Records @() -ServiceState Running -StatusFileExists $false).Collector.Detail | Should -Match 'no status file'
+    }
+}
+
+Describe 'Reading the status file (Read-TrayStatusFile)' {
+    BeforeEach { $script:d = New-TestDirectory 'wtf-tray'; $script:f = Join-Path $d 'collector.json' }
+    AfterEach { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'skips a partial last line and malformed lines, and keeps the rest' {
+        Write-Lines $f (@(New-Interval $T0) + @(New-Interval ($T0 + 10))) '{"fields":{"metrics_wri'
+        Add-Content -LiteralPath $f -Value 'not json'
+        $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 20))
+        $s.Exists | Should -BeTrue; $s.Records.Count | Should -Be 8; $s.Skipped | Should -Be 1
+    }
+    It 'reads only the end of a large file, dropping the line cut in half' {
+        $many = foreach ($i in 0..199) { New-Interval ($T0 + 10 * $i) }
+        Write-Lines $f $many
+        $s = Read-TrayStatusFile -Path $f -MaxBytes 4096 -Now (Get-Now ($T0 + 3000))
+        $s.Records.Count | Should -BeGreaterThan 4
+        $s.Records.Count | Should -BeLessThan 40
+        $s.Skipped | Should -Be 0
+        ($s.Records | ForEach-Object timestamp | Measure-Object -Maximum).Maximum | Should -Be ($T0 + 1990)
+    }
+    It 'drops records with a timestamp in the future' {
+        Write-Lines $f (@(New-Interval $T0) + @(New-Interval ($T0 + 7200)))
+        $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 10))
+        $s.Records.Count | Should -Be 4; $s.Skipped | Should -Be 4
+    }
+    It 'also reads the newest rotated file when the current one has just been started' {
+        Write-Lines (Join-Path $d 'collector.2026-12-09T06-00-00.json') (@(New-Interval $T0) + @(New-Interval ($T0 + 10)) + @(New-Interval ($T0 + 20)))
+        Write-Lines $f @(New-Interval ($T0 + 30))
+        $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 31))
+        @($s.Records | ForEach-Object timestamp | Select-Object -Unique).Count | Should -Be 4
+    }
+    It 'reports a missing file, and reads while Telegraf holds the file open for writing' {
+        (Read-TrayStatusFile -Path $f).Exists | Should -BeFalse
+        Write-Lines $f (@(New-Interval $T0) + @(New-Interval ($T0 + 10)))
+        $w = [IO.File]::Open($f, [IO.FileMode]::Append, [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { (Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 12))).Records.Count | Should -Be 8 } finally { $w.Dispose() }
+    }
+}
+
+Describe 'Tray settings, links and versions' {
+    It 'keeps only valid values from tray.json' {
+        $d = New-TestDirectory 'wtf-tray'; $p = Join-Path $d 'tray.json'
+        @{ version = '1.4.0'; dashboardUrl = 'http://127.0.0.1:3000/d/wintelefluxana-gaming'; caseDisplayUrl = 'javascript:alert(1)'; statusFile = 'C:\ProgramData\wintelefluxana\status\collector.json'
+           setupDir = '\\server\share\setup'; serviceName = 'svc & calc'; intervalSeconds = 10 } | ConvertTo-Json | Set-Content -LiteralPath $p -Encoding UTF8
+        $s = Read-TraySettings -Path $p
+        $s.Version | Should -Be '1.4.0'; $s.DashboardUrl | Should -Match '^http://127\.0\.0\.1:3000/'
+        $s.CaseDisplayUrl | Should -BeNullOrEmpty; $s.SetupDir | Should -BeNullOrEmpty
+        $s.ServiceName | Should -Be 'wintelefluxana-telegraf'; $s.StatusFile | Should -Match 'collector\.json$'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'opens only absolute http(s) links without credentials' {
+        foreach ($ok in 'http://127.0.0.1:3000/d/x?kiosk&autofitpanels', 'https://grafana.example/d/x') { Test-TrayUrl $ok | Should -BeTrue -Because $ok }
+        foreach ($bad in 'file:///C:/Windows/System32/calc.exe', 'javascript:alert(1)', 'http://user:pw@host/', '/d/x', 'calc.exe', '') { Test-TrayUrl $bad | Should -BeFalse -Because $bad }
+    }
+    It 'compares versions and builds the release page from the version only' {
+        Compare-TrayVersion -Current 1.3.0 -Latest v1.4.0 | Should -Be 1
+        Compare-TrayVersion -Current 1.10.0 -Latest 1.9.0 | Should -Be -1
+        Compare-TrayVersion -Current 1.3.0 -Latest 'v1.3.0' | Should -Be 0
+        Compare-TrayVersion -Current 1.3.0 -Latest 'latest; rm' | Should -BeNullOrEmpty
+        Get-TrayReleaseUrl 'v1.4.0' | Should -Be 'https://github.com/Berman510/wintelefluxana/releases/tag/v1.4.0'
+        { Get-TrayReleaseUrl 'v1.4.0/../../evil' } | Should -Throw
+    }
+}
+
+Describe 'The Settings launcher''s path check (Find-TrayPathProblem)' {
+    It 'refuses a folder the user can change (their own TEMP), and one reached through a junction' {
+        $d = New-TestDirectory 'wtf-tray'
+        [void][IO.Directory]::CreateDirectory("$d\setup"); Set-Content "$d\setup\install.ps1" 'x'
+        Find-TrayPathProblem -Path "$d\setup" | Should -Not -BeNullOrEmpty
+        $null = & cmd.exe /c mklink /J "$d\via" "$d\setup"
+        Find-TrayPathProblem -Path "$d\via" | Should -Match 'link or junction'
+        [IO.Directory]::Delete("$d\via", $false); Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'accepts a folder only administrators can change (needs admin to create one)' -Skip:(-not $isAdminDiscovery) {
+        $d = Join-Path $env:ProgramData ('wtf-tray-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        [void][IO.Directory]::CreateDirectory($d)
+        try {
+            $s = New-Object Security.AccessControl.DirectorySecurity; $s.SetAccessRuleProtection($true, $false)
+            $s.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+            $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+            foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') { $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', $inh, 'None', 'Allow'))) }
+            $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', $inh, 'None', 'Allow')))
+            Set-Acl -LiteralPath $d -AclObject $s
+            $f = Join-Path $d 'install.ps1'; Set-Content $f 'x'
+            $a = Get-Acl $f; $a.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544')); Set-Acl $f $a
+            Find-TrayPathProblem -Path $d | Should -BeNullOrEmpty
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+}
+
+Describe 'Collector status output (real Telegraf)' {
+    It 'writes only the allow-listed measurements, tags and fields, also after rotation, and never a credential' {
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        $d = New-TestDirectory 'wtf-status'
+        $status = Join-Path $d 'collector.json'
+        $gen = Join-Path $d 'generated.conf'
+        $fx = (Get-FixtureProfilePaths | Select-Object -First 1).FullName
+        & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath $fx -OutFile $gen -InfluxUrl 'http://127.0.0.1:9' -StatusFile $status 6>$null | Out-Null
+        # The generated blocks, as they are (a forced small rotation size to exercise rotation).
+        $lines = [IO.File]::ReadAllLines($gen)
+        $block = { param($head) $i = [array]::IndexOf($lines, $head); $j = $i; while ($j -lt $lines.Count -and $lines[$j].Trim()) { $j++ }; $lines[$i..($j - 1)] -join "`n" }
+        $fileBlock = (& $block '[[outputs.file]]').Replace('rotation_max_size = "256KB"', 'rotation_max_size = "2KB"')
+        $internal = & $block '[[inputs.internal]]'
+        $conf = @"
+[global_tags]
+  sentinel_tag = "SENTINEL-GLOBAL-TAG"
+[agent]
+  interval = "1s"
+  flush_interval = "1s"
+  hostname = "SENTINEL-HOST"
+[[outputs.influxdb]]
+  urls = ["http://127.0.0.1:9"]
+  database = "SENTINEL-DB"
+  username = "SENTINEL-USER"
+  password = "SENTINEL-PASSWORD"
+  timeout = "1s"
+$fileBlock
+$internal
+[[inputs.mem]]
+  alias = "hwinfo"
+"@
+        $cf = Join-Path $d 'run.conf'; [IO.File]::WriteAllText($cf, $conf, (New-Object Text.UTF8Encoding $false))
+        $p = Start-Process -FilePath $script:Telegraf -ArgumentList "--config `"$cf`"" -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $d 'err.txt')
+        try { Start-Sleep -Seconds 12 } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null }
+        $files = @(Get-ChildItem -LiteralPath $d -Filter 'collector*.json')
+        $files.Count | Should -BeGreaterThan 1 -Because 'the 2 KB size forces at least one rotation'
+        $files.Count | Should -BeLessOrEqual 2 -Because 'one older file is kept'
+        $allowedFields = 'metrics_gathered', 'metrics_written', 'metrics_dropped', 'buffer_size', 'buffer_limit', 'errors', 'write_errors', 'gather_errors'
+        $recs = @()
+        foreach ($f in $files) {
+            $raw = [IO.File]::ReadAllText($f.FullName)
+            $raw | Should -Not -Match 'SENTINEL' -Because "$($f.Name) must not carry host, database, credentials or global tags"
+            $recs += @($raw -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+        }
+        $recs.Count | Should -BeGreaterThan 10
+        foreach ($r in $recs) {
+            $r.name | Should -BeIn @('internal_agent', 'internal_gather', 'internal_write')
+            @($r.tags.PSObject.Properties.Name) | ForEach-Object { $_ | Should -BeIn @('output', 'input', 'alias', 'wtf_collector') }
+            @($r.fields.PSObject.Properties.Name) | ForEach-Object { $_ | Should -BeIn $allowedFields }
+            @($r.fields.PSObject.Properties.Value) | ForEach-Object { $_ | Should -BeOfType [ValueType] }
+        }
+        # The tray can tell the InfluxDB output (failing here) from the status file output.
+        $db = @(Get-TraySeries $recs 'internal_write' @{ output = '^influxdb' })
+        $db.Count | Should -BeGreaterThan 1
+        ($db[-1].fields.errors) | Should -BeGreaterThan 0
+        @(Get-TraySeries $recs 'internal_gather' @{ alias = '^hwinfo$' }).Count | Should -BeGreaterThan 1
+        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'is not in the configuration unless asked for (the normal telemetry stream is unchanged)' {
+        $d = New-TestDirectory 'wtf-status'
+        $fx = (Get-FixtureProfilePaths | Select-Object -First 1).FullName
+        $gen = { param($out, $extra) & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath $fx -OutFile $out -InfluxUrl 'http://127.0.0.1:8086' @extra 6>$null | Out-Null }
+        & $gen (Join-Path $d 'a.conf') @{}
+        & $gen (Join-Path $d 'b.conf') @{ StatusFile = 'C:\ProgramData\wintelefluxana\status\collector.json' }
+        $a = @([IO.File]::ReadAllLines((Join-Path $d 'a.conf')) | Where-Object { $_ -notmatch '^# telegraf\.conf generated' })
+        $b = @([IO.File]::ReadAllLines((Join-Path $d 'b.conf')) | Where-Object { $_ -notmatch '^# telegraf\.conf generated' })
+        ($a -join "`n") | Should -Not -Match 'outputs\.file'
+        @(Compare-Object $a $b | Where-Object SideIndicator -eq '<=').Count | Should -Be 0 -Because 'adding the status output removes or changes nothing else'
+        @(Compare-Object $a $b | Where-Object SideIndicator -eq '=>' | ForEach-Object InputObject) -join "`n" | Should -Match '(?s)^# Collector health.*\[\[outputs\.file\]\]'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+}

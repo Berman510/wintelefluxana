@@ -25,6 +25,7 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 - **Gaming performance:** FPS, frame times and CPU- vs GPU-bound per game (HWiNFO PresentMon); benchmark sessions with exact statistics and comparisons.
 - **Case display:** a second dashboard of large live tiles for a small screen in the case, a bar monitor or a tablet, shown full-screen at logon if you like ([details](docs/dashboard.md#case-display)).
 - **Trustworthy data:** a collector-health row shows whether data is fresh, stale or missing; the outage buffer is sized from your PC's real data rate.
+- **Tray icon (optional):** a dot in the notification area that says whether collection works, with dashboard links and update notices; runs as you, never elevated, and never sees a credential ([details](docs/tray.md)).
 - **Safe to install and remove:** guided setup or flags, a dry-run mode, staged installs with automatic rollback, an uninstaller that only removes what it installed, never touching another Telegraf.
 - **Secure by default:** credentials readable only by SYSTEM and Administrators, pinned and verified downloads, TLS with private CAs. See [security](docs/security.md).
 - **Any InfluxDB:** 1.x, 2.x or 3.x on a NAS, Home Assistant or Docker, or InfluxDB + Grafana installed on the PC itself.

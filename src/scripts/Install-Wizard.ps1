@@ -108,6 +108,7 @@ function Invoke-InstallWizard {
         @{ Key = 'WireView'; Label = 'GPU power connector panels'; Description = 'Thermal Grizzly WireView Pro II (added automatically when detected)' },
         @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
     )
+    if ($mode -ne 'generate') { $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health and dashboard links in the notification area, for the signed-in user' } }
     $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { [bool]$Current[$_.Key] }))
     if ($null -eq $sel) { return $null }
     for ($k = 0; $k -lt $optList.Count; $k++) { $r[$optList[$k].Key] = [switch]$sel[$k] }

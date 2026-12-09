@@ -92,8 +92,8 @@ StatP 1003 'Telemetry coverage (range)' "Share of the selected time range with W
     Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM ""win_system"" WHERE $TF" 'Coverage'
 ) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA' @() 'auto' @([ordered]@{ type = 'range'; options = [ordered]@{ from = 100; to = 1000000; result = [ordered]@{ text = '100%'; color = 'green' } } })
 StatP 1004 'Dropped / failed writes (range)' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TF GROUP BY time(1m), ""output"")" 'Dropped metrics'
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TF GROUP BY time(1m), ""output"")" 'Write errors'
+    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Dropped metrics'
+    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Write errors'
     Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""gather_errors"")) AS ""d"" FROM ""internal_agent"" WHERE $TF GROUP BY time(1m))" 'Gather errors'
 ) 'none' 'green:0,orange:1,red:1000' 'lastNotNull' 'not collected' @() 'value_and_name'
 StatP 1005 'Windows uptime' 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' @(
@@ -101,11 +101,11 @@ StatP 1005 'Windows uptime' 'Time since Windows last started (latest value). A r
 ) 's' 'text:0' 'lastNotNull' 'NO DATA'
 TS 1006 'Collector throughput' 'Metrics per second gathered by Telegraf and written to InfluxDB. Written dropping to 0 while gathered continues = InfluxDB/network problem (data is buffered until the buffer is full). Dropped (red) = data lost. A Telegraf restart resets its counters; that is not drawn as a drop.' @(
     Q "SELECT non_negative_derivative(last(""metrics_gathered""), 1s) FROM ""internal_agent"" WHERE $TF GROUP BY time(`$__interval) fill(null)" 'Gathered /s'
-    Q "SELECT non_negative_derivative(last(""metrics_written""), 1s) FROM ""internal_agent"" WHERE $TF GROUP BY time(`$__interval) fill(null)" 'Written /s'
-    Q "SELECT non_negative_derivative(last(""metrics_dropped""), 1s) FROM ""internal_agent"" WHERE $TF GROUP BY time(`$__interval) fill(null)" 'Dropped /s'
+    Q "SELECT non_negative_derivative(last(""metrics_written""), 1s) FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Written /s'
+    Q "SELECT non_negative_derivative(last(""metrics_dropped""), 1s) FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Dropped /s'
 ) 'short' 0 $null 'green:0' @( (Ov 'byName' 'Dropped /s' @{ 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } }) )
 TS 1007 'Output buffer fill' 'How full Telegraf''s output buffer is (peak per interval). It fills while InfluxDB is unreachable; at 100% the oldest metrics are dropped. The installer sizes it for about 5 minutes of outage.' @(
-    Q "SELECT max(""buffer_size"") * 100 / max(""buffer_limit"") FROM ""internal_write"" WHERE $TF GROUP BY time(`$__interval), ""output"" fill(null)" '$tag_output'
+    Q "SELECT max(""buffer_size"") * 100 / max(""buffer_limit"") FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval), ""output"" fill(null)" '$tag_output'
 ) 'percent' 0 100 'green:0,orange:50,red:90'
 TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature values received per interval. Zero or a missing stretch = a gap: HWiNFO closed or its shared memory expired (free version: 12 h), the plugin crashed, or the PC/collector was off.' @(
     Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'HWiNFO values'

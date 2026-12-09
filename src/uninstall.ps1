@@ -119,6 +119,7 @@ try {
                 Info "Removed scheduled task '$t'"
             }
         }
+        if ($m.paths.trayDir -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { Stop-TrayProcess -TrayDir $m.paths.trayDir }
         if ($m.mode -eq 'local') {
             Stop-ProcessesUnder @($m.paths.localInfluxDb, $m.paths.localGrafana)   # Grafana plugins run as separate processes
             if (-not $WhatIfPreference) { Start-Sleep -Seconds 2 }
@@ -133,6 +134,8 @@ try {
             Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files' -Kind InstallDir
             Remove-Folder $m.paths.localInfluxDb @($installRoot) 'local InfluxDB program files'
             Remove-Folder $m.paths.localGrafana @($installRoot) 'local Grafana program files'
+            Remove-Folder $m.paths.trayDir @($installRoot) 'tray program files'
+            Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir

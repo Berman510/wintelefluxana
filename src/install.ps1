@@ -110,6 +110,8 @@ param(
     [securestring]$GrafanaToken,
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
+    [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
+    [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$GenerateOnly,
     [switch]$Validate,
     [switch]$Upgrade,
@@ -187,12 +189,12 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -206,6 +208,20 @@ try {
     }
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
+    $StatusDir = Join-Path $DataRoot 'status'; $TrayDir = Join-Path $InstallRoot 'tray'; $TrayTask = 'wintelefluxana-tray'
+    $wasTray = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['tray'] -and $manifest.settings.tray)
+    $trayUserSid = $null; $trayUserName = $null
+    if ($Tray -and -not $GenerateOnly) {
+        # The account the tray starts for: given, recorded, or whoever is signed in at the console
+        # (the installer may run elevated as another administrator, so never "the current user").
+        $who = if ($TrayUser) { $TrayUser } else { "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)" }
+        if (-not $who) { Fail 2 '-Tray starts the tray for one Windows account, and nobody is signed in at the console: pass -TrayUser <account>.' }
+        try {
+            $sid = if ($who -match '^S-1-5-21-[\d-]+$') { New-Object Security.Principal.SecurityIdentifier $who } else { (New-Object Security.Principal.NTAccount $who).Translate([Security.Principal.SecurityIdentifier]) }
+            $trayUserSid = $sid.Value; $trayUserName = $sid.Translate([Security.Principal.NTAccount]).Value
+        } catch { Fail 2 "-TrayUser '$who' is not an account on this PC." }
+        if ($trayUserSid -notmatch '^S-1-5-21-') { Fail 2 "-TrayUser must be a person's account, not '$trayUserName'." }
+    }
     $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
     $journalPath = Join-Path $DataRoot 'install-transaction.json'
     if (-not $GenerateOnly -and (Test-Path -LiteralPath $journalPath)) {
@@ -416,6 +432,7 @@ try {
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+    if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
     & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
@@ -442,6 +459,8 @@ try {
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
+    if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' at their sign-in (not elevated)" }
+    elseif ($wasTray) { Planned "remove the tray (task '$TrayTask', $TrayDir, $StatusDir)" }
     Planned "write the install manifest $ManifestPath"
     if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
 
@@ -485,7 +504,8 @@ try {
         Step "Installing service '$ServiceName'"
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
-            InstallRootExisted = (Test-Path -LiteralPath $InstallRoot) }
+            InstallRootExisted = (Test-Path -LiteralPath $InstallRoot); StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
+            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{} }
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
@@ -523,6 +543,37 @@ try {
         if ($mine.Count) { Fail 4 "Files the SYSTEM service uses can be changed by non-administrators: $(($mine | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')" }
         foreach ($x in @($trust | Where-Object Scope -eq 'ancestor')) { Write-Warning "$($x.Path): $($x.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses; restrict that folder's permissions." }
         Ok "Installed to $InstallDir; config $installedConf; $(if ($trust.Count) { "$($trust.Count) permission warning(s)" } else { 'every file the service uses is admin-only' })"
+
+        if ($Tray) {
+            # Nothing privileged: public files only (users read, administrators change) and a task that
+            # starts the tray as that user, not elevated. docs/tray-design.md.
+            Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
+            foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
+            foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'tray.json') {
+                $tf = Join-Path $TrayDir $f
+                $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }
+            }
+            foreach ($f in 'Start-Tray.ps1', 'Tray.psm1') { Write-PublicReadFile -Path (Join-Path $TrayDir $f) -Content ([IO.File]::ReadAllText((Join-Path $Scripts $f))) }
+            $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } elseif ($GrafanaUrl) { $GrafanaUrl.TrimEnd('/') } else { $null }
+            $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
+            $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $(if ($grafanaBase) { "$grafanaBase/d/$DashboardUid" })
+                caseDisplayUrl = $(if ($grafanaBase -and $CaseDisplay -ne 'None') { "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" })
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $PSScriptRoot; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+            Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
+            foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
+            $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
+            if ($old -and $TrayTask -notin @(if ($manifest) { $manifest.scheduledTasks })) { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
+            if ($old) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
+            $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+            $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
+                -Action (New-ScheduledTaskAction -Execute $winPs -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`"") `
+                -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $trayUserName) `
+                -Principal (New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited) `
+                -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
+            $transaction.TrayTaskTouched = $true
+            Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
+            Ok "Tray prepared for $trayUserName (starts at their sign-in, not elevated); status in $StatusDir"
+        }
 
         $tgExe = Join-Path $InstallDir 'telegraf.exe'
         $binPath = "`"$tgExe`" --config `"$installedConf`" --service-name $ServiceName"
@@ -590,7 +641,11 @@ try {
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
+        if ($Tray) { $tasks = @($tasks) + $TrayTask }
+        $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid
+        $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
+        if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
             -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
@@ -631,6 +686,18 @@ try {
                 if (-not $transaction.InstallRootExisted -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) { Remove-Item -LiteralPath $InstallRoot -Force }
             } catch { $rbErrors += "files: $_" }
             try {
+                if ($transaction.TrayTaskTouched) {
+                    if ($transaction.TrayTaskXml) { Register-ScheduledTask -TaskName $TrayTask -Xml $transaction.TrayTaskXml -Force | Out-Null }
+                    elseif (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
+                }
+                foreach ($tf in @($transaction.TrayFiles.Keys)) {
+                    if ($null -ne $transaction.TrayFiles[$tf]) { Write-PublicReadFile -Path $tf -Content $transaction.TrayFiles[$tf] }
+                    elseif (Test-Path -LiteralPath $tf) { Remove-Item -LiteralPath $tf -Force }
+                }
+                if (-not $transaction.TrayDirExisted -and (Test-Path -LiteralPath $TrayDir)) { Remove-SafePath -Path $TrayDir -Under $InstallRoot }
+                if (-not $transaction.StatusDirExisted -and (Test-Path -LiteralPath $StatusDir)) { Remove-SafePath -Path $StatusDir -Under $DataRoot }
+            } catch { $rbErrors += "tray: $_" }
+            try {
                 # Only if this run wrote it: an older .previous from an earlier upgrade must not replace a good manifest.
                 if ($transaction.ManifestWritten) {
                     if ($transaction.ManifestExisted) { Write-RestrictedFile -Path $ManifestPath -Content ([IO.File]::ReadAllText($transaction.ManifestBackup)); Info 'Restored the previous installation record' }
@@ -668,6 +735,18 @@ try {
         $others = @(Get-ChildItem -LiteralPath $legacyDir -Force | Where-Object { $_.Name -notmatch $known })
         if ($others.Count) { Info "Left $legacyDir in place: it contains files wintelefluxana did not create ($(($others | Select-Object -First 3 -ExpandProperty Name) -join ', '))." }
         elseif (Test-SafeRemovalPath -Path $legacyDir) { Remove-SafePath -Path $legacyDir; Ok "Deleted $legacyDir" }
+    } }
+
+    if ($Tray -or $wasTray) { Invoke-PostCommit 'Tray' {
+        Stop-TrayProcess -TrayDir $TrayDir                 # an older tray keeps running old code otherwise
+        if ($Tray) {
+            try { Start-ScheduledTask -TaskName $TrayTask; Ok "Tray started for $trayUserName (look in the notification area)" }
+            catch { Info "The tray starts the next time $trayUserName signs in." }
+        } else {
+            if (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
+            foreach ($x in @(@($TrayDir, $InstallRoot), @($StatusDir, $DataRoot))) { if (Test-Path -LiteralPath $x[0]) { Remove-SafePath -Path $x[0] -Under $x[1] } }
+            Ok 'Removed the tray'
+        }
     } }
 
     Invoke-PostCommit 'Pruning old backups' {
