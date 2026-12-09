@@ -101,6 +101,18 @@ if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding `$false))
 
+# ------------------------------------------------------------------ downloads once for all installer runs
+# The installer reads WTF_DOWNLOAD_CACHE (inherited by its child process) and checks a cached file
+# exactly like a download (SHA-256, signature); without it every run downloads Telegraf again.
+if (-not $env:WTF_DOWNLOAD_CACHE) {
+    $env:WTF_DOWNLOAD_CACHE = Join-Path $work 'cache'
+    [void][IO.Directory]::CreateDirectory($env:WTF_DOWNLOAD_CACHE)
+    foreach ($n in 'telegraf', 'hwinfo-telegraf-plugin') {
+        $dl = Save-WtfDependency -Name $n -Directory (Join-Path $work "fill-$n")
+        Copy-Item -LiteralPath $dl.Download -Destination $env:WTF_DOWNLOAD_CACHE
+    }
+}
+
 # ------------------------------------------------------------------ temporary InfluxDB 1.x (authentication on, like a real server)
 $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"
 $exe = (Save-WtfDependency -Name influxdb -Directory (Join-Path $work 'dl')).Executable
