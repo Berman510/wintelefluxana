@@ -264,6 +264,26 @@ creates a **write** token for Telegraf and a **read** token for Grafana.
 This creates the `pcmetrics` database and two named tokens, `wintelefluxana-telegraf` and
 `wintelefluxana-grafana`, so you can revoke either one on its own. New tokens are printed **once**.
 
+### Accounts wintelefluxana uses on your servers
+
+A remote install needs up to three accounts. Use ones you already have if they have the right
+access, or create accounts just for wintelefluxana: they can be found, limited and revoked on
+their own, and changing your own password does not break collection. Do not use an admin account.
+
+| What | Needs | Where it is kept |
+|---|---|---|
+| **Telegraf** writes the metrics | InfluxDB: WRITE on `pcmetrics` (1.x user, or 2.x/3.x write token) | `telegraf.conf`, readable only by administrators and the service |
+| **Grafana datasource** reads them | InfluxDB: READ on `pcmetrics` | in Grafana's datasource |
+| **Dashboard import** (optional) | Grafana: may create and overwrite dashboards; a **service account with the Editor role** and a token is best | nowhere: asked each time |
+
+`setup-influxdb.ps1` (above) creates the first two for you. For the third, in Grafana open
+**Administration > Users and access > Service accounts > Add service account**, name it
+`wintelefluxana`, give it the **Editor** role, then **Add service account token**, and copy the
+token. It is shown once. Revoke the token when you no longer need it; to send an updated
+dashboard after an upgrade, create a new one. A dedicated Grafana user with the Editor role works
+for importing in the Grafana UI. The installer and `import-dashboard.ps1` take only a token for
+now ([roadmap](roadmap.md)).
+
 ## 3. Install
 
 The simplest way: run it with no arguments and answer the questions (arrow keys, Enter to accept
@@ -332,6 +352,16 @@ Pick one:
 
   Or pass `-GrafanaUrl` and `-GrafanaToken` to `install.ps1` (or answer "Import it now" in the
   questions) so it imports in the same step.
+
+**Grafana in Home Assistant (the Grafana add-on):** the add-on is opened through Home Assistant
+(ingress) and has no network port by default, so nothing else can reach it. To import over the
+API, open the add-on's **Configuration > Network**, enter a host port for `80/tcp` (for example
+`3000`), save and restart the add-on. If the add-on has `ssl: true`, that port is HTTPS with your
+Home Assistant certificate: use the host name the certificate is for. The port redirects to
+Grafana's ingress path, so the Grafana URL is the address the browser lands on:
+`https://<home-assistant-host>:3000/api/hassio_ingress/<long id>`, without anything after it.
+Your Home Assistant login does not sign you in there: create the service account in Grafana
+itself (open Grafana from the Home Assistant sidebar, then Administration), as above.
 
 **Grafana datasource:** add an **InfluxDB** datasource with **Query language: InfluxQL**, the
 InfluxDB URL and **Database** `pcmetrics` (the bucket name on 2.x). Name it `PC Metrics`. Then:
