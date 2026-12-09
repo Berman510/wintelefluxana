@@ -53,7 +53,7 @@ Describe 'JSON artifacts' {
 }
 
 Describe 'Pinned dependencies' {
-    BeforeAll { $script:Deps = Get-Content (Join-Path $script:Repo 'dependencies.json') -Raw | ConvertFrom-Json }
+    BeforeAll { $script:Deps = Get-Content (Join-Path $script:Repo 'src\dependencies.json') -Raw | ConvertFrom-Json }
     It 'every download is https, versioned in its URL and pinned by SHA-256' {
         foreach ($p in $script:Deps.dependencies.PSObject.Properties) {
             $d = $p.Value
@@ -76,7 +76,7 @@ Describe 'Generated dashboard' {
         param($Path)
         $out = Join-Path ([IO.Path]::GetTempPath()) ("wtf-dash-" + [guid]::NewGuid().ToString('N') + '.json')
         try {
-            & (Join-Path $script:Repo 'scripts\New-Dashboard.ps1') -ProfilePath $Path -OutFile $out -WireView 6>$null | Out-Null
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $Path -OutFile $out -WireView 6>$null | Out-Null
             $d = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
             $panels = @($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })
             $ids = @($panels | ForEach-Object id)
@@ -148,7 +148,7 @@ Describe 'Shipped examples and fixtures are safe to publish' {
 }
 Describe 'Install options survive upgrade and repair' {
     It 'every install.ps1 parameter is either recorded and restored, or listed here as one-off with a reason' {
-        $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
+        $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\install.ps1'
         $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
         $params = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
         $oneOff = @{

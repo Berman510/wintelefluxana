@@ -1,13 +1,13 @@
 # Unit tests for change tracking, benchmarks and incident reports (no admin, no network).
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
-    Import-Module (Join-Path $script:Repo 'scripts\Influx.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\ConfigSnapshot.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\Benchmark.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\HardwareProfile.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\Incident.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Influx.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\ConfigSnapshot.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Benchmark.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\HardwareProfile.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Incident.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force      # ConvertTo-TomlString etc. used directly
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force      # ConvertTo-TomlString etc. used directly
     $script:Telegraf = Get-TestTelegraf
 }
 
@@ -65,14 +65,14 @@ Describe 'InfluxQL result columns' {
         @(Get-InfluxQLColumn $r) | Should -Be @('_internal', 'pcmetrics')
     }
     It 'the local stack uses it for SHOW DATABASES' {
-        Get-Content (Join-Path $Repo 'scripts\Install-LocalStack.ps1') -Raw | Should -Not -Match '\)\.series\[0\]'
+        Get-Content (Join-Path $Repo 'src\scripts\Install-LocalStack.ps1') -Raw | Should -Not -Match '\)\.series\[0\]'
     }
 }
 
 Describe 'Config watcher state across runs (as run by the service every 10 minutes)' {
     It 'replaces its state file on the second run (regression: File.Replace with a $null backup path)' {
         $st = Join-Path (New-TestDirectory) 'config-state.json'
-        $w = Join-Path $Repo 'scripts\Watch-ConfigChanges.ps1'
+        $w = Join-Path $Repo 'src\scripts\Watch-ConfigChanges.ps1'
         @(& $w -LineProtocol -StatePath $st) | Should -BeNullOrEmpty          # first run: baseline only
         $first = (Get-Item $st).LastWriteTimeUtc
         Start-Sleep -Milliseconds 50
@@ -379,7 +379,7 @@ Describe 'Generated Telegraf config: optional inputs never stop the agent' {
     BeforeAll {
         $script:cfgDir = New-TestDirectory
         $script:cfg = Join-Path $cfgDir 'telegraf.conf'
-        & (Join-Path $Repo 'scripts\New-TelegrafConfig.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json') -OutFile $cfg `
+        & (Join-Path $Repo 'src\scripts\New-TelegrafConfig.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json') -OutFile $cfg `
             -InfluxUrl 'http://127.0.0.1:9' -InstallDir $cfgDir -DataDir $cfgDir -SkipEventLog -NoConfigWatch 6>$null | Out-Null
         $script:body = [IO.File]::ReadAllText($cfg)
     }
@@ -406,8 +406,8 @@ Describe 'Generated Telegraf config: optional inputs never stop the agent' {
 
 Describe 'Event log backfill (events logged while Telegraf was not running)' {
     BeforeAll {
-        Import-Module (Join-Path $Repo 'scripts\EventLog.psm1') -Force
-        $script:sync = Join-Path $Repo 'scripts\Sync-EventLog.ps1'
+        Import-Module (Join-Path $Repo 'src\scripts\EventLog.psm1') -Force
+        $script:sync = Join-Path $Repo 'src\scripts\Sync-EventLog.ps1'
         $script:evDir = New-TestDirectory
     }
     It 'builds the live query, and a per-channel query that only adds the record-id filter to Selects' {

@@ -39,10 +39,12 @@ $OutDir = [IO.Path]::GetFullPath($OutDir)
 $utf8 = New-Object Text.UTF8Encoding $false
 
 # ------------------------------------------------------------------ allowlist (repository-relative, / separators)
+# What ships lives in src/ and lands at the root of the package, so the package layout (install.ps1
+# at the top, scripts\ next to it) is independent of how the repository is organized.
 $allow = @(
-    '^(install|uninstall|setup-influxdb|import-dashboard)\.ps1$'
-    '^(README|SECURITY|CONTRIBUTING)\.md$', '^LICENSE$', '^dependencies\.json$'
-    '^scripts/[^/]+\.(ps1|psm1|star)$'
+    '^src/(install|uninstall|setup-influxdb|import-dashboard)\.ps1$', '^src/dependencies\.json$'
+    '^README\.md$', '^LICENSE$', '^\.github/(SECURITY|CONTRIBUTING)\.md$'
+    '^src/scripts/[^/]+\.(ps1|psm1|star)$'
     '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'
     '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json)$'
     '^deploy/README\.md$'
@@ -51,7 +53,14 @@ $allow = @(
     '^deploy/influxdb[123]/grafana/provisioning/alerting/\.gitkeep$'
 )
 # Folders whose every tracked file must be allowlisted (catches a new file nobody decided about).
-$checked = '^(scripts|docs|examples|deploy)/'
+$checked = '^(src|docs|examples|deploy)/'
+# Repository path -> path in the package.
+function Get-PackagePath([string]$Path) { $Path -replace '^src/', '' -replace '^\.github/(SECURITY|CONTRIBUTING)\.md$', '$1.md' }
+# Markdown links written for the repository, rewritten for the package layout.
+function Convert-PackageLink([string]$Path, [string]$Text) {
+    if ($Path -like '.github/*') { return $Text -replace '\]\(\.\./src/', '](' -replace '\]\(\.\./', '](' }
+    $Text -replace '\]\(src/', '](' -replace '\]\(\.\./src/', '](../' -replace '\]\(((?:\.\./)?)\.github/(SECURITY|CONTRIBUTING)\.md', '](${1}${2}.md'
+}
 
 Push-Location $repo
 try {
@@ -61,16 +70,16 @@ try {
     $commitTime = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim(), [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
 } finally { Pop-Location }
 if (-not $Version) {
-    $vf = Join-Path $repo 'VERSION'
-    if (-not (Test-Path -LiteralPath $vf)) { throw 'No VERSION file in the repository root.' }
+    $vf = Join-Path $repo 'src\VERSION'
+    if (-not (Test-Path -LiteralPath $vf)) { throw 'No src\VERSION file.' }
     $Version = ([IO.File]::ReadAllText($vf)).Trim()
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not MAJOR.MINOR.PATCH." }
 }
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
-$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files })
+$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -ne 'src/VERSION' })   # VERSION is written below
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
 foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'scripts/Wtf.Common.psm1', 'README.md', 'LICENSE') {
-    if ($must -notin $files) { throw "$must is missing from the package." }
+    if ($must -notin @($files | ForEach-Object { Get-PackagePath $_ })) { throw "$must is missing from the package." }
 }
 if ($dirty.Count) { Write-Warning "Uncommitted changes in tracked files; the package contains the working-tree versions: $($dirty -join '; ')" }
 
@@ -81,9 +90,10 @@ $stage = Join-Path $OutDir $name
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 foreach ($f in $files) {
-    $dst = Join-Path $stage ($f.Replace('/', '\'))
+    $dst = Join-Path $stage ((Get-PackagePath $f).Replace('/', '\'))
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
-    Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $dst
+    if ($f -match '\.md$') { [IO.File]::WriteAllText($dst, (Convert-PackageLink $f ([IO.File]::ReadAllText((Join-Path $repo $f)))), $utf8) }
+    else { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $dst }
 }
 [IO.File]::WriteAllText((Join-Path $stage 'VERSION'), "$Version`n", $utf8)
 $zip = Join-Path $OutDir "$name.zip"
@@ -110,7 +120,7 @@ Copy-Item -LiteralPath $zip -Destination $stableZip -Force
 [IO.File]::WriteAllText("$stableZip.sha256", "$hash  wintelefluxana.zip`n", $utf8)
 
 # ------------------------------------------------------------------ SBOM (CycloneDX 1.5): third-party downloads
-$deps = (Get-Content -LiteralPath (Join-Path $repo 'dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+$deps = (Get-Content -LiteralPath (Join-Path $repo 'src\dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
 $components = foreach ($p in $deps.dependencies.PSObject.Properties) {
     $d = $p.Value
     [ordered]@{

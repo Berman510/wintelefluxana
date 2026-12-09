@@ -1,6 +1,6 @@
 # Security model
 
-[Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../SECURITY.md)
+[Back to the README](../README.md) · Reporting a vulnerability: [SECURITY.md](../.github/SECURITY.md)
 
 ## What runs with which privileges
 
@@ -33,7 +33,7 @@ for future hardening (see the [roadmap](roadmap.md)).
 
 ## Downloads and supply chain
 
-All third-party components are listed in [`dependencies.json`](../dependencies.json) with version,
+All third-party components are listed in [`dependencies.json`](../src/dependencies.json) with version,
 URL, SHA-256 and license. Downloads fail closed:
 
 | Component | Verification |

@@ -1,7 +1,7 @@
 # Synthetic telemetry for tests: line protocol shaped exactly like Telegraf's, generated from a
 # hardware profile (every reading gets a plausible value). Clearly fake values, no real host names.
 Set-StrictMode -Version 2
-Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\Influx.psm1')
+Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Influx.psm1')
 
 function Get-FixtureValue([string]$Field, [string]$Reading, [int]$Step) {
     $wave = [math]::Sin($Step / 6.0)

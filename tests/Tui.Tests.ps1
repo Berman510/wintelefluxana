@@ -1,10 +1,10 @@
 # Console UI: key handling (pure) and the install wizard driven through the numbered fallback.
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
-    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Common.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\Influx.psm1') -Force
-    Import-Module (Join-Path $script:Repo 'scripts\Wtf.Tui.psm1') -Force
-    . (Join-Path $script:Repo 'scripts\Install-Wizard.ps1')
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Influx.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Tui.psm1') -Force
+    . (Join-Path $script:Repo 'src\scripts\Install-Wizard.ps1')
 
     function New-MenuState([int]$Count = 3, [switch]$Multi) {
         @{ Index = 0; Selected = [bool[]]@(1..$Count | ForEach-Object { $false }); Count = $Count; Multi = [bool]$Multi; Done = $false; Cancelled = $false }

@@ -32,7 +32,7 @@ $failed = $r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount
 
 if ($Analyze) {
     if ($AnalyzerPath) { Import-Module $AnalyzerPath -Force } else { Import-Module PSScriptAnalyzer -Force }
-    $settings = Join-Path $repo 'PSScriptAnalyzerSettings.psd1'
+    $settings = Join-Path $repo 'tests\PSScriptAnalyzerSettings.psd1'
     $issues = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1 | Where-Object FullName -notmatch '\\(output|\.git)\\' |
         ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings } |
         # Pester: variables set in BeforeDiscovery are used by -TestCases; test data uses fixed computer names

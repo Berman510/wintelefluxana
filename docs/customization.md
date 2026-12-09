@@ -84,8 +84,8 @@ does not replace the device's own alarms or a correctly seated, rated cable.
 
 ## Add or change panels
 
-Panels are defined in [`scripts/New-Dashboard.ps1`](../scripts/New-Dashboard.ps1) using the helpers
-in [`scripts/DashboardKit.psm1`](../scripts/DashboardKit.psm1):
+Panels are defined in [`scripts/New-Dashboard.ps1`](../src/scripts/New-Dashboard.ps1) using the helpers
+in [`scripts/DashboardKit.psm1`](../src/scripts/DashboardKit.psm1):
 
 | Helper | What it does |
 |---|---|

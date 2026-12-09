@@ -26,8 +26,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run from an elevated shell.' }
 $repo = Split-Path -Parent $PSScriptRoot
-Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 $svc = 'wintelefluxana-telegraf'
 $installDir = Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'
@@ -73,7 +73,7 @@ for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$h[`$k] = `$args[`$i + 1]; `$i++ } else { `$h[`$k] = `$true }
 }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
-& '$(Join-Path $repo 'install.ps1')' @h
+& '$(Join-Path $repo 'src\install.ps1')' @h
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding `$false))
 
@@ -165,7 +165,7 @@ try {
         'exit 4; config, manifest, description and recovery actions restored; running'
     }
     Test-Step 'uninstall removes everything it installed' {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
         $code = $LASTEXITCODE
         Assert ($code -eq 0) "exit $code"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'

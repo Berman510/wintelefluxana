@@ -63,11 +63,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Import-Module ./tools/Release.psm1
           git fetch --tags --force --quiet origin
-          $version = (Get-Content VERSION -Raw).Trim()
+          $version = (Get-Content src/VERSION -Raw).Trim()
           $base = ''
-          if ($env:BASE -and $env:BASE -notmatch '^0+$') { $base = "$(git show "$($env:BASE):VERSION" 2>$null)".Trim() }
+          if ($env:BASE -and $env:BASE -notmatch '^0+$') { $base = "$(git show "$($env:BASE):src/VERSION" 2>$null)".Trim(); if (-not $base) { $base = "$(git show "$($env:BASE):VERSION" 2>$null)".Trim() } }   # VERSION was in the root before 1.1.1
           $problems = @(Test-VersionBump -Version $version -BaseVersion $base -Tags @(git tag --list 'v*'))
-          if ($problems.Count) { $problems | ForEach-Object { Write-Host "::error file=VERSION::$_" }; exit 1 }
+          if ($problems.Count) { $problems | ForEach-Object { Write-Host "::error file=src/VERSION::$_" }; exit 1 }
           if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } else { Write-Host "VERSION ${base} -> ${version}: merging releases v${version}." }
   test:
     name: Unit tests and lint
@@ -89,7 +89,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module .\scripts\Wtf.Common.psm1
+          Import-Module .\src\scripts\Wtf.Common.psm1
           $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester and PSScriptAnalyzer
@@ -116,12 +116,12 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('dependencies.json') }}
+          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
       - name: Fill the download cache
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module .\scripts\Wtf.Common.psm1
+          Import-Module .\src\scripts\Wtf.Common.psm1
           $cache = Join-Path $env:RUNNER_TEMP 'wtf-downloads'
           New-Item -ItemType Directory -Force $cache | Out-Null
           foreach ($n in 'influxdb', 'influxdb2-test', 'influxdb3-test', 'grafana') {
@@ -172,7 +172,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('dependencies.json') }}
+          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
       - name: Run
         shell: powershell
         run: |
@@ -250,10 +250,10 @@ jobs:
       # --redact: findings show rule, file and line, never the value. A finding means a secret may be
       # exposed: rotate it; deleting it from the latest commit is not enough (see docs/development.md).
       - name: Scan the whole git history
-        run: ./gitleaks git --redact --verbose --no-banner --config .gitleaks.toml .
+        run: ./gitleaks git --redact --verbose --no-banner --config .github/gitleaks.toml .
       - name: Scan the release package and the config generated from it
         if: needs.package.result == 'success'
-        run: ./gitleaks dir --redact --verbose --no-banner --config .gitleaks.toml release-scan
+        run: ./gitleaks dir --redact --verbose --no-banner --config .github/gitleaks.toml release-scan
   deploy:
     name: Docker Compose examples
     needs: changes

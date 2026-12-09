@@ -22,9 +22,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run from an elevated shell.' }
 $repo = Split-Path -Parent $PSScriptRoot
-Import-Module (Join-Path $repo 'scripts\Wtf.Common.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\Influx.psm1') -Force
-Import-Module (Join-Path $repo 'scripts\LocalStack.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\LocalStack.psm1') -Force
 
 $prefix = 'wtf-localtest'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-ls-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -48,7 +48,7 @@ function Install-Stack([switch]$Anonymous) {
     $tx = @{}
     $a = $args0.Clone(); $a.Transaction = $tx
     if ($Anonymous) { $a.GrafanaAnonymous = $true } else { $a.GrafanaAdminPassword = (ConvertTo-SecureString $pw -AsPlainText -Force) }
-    $null = & (Join-Path $repo 'scripts\Install-LocalStack.ps1') @a
+    $null = & (Join-Path $repo 'src\scripts\Install-LocalStack.ps1') @a
     $tx.Tx
 }
 function Test-Stack([switch]$Anonymous) {

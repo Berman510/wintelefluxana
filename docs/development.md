@@ -1,21 +1,28 @@
 # Development
 
 Everything is Windows PowerShell 5.1 (the version built into Windows), with no external modules
-at runtime. Run every script from a clone; nothing needs building except a release.
+at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release.
 
 ## Layout
 
+The repository root holds only `README.md`, `LICENSE`, `.gitignore` and folders. Everything that
+ships is in `src/`, which becomes the top of the release ZIP: users still find `install.ps1` at
+the top and `scripts\` next to it, so user-facing docs use those package paths.
+
 | Path | What |
 |---|---|
-| `install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile`, `HWiNFO`, `DashboardKit`, `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
-| `scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
-| `scripts/pcie_health.star` | Starlark processor run inside Telegraf |
-| `dependencies.json` | Every pinned third-party download and container image |
-| `tests/` | Pester tests, fixtures, integration and lifecycle runners |
-| `tools/Build-Release.ps1` | Release packaging |
+| `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile`, `HWiNFO`, `DashboardKit`, `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
+| `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
+| `src/dependencies.json` | Every pinned third-party download and container image |
+| `src/VERSION` | The version; bumping it in a PR releases it on merge |
+| `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
+| `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
+| `tools/` | Release packaging and publishing |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json`, kept in git so changes show up in diffs |
+| `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
 
 ## Tests
 
@@ -66,7 +73,7 @@ After changing a generator, regenerate the examples and review the diff:
   `release-checksum` artifact.
 - **secrets**: Gitleaks (pinned version and SHA-256) over the whole git history, the extracted
   release package and the config generated from it, with `--redact` so no value is printed.
-  Exceptions go in `.gitleaks.toml`, each scoped to one file with the reason. If it finds a real
+  Exceptions go in `.github/gitleaks.toml`, each scoped to one file with the reason. If it finds a real
   secret, treat it as exposed: rotate it. Removing it from the latest commit does not remove it
   from history or from anyone who already cloned.
 - **deploy**: `docker compose config` for every example on `ubuntu-latest`, and an InfluxDB 1.x +
@@ -100,7 +107,7 @@ with the version in a comment. To update one, take the new tag's commit:
 Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
 Pull requests are squash-merged, so each PR is one commit on `master`.
 
-The version is the `VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
+The version is the `src/VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
 should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
 need action (renamed parameters, data, dashboard or config changes that break them). The
 **Version check** job requires a changed VERSION to be semver and higher than `master`'s and than
@@ -171,12 +178,14 @@ To build the same package locally, without publishing:
 .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path output\release).Path).AbsoluteUri   # README steps on it
 ```
 
-A new file under `scripts/`, `docs/`, `examples/` or `deploy/` fails the build until it is added
+A new file under `src/`, `docs/`, `examples/` or `deploy/` fails the build until it is added
 to the allowlist in `tools/Build-Release.ps1`. This is deliberate: nothing ships by accident.
+The build puts `src/` at the top of the package, `.github/SECURITY.md` and `CONTRIBUTING.md` next
+to the README, and rewrites Markdown links that point there.
 
 ## Updating a dependency
 
-All third-party downloads are in `dependencies.json`. The installer refuses anything whose
+All third-party downloads are in `src/dependencies.json`. The installer refuses anything whose
 SHA-256 (and, for Telegraf, Authenticode publisher) does not match.
 
 1. Download the new version from the official URL and compute its hash:

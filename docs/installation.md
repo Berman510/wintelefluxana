@@ -202,7 +202,7 @@ published as a release automatically.
    so that files removed in the new version don't linger. The README has the same steps as one
    copy-and-paste block.
 
-**Alternative:** `git clone` the repository to get unreleased changes.
+**Alternative:** `git clone` the repository to get unreleased changes; the scripts are in its `src` folder (`cd src`, then the same commands).
 
 Run everything below from an **elevated** PowerShell in that folder. If script execution is
 blocked, allow it for this session only:
@@ -321,7 +321,7 @@ Then it installs:
 | **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only, with authentication on: generated accounts `telegraf` (read and write on `pcmetrics`) and `grafana` (read-only, used by the datasource, so nothing done in Grafana can change data), in `credentials.json` (administrators only). The scripts that read the data (incident reports, benchmarks) use Telegraf's account, so run them elevated. Keeps **30 days** (`-RetentionDays 90`, or `0` = forever). |
 | **Grafana 13.3.2** | **http://localhost:3000** (opens the PC dashboard), with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
 | **How they run** | Two scheduled tasks, `wintelefluxana InfluxDB` and `wintelefluxana Grafana`: start at boot as SYSTEM at **below-normal CPU priority**, restart if they stop. |
-| **Downloads** | Pinned versions from [`dependencies.json`](../dependencies.json), checked against SHA-256 hashes before anything is stopped or replaced. |
+| **Downloads** | Pinned versions from [`dependencies.json`](../src/dependencies.json), checked against SHA-256 hashes before anything is stopped or replaced. |
 
 - `-GrafanaLan` lets phones/other PCs open Grafana (Windows Firewall rule for **Private** networks only). InfluxDB stays local. With `-GrafanaAnonymous` too, anyone on that network can view the dashboards (including process and device names) without signing in.
 - Switch an existing install: `.\install.ps1 -Upgrade -GrafanaAnonymous` (the admin password you chose stays as it is). `-Upgrade` keeps the choice from then on; `-Upgrade -GrafanaAnonymous:$false` requires signing in again.

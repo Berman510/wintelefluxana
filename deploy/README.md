@@ -16,7 +16,7 @@ Each folder has:
 - Grafana provisioning: the **PC Metrics** datasource, with the uid the dashboard and the alert
   rules expect, a dashboard folder, and an empty alerting folder.
 
-Image versions are pinned (see `containerImages` in [dependencies.json](../dependencies.json)).
+Image versions are pinned (see `containerImages` in [dependencies.json](../src/dependencies.json)).
 Nothing is exposed beyond the two ports.
 
 Already running InfluxDB, for example the Home Assistant add-on? You don't need these files: run
