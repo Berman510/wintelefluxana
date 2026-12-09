@@ -130,20 +130,35 @@ if ($get -match '[^\x00-\x7F]') { throw 'src\get.ps1 must be plain ASCII (it is 
 [IO.File]::WriteAllText((Join-Path $OutDir 'get.ps1'), $get.Replace("`r`n", "`n"), $utf8)
 
 # ------------------------------------------------------------------ SBOM (CycloneDX 1.5): third-party downloads
+# Dependency classes (CycloneDX scope + wintelefluxana:class): installed by every install (required),
+# only by -Local (optional), only by the tests (excluded: never on a user's PC), Docker Compose examples
+# (optional: the user runs them).
+function Get-DependencyClass($usedBy) {
+    $u = @($usedBy)
+    if ($u | Where-Object { $_ -eq 'install.ps1' }) { return @('required', 'installer') }
+    if ($u | Where-Object { $_ -like '*Install-LocalStack*' }) { return @('optional', 'local-stack') }
+    if (-not @($u | Where-Object { $_ -notlike 'tests/*' }).Count) { return @('excluded', 'test-only') }
+    @('optional', 'other')
+}
 $deps = (Get-Content -LiteralPath (Join-Path $repo 'src\dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
 $components = foreach ($p in $deps.dependencies.PSObject.Properties) {
     $d = $p.Value
     [ordered]@{
-        type = 'application'; name = $p.Name; version = $d.version
+        type = 'application'; name = $p.Name; version = $d.version; scope = (Get-DependencyClass $d.usedBy)[0]
         hashes = @([ordered]@{ alg = 'SHA-256'; content = $d.sha256.ToLower() })
         licenses = @([ordered]@{ expression = $d.license })
         externalReferences = @([ordered]@{ type = 'distribution'; url = $d.url }, [ordered]@{ type = 'website'; url = $d.homepage })
-        properties = @([ordered]@{ name = 'wintelefluxana:usedBy'; value = (@($d.usedBy) -join ', ') }, [ordered]@{ name = 'wintelefluxana:signatureRequired'; value = "$([bool]$d.signature.required)".ToLower() })
+        properties = @([ordered]@{ name = 'wintelefluxana:usedBy'; value = (@($d.usedBy) -join ', ') }, [ordered]@{ name = 'wintelefluxana:class'; value = (Get-DependencyClass $d.usedBy)[1] },
+            [ordered]@{ name = 'wintelefluxana:signatureRequired'; value = "$([bool]$d.signature.required)".ToLower() })
     }
 }
 $images = foreach ($p in $deps.containerImages.PSObject.Properties) { if ($p.Name -notlike '_*') {
-    $img = "$($p.Value)"; $i = $img.LastIndexOf(':')
-    [ordered]@{ type = 'container'; name = $img.Substring(0, $i); version = $img.Substring($i + 1); properties = @([ordered]@{ name = 'wintelefluxana:usedBy'; value = 'deploy/' }) } } }
+    if ("$($p.Value)" -notmatch '^(?<name>[^:@]+):(?<tag>[^@]+)@sha256:(?<digest>[0-9a-f]{64})$') { throw "containerImages.$($p.Name) must be name:tag@sha256:<digest>" }
+    $repoPath = if ($Matches.name.Contains('/')) { $Matches.name } else { "library/$($Matches.name)" }
+    [ordered]@{ type = 'container'; name = $Matches.name; version = $Matches.tag; scope = 'optional'
+        hashes = @([ordered]@{ alg = 'SHA-256'; content = $Matches.digest })
+        purl = "pkg:docker/$repoPath@sha256:$($Matches.digest)?tag=$($Matches.tag)"
+        properties = @([ordered]@{ name = 'wintelefluxana:usedBy'; value = 'deploy/' }, [ordered]@{ name = 'wintelefluxana:class'; value = 'deploy-example' }) } } }
 # Serial number derived from commit + version (a name-based UUID), so the SBOM is reproducible too.
 $sha1 = [Security.Cryptography.SHA1]::Create(); $hb = $sha1.ComputeHash([Text.Encoding]::UTF8.GetBytes("wintelefluxana/$commit/$Version")); $sha1.Dispose()
 $hb[6] = ($hb[6] -band 0x0F) -bor 0x50; $hb[8] = ($hb[8] -band 0x3F) -bor 0x80
@@ -176,6 +191,7 @@ Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, t
 
 ``````powershell
 (Get-FileHash .\wintelefluxana.zip -Algorithm SHA256).Hash   # must equal: $hash
+gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # built by this repository's release workflow
 ``````
 
 ### Changes$(if ($PreviousTag) { " since $PreviousTag" })

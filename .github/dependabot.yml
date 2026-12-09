@@ -1,0 +1,33 @@
+# Update proposals as pull requests; every one goes through CI and review like any other change.
+# Actions are pinned by commit SHA (with the version in a comment) and the Docker Compose images by
+# tag and digest: Dependabot updates both. The installer's own downloads (Telegraf, InfluxDB, Grafana,
+# the HWiNFO plugin) are pinned with SHA-256 in src/dependencies.json and updated by hand
+# (docs/development.md#updating-a-dependency), because each needs its signature and hash checked.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'CI'
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /deploy/influxdb1
+      - /deploy/influxdb2
+      - /deploy/influxdb3
+    schedule:
+      interval: monthly
+    groups:
+      compose-images:
+        patterns: ['*']
+    ignore:
+      # Major versions change the setup (InfluxDB 1 -> 2 -> 3 are different products here).
+      - dependency-name: 'influxdb'
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: 'Docker Compose examples'

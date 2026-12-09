@@ -75,10 +75,10 @@
       "usedBy": ["tests/Invoke-Integration.ps1"]
     }
   },
-  "containerImages": {    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer).",
-    "influxdb1": "influxdb:1.13.2-alpine",
-    "influxdb2": "influxdb:2.10.1-alpine",
-    "influxdb3": "influxdb:3.12.3-core",
-    "grafana": "grafana/grafana:13.3.2"
+  "containerImages": {    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer). Pinned by tag and digest (the multi-platform index); Dependabot proposes updates.",
+    "influxdb1": "influxdb:1.13.2-alpine@sha256:4c5a9e4c2178365839e41c9d11dccd9690615873ee289127a07297a09884e91a",
+    "influxdb2": "influxdb:2.10.1-alpine@sha256:6df3d6c5b8530ed149ecdd66086d251f40295330aa0620ae0bfdbbf3ddab4fdc",
+    "influxdb3": "influxdb:3.12.3-core@sha256:f8cd424eff20b584ce41b1ee72959261c4d1b700d2a97c0d21ff1b173b9b1b81",
+    "grafana": "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
   }
 }
