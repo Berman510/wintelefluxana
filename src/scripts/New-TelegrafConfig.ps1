@@ -285,6 +285,18 @@ W '# running with Shared Memory Support enabled. Telegraf starts this once and'
 W '# restarts it if it exits. The plugin sends every reading each poll_interval,'
 W '# independently of [agent] interval; HWiNFO''s own polling period (Settings >'
 W '# Scan interval, default 2000 ms) limits how often the values actually change.'
+if ($StatusFile) {
+    $cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Get-CollectionEvent.ps1'),
+        '-StatePath', (Join-Path (Split-Path -Parent $StatusFile) 'collection.json'))
+    W ''
+    W '# Tray: a dashboard marker for each pause (Set-Collection.ps1), once collection runs again.'
+    W '[[inputs.exec]]'
+    W '  alias = "pause-marker"'
+    W "  commands = [[$(($cmd | ForEach-Object { TomlStr $_ }) -join ', ')]]"
+    W '  interval = "1m"'
+    W '  timeout = "30s"'
+    W '  data_format = "influx"'
+}
 if (-not $NoConfigWatch) {
     # Array form (Telegraf 1.39+): each argument passed as is, no shell-style splitting.
     $cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Watch-ConfigChanges.ps1'),

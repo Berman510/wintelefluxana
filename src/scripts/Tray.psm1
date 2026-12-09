@@ -7,7 +7,7 @@
 $script:AdminSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 # Rights that change something (Modify and FullControl also contain the read bits). 0x50000000: generic all/write.
 $script:WriteMask = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x50000000
-$script:StateRank = @{ Healthy = 0; Unsupported = 1; Unknown = 2; Degraded = 3; Stale = 4; Unavailable = 5 }
+$script:StateRank = @{ Healthy = 0; Paused = 0; Unsupported = 1; Unknown = 2; Degraded = 3; Stale = 4; Unavailable = 5 }
 
 function Read-TrayStatusFile {
     <#
@@ -80,7 +80,14 @@ function Get-TrayHealth {
     output or input; a counter that went down (Telegraf restarted) gives "unknown", not "healthy".
     #>
     param([object[]]$Records = @(), [Parameter(Mandatory)][string]$ServiceState, [int]$IntervalSeconds = 10,
-          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true)
+          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true, $Pause)
+    # Paused on purpose (Set-Collection.ps1) and still stopped: not a failure. Once the collector runs
+    # again the pause is over, whatever the record says (a restart ends a pause unless it was kept).
+    if ($Pause -and $Pause.Paused -and $ServiceState -ne 'Running') {
+        $d = "paused since $($Pause.Since.ToLocalTime().ToString('ddd HH:mm'))$(if ($Pause.KeepAfterRestart) { ', also after a restart' })"
+        $p = New-TrayState Paused $d
+        return [pscustomobject]@{ Collector = $p; HWiNFO = (New-TrayState Paused 'not read while paused'); InfluxDB = (New-TrayState Paused $(if ($Pause.Scope -eq 'local') { 'stopped with the collector' } else { 'not written while paused' })); Overall = 'Paused' }
+    }
     $res = [ordered]@{}
     $staleAfter = [math]::Max(3 * $IntervalSeconds, 45)
     $latest = if ($Records.Count) { ($Records | ForEach-Object { [long]$_.timestamp } | Measure-Object -Maximum).Maximum } else { 0 }
@@ -126,6 +133,23 @@ function Get-TrayHealth {
     }
     $worst = @($res.Values | Sort-Object { $script:StateRank[$_.State] } -Descending)[0].State
     [pscustomobject]@{ Collector = $res.Collector; HWiNFO = $res.HWiNFO; InfluxDB = $res.InfluxDB; Overall = $worst }
+}
+
+function Read-TrayCollectionState {
+    <#
+    The pause record Set-Collection.ps1 keeps next to the status file (collection.json): whether
+    collection is paused, since when, and whether the pause is kept after a restart. Missing or
+    unreadable: not paused.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $none = [pscustomobject]@{ Paused = $false; Since = $null; KeepAfterRestart = $false; Scope = $null }
+    try {
+        if (-not [IO.File]::Exists($Path)) { return $none }
+        $j = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+        $since = [DateTimeOffset]::MinValue
+        if ("$($j.state)" -ne 'paused' -or -not [DateTimeOffset]::TryParse("$($j.pausedAt)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$since)) { return $none }
+        [pscustomobject]@{ Paused = $true; Since = $since; KeepAfterRestart = [bool]$j.keepAfterRestart; Scope = $(if ("$($j.scope)" -eq 'local') { 'local' } else { 'remote' }) }
+    } catch { $none }
 }
 
 function Test-TrayUrl {
@@ -209,4 +233,4 @@ function Find-TrayPathProblem {
     }
 }
 
-Export-ModuleMember -Function Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem
+Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem

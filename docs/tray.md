@@ -20,19 +20,43 @@ It starts at that user's sign-in, and right after installing if they are signed 
 
 ## What it shows
 
-The dot is the worst of three lines in its menu:
+The icon is a small bar chart with a status badge: the worst of three lines in its menu.
 
-| Line | Green | Amber | Red | Grey |
+| Line | Green dot | Amber dot | Red dot | Blue arrow ("starting") |
 |---|---|---|---|---|
 | **Collector** (the Telegraf service) | running and reporting | | stopped, missing, or no report for 3 intervals (at least 45 s) | not reported yet |
 | **HWiNFO** | readings arriving | the count stopped increasing: HWiNFO closed, or the Free version's 12-hour limit | | not configured, or not enough samples yet |
 | **InfluxDB** | data written | write errors, data dropped, or the buffer filling | | nothing to write yet, or Telegraf just restarted |
 
-Grey means "not known", never "fine". A balloon appears when the state goes from green to amber or
+A grey pause badge means collection is paused on purpose (below). The blue arrow means "not known
+yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
-The menu also has **Open dashboard**, **Open case display** (when generated), **Check for updates**,
-**Settings (administrator)...** and **Exit**. Double-click opens the dashboard.
+The menu also has **Open dashboard**, **Open case display** (when generated), **Pause collection** /
+**Resume collection**, **Check for updates**, a **Settings** submenu and **Exit**. Double-click
+opens the dashboard. Hovering shows the three lines.
+
+## Pausing collection
+
+**Pause collection...** stops collecting until you resume (Windows asks for administrator rights):
+
+| Install | Paused | Never touched |
+|---|---|---|
+| Local (`-Local`) | Telegraf, then the local Grafana and InfluxDB | HWiNFO |
+| Remote InfluxDB/Grafana | Telegraf only | HWiNFO, your InfluxDB and Grafana |
+
+The icon shows the grey pause badge. **Resume collection...** starts everything again (InfluxDB
+first). A restart ends a pause: everything starts at boot as usual. To keep it paused across
+restarts, tick **Settings > Stay paused after a restart** before pausing; the service and the local
+tasks are then set not to start at boot until you resume, which puts back how they started.
+
+The paused span appears on the dashboard as a grey **Collection paused** region (written by
+Telegraf once it runs again, so the gap does not look like an outage). An upgrade or repair also
+ends a pause.
+
+Without the tray, from an elevated PowerShell:
+`& 'C:\Program Files\wintelefluxana\tray\Set-Collection.ps1' -Action Pause` (`-KeepAfterRestart`),
+and `-Action Resume`.
 
 ## Where the numbers come from
 
@@ -57,7 +81,7 @@ downloads or installs anything: updating needs administrator rights, see
 
 ## Settings
 
-**Settings (administrator)...** runs the installed `install.ps1 -Interactive` with the normal UAC
+**Settings > Change the installation (administrator)...** runs the installed `install.ps1 -Interactive` with the normal UAC
 prompt, only after checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
 can run the installer yourself from an elevated PowerShell.
@@ -69,6 +93,7 @@ can run the installer yourself from an elevated PowerShell.
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
 | Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
+| Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Settings | `.\install.ps1 -Interactive` from an elevated PowerShell |
 
 ## Security

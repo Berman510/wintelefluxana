@@ -371,6 +371,16 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         Get-UnownedEntry -Path $i -Kind InstallDir | Should -Be @('telegraf.conf')
         @(Get-UnownedEntry -Path (Join-Path $TestDrive 'missing') -Kind DataDir) | Should -HaveCount 0
     }
+    It 'owns every script the installer copies into the program folder for the service' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\install.ps1'))
+        $m = [regex]::Match($src, '(?m)^\$ServiceScripts = @\(([^)]*)\)')
+        $m.Success | Should -BeTrue
+        $names = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $names | Should -Contain 'Get-CollectionEvent.ps1'
+        $i = Join-Path $TestDrive 'bin-svc'; New-Item -ItemType Directory -Path $i | Out-Null
+        foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
+        @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
+    }
 }
 
 Describe 'Upgrade backup pruning' {

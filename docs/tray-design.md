@@ -648,6 +648,16 @@ filtering and Grafana wording, and retains script signing as future work. The ex
 verification mechanism is intentionally not finalized. Record implementation deviations and their
 rationale here rather than silently weakening a requirement.
 
+**2026-12-09, pause and resume in phase 1 (owner's decision).** Pausing and resuming collection was
+added before the broker, as an elevated launch through UAC, the same way as Settings: the tray starts
+`Set-Collection.ps1` from its admin-only folder only after `Find-TrayPathProblem`, and passes only
+the action (`Pause`/`Resume`, optional `-KeepAfterRestart`); the script takes every path from
+`tray.json` next to it and the install manifest. Nothing privileged runs in the background, so the
+phase 1 boundary holds; the cost is a UAC prompt per action, which the broker can remove later
+without changing the menu. A restart ends a pause unless "Stay paused after a restart" is ticked.
+The paused span is written by Telegraf itself (`Get-CollectionEvent.ps1`, `inputs.exec`), so the
+elevated script never handles InfluxDB credentials.
+
 ## Open questions
 
 | Phase | Question / required resolution |

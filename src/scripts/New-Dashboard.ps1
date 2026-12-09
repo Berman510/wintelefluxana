@@ -457,6 +457,9 @@ $annotations = @(
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
         query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
         textColumn = 'text'; tagsColumn = 'benchmark,status' }
+    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#8e8e8e'; name = 'Collection paused'
+        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF"
+        titleColumn = 'title'; textColumn = 'text'; timeEndColumn = 'time_end' }
 )
 # Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
 # top-level query/textColumn/tagsColumn only when a `target` exists without a query, so without
@@ -465,7 +468,7 @@ $annotations = @(
 # for older Grafana versions.
 foreach ($an in $annotations) {
     $an.target = [ordered]@{ refId = 'Anno'; query = $an.query; rawQuery = $true; queryType = 'tags'; fromAnnotations = $true
-        textColumn = "$($an.textColumn)"; tagsColumn = "$($an.tagsColumn)"; titleColumn = "$($an.titleColumn)"; timeEndColumn = ''; name = $an.name }
+        textColumn = "$($an.textColumn)"; tagsColumn = "$($an.tagsColumn)"; titleColumn = "$($an.titleColumn)"; timeEndColumn = "$($an.timeEndColumn)"; name = $an.name }
 }
 $variables = @(
     (New-DatasourceVariable $Datasource)
