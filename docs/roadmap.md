@@ -61,10 +61,7 @@ A small menu in the notification area as a frontend to what the scripts already 
   Microsoft's Trusted Signing (about $10/month) is the route then.
 - **Optional in the installer** (a wizard question and a switch, off by default for
   `-NonInteractive`), removed by the uninstaller like everything else.
-- **Runs as the signed-in user, never elevated.** The InfluxDB credentials stay admin-only: health
-  comes from a status file the SYSTEM collector writes and the user can read; writes (benchmark
-  markers, annotations) go through a narrow, pre-registered task, so there is no UAC prompt per
-  click and no credential in the user's session.
+- **Runs as the signed-in user, never elevated**, and never sees a credential (see the design).
 
 Proposed menu, and how to do the same without the tray (the docs must say this):
 
@@ -83,24 +80,7 @@ Proposed menu, and how to do the same without the tray (the docs must say this):
 The benchmark, annotation and incident scripts need the InfluxDB credentials: as parameters, or
 from the install manifest when run elevated.
 
-Design (proposed, 2026-12-08):
-
-- **Status without credentials:** Telegraf already gathers its own health (`inputs.internal`:
-  gathers per input, write errors, buffer). A second output (`outputs.file`, only those metrics,
-  JSON) writes them to `C:\ProgramData\wintelefluxana\status\collector.json`, readable by Users.
-  The tray reads it: collector alive = the file is fresh; HWiNFO connected = the plugin gathered
-  readings; InfluxDB connected = writes succeed and the buffer is not growing. No extra task, and
-  `Get-HwinfoStatus.ps1` can use the same file.
-- **Actions that need the database** (start/stop benchmark, annotation, incident report): one
-  pre-registered task, running as SYSTEM, that users may start but not change. The tray drops a
-  small JSON request into an inbox folder (users can create files there, not read others'); the task
-  accepts only a fixed list of actions with strictly checked fields (length limits, no paths, no
-  code), runs the existing script with the manifest's credentials, and writes the result where the
-  tray can read it. Any local user can trigger these actions; on a single-user gaming PC that is
-  the point, and the docs must say so.
-- Rejected: a Telegraf listener on `127.0.0.1` for writes (benchmark summaries and incident reports
-  also need reads); giving the tray read credentials (the credentials stay admin-only); Grafana's
-  API (a remote Grafana may not allow anonymous queries).
+**Design: [tray-design](tray-design.md)** (after an external security review, 2026-12-08). The tray and a privileged broker are separate, optional parts; phase 1 is the tray alone (health from a Telegraf status file, links, update check), with no privileged process. Database actions later go through a SYSTEM broker on an authenticated, local-only named pipe for an explicit operator group. The first proposal's request inbox and user-startable SYSTEM task are dropped.
 HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08:
 - **Install and start:** WinGet install on a PC without HWiNFO, the INI changes and the start were verified (fresh readings).
 - **Fixed:** right after installing, HWiNFO (started by its own installer) has no INI yet. That was reported as "could not be read" instead of "Shared Memory Support off".
