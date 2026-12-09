@@ -186,6 +186,25 @@ Describe 'Benchmark telemetry coverage (interval-aware)' {
     It 'reads the installer interval format' { ConvertTo-IntervalSeconds '500ms' | Should -Be 0.5; ConvertTo-IntervalSeconds '2s' | Should -Be 2; ConvertTo-IntervalSeconds '1m' | Should -Be 60 }
 }
 
+Describe 'Benchmark telemetry when the PC lacks readings' {
+    It 'leaves out every value InfluxDB has nothing for, instead of failing (strict mode, empty results)' {
+        # An InfluxQL query that matches nothing returns { statement_id } without "series".
+        Mock -ModuleName Benchmark Invoke-WtfQuery { [pscustomobject]@{ statement_id = 0 } }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start (Get-Date).AddMinutes(-2) -End (Get-Date) -IntervalSec 1
+        $t.Contains('gpu_temp_max_c') | Should -BeFalse
+        $t.Contains('sampled_fps_avg') | Should -BeFalse
+        $t.Contains('telemetry_failed') | Should -BeFalse     # nothing failed: there was just no data
+    }
+    It 'reads a value when there is one' {
+        Mock -ModuleName Benchmark Invoke-WtfQuery {
+            if ($Query -like '*max("temp")*GPU Temperature*') { [pscustomobject]@{ statement_id = 0; series = @([pscustomobject]@{ name = 'hwinfo'; columns = @('time', 'max'); values = @(, @('2026-12-09T00:00:00Z', 71.234)) }) } }
+            else { [pscustomobject]@{ statement_id = 0 } }
+        }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start (Get-Date).AddMinutes(-2) -End (Get-Date) -IntervalSec 1
+        $t['gpu_temp_max_c'] | Should -Be 71.23
+    }
+}
+
 Describe 'Benchmark GPU and application selection' {
     It 'picks <Want> (<Sel>) for loads <Name>' -ForEach @(
         @{ Name = 'one GPU'; L = @{ 0 = 97.0 }; R = -1; Want = 0; Sel = 'only' }
