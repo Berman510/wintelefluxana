@@ -164,11 +164,15 @@ BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature ov
 BarP 110 'Time spent limited / throttling (range)' 'Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU "Reliability Voltage" is reported as always on by modern NVIDIA cards and is not shown.)' @(
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Power'" 'GPU power limit' (Has $GPU '^Performance Limit - Power$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Thermal'" 'GPU thermal limit' (Has $GPU '^Performance Limit - Thermal$' 'other')
+    # AMD GPUs (HWiNFO names, as on a captured Radeon): Throttle Reason - Power / Thermal / Current
+    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Power'" 'GPU power limit (AMD)' (Has $GPU '^Throttle Reason - Power$' 'other')
+    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Thermal'" 'GPU thermal limit (AMD)' (Has $GPU '^Throttle Reason - Thermal$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Max Operating Voltage'" 'GPU max voltage limit' (Has $GPU '^Performance Limit - Max Operating Voltage$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (HTC)'" 'CPU thermal throttle (HTC)' (Has $CPU '^Thermal Throttling \(HTC\)$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT CPU)'" 'CPU PROCHOT' (Has $CPU '^Thermal Throttling \(PROCHOT CPU\)$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT EXT)'" 'PROCHOT external (VRM)' (Has $CPU '^Thermal Throttling \(PROCHOT EXT\)$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Core Thermal Throttling'" 'CPU core thermal throttling' (Has $CPU '^Core Thermal Throttling$' 'other')
+    # Intel reports core throttling per core (P-core 0 Thermal Throttling, ...): share of intervals in which any core throttled.
+    Q "SELECT mean(""m"")*100 FROM (SELECT max(""other"") AS ""m"" FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval)) WHERE `$timeFilter" 'CPU core thermal throttling (any core)' (Has $CPU '^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Package/Ring Thermal Throttling'" 'CPU package thermal throttling' (Has $CPU '^Package\/Ring Thermal Throttling$' 'other')
 ) 'percent' 0 100 'green:0,orange:1,red:10' @(
     (Ov 'byRegexp' '/power limit|max voltage/' @{ 'thresholds' = (Th 'green:0,orange:50,red:101') })
@@ -232,8 +236,9 @@ TS 305 'VRAM in use' 'Dedicated VRAM in use (peak per interval), with the card''
 BarP 306 'VRAM module temps (peak in range)' 'Peak temperature of each memory module. One module much hotter than the rest = thermal pad/contact problem.' @(
     Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY ""readingName""" '$tag_readingName' (Has $GPU '^GPU Memory [A-H][01] Temperature$' 'temp')
 ) 'celsius' 0 110 'green:0,orange:90,red:100'
-StateP 307 'GPU limit reasons' 'What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.' @(
+StateP 307 'GPU limit reasons' 'What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). AMD GPUs report Throttle Reason - Power / Thermal / Current (current = electrical limit). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.' @(
     Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$' 'other')
+    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Throttle Reason - (Power|Thermal|Current)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Throttle Reason - (Power|Thermal|Current)$' 'other')
     Q "SELECT max(""other"")*2 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Reliability Voltage' GROUP BY time(`$__interval) fill(null)" 'Reliability Voltage (normal)' (Has $GPU '^Performance Limit - Reliability Voltage$' 'other')
 )
 $pcieErrRx = '^(Replay Count|Replay Rollover Count|Receiver Errors|Correctable Error Count|Non-Fatal Error Count|Fatal Error Count|Bad TLP Count|Bad DLLP Count|NAKs Received Count|NAKs Sent Count|LCRC Error Count|Unsupported Request Count|PCIe Lane [0-9]+ Errors)$'
@@ -305,12 +310,13 @@ TS 404 'CPU usage: total vs busiest thread' 'Total CPU usage vs the single busie
     HQ 'max' 'usage' $CPU '^Max CPU\/Thread Usage$' 'Busiest thread'
 ) 'percent' 0 100 'green:0'
 TS 405 'CPU effective clocks' 'Average and per-core effective clocks, with the global frequency limit where reported. Clocks collapsing well below the limit under load = throttling.' @(
-    HQ 'mean' 'clock' $CPU '^Average Effective Clock$|^Core \d+ T0 Effective Clock$|^P-core \d+ T0 Effective Clock$|^E-core \d+ Effective Clock$|^Frequency Limit - Global$'
+    HQ 'mean' 'clock' $CPU '^Average Effective Clock$|^Core \d+ T0 Effective Clock$|^P-core \d+ T0 Effective Clock$|^E-core \d+ (T0 )?Effective Clock$|^Frequency Limit - Global$'
 ) 'suffix: MHz' 0 $null 'green:0' @(
     (Ov 'byName' 'Frequency Limit - Global' @{ 'custom.lineStyle' = $DASHED; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } })
 )
 StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT EXT = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.' @(
     HQ 'max' 'other' $CPU '^Thermal Throttling \((HTC|PROCHOT CPU|PROCHOT EXT)\)$|^Core Thermal Throttling$|^Package\/Ring Thermal Throttling$|^Core Critical Temperature$|^Package\/Ring Critical Temperature$'
+    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval) fill(null)" 'Any core thermal throttling' (Has $CPU '^[PE]-core \d+ Thermal Throttling$' 'other')
 ) 'THROTTLING'
 
 # ======================================================================== 5. MEMORY

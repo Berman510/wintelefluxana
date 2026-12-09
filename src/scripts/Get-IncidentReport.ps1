@@ -132,7 +132,7 @@ $more = [ordered]@{
     cpu_temp_max_c     = "SELECT max(""temp"") FROM ""hwinfo"" WHERE $win AND $cpu AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/"
     board_12v_min_v    = "SELECT min(""volt"") FROM ""hwinfo"" WHERE $win AND $mb AND ""readingName"" =~ /^\+?12V$/"
     commit_max_pct     = "SELECT max(""other"") FROM ""hwinfo"" WHERE $win AND ""sensorName"" =~ /^System: / AND ""readingName"" = 'Virtual Memory Load'"
-    cpu_throttle_pct   = "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $win AND $cpu AND ""readingName"" =~ /^Thermal Throttling \(HTC\)$|^Core Thermal Throttling$/"
+    cpu_throttle_pct   = "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $win AND $cpu AND ""readingName"" =~ /^Thermal Throttling \(HTC\)$|^Core Thermal Throttling$|^Package\/Ring Thermal Throttling$/"    # Intel: package/ring flag (per-core flags are in the dashboard)
     pcie_under_load    = "SELECT sum(""recoveries_under_load"") FROM ""gpu_pcie_health"" WHERE $win"
     pcie_other         = "SELECT sum(""recoveries"") - sum(""recoveries_under_load"") FROM ""gpu_pcie_health"" WHERE $win"
     wireview_pin_max_a = "SELECT max(""current"") FROM ""hwinfo"" WHERE $win AND ""sensorName"" =~ /(?i)wireview/ AND ""readingName"" =~ /(?i)pin/"

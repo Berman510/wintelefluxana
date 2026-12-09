@@ -98,7 +98,9 @@ function New-ItFixture {
 }
 New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
-& (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $dashPath -WireView | Out-Null
+# Every fixture's hardware in one dashboard (as for several PCs): Intel and AMD GPU queries run too (no data for this host).
+$allProfiles = @($profilePath) + @(Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\profiles') -Filter *.json | Where-Object FullName -ne $profilePath | ForEach-Object FullName)
+& (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $allProfiles -OutFile $dashPath -WireView | Out-Null
 $dash = Get-Content -LiteralPath $dashPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $alertPath = Join-Path $WorkDir 'alerts.yaml'
 & (Join-Path $repo 'src\scripts\New-GrafanaAlerts.ps1') -DatasourceUid 'wtf-it-influx' -OutFile $alertPath -WireView -ExpectOnline 6>$null | Out-Null
@@ -107,8 +109,12 @@ Write-Host "Alert rules: $($alertRules.Count)"
 $targets = foreach ($p in @($dash.panels) + @($dash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
     if ($p.PSObject.Properties['targets']) { foreach ($t in $p.targets) { if ($t.PSObject.Properties['query']) { [pscustomobject]@{ Panel = $p.id; Title = $p.title; RefId = $t.refId; Query = $t.query; Format = $t.resultFormat } } } }
 }
-$targets = @($targets)
-Write-Host "Dashboard: $($targets.Count) queries"
+# The case display dashboard's tiles too (panel ids + 5000, so they do not mix with the full dashboard's).
+$casePath = Join-Path $WorkDir 'case-display.json'
+& (Join-Path $repo 'src\scripts\New-CaseDisplayDashboard.ps1') -ProfilePath $profilePath -OutFile $casePath -PresentMon | Out-Null
+$targets = @($targets) + @(foreach ($p in @((Get-Content -LiteralPath $casePath -Raw -Encoding UTF8 | ConvertFrom-Json).panels)) {
+    foreach ($t in $p.targets) { [pscustomobject]@{ Panel = 5000 + $p.id; Title = "case display: $($p.title)"; RefId = $t.refId; Query = $t.query; Format = $t.resultFormat } } })
+Write-Host "Dashboard: $($targets.Count) queries (with the case display)"
 $gpuRegex = [regex]::Escape('dGPU [#0]')
 function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toMs) {
     # As Grafana: the browser fills in ${__from}/${__to} (the dashboard time range, epoch ms) and the variables; the backend $timeFilter.
@@ -116,7 +122,7 @@ function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toM
         -replace '/\^\$host\$/', "/^$hostName$/"
 }
 # Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
-$mustHaveData = @(1001, 301, 401, 801, 802, 803)
+$mustHaveData = @(1001, 301, 401, 801, 802, 803, 5001, 5002, 5004, 5005, 5006, 5007)   # 500x: case display tiles
 
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}

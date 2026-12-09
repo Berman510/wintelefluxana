@@ -49,7 +49,7 @@ $pluginExe = Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'
 $logFile   = Join-Path $DataDir 'logs\telegraf.log'
 # Metrics per second: HWiNFO readings at the plugin rate + ~1 metric per CPU thread/disk/NIC/etc. per interval.
 $hwReadings = [math]::Max(@($P.Readings).Count, 100)
-$otherPerInterval = 120 + 2 * [math]::Max(@($P.Readings | Where-Object { $_.Reading -match '^Core \d+ T\d+ Usage$|^P-core \d+ T\d Usage$|^E-core \d+ Usage$' }).Count, 16)
+$otherPerInterval = 120 + 2 * [math]::Max(@($P.Readings | Where-Object { $_.Reading -match '^Core \d+ T\d+ Usage$|^P-core \d+ T\d Usage$|^E-core \d+ (T\d )?Usage$' }).Count, 16)
 $rate = $hwReadings / (Seconds $HwinfoInterval) + $otherPerInterval / (Seconds $Interval)
 $autoLimit = [int]([math]::Ceiling($rate * 60 * $OutageMinutes / 10000) * 10000)
 $effLimit = if ($BufferLimit -gt 0) { $BufferLimit } else { [math]::Min([math]::Max($autoLimit, 20000), 1000000) }

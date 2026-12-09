@@ -375,6 +375,31 @@ Describe 'Incident coverage from InfluxDB time buckets' {
     }
 }
 
+Describe 'Outage buffer sizing (metric_buffer_limit)' {
+    BeforeAll {
+        $script:bufDir = New-TestDirectory
+        function Get-Limit([hashtable]$Extra = @{}) {
+            $out = Join-Path $script:bufDir ("t-" + [guid]::NewGuid().ToString('N') + '.conf')
+            $a = @{ ProfilePath = (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'); OutFile = $out; InfluxUrl = 'http://127.0.0.1:9'
+                InstallDir = $script:bufDir; DataDir = $script:bufDir; SkipEventLog = $true; NoConfigWatch = $true } + $Extra
+            & (Join-Path $Repo 'src\scripts\New-TelegrafConfig.ps1') @a 6>$null | Out-Null
+            [int]([regex]::Match([IO.File]::ReadAllText($out), 'metric_buffer_limit = (\d+)').Groups[1].Value)
+        }
+    }
+    It 'covers the default 5-minute outage at the rate measured on a real PC with this hardware' {
+        # Real PC (Ryzen + RTX 5090, ~420 HWiNFO readings at 1 s, Telegraf every 10 s), staged InfluxDB outage of
+        # 185 s on 2026-12-08: the buffer peaked at 85,842 metrics = 464 per second (no game running).
+        Get-Limit | Should -BeGreaterOrEqual (464 * 60 * 5)
+    }
+    It 'grows with -OutageMinutes, stays within 20,000 and 1,000,000, and an explicit -BufferLimit wins' {
+        $five = Get-Limit; $ten = Get-Limit @{ OutageMinutes = 10 }
+        $ten | Should -BeGreaterOrEqual ($five * 2 - 10000)
+        Get-Limit @{ OutageMinutes = 1440 } | Should -Be 1000000
+        Get-Limit @{ HwinfoInterval = '60s'; Interval = '60s'; OutageMinutes = 1 } | Should -Be 20000
+        Get-Limit @{ BufferLimit = 12345 } | Should -Be 12345
+    }
+}
+
 Describe 'Generated Telegraf config: optional inputs never stop the agent' {
     BeforeAll {
         $script:cfgDir = New-TestDirectory
