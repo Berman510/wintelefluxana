@@ -12,7 +12,8 @@ task prefix, so it never touches a real -Local install. Steps:
    provisioned datasource reaches InfluxDB;
 2. Undo-LocalStack (what install.ps1 does when a later step fails): tasks and folders gone;
 3. fresh install again without sign-in (anonymous Viewer, generated admin password), committed
-   (Complete-LocalStack), then a second run over it (database exists, programs kept);
+   (Complete-LocalStack), then a second run over it (database exists, programs kept), then an
+   upgrade rolled back: the previous task definitions and states (running, disabled) come back;
 4. teardown.
 #>
 [CmdletBinding()]
@@ -120,6 +121,25 @@ try {
         $before = $script:points
         Test-Stack -Anonymous
         Assert ($script:points -eq $before + 1) "history not kept across the second run ($before points before, $($script:points) after)"
+    }
+    Test-Step '3c. rollback of an upgrade restores the previous tasks (definition and state)' {
+        # Before the "upgrade": the InfluxDB task has a definition of its own, the Grafana task is disabled and stopped.
+        $it = $tasks[0]; $gt = $tasks[1]
+        $xml = (Export-ScheduledTask -TaskName $it) -replace '<Description>[^<]*</Description>', '<Description>definition before the upgrade</Description>'
+        Register-ScheduledTask -TaskName $it -Xml $xml -Force | Out-Null; Start-ScheduledTask -TaskName $it
+        Stop-StackTask $gt @($work); Disable-ScheduledTask -TaskName $gt | Out-Null
+        $t = Install-Stack -Anonymous
+        $seen = "captured before the upgrade: InfluxDB $($t.TaskBefore['Influx'].State), Grafana $($t.TaskBefore['Grafana'].State)"
+        Assert ($t.TaskBefore['Influx'].State -eq 'Running' -and $t.TaskBefore['Grafana'].State -eq 'Disabled') "wrong state $seen"
+        Assert ((Get-ScheduledTask -TaskName $it).Description -ne 'definition before the upgrade') 'the upgrade did not register the task anew (test is not testing anything)'
+        $e = @(Undo-LocalStack $t); Assert (-not $e.Count) "undo errors: $($e -join '; ')"
+        $up = $false; foreach ($n in 1..60) { try { $null = Invoke-WebRequest "$influx/ping" -UseBasicParsing -TimeoutSec 5; $up = $true; break } catch { Start-Sleep -Seconds 1 } }
+        $i = Get-ScheduledTask -TaskName $it; $g = Get-ScheduledTask -TaskName $gt
+        Assert ($i.Description -eq 'definition before the upgrade') "InfluxDB task definition not restored ($($i.Description))"
+        Assert ($up -and "$($i.State)" -eq 'Running') "InfluxDB task was running before, is $($i.State), answers: $up ($seen)"
+        Assert ("$($g.State)" -eq 'Disabled') "Grafana task was disabled before, is $($g.State)"
+        Assert (-not @(Get-Process grafana -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($work, [StringComparison]::OrdinalIgnoreCase) }).Count) 'Grafana runs although its task was stopped and disabled before'
+        'definition, running and disabled states restored'
     }
 } finally {
     foreach ($t in $tasks) { try { Stop-StackTask $t @($work); if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { Write-Warning "teardown $t : $_" } }

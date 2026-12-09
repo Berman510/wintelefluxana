@@ -35,8 +35,8 @@ Now (in order):
 2. ~~Network row~~ **done (1.3.0):** throughput per physical adapter, peak, errors/discards, link speed (new `Current Bandwidth` counter: Telegraf's `net` input reports `speed=-1` on Windows). Checked against a real PC's data and loaded into its Grafana.
 3. **Third review, correctness:**
    - ~~**HWiNFO INI write**~~ **done (1.3.0):** refuses junctions/links in the path and hard-linked files, writes a new file and swaps it in atomically (`File.Replace`), keeps encoding (BOM or ANSI), line endings and the final newline; the backup and the new file get the INI's own access rules. Unit-tested.
-   - **Coverage panel:** semantic tests for partial first and last buckets, and for the collection interval vs. the bucket size.
-   - **`-Local` rollback:** restore task definitions and states, the firewall rule and the auth mode, not only files.
+   - ~~**Coverage panel**~~ **done (1.3.0):** the per-minute bucket average read 80.6% for a fully covered "last 5 minutes" on the real PC (partial first and last buckets). Now samples x interval / the selected range (`${__from}`/`${__to}`, which Grafana 13 fills in, unlike `$__range_s`); integration test on InfluxDB 1.x/2.x/3.x with mid-minute edges, a gap and the whole range, and through Grafana.
+   - ~~**`-Local` rollback**~~ **done (1.3.0):** existing tasks get their previous definition and state back (disabled stays disabled, stopped stays stopped); the firewall rule is never changed for an existing install and the auth mode lives in the restored config files. Local-stack test rolls back a real upgrade.
 4. ~~Upgrade backups~~ **done (1.3.0):** the last 3 are kept, the program files (~350 MB) only in the newest (`Invoke-BackupPrune`, unit-tested).
 5. **Legacy migration on a real PC** (`-MigrateLegacy`: the second PC still runs a first-day build).
 
