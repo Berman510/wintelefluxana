@@ -17,6 +17,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
 | `src/dependencies.json` | Every pinned third-party download and container image |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
+| `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
 | `tools/` | Release packaging and publishing |

@@ -27,7 +27,41 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 
 ## Download and install
 
-1. Download, check and extract the **[latest release](https://github.com/Berman510/wintelefluxana/releases/latest)** (each new version is released automatically when it is merged). In PowerShell, in an empty folder such as `C:\Tools`:
+In an **elevated** PowerShell (right-click > Run as administrator):
+
+<!-- oneliner:begin (tests/Test-QuickStart.ps1 runs this URL) -->
+```powershell
+irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1 | iex
+```
+<!-- oneliner:end -->
+
+This downloads the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest),
+checks its SHA-256 and extracts it to `C:\Program Files\wintelefluxana\setup`. Then the installer
+starts: it asks where your InfluxDB is, or installs one on this PC. HWiNFO64 supplies the sensor
+readings. If it isn't installed or set up, the installer offers to install it through WinGet and
+turn on **Shared Memory Support**, asking before every change
+([details](docs/installation.md#hwinfo-setup-by-the-installer)). HWiNFO is separate software with
+its own license: see [HWiNFO licensing](#hwinfo-licensing).
+
+With options, which are the same as `install.ps1`'s:
+
+```powershell
+$get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
+& $get -InfluxUrl http://192.168.1.10:8086 -Username telegraf   # your InfluxDB server (recommended)
+& $get -Local -GrafanaAnonymous                                 # InfluxDB + Grafana on this PC, no sign-in
+& $get -Upgrade                                                 # newest version, same settings
+& $get -Uninstall                                               # remove it again
+```
+
+Then import `output\dashboard.json` into Grafana, or let the installer do it
+([details](docs/installation.md#4-import-the-dashboard)). No InfluxDB yet?
+`.\setup-influxdb.ps1` in the setup folder creates the database and accounts on an existing
+server, and [`deploy/`](deploy/) has Docker Compose files for one.
+
+<details>
+<summary>Prefer to look before running anything? The same steps by hand</summary>
+
+1. Download, check and extract the release. In PowerShell, in an empty folder such as `C:\Tools`:
 
    <!-- quickstart:begin (tests/Test-QuickStart.ps1 runs these exact lines) -->
    ```powershell
@@ -42,28 +76,19 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
    ```
    <!-- quickstart:end -->
 
-   Or download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) in the browser; it extracts to a `wintelefluxana` folder. Each release also has the same file under a versioned name, with its checksum, SBOM and notes.
+   Or download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) in the browser; it extracts to a `wintelefluxana` folder. Each release also has the same file under a versioned name, with its checksum, SBOM and notes. To read the one-line script itself first: [get.ps1](https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1).
 
-2. **HWiNFO64** collects the sensor readings. If it is not installed or not set up, the installer offers to install it through WinGet (HWiNFO's own installer opens, so you review its license), turn on **Shared Memory Support** and start it, asking before every change ([details](docs/installation.md#hwinfo-setup-by-the-installer)). HWiNFO is separate software with its own license: see [HWiNFO licensing](#hwinfo-licensing).
-3. In an **elevated** PowerShell in the `wintelefluxana` folder:
+2. In an **elevated** PowerShell in the `wintelefluxana` folder:
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
-   .\install.ps1            # asks where your InfluxDB is (or installs one locally), then installs
+   .\install.ps1                                         # the same questions
+   .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -WhatIf   # show what would happen, change nothing
    ```
 
-   Or non-interactively:
+Developers can `git clone` the repository instead (scripts in `src\`).
 
-   ```powershell
-   .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Username telegraf   # your InfluxDB server (recommended)
-   .\install.ps1 -Local                                                    # InfluxDB + Grafana on this PC
-   .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -WhatIf               # show what would happen
-   ```
-
-4. Import `output\dashboard.json` into Grafana, or let the installer do it ([details](docs/installation.md#4-import-the-dashboard)).
-
-No InfluxDB yet? `.\setup-influxdb.ps1` creates the database and accounts on an existing server, and
-[`deploy/`](deploy/) has Docker Compose files for one. Developers can `git clone` the repository instead.
+</details>
 
 ## Architecture
 

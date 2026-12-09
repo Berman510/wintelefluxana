@@ -175,7 +175,25 @@ know you would need it:
 
 ## 1. Get the files
 
-**Recommended: the latest release.** Every change merged into `master` that passes the tests is
+**Quickest:** in an elevated PowerShell:
+
+```powershell
+irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1 | iex
+```
+
+This downloads the latest release, checks its SHA-256, extracts it to
+`C:\Program Files\wintelefluxana\setup` and starts `install.ps1` (steps 3 and 4 below). To pass
+installer options, use `& ([scriptblock]::Create((irm <same URL>))) -Local -GrafanaAnonymous`.
+
+`get.ps1` has a few options of its own:
+- `-Uninstall` runs `uninstall.ps1` instead;
+- `-DownloadOnly` downloads, checks and extracts, and runs nothing;
+- `-Version 1.1.2` gets a specific release.
+
+The setup folder stays afterwards, for `-Upgrade`, the scripts and the uninstaller. See
+[security](security.md#the-one-line-installer-irm-getps1--iex) for what it checks.
+
+**Manually: the latest release.** Every change merged into `master` that passes the tests is
 published as a release automatically.
 
 1. Download [wintelefluxana.zip](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip)
@@ -423,7 +441,10 @@ the backups next to it, which have the same permissions.
 
 ## Uninstall
 
-Run `.\uninstall.ps1` with no arguments to see what is installed and choose, or:
+Installed with the one-liner? `& ([scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))) -Uninstall`
+removes it, along with the setup folder. Or, in `C:\Program Files\wintelefluxana\setup` (or
+wherever you extracted the ZIP), run `.\uninstall.ps1` with no arguments to see what is installed
+and choose, or:
 
 ```powershell
 .\uninstall.ps1               # remove what the manifest lists (keeps local InfluxDB/Grafana data)

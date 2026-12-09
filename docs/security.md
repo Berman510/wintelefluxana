@@ -50,6 +50,19 @@ its license files; never upgrades or uninstalls it; and never works around the f
 listed in [installation](installation.md#hwinfo-setup-by-the-installer), after asking (backup first).
 
 Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
+
+### The one-line installer (`irm .../get.ps1 | iex`)
+
+`get.ps1` is a release asset built with the ZIP. It holds that release's version and the ZIP's
+SHA-256, downloads exactly that ZIP, and refuses it if the hash differs. It extracts the ZIP to
+`C:\Program Files\wintelefluxana\setup`, which only administrators can change. It replaces an
+earlier copy there only if that copy is one of ours and contains no links, then runs `install.ps1`.
+
+What it does not add: the hash protects against a damaged or swapped download, but both files come
+from the same GitHub release. So, as with the manual steps, you are trusting this repository's
+releases. To check first, download
+[get.ps1](https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1) and read it.
+It is short and does nothing else. Or use the manual steps in the README.
 `-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires
 the signature.
 

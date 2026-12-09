@@ -78,7 +78,7 @@ if ($prev) { $b.PreviousTag = $prev.Tag }
 & (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
 $zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
 if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
-$names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json")
+$names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json", 'get.ps1')
 $local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
 $zipHash = $local[$zip.Name]
 
