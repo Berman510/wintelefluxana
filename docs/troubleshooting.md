@@ -8,6 +8,8 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 | Symptom | Fix |
 |---|---|
 | Is HWiNFO set up? | `.\scripts\Get-HwinfoStatus.ps1` shows the state (read-only): `missing`, `not-running`, `waiting-for-login`, `shm-disabled`, `shm-possibly-expired`, `shm-stale`, `shm-unavailable` or `healthy`, with what to do. |
+| Installer: `HWiNFO's Auto Start would not bring it back after a reboot` | The message names the problem. *Disabled* or *not the installed HWiNFO*: in HWiNFO's settings turn **Auto Start** off, then on again (HWiNFO re-registers its task). *Time limit*: in Task Scheduler, open the HWiNFO task > Settings and clear "Stop the task if it runs longer than". *Another user*: turn Auto Start on from the account that plays on this PC. |
+| Installer: `This installer runs as X, but Y is signed in at the screen` | You elevated with a different administrator account. Sign in as the gaming user and run the installer from that account's elevated PowerShell (or start HWiNFO yourself as that user and run the installer again). |
 | Installer: `HWiNFO64 was not found` | Let the installer install it (WinGet), or pass `-HWiNFOPath` for a portable copy. Without a console, add `-InstallHWiNFO`. |
 | Installer: `WinGet (App Installer) is not available` | Install HWiNFO from https://www.hwinfo.com/download/ (or install App Installer from the Microsoft Store), then run the installer again. |
 | Installer: `WinGet could not find the package REALiX.HWiNFO` | `winget source update`, then try again; or install from the download page. |

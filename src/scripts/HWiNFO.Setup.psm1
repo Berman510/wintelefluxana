@@ -160,17 +160,91 @@ function Get-HwinfoSessionContext {
     $console = [WTF.ConsoleSession]::WTSGetActiveConsoleSessionId()
     $mine = (Get-Process -Id $PID).SessionId
     $user = "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $inConsole = ([bool]$user -and $console -ne [uint32]::MaxValue -and $mine -ne 0 -and [int]$console -eq $mine)
+    # Elevating with another administrator's account keeps the console session but changes the user:
+    # HWiNFO (and the Auto Start it registers) would then belong to that administrator.
+    $sameUser = Test-SameAccount $me $user
     [pscustomobject]@{ ConsoleSession = $(if ($console -eq [uint32]::MaxValue) { $null } else { [int]$console }); CurrentSession = $mine
-        ConsoleUser = $user; CurrentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        UserLoggedIn = [bool]$user; CanLaunch = ([bool]$user -and $console -ne [uint32]::MaxValue -and $mine -ne 0 -and [int]$console -eq $mine) }
+        ConsoleUser = $user; CurrentUser = $me; SameUser = $sameUser
+        UserLoggedIn = [bool]$user; CanLaunch = ($inConsole -and $sameUser) }
+}
+
+function Test-SameAccount {
+    <# True when two account names are the same account: "PC\gamer", "gamer" and "PC\GAMER" match; a SID is not compared. #>
+    param([string]$A, [string]$B)
+    if (-not $A -or -not $B) { return $false }
+    if ($A -match '^S-1-' -or $B -match '^S-1-') { return $true }
+    $a1 = $A.Trim(); $b1 = $B.Trim()
+    if ($a1 -like '*\*' -and $b1 -like '*\*') { return $a1 -ieq $b1 }
+    ($a1 -split '\\')[-1] -ieq ($b1 -split '\\')[-1]
+}
+
+function Get-CommandExecutable {
+    <# The program of a command line: "C:\x y\a.exe" -arg -> C:\x y\a.exe; C:\a.exe /s -> C:\a.exe. #>
+    param([string]$Command)
+    $c = "$Command".Trim()
+    if ($c -match '^"([^"]+)"') { return $Matches[1] }
+    if ($c -match '^(.+?\.exe)(\s|$)') { return $Matches[1] }
+    ($c -split '\s+')[0]
+}
+
+function Get-HwinfoAutostartProblem {
+    <#
+    What would stop one autostart entry from bringing HWiNFO back after a reboot (pure, unit-tested).
+    Nothing returned = fine. -TimeLimit is Task Scheduler's ExecutionTimeLimit (PT0S or empty = none).
+    #>
+    param([string]$Command, [bool]$Enabled = $true, [string]$TimeLimit = '', [string]$RunAs = '', [string]$ConsoleUser = '', [string[]]$InstalledPaths = @())
+    if (-not $Enabled) { 'it is disabled' }
+    $exe = Get-CommandExecutable $Command
+    $dirs = @($InstalledPaths | Where-Object { $_ } | ForEach-Object { Split-Path -Parent $_ })
+    # HWiNFO's task starts HWiNFO64Launcher.exe next to HWiNFO64.exe: the folder is what must match.
+    if ($exe -and $dirs.Count -and -not @($dirs | Where-Object { $_ -ieq (Split-Path -Parent $exe) }).Count) {
+        "it starts $exe, not the installed HWiNFO ($($InstalledPaths[0])): turn Auto Start off and on again in HWiNFO's settings"
+    }
+    if ($TimeLimit -and $TimeLimit -ne 'PT0S') { "Task Scheduler stops it after $TimeLimit (its time limit): HWiNFO would quit while you play" }
+    if ($RunAs -and $ConsoleUser -and -not (Test-SameAccount $RunAs $ConsoleUser)) { "it starts HWiNFO for $RunAs, not for $ConsoleUser who uses this PC" }
+}
+
+function Get-HwinfoAutostart {
+    <#
+    HWiNFO's own Auto Start (a logon task it registers) or a Run entry, and what is wrong with each.
+    Ok = at least one entry that should start the installed HWiNFO for the console user at logon.
+    #>
+    param([string[]]$InstalledPaths = @(), [string]$ConsoleUser = '')
+    $entries = New-Object System.Collections.Generic.List[object]
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+        $cmd = @($t.Actions | ForEach-Object { if ($_.PSObject.Properties['Execute']) { "$($_.Execute)" } } | Where-Object { $_ -match 'HWiNFO' }) | Select-Object -First 1
+        if (-not $cmd) { continue }
+        $limit = "$(if ($t.Settings) { $t.Settings.ExecutionTimeLimit })"
+        $runAs = "$(if ($t.Principal) { $t.Principal.UserId })"
+        $p = @(Get-HwinfoAutostartProblem -Command $cmd -Enabled ($t.State -ne 'Disabled') -TimeLimit $limit -RunAs $runAs -ConsoleUser $ConsoleUser -InstalledPaths $InstalledPaths)
+        $entries.Add([pscustomobject]@{ Source = "scheduled task $($t.TaskPath)$($t.TaskName)"; Command = $cmd; Problems = $p })
+    }
+    foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run') {
+        $item = Get-ItemProperty $k -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        foreach ($prop in @($item.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and "$($_.Value)" -match 'HWiNFO' })) {
+            $p = @(Get-HwinfoAutostartProblem -Command "$($prop.Value)" -InstalledPaths $InstalledPaths)
+            $entries.Add([pscustomobject]@{ Source = "Run entry '$($prop.Name)' ($(if ($k -like 'HKCU*') { 'this user' } else { 'all users' }))"; Command = "$($prop.Value)"; Problems = $p })
+        }
+    }
+    [pscustomobject]@{ Ok = [bool]@($entries | Where-Object { -not $_.Problems.Count }).Count; Found = [bool]$entries.Count; Entries = $entries.ToArray() }
 }
 
 function Test-HwinfoAutostart {
-    <# HWiNFO's own Auto Start (it registers a scheduled task), or a Run entry. #>
-    $task = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and (@($_.Actions | ForEach-Object { if ($_.PSObject.Properties['Execute']) { "$($_.Execute)" } }) -match 'HWiNFO').Count })
-    $run = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { "$($_.Value)" } } | Where-Object { $_ -match 'HWiNFO' })
-    [bool]($task.Count -or $run.Count)
+    <# True when HWiNFO should come back after a reboot (see Get-HwinfoAutostart). #>
+    param([string[]]$InstalledPaths = @(), [string]$ConsoleUser = '')
+    (Get-HwinfoAutostart -InstalledPaths $InstalledPaths -ConsoleUser $ConsoleUser).Ok
+}
+
+function Get-HwinfoAutostartMessage {
+    <# One warning line for an autostart that is missing or would not work; nothing when it is fine. #>
+    param([Parameter(Mandatory)]$Autostart)
+    if ($Autostart.Ok) { return }
+    if (-not $Autostart.Found) { return 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
+    $why = @($Autostart.Entries | ForEach-Object { "$($_.Source): $($_.Problems -join '; ')" }) -join ' | '
+    "HWiNFO's Auto Start would not bring it back after a reboot: $why"
 }
 
 function Test-WingetAvailable { [bool](Get-Command winget.exe -ErrorAction SilentlyContinue) }
@@ -209,9 +283,10 @@ function Get-HwinfoStatus {
     $ini = if ($main) { Read-HwinfoIni -Path $main.IniPath } else { [ordered]@{} }
     $sm = Get-HwinfoSharedMemoryState -FreshSeconds $FreshSeconds
     $smSetting = if ($ini.Contains('SensorsSM')) { "$($ini['SensorsSM'])" } elseif ($main) { '' } else { '?' }   # no INI yet (first run after installing) = HWiNFO's defaults: shared memory off
+    $auto = Get-HwinfoAutostart -InstalledPaths @($inst | ForEach-Object Path) -ConsoleUser $ctx.ConsoleUser
     $state = Get-HwinfoHealthState -Installations $inst.Count -Running ([bool]$proc.Count) -SharedMemory $sm.State -SensorsSM $smSetting -UserLoggedIn $ctx.UserLoggedIn
     [pscustomobject]@{ State = $state; Installations = $inst; Main = $main; Processes = $proc; Ini = $ini; SharedMemory = $sm; Session = $ctx
-        Autostart = (Test-HwinfoAutostart); PresentMon = $(if ($sm.State -eq 'fresh') { Get-PresentMonState -SensorNames $sm.SensorNames } else { 'unknown' })
+        Autostart = $auto.Ok; AutostartInfo = $auto; PresentMon = $(if ($sm.State -eq 'fresh') { Get-PresentMonState -SensorNames $sm.SensorNames } else { 'unknown' })
         Winget = (Test-WingetAvailable) }
 }
 
@@ -355,6 +430,7 @@ function Invoke-HwinfoPrerequisite {
                 $exe = $st.Main
                 if (-not $exe.Signed) { return (& $done $false $st "$($exe.Path) is not signed by REALiX (signature: $(Get-HwinfoFileInfo -Path $exe.Path | ForEach-Object SignatureStatus)); wintelefluxana will not start it. Start HWiNFO yourself if you trust it.") }
                 if (-not $st.Session.CanLaunch) {
+                    if ($st.Session.PSObject.Properties['SameUser'] -and -not $st.Session.SameUser -and $st.Session.CurrentUser) { return (& $done $false $st "$msg This installer runs as $($st.Session.CurrentUser), but $($st.Session.ConsoleUser) is signed in at the screen: HWiNFO and its Auto Start would belong to the wrong account. Sign in as $($st.Session.ConsoleUser) and run the installer from that account's elevated PowerShell, or start HWiNFO yourself as that user.") }
                     return (& $done $false $st "$msg This installer runs in another session than the console user ($($st.Session.ConsoleUser)); start HWiNFO in that user's session.")
                 }
                 # HWiNFO is closed, so its INI can be changed safely now (it rewrites the file on exit).
@@ -406,6 +482,6 @@ function Invoke-HwinfoPrerequisite {
 }
 
 Export-ModuleMember -Function Get-HwinfoUninstallEntry, Get-HwinfoProcess, Get-HwinfoFileInfo, Find-HwinfoInstallation, Read-HwinfoIni, Set-HwinfoIniValue,
-    Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-HwinfoAutostart, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
+    Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-SameAccount, Get-CommandExecutable, Get-HwinfoAutostartProblem, Get-HwinfoAutostart, Test-HwinfoAutostart, Get-HwinfoAutostartMessage, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
     Get-HwinfoStateMessage, Get-HwinfoConfigChange, Install-HwinfoPackage, Invoke-HwinfoWinget, Start-HwinfoProcess, Wait-HwinfoReading, Wait-HwinfoExit,
     Invoke-HwinfoPrerequisite

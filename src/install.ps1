@@ -253,7 +253,13 @@ try {
         Ok $hwinfoSetup.Message
         if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
-    if (($installing -or $Plan) -and -not (Test-HwinfoAutostart)) { Write-Warning 'HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > "Auto Start" so metrics resume after a reboot.' }
+    if ($installing -or $Plan) {
+        # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
+        $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
+        $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
+        $hwAutoMsg = Get-HwinfoAutostartMessage -Autostart $hwAuto
+        if ($hwAutoMsg) { Write-Warning $hwAutoMsg }
+    }
 
     # ---- ownership: the target service, and the pre-manifest "telegraf" service
     $current = Get-ServiceInfo $ServiceName

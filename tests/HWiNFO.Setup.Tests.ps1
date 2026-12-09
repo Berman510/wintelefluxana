@@ -82,7 +82,7 @@ Describe 'Status right after installing (no HWiNFO64.INI yet)' {
         Mock -ModuleName $M Get-HwinfoProcess { [pscustomobject]@{ ProcessId = 42; Path = $script:fresh.Path; SessionId = 1 } }
         Mock -ModuleName $M Get-HwinfoSharedMemoryState { [pscustomobject]@{ State = 'missing'; AgeSeconds = $null; Readings = 0; SensorNames = @(); Message = 'not found' } }
         Mock -ModuleName $M Get-HwinfoSessionContext { [pscustomobject]@{ ConsoleUser = 'PC\gamer'; UserLoggedIn = $true; CanLaunch = $true } }
-        Mock -ModuleName $M Test-HwinfoAutostart { $false }
+        Mock -ModuleName $M Get-HwinfoAutostart { [pscustomobject]@{ Ok = $false; Found = $false; Entries = @() } }
         Mock -ModuleName $M Test-WingetAvailable { $true }
         (Get-HwinfoStatus).State | Should -Be 'shm-disabled'
     }
@@ -143,6 +143,46 @@ Describe 'WinGet install' {
         Mock -ModuleName $M Invoke-HwinfoWinget { $code }
         $r = Install-HwinfoPackage
         $r.Ok | Should -Be $ok; $r.Message | Should -Match $rx
+    }
+}
+
+Describe 'Auto Start check (does HWiNFO come back after a reboot?)' {
+    It 'program of a command line: <cmd>' -TestCases @(
+        @{ cmd = '"C:\Program Files\HWiNFO64\HWiNFO64Launcher.exe"'; want = 'C:\Program Files\HWiNFO64\HWiNFO64Launcher.exe' }
+        @{ cmd = '"C:\Program Files\HWiNFO64\HWiNFO64.exe" -minimized'; want = 'C:\Program Files\HWiNFO64\HWiNFO64.exe' }
+        @{ cmd = 'C:\Program Files\HWiNFO64\HWiNFO64.exe -minimized'; want = 'C:\Program Files\HWiNFO64\HWiNFO64.exe' }
+        @{ cmd = 'D:\Tools\HWiNFO64.EXE'; want = 'D:\Tools\HWiNFO64.EXE' }
+    ) { Get-CommandExecutable $cmd | Should -Be $want }
+
+    It 'same account: <a> / <b> -> <want>' -TestCases @(
+        @{ a = 'PC\gamer'; b = 'PC\gamer'; want = $true }
+        @{ a = 'gamer'; b = 'PC\GAMER'; want = $true }
+        @{ a = 'PC\admin'; b = 'PC\gamer'; want = $false }
+        @{ a = 'OTHERPC\gamer'; b = 'PC\gamer'; want = $false }
+        @{ a = ''; b = 'PC\gamer'; want = $false }
+        @{ a = 'S-1-5-21-1-2-3-1001'; b = 'PC\gamer'; want = $true }
+    ) { Test-SameAccount $a $b | Should -Be $want }
+
+    It 'HWiNFO''s own logon task, as it registers it: no problems' {
+        @(Get-HwinfoAutostartProblem -Command '"C:\Program Files\HWiNFO64\HWiNFO64Launcher.exe"' -TimeLimit 'PT0S' -RunAs 'gamer' -ConsoleUser 'PC\gamer' `
+            -InstalledPaths 'C:\Program Files\HWiNFO64\HWiNFO64.exe').Count | Should -Be 0
+    }
+    It 'finds <why>' -TestCases @(
+        @{ why = 'a disabled task'; p = @{ Enabled = $false }; want = 'disabled' }
+        @{ why = 'a time limit (Task Scheduler default 72 h)'; p = @{ TimeLimit = 'PT72H' }; want = 'stops it after PT72H' }
+        @{ why = 'a moved or old HWiNFO'; p = @{ Command = '"D:\Old\HWiNFO64\HWiNFO64.exe"' }; want = 'not the installed HWiNFO' }
+        @{ why = 'another user'; p = @{ RunAs = 'admin' }; want = 'for admin, not for PC\\gamer' }
+    ) {
+        $a = @{ Command = '"C:\Program Files\HWiNFO64\HWiNFO64Launcher.exe"'; TimeLimit = 'PT0S'; RunAs = 'gamer'; ConsoleUser = 'PC\gamer'; InstalledPaths = @('C:\Program Files\HWiNFO64\HWiNFO64.exe') }
+        foreach ($k in $p.Keys) { $a[$k] = $p[$k] }
+        $r = @(Get-HwinfoAutostartProblem @a)
+        $r.Count | Should -Be 1; $r[0] | Should -Match $want
+    }
+    It 'warning: none when fine, "does not appear" when missing, the reason when broken' {
+        Get-HwinfoAutostartMessage -Autostart ([pscustomobject]@{ Ok = $true; Found = $true; Entries = @() }) | Should -BeNullOrEmpty
+        Get-HwinfoAutostartMessage -Autostart ([pscustomobject]@{ Ok = $false; Found = $false; Entries = @() }) | Should -Match 'does not appear to start with Windows'
+        $e = [pscustomobject]@{ Source = 'scheduled task \HWiNFO'; Command = 'x'; Problems = @('it is disabled') }
+        Get-HwinfoAutostartMessage -Autostart ([pscustomobject]@{ Ok = $false; Found = $true; Entries = @($e) }) | Should -Match 'would not bring it back.*\\HWiNFO: it is disabled'
     }
 }
 
@@ -229,6 +269,16 @@ Describe 'Installer prerequisite step' {
         Set-StatusSequence @(New-Status 'not-running' $inst @{ SensorsSM = '1' } -CanLaunch $false)
         $r = Invoke-HwinfoPrerequisite -AllowConfigure
         $r.Ok | Should -BeFalse; $r.Message | Should -Match 'another session'
+        Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
+    }
+    It 'does not start HWiNFO or change its settings when elevated as another account than the console user' {
+        [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`n")
+        $st = New-Status 'not-running' $inst @{ SensorsSM = '0' } -CanLaunch $false
+        $st.Session = [pscustomobject]@{ ConsoleUser = 'PC\gamer'; CurrentUser = 'PC\admin'; SameUser = $false; UserLoggedIn = $true; CanLaunch = $false }
+        Set-StatusSequence @($st)
+        $r = Invoke-HwinfoPrerequisite -AllowConfigure
+        $r.Ok | Should -BeFalse; $r.Message | Should -Match 'runs as PC\\admin.*PC\\gamer is signed in'
+        [IO.File]::ReadAllText($inst.IniPath) | Should -Be "[Settings]`r`nSensorsSM=0`r`n"
         Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 0
     }
     It 'does not start an HWiNFO64.exe that is not signed by REALiX' {
