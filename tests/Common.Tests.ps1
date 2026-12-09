@@ -12,14 +12,16 @@ Describe 'TOML string escaping' {
         @{ V = 'plain' }, @{ V = 'with "quotes"' }, @{ V = 'back\slash' }, @{ V = 'dollar $HOME and ${VAR} and $$' },
         @{ V = "tab`tnewline`nreturn`r" }, @{ V = 'unicode ' + [char]0xE9 + ' ' + [char]0xFC + ' ' + [char]0x6F22 + [char]0x5B57 }, @{ V = '' }, @{ V = 'ctrl' + [char]1 + 'x' }
     )
-    It 'round-trips <V>' -TestCases $cases {
+    # Test names show control characters as \xNN: a raw one makes the NUnit result file invalid XML.
+    foreach ($c in $cases) { $c.N = [regex]::Replace($c.V, '[\x00-\x1F]', { param($m) '\x{0:X2}' -f [int][char]$m.Value }) }
+    It 'round-trips <N>' -TestCases $cases {
         param($V)
         ConvertFrom-TomlString (ConvertTo-TomlString $V) | Should -BeExactly $V
     }
     It 'doubles $ so Telegraf does not expand environment variables' {
         ConvertTo-TomlString 'a$b' | Should -BeExactly '"a$$b"'
     }
-    It 'survives Telegraf''s own parser for <V>' -TestCases $cases {
+    It 'survives Telegraf''s own parser for <N>' -TestCases $cases {
         param($V)
         if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
         if ($V -eq '') { Set-ItResult -Skipped -Because 'Telegraf drops empty tags'; return }
