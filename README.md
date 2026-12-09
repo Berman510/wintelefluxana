@@ -1,5 +1,8 @@
 # wintelefluxana
 
+[![CI](https://github.com/Berman510/wintelefluxana/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Berman510/wintelefluxana/actions/workflows/ci.yml?query=branch%3Amaster)
+[![Release](https://github.com/Berman510/wintelefluxana/actions/workflows/release.yml/badge.svg)](https://github.com/Berman510/wintelefluxana/releases/latest)
+
 **Win**dows + **Tele**graf + In**flux**DB + Graf**ana**: continuous hardware and performance history
 for a Windows gaming PC, so that when a game stutters or crashes, or the PC reboots, you can find
 out afterwards:
@@ -11,7 +14,7 @@ out afterwards:
 
 It is also a good everyday health and performance dashboard; it just doesn't stop at "the GPU is at 70 C".
 
-![Overview row over a 3DMark session: FPS, error counts, PCIe link, peak power, peak temperatures, time spent limited, memory gauges](docs/images/dashboard-overview.png)
+![Overview row during a gaming session: FPS, error counts, PCIe link, peak power, peak temperatures, time spent limited, memory gauges](docs/images/dashboard-overview.png)
 
 More screenshots in the [dashboard guide](docs/dashboard.md).
 
@@ -20,6 +23,7 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 - **Hardware-aware setup:** reads the sensors HWiNFO64 exposes on your PC and generates a Telegraf config and a Grafana dashboard that only show what your hardware has. One dashboard serves all your PCs and GPUs.
 - **Crash investigation:** crash-relevant Windows events drawn on every graph, peak/throttle summaries, a conservative PCIe-recovery classifier, an incident report script that separates evidence from inference.
 - **Gaming performance:** FPS, frame times and CPU- vs GPU-bound per game (HWiNFO PresentMon); benchmark sessions with exact statistics and comparisons.
+- **Case display:** a second dashboard of large live tiles for a small screen in the case, a bar monitor or a tablet, shown full-screen at logon if you like ([details](docs/dashboard.md#case-display)).
 - **Trustworthy data:** a collector-health row shows whether data is fresh, stale or missing; the outage buffer is sized from your PC's real data rate.
 - **Safe to install and remove:** guided setup or flags, a dry-run mode, staged installs with automatic rollback, an uninstaller that only removes what it installed, never touching another Telegraf.
 - **Secure by default:** credentials readable only by SYSTEM and Administrators, pinned and verified downloads, TLS with private CAs. See [security](docs/security.md).
