@@ -238,10 +238,10 @@ try {
         $sc = Join-Path $trayDir 'Set-Collection.ps1'
         $run = { param([string[]]$a) & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $sc @a *> (Join-Path $work "pause-$($results.Count).log"); $LASTEXITCODE }
         $before = Get-CimInstance Win32_Service -Filter "Name='$svc'"
-        $code = & $run @('-Action', 'Pause', '-KeepAfterRestart'); Assert ($code -eq 0) "pause: exit $code"
+        $code = & $run @('-Action', 'Pause'); Assert ($code -eq 0) "pause: exit $code"      # default: kept after a restart
         $now = Get-CimInstance Win32_Service -Filter "Name='$svc'"
         Assert ($now.State -eq 'Stopped') "service $($now.State) after pause"
-        Assert ($now.StartMode -eq 'Manual') "start mode $($now.StartMode) with -KeepAfterRestart"
+        Assert ($now.StartMode -eq 'Manual') "start mode $($now.StartMode) (a pause outlasts a restart by default)"
         $p = Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')
         Assert ($p.Paused -and $p.KeepAfterRestart) 'pause not recorded'
         Assert ((Get-TrayHealth -Records @() -ServiceState Stopped -Pause $p).Overall -eq 'Paused') 'tray would not show paused'

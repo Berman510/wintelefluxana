@@ -23,13 +23,14 @@ function Invoke-InstallWizard {
     $opts = New-Object Collections.Generic.List[object]
     $ids = New-Object Collections.Generic.List[string]
     if ($Manifest) {
+        $opts.Add(@{ Label = 'Change the settings of this install'; Description = "options, tray, pausing, case display$(if ($Manifest.mode -eq 'local') { ', history and Grafana access' }); keeps the version" }); $ids.Add('change')
         $opts.Add(@{ Label = 'Upgrade the existing install'; Description = "same settings as last time ($($Manifest.mode), installed $($Manifest.installedAt))" }); $ids.Add('upgrade')
         $opts.Add(@{ Label = 'Repair the existing install'; Description = 'reinstall with the recorded settings and hardware profile' }); $ids.Add('repair')
     }
     $opts.Add(@{ Label = 'Send to an existing InfluxDB server'; Description = 'recommended: a NAS, Home Assistant add-on, server or container' }); $ids.Add('remote')
     $opts.Add(@{ Label = 'Install InfluxDB + Grafana on this PC'; Description = 'simplest, but stops collecting when this PC is off' }); $ids.Add('local')
     $opts.Add(@{ Label = 'Only generate the files'; Description = 'Telegraf config + dashboard; installs nothing (no admin needed)' }); $ids.Add('generate')
-    $def = if ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } else { 'remote' }
+    $def = if ($Current.ChangeSettings -and $Manifest) { 'change' } elseif ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } else { 'remote' }
     $i = Read-TuiMenu -Title 'What do you want to do?' -Options $opts.ToArray() -Default ([Math]::Max(0, $ids.IndexOf($def)))
     if ($null -eq $i) { return $null }
     $mode = $ids[$i]
@@ -40,9 +41,21 @@ function Invoke-InstallWizard {
         if (-not $go) { return $null }
         return $r
     }
+    # Changing settings: the same steps as a new install, minus where the data goes, pre-filled from
+    # the install's recorded settings; applied as an upgrade with those settings given.
+    $changing = $mode -eq 'change'
+    if ($changing) {
+        $Current = $Current.Clone(); $s = $Manifest.settings
+        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays') {
+            $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
+            if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
+        }
+        $r.Upgrade = [switch]$true
+        $mode = if ($Manifest.mode -eq 'local') { 'local' } else { 'remote' }
+    }
 
     # ---- 2. where the data goes
-    if ($mode -in 'remote', 'generate') {
+    if (($mode -in 'remote', 'generate') -and -not $changing) {
         Write-Host ''; Write-Host ' InfluxDB server' -ForegroundColor Cyan
         $r.InfluxUrl = Read-TuiText -Prompt 'InfluxDB URL' -Default $(if ($Current.InfluxUrl) { $Current.InfluxUrl } else { 'http://' }) `
             -Help 'For example http://192.168.1.10:8086 or https://influx.example.lan:8086 (no user name or password in the URL).' `
@@ -75,7 +88,7 @@ function Invoke-InstallWizard {
                 if ($tk) { $r.Token = $tk }
             }
         }
-    } else {
+    } elseif ($mode -eq 'local') {
         Write-Host ''; Write-Host ' Local InfluxDB + Grafana' -ForegroundColor Cyan
         $days = Read-TuiText -Prompt 'Days of history to keep (0 = forever)' -Default "$($Current.RetentionDays)" -Validate { param($v) if ($v -notmatch '^\d+$') { 'Enter a whole number.' } }
         $r.RetentionDays = [int]$days
@@ -108,10 +121,17 @@ function Invoke-InstallWizard {
         @{ Key = 'WireView'; Label = 'GPU power connector panels'; Description = 'Thermal Grizzly WireView Pro II (added automatically when detected)' },
         @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
     )
-    if ($mode -ne 'generate') { $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health and dashboard links in the notification area, for the signed-in user' } }
-    $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { [bool]$Current[$_.Key] }))
+    if ($mode -ne 'generate') {
+        $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume in the notification area, for the signed-in user' }
+        # Shown as "stay paused" (on by default); recorded as its opposite, -ResumeAfterRestart.
+        $optList += @{ Key = 'StayPaused'; Label = 'Stay paused after a restart'; Description = 'a pause from the tray lasts until you resume it, also across restarts' }
+    }
+    $isOn = { param($o) if ($o.Key -eq 'StayPaused') { -not $Current.ResumeAfterRestart } else { [bool]$Current[$o.Key] } }
+    $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { & $isOn $_ }))
     if ($null -eq $sel) { return $null }
-    for ($k = 0; $k -lt $optList.Count; $k++) { $r[$optList[$k].Key] = [switch]$sel[$k] }
+    for ($k = 0; $k -lt $optList.Count; $k++) {
+        if ($optList[$k].Key -eq 'StayPaused') { $r.ResumeAfterRestart = [switch](-not $sel[$k]) } else { $r[$optList[$k].Key] = [switch]$sel[$k] }
+    }
 
     # Small-screen dashboard next to the full one (docs/dashboard.md#case-display).
     $shapes = @('Wide', 'Tall', 'Small', 'None')
@@ -124,7 +144,7 @@ function Invoke-InstallWizard {
     $r.CaseDisplay = $shapes[$cd]
 
     # ---- 4. Grafana (remote installs)
-    if ($mode -eq 'remote') {
+    if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
             @{ Label = 'Import it into my Grafana now'; Description = 'needs a Grafana service-account token (Editor)' },
             @{ Label = 'I will import output\dashboard.json myself'; Description = 'Dashboards > New > Import' })
@@ -142,12 +162,12 @@ function Invoke-InstallWizard {
     if ($r.InfluxUrl) { $rows['InfluxDB'] = "$($r.InfluxUrl) (v$($r.InfluxVersion)), $(if ($r.InfluxVersion -eq '2') { 'bucket' } else { 'database' }) '$($r.Database)'" }
     if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
     if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
-    $rows['Options'] = (@($optList | Where-Object { $r[$_.Key] } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
+    $rows['Options'] = (@($optList | Where-Object { if ($_.Key -eq 'StayPaused') { -not $r.ResumeAfterRestart } else { $r[$_.Key] } } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
     $rows['Case display'] = $r.CaseDisplay
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
     Show-TuiSummary 'Summary' $rows
     $next = Read-TuiMenu -Title 'Ready' -Options @(
-        @{ Label = $(if ($mode -eq 'generate') { 'Generate the files' } else { 'Install' }); Description = '' },
+        @{ Label = $(if ($mode -eq 'generate') { 'Generate the files' } elseif ($changing) { 'Apply the changes' } else { 'Install' }); Description = '' },
         @{ Label = 'Only show what would be done'; Description = 'same as -WhatIf' },
         @{ Label = 'Cancel'; Description = 'nothing is changed' })
     if ($null -eq $next -or $next -eq 2) { return $null }

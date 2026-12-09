@@ -245,9 +245,9 @@ The kiosk dashboard works on displays Windows recognizes as normal monitors, not
 Optional, introduced in v1.4.0; pause/resume and the bar-chart icon added in v1.5.0.
 
 - At-a-glance collector, HWiNFO and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a three-line tooltip, descriptive menu lines and warning notifications on transitions.
-- **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A restart ends a pause unless **Settings > Stay paused after a restart** is checked. The paused span is marked on the dashboard.
+- **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
 - Reads bounded, rotated, allowlisted local Telegraf health records and service status, without database credentials or direct database queries.
-- Dashboard and case-display shortcuts, double-click to open the main dashboard.
+- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the installer at "change the settings of this install", pre-filled with the installed settings.
 - GitHub release checks with cached results and a link to the release page; no automatic downloads or installation.
 - Settings launcher uses normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
 - Runs as a normal signed-in user, not elevated; one configured user per PC, with a per-session single-instance mutex.

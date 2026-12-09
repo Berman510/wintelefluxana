@@ -9,9 +9,10 @@ administrators can change this folder. It takes no paths: the status folder come
 next to this script, the services and tasks from the install manifest, so the tray (which runs as
 the user) can choose only the action.
 
-A pause lasts until Resume or the next restart, when everything starts as usual. With
--KeepAfterRestart the service and tasks are set not to start at boot until Resume puts back how
-they started before.
+A pause lasts until Resume, also across restarts: the service and tasks are set not to start at
+boot until Resume puts back how they started before. An install with -ResumeAfterRestart (a
+choice in the installer) ends a pause at the next restart instead. -KeepAfterRestart:$true or
+:$false overrides the install's choice for one pause.
 
 The pause is recorded in collection.json in the status folder. Once Telegraf runs again it writes
 the paused span to InfluxDB as a dashboard marker (Get-CollectionEvent.ps1), so the gap does not
@@ -19,7 +20,7 @@ look like an outage.
 
 .EXAMPLE
 .\Set-Collection.ps1 -Action Pause
-.\Set-Collection.ps1 -Action Pause -KeepAfterRestart
+.\Set-Collection.ps1 -Action Pause -KeepAfterRestart:$false     # this pause ends at the next restart
 .\Set-Collection.ps1 -Action Resume
 #>
 [CmdletBinding()]
@@ -40,6 +41,8 @@ if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 $service = @($manifest.services | ForEach-Object { $_.name } | Where-Object { $_ })[0]
 if (-not $service) { throw 'The install manifest records no collector service.' }
 $local = $manifest.mode -eq 'local'
+# The install decides whether a pause outlasts a restart (default: it does), unless the caller says.
+if (-not $PSBoundParameters.ContainsKey('KeepAfterRestart')) { $KeepAfterRestart = [switch](-not ($manifest.settings -and $manifest.settings.resumeAfterRestart)) }
 # The local InfluxDB and Grafana tasks (not the tray's own task).
 $tasks = if ($local) { @($manifest.scheduledTasks | Where-Object { $_ -and $_ -ne 'wintelefluxana-tray' }) } else { @() }
 $roots = if ($local) { @($manifest.paths.localGrafana, $manifest.paths.localInfluxDb) | Where-Object { $_ } } else { @() }

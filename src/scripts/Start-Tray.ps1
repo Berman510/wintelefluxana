@@ -144,10 +144,7 @@ Add-Separator
 $miPause = Add-Item 'Pause collection...' { Invoke-CollectionAction }
 Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
-$miSettingsMenu = Add-Item 'Settings'
-$miKeep = Add-Item 'Stay paused after a restart' { Save-TrayState @{ keepPausedAfterRestart = $miKeep.Checked } } -Parent $miSettingsMenu
-$miKeep.CheckOnClick = $true
-$null = Add-Item 'Change the installation (administrator)...' { Open-Settings } -Parent $miSettingsMenu
+$null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings window (administrator)
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
@@ -300,7 +297,7 @@ function Open-Settings {
     }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     try {
-        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"", '-Interactive')
+        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"", '-ChangeSettings')
     } catch [ComponentModel.Win32Exception] { Write-Verbose 'UAC prompt cancelled' }
 }
 
@@ -316,7 +313,6 @@ function Invoke-CollectionAction {
     if ($why) { Show-Message "Collection cannot be paused or resumed from here: $why. See docs/tray.md." 'Warning'; return }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$collectionScript`"", '-Action', $action)
-    if ($action -eq 'Pause' -and $miKeep.Checked) { $argList += '-KeepAfterRestart' }
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     $script:collectionProc = @{ Process = $p; Action = $action; Started = [DateTime]::UtcNow }
@@ -354,7 +350,6 @@ function Stop-Tray {
 }
 $s0 = Read-TrayState
 if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" }      # remembered result: no request needed
-$miKeep.Checked = [bool]($s0 -and $s0.keepPausedAfterRestart)
 # A pause or resume ends within seconds: check for it twice a second, not only every 15 s.
 $fast = New-Object Windows.Forms.Timer
 $fast.Interval = 500

@@ -111,6 +111,7 @@ param(
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
     [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
+    [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$GenerateOnly,
     [switch]$Validate,
@@ -121,6 +122,7 @@ param(
     [int]$VerifyTimeoutSec = 0,                     # 0 = max(90 s, 6 collection intervals)
     [switch]$SkipVerify,
     [switch]$Interactive,                           # always ask (the setup wizard); flags pre-fill the answers
+    [switch]$ChangeSettings,                        # open the setup wizard at "change the settings of this install" (the tray's Settings)
     [switch]$NonInteractive,                        # never ask: fail with exit code 2 if something required is missing
     [string]$HWiNFOPath,                            # HWiNFO64.exe (or its folder) of a portable or non-standard copy
     [switch]$InstallHWiNFO,                         # without a console: allow installing HWiNFO through WinGet if it is missing (interactive installer)
@@ -170,6 +172,7 @@ try {
     try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
     # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
     $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
+    if ($ChangeSettings) { $Interactive = [switch]$true }
     if ($Interactive -and $NonInteractive) { Fail 2 'Use either -Interactive or -NonInteractive.' }
     if ($Interactive -and -not (Test-TuiAvailable)) { Fail 2 '-Interactive needs an interactive console; pass the settings as flags instead (see Get-Help .\install.ps1).' }
     if ($Interactive -or ($nothingChosen -and -not $NonInteractive -and (Test-TuiAvailable))) {
@@ -194,7 +197,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -650,7 +653,7 @@ try {
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         if ($Tray) { $tasks = @($tasks) + $TrayTask }
-        $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid
+        $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }

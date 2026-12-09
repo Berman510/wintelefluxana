@@ -188,7 +188,7 @@ Describe 'Install options survive upgrade and repair' {
         $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
         $params = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
         $oneOff = @{
-            Force = 'action'; GenerateOnly = 'mode'; Validate = 'mode'; Upgrade = 'mode'; Repair = 'mode'; Interactive = 'UI'; NonInteractive = 'UI'
+            Force = 'action'; GenerateOnly = 'mode'; Validate = 'mode'; Upgrade = 'mode'; Repair = 'mode'; Interactive = 'UI'; ChangeSettings = 'UI'; NonInteractive = 'UI'
             OutputDir = 'where generated files go this run'; SkipVerify = 'this run'; VerifyTimeoutSec = 'this run'; MigrateLegacy = 'one-time migration'; KeepLegacy = 'one-time migration'
             Password = 'secret: kept in the service environment, never in the manifest'; Token = 'secret'; ReadUsername = 'verification only'; ReadPassword = 'secret'; ReadToken = 'secret'
             GrafanaToken = 'secret'; GrafanaAdminPassword = 'secret'; GrafanaUrl = 'dashboard import target this run'

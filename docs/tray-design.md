@@ -651,12 +651,20 @@ rationale here rather than silently weakening a requirement.
 **2026-12-09, pause and resume in phase 1 (owner's decision).** Pausing and resuming collection was
 added before the broker, as an elevated launch through UAC, the same way as Settings: the tray starts
 `Set-Collection.ps1` from its admin-only folder only after `Find-TrayPathProblem`, and passes only
-the action (`Pause`/`Resume`, optional `-KeepAfterRestart`); the script takes every path from
+the action (`Pause`/`Resume`); the script takes every path from
 `tray.json` next to it and the install manifest. Nothing privileged runs in the background, so the
 phase 1 boundary holds; the cost is a UAC prompt per action, which the broker can remove later
-without changing the menu. A restart ends a pause unless "Stay paused after a restart" is ticked.
+without changing the menu. Whether a pause outlasts a restart is an install setting (below).
 The paused span is written by Telegraf itself (`Get-CollectionEvent.ps1`, `inputs.exec`), so the
 elevated script never handles InfluxDB credentials.
+
+**2026-12-09, Settings is one item; "stay paused" is an install setting (owner's decision).** The
+tray's **Settings...** opens the installer (`install.ps1 -ChangeSettings`, elevated through UAC after
+the same path check) at "change the settings of this install", pre-filled from the manifest and
+applied as an upgrade. "Stay paused after a restart" moved there from a tray-only preference: it
+is recorded in the install manifest (`resumeAfterRestart`, default false, so a pause lasts until
+Resume), which `Set-Collection.ps1` reads elevated. The tray no longer passes a restart flag, so
+the elevated script's only input from the user session remains the action.
 
 ## Open questions
 

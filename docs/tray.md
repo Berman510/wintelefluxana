@@ -33,7 +33,7 @@ yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
 The menu also has **Open dashboard**, **Open case display** (when generated), **Pause collection** /
-**Resume collection**, **Check for updates**, a **Settings** submenu and **Exit**. Double-click
+**Resume collection**, **Check for updates**, **Settings...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
 ## Pausing collection
@@ -46,16 +46,17 @@ opens the dashboard. Hovering shows the three lines.
 | Remote InfluxDB/Grafana | Telegraf only | HWiNFO, your InfluxDB and Grafana |
 
 The icon shows the grey pause badge. **Resume collection...** starts everything again (InfluxDB
-first). A restart ends a pause: everything starts at boot as usual. To keep it paused across
-restarts, tick **Settings > Stay paused after a restart** before pausing; the service and the local
-tasks are then set not to start at boot until you resume, which puts back how they started.
+first). A pause lasts until you resume it, **also across restarts**: the service and the local
+tasks are set not to start at boot until you resume, which puts back how they started. To have a
+restart end a pause instead (everything starts at boot as usual), untick **Stay paused after a
+restart** in **Settings...** (the installer option `-ResumeAfterRestart`).
 
 The paused span appears on the dashboard as a grey **Collection paused** region (written by
 Telegraf once it runs again, so the gap does not look like an outage). An upgrade or repair also
 ends a pause.
 
 Without the tray, from an elevated PowerShell:
-`& 'C:\Program Files\wintelefluxana\tray\Set-Collection.ps1' -Action Pause` (`-KeepAfterRestart`),
+`& 'C:\Program Files\wintelefluxana\tray\Set-Collection.ps1' -Action Pause` (`-KeepAfterRestart:$false` or `:$true` overrides the install's choice for that pause),
 and `-Action Resume`.
 
 ## Where the numbers come from
@@ -81,8 +82,12 @@ downloads or installs anything: updating needs administrator rights, see
 
 ## Settings
 
-**Settings > Change the installation (administrator)...** runs the installed `install.ps1 -Interactive` with the normal UAC
-prompt, only after checking that its folder and every file in it can be changed only by
+**Settings...** opens the installer's settings window (the installed `install.ps1 -ChangeSettings`,
+with the normal UAC prompt) at **Change the settings of this install**: the options (gaming panels,
+GPU power connector panels, keep unsent data on disk, tray icon, **stay paused after a restart**),
+the case display and, for a local install, history and Grafana access, all pre-filled with what is
+installed now. Applying them upgrades the install in place with those settings. It opens only after
+checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
 can run the installer yourself from an elevated PowerShell.
 
@@ -94,7 +99,7 @@ can run the installer yourself from an elevated PowerShell.
 | Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
-| Settings | `.\install.ps1 -Interactive` from an elevated PowerShell |
+| Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 
 ## Security
 
