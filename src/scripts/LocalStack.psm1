@@ -130,4 +130,30 @@ function Complete-LocalStack {
     foreach ($p in @($t.ConfigPrevious.Values)) { if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) } }
 }
 
-Export-ModuleMember -Function Stop-StackTask, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack
+function Remove-LocalStack {
+    <#
+    Removes a local InfluxDB and Grafana that are no longer used (an install moved to a remote
+    InfluxDB): their scheduled tasks (stopped, with every process running from their folders), their
+    firewall rules and their program folders, if those are safe, project-owned folders under
+    InstallRoot. Their data folder is not touched. Throws if anything is left.
+    #>
+    param([string[]]$Tasks = @(), [string[]]$FirewallRules = @(), [string[]]$ProgramFolders = @(), [Parameter(Mandatory)][string]$InstallRoot)
+    $roots = @($ProgramFolders | Where-Object { $_ })
+    foreach ($t in @($Tasks | Where-Object { $_ })) {
+        Stop-StackTask -Name $t -Roots $roots
+        if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false }
+    }
+    if (-not $Tasks.Count -and $roots.Count) { Stop-StackTask -Name '' -Roots $roots }
+    foreach ($rule in @($FirewallRules | Where-Object { $_ })) {
+        Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | ForEach-Object { Remove-NetFirewallRule -Name $_.Name }
+    }
+    foreach ($f in $roots) {
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        if (-not (Test-SafeRemovalPath -Path $f -Under @($InstallRoot))) { throw "Not deleting '$f': it is not a safe, project-owned folder under $InstallRoot." }
+        Remove-SafePath -Path $f -Under @($InstallRoot)
+    }
+    $left = @($Tasks | Where-Object { $_ -and (Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue) }) + @($roots | Where-Object { Test-Path -LiteralPath $_ })
+    if ($left.Count) { throw "Still there: $($left -join ', ')." }
+}
+
+Export-ModuleMember -Function Stop-StackTask, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack

@@ -120,7 +120,7 @@ try {
             }
         }
         if ($m.paths.trayDir -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { Stop-TrayProcess -TrayDir $m.paths.trayDir }
-        if ($m.mode -eq 'local') {
+        if ($m.mode -eq 'local' -or $m.paths.PSObject.Properties['localInfluxDb']) {     # also a local stack kept after moving to a remote InfluxDB
             Stop-ProcessesUnder @($m.paths.localInfluxDb, $m.paths.localGrafana)   # Grafana plugins run as separate processes
             if (-not $WhatIfPreference) { Start-Sleep -Seconds 2 }
         }

@@ -428,6 +428,7 @@ Then it installs:
 | *(no flags, in a console)* | Asks what to do: remote / local / generate only, or upgrade / repair when an install exists. |
 | `-InfluxUrl ...` | Install (or reinstall) sending to that server. |
 | `-Local` | Install InfluxDB + Grafana on this PC too. |
+| `-KeepLocalStack` | Moving a `-Local` install to your server: keep the local InfluxDB and Grafana running instead of removing them ([moving](#moving-a-local-install-to-your-server)). |
 | `-Upgrade` | Re-install with the settings recorded in the manifest (new release, new hardware). Credentials are re-used from the installed config. |
 | `-Repair` | Like `-Upgrade`, also re-using the installed hardware profile. |
 | `-GenerateOnly` | Only write the files to `output\`. No admin, no service, no write to InfluxDB; offline with `-InfluxVersion`. |
@@ -477,6 +478,31 @@ upgrade follows the same staged path as an install: if the new version fails val
 replaced; if it fails after the swap (service won't start, no data arrives), the previous version is
 restored automatically and the exit code is `4`. Exit code `5` means the restore itself failed: the
 message lists the backup folder to restore from by hand.
+
+Run an upgrade from the installed setup folder (`C:\Program Files\wintelefluxana\setup`), or
+through the release's `get.ps1`, which refreshes that folder first. An upgrade run from a copy
+somewhere else records that copy as the tray's setup folder (see the [roadmap](roadmap.md)).
+
+## Moving a local install to your server
+
+A `-Local` install can move to an InfluxDB on another machine (a NAS, Home Assistant, a home
+server) with an upgrade that names it:
+
+```powershell
+.\install.ps1 -Upgrade -InfluxUrl http://192.168.1.10:8086 -Username telegraf -Password (Read-Host -AsSecureString)
+```
+
+Use an account that may write to the database ([accounts](#accounts-wintelefluxana-uses-on-your-servers)).
+Telegraf then sends to that server, and the InfluxDB and Grafana on this PC are no longer used:
+
+- **Removed by default** once the new install works: their scheduled tasks, firewall rule and
+  program folders. The setup wizard asks first (default yes).
+- **Their data is kept** in `C:\ProgramData\wintelefluxana` (InfluxDB history, Grafana settings).
+  The history is not copied to the server; delete the folder when you no longer need it.
+- **`-KeepLocalStack`** keeps them running instead. They stay recorded, so the uninstaller
+  still removes them, and a later `.\install.ps1 -Upgrade -KeepLocalStack:$false` removes them.
+
+The dashboard goes to the server's Grafana as for any remote install ([step 4](#4-import-the-dashboard)).
 
 ## Moving an older install (legacy `telegraf` service)
 

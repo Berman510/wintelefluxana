@@ -13,7 +13,9 @@ task prefix, so it never touches a real -Local install. Steps:
 2. Undo-LocalStack (what install.ps1 does when a later step fails): tasks and folders gone;
 3. fresh install again without sign-in (anonymous Viewer, generated admin password), committed
    (Complete-LocalStack), then a second run over it (database exists, programs kept), then an
-   upgrade rolled back: the previous task definitions and states (running, disabled) come back;
+   upgrade rolled back: the previous task definitions and states (running, disabled) come back,
+   then Remove-LocalStack (an install moved to a remote InfluxDB): tasks, processes and program
+   folders gone, the data folder kept;
 4. teardown.
 #>
 [CmdletBinding()]
@@ -143,6 +145,16 @@ try {
         Assert ("$($g.State)" -eq 'Disabled') "Grafana task was disabled before, is $($g.State)"
         Assert (-not @(Get-Process grafana -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($work, [StringComparison]::OrdinalIgnoreCase) }).Count) 'Grafana runs although its task was stopped and disabled before'
         'definition, running and disabled states restored'
+    }
+    Test-Step '3d. moving to a remote InfluxDB removes the running stack and keeps its data (Remove-LocalStack)' {
+        Enable-ScheduledTask -TaskName $tasks[1] | Out-Null; Start-ScheduledTask -TaskName $tasks[1]
+        $prog = Join-Path $work 'program'
+        Remove-LocalStack -Tasks $tasks -ProgramFolders @((Join-Path $prog 'influxdb'), (Join-Path $prog 'grafana')) -InstallRoot $prog
+        $l = @(Get-Leftover | Where-Object { $_ -notlike 'folder data\*' }); Assert (-not $l.Count) "left behind: $($l -join ', ')"
+        Assert (Test-Path (Join-Path $work 'data\influxdb')) 'the InfluxDB data folder was deleted (it must be kept)'
+        $up = try { $null = Invoke-WebRequest "$influx/ping" -UseBasicParsing -TimeoutSec 3; $true } catch { $false }
+        Assert (-not $up) 'InfluxDB still answers'
+        'tasks, processes and program folders gone; data kept'
     }
 } finally {
     foreach ($t in $tasks) { try { Stop-StackTask $t @($work); if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $t -Confirm:$false } } catch { Write-Warning "teardown $t : $_" } }

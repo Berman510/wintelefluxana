@@ -76,6 +76,7 @@ param(
     [switch]$GrafanaLan,                            # -Local: let other devices on your network open Grafana
     [securestring]$GrafanaAdminPassword,            # -Local: password for Grafana's "admin" user (prompted on first install)
     [switch]$GrafanaAnonymous,                      # -Local: open dashboards without signing in (read-only); admin password generated if not given
+    [switch]$KeepLocalStack,                        # moving a -Local install to a remote InfluxDB: keep the local InfluxDB and Grafana (default: remove them, keep their data)
     [int]$RetentionDays = 30,                       # -Local: days of data to keep (0 = forever)
     [string]$Database = 'pcmetrics',                # 1.x/3.x database, 2.x bucket
     [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto',
@@ -197,7 +198,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -339,6 +340,31 @@ try {
         $InfluxVersion = '1'; $Username = ''                  # -WhatIf/-Validate: nothing installed, no account yet
         if ($stack) { $Username = $stack.InfluxUser; $Password = $stack.InfluxPassword }
         if ($GrafanaDatasource -ne 'PC Metrics') { Info "Local Grafana's datasource is named 'PC Metrics'; using that for the dashboard."; $GrafanaDatasource = 'PC Metrics' }
+    }
+    # Moving a -Local install to a remote InfluxDB: the local InfluxDB and Grafana are no longer used.
+    # Removed by default once the new install has committed (their data folder is kept, as uninstall
+    # does); kept on request. Either way they stay in the manifest until they are gone, so uninstall
+    # still finds them.
+    $oldStack = $null
+    $mp = if ($manifest) { $manifest.paths }
+    $hasStack = $manifest -and ($manifest.mode -eq 'local' -or ($mp -and $mp.PSObject.Properties['localInfluxDb'] -and $mp.localInfluxDb))
+    if ($hasStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
+        $oldStack = [ordered]@{
+            Tasks = @(@($manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $TrayTask })
+            Rules = @(@($manifest.firewallRules) | Where-Object { $_ })
+            InfluxHome = $(if ($mp.PSObject.Properties['localInfluxDb']) { $mp.localInfluxDb }); GrafanaHome = $(if ($mp.PSObject.Properties['localGrafana']) { $mp.localGrafana })
+            DataRoot = $(if ($mp.PSObject.Properties['localData']) { $mp.localData })
+            Remove = $true
+        }
+        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
+        elseif ($manifest.mode -ne 'local') { $oldStack.Remove = -not $KeepLocalStack }   # kept by an earlier upgrade: stays kept unless -KeepLocalStack:$false
+        elseif ($Interactive -and -not $Plan) {
+            $ans = Read-TuiConfirm -Prompt 'This install moves from the InfluxDB and Grafana on this PC to your server. Remove the local InfluxDB and Grafana? (their collected data is kept on disk)' -Default $true
+            if ($null -eq $ans) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+            $oldStack.Remove = [bool]$ans
+        }
+        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana no longer used (scheduled tasks, firewall rule, program folders); keep their data in $($oldStack.DataRoot)" }
+        else { Planned 'keep the local InfluxDB and Grafana running (-KeepLocalStack); uninstall still removes them' }
     }
     if (Test-InsecureTransport $InfluxUrl) {
         Write-Warning "$InfluxUrl is plain HTTP: InfluxDB credentials and metrics cross your network unencrypted. Use https:// if your InfluxDB supports it (see docs/security.md)."
@@ -648,16 +674,21 @@ try {
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]$GrafanaLan; grafanaAnonymous = [bool]$GrafanaAnonymous; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         if ($Tray) { $tasks = @($tasks) + $TrayTask }
         $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
+        $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
+        if ($oldStack) {
+            $tasks = @($tasks) + $oldStack.Tasks; $rules = @($rules) + $oldStack.Rules
+            $paths.localInfluxDb = $oldStack.InfluxHome; $paths.localGrafana = $oldStack.GrafanaHome; $paths.localData = $oldStack.DataRoot
+        }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
             -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
             -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
@@ -666,6 +697,21 @@ try {
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
+        if ($oldStack -and $oldStack.Remove) {
+            # After the commit: the new install works without them. A failure leaves them recorded in the
+            # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
+            Step 'Removing the local InfluxDB and Grafana'
+            try {
+                Remove-LocalStack -Tasks $oldStack.Tasks -FirewallRules $oldStack.Rules -ProgramFolders @($oldStack.InfluxHome, $oldStack.GrafanaHome) -InstallRoot $InstallRoot
+                $m.scheduledTasks = @(@($m.scheduledTasks) | Where-Object { $_ -notin $oldStack.Tasks })
+                $m.firewallRules = @(@($m.firewallRules) | Where-Object { $_ -notin $oldStack.Rules })
+                foreach ($k in 'localInfluxDb', 'localGrafana', 'localData') { $m.paths.Remove($k) }
+                $m.settings.keepLocalStack = $false
+                Write-WtfManifest -Manifest $m -Path $ManifestPath
+                Ok 'Removed the local InfluxDB and Grafana'
+                if ($oldStack.DataRoot -and (Test-Path -LiteralPath $oldStack.DataRoot)) { Info "Their data is still in $($oldStack.DataRoot): delete it when you no longer need the history collected on this PC." }
+            } catch { Write-Warning "The new install works, but the local InfluxDB and Grafana could not be removed completely: $_ They are still recorded: run .\uninstall.ps1 later, or this upgrade again." }
+        }
         Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
         $failure = $_
