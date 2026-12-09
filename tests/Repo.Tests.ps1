@@ -99,6 +99,42 @@ Describe 'Generated dashboard' {
     }
 }
 
+Describe 'Generated case display dashboard' {
+    BeforeAll {
+        function New-Case([string]$Path, [string]$Shape, [string[]]$Tiles) {
+            $out = Join-Path ([IO.Path]::GetTempPath()) ("wtf-case-" + [guid]::NewGuid().ToString('N') + '.json')
+            $a = @{ ProfilePath = $Path; OutFile = $out; Shape = $Shape; PresentMon = $true }; if ($Tiles) { $a.Tiles = $Tiles }
+            try { & (Join-Path $script:Repo 'src\scripts\New-CaseDisplayDashboard.ps1') @a 6>$null | Out-Null; Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json }
+            finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
+        }
+    }
+    It 'from <Name>: every shape fills whole lines without overlap, live and time-bounded' -TestCases $script:Profiles {
+        param($Path)
+        foreach ($shape in 'Wide', 'Tall', 'Small') {
+            $d = New-Case $Path $shape
+            $d.uid | Should -Be 'wintelefluxana-case'; $d.refresh | Should -Be '5s'; $d.time.from | Should -Be 'now-5m'
+            @($d.panels | Where-Object type -ne 'stat').Count | Should -Be 0 -Because 'tiles only, no row headers'
+            @($d.panels).Count | Should -BeGreaterOrEqual 4 -Because "$shape needs CPU/GPU tiles on every fixture"
+            foreach ($line in @($d.panels | Group-Object { $_.gridPos.y })) {
+                ($line.Group | ForEach-Object { $_.gridPos.w } | Measure-Object -Sum).Sum | Should -Be 24 -Because "$shape line y=$($line.Name)"
+                $x = 0; foreach ($p in @($line.Group | Sort-Object { $_.gridPos.x })) { $p.gridPos.x | Should -Be $x; $x += $p.gridPos.w }
+            }
+            if ($shape -eq 'Wide') { @($d.panels | ForEach-Object { $_.gridPos.y } | Select-Object -Unique).Count | Should -Be 1 }
+            if ($shape -eq 'Tall') { @($d.panels | Where-Object { $_.gridPos.w -ne 24 }).Count | Should -Be 0 }
+            foreach ($t in @($d.panels | ForEach-Object { $_.targets })) {
+                $t.datasource.uid | Should -Be '${ds}'; $t.query | Should -Match '\$timeFilter'; $t.query | Should -Not -Match '\$__range'
+            }
+            @($d.templating.list | Where-Object { $_.hide -ne 2 }).Count | Should -Be 0 -Because 'a kiosk shows no variable pickers'
+        }
+    }
+    It 'uses the chosen tiles in the chosen order' {
+        $fx = @(Get-ChildItem (Join-Path $script:Repo 'tests\fixtures\profiles') -Filter *.json)[0].FullName
+        $d = New-Case $fx 'Wide' @('GpuTemp', 'CpuTemp')
+        @($d.panels | Sort-Object { $_.gridPos.x } | ForEach-Object title) | Should -Be @('GPU temp', 'CPU temp')
+        @($d.panels | ForEach-Object { $_.gridPos.w }) | Should -Be @(12, 12)
+    }
+}
+
 Describe 'Shipped examples and fixtures are safe to publish' {
     # Generic rules (never a list of real identifiers: that list would itself be published).
     BeforeAll {

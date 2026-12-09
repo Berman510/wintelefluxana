@@ -275,6 +275,34 @@ the suggested value):
 
 ![The install wizard's first question](images/install-wizard.png)
 
+### The questions
+
+| Step | Asked when | What it sets |
+|---|---|---|
+| **What do you want to do?** Upgrade / Repair the existing install (only when one is recorded), send to an existing InfluxDB server, install InfluxDB + Grafana on this PC, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
+| Upgrade / Repair **now with the recorded settings?** | upgrade or repair | nothing else is asked |
+| **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
+| **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
+| **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer` |
+| **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
+| **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand | existing server | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource` |
+| **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
+
+HWiNFO's own questions (install it, which settings to change, start it) come after the wizard,
+from the installer itself ([details](#hwinfo-setup-by-the-installer)).
+
+**Keys:** arrow keys move, **Enter** accepts the highlighted or suggested value, **Space** ticks a
+checklist item and **A** ticks or clears all of them, a **number** picks that item, **Esc** cancels
+(nothing is changed). Secrets are typed hidden. Where the console cannot move the cursor (the
+PowerShell ISE, redirected output), the same questions are asked as numbered prompts: type the
+number (several separated by commas in a checklist, `-` for none), or press Enter for the
+suggested value.
+
+**When it appears:** with no arguments in an interactive console, or with `-Interactive` (then
+every flag you pass becomes the suggested answer). It never appears with `-NonInteractive`, or
+when input is redirected (CI, scheduled tasks): a missing required value then fails with exit code 2.
+
 Or pass everything as flags (the same flags also pre-fill the questions when you add `-Interactive`):
 
 ```powershell
@@ -390,6 +418,7 @@ Other useful parameters:
 | `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
+| `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |

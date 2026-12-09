@@ -14,7 +14,7 @@ BeforeAll {
     function Get-BaseParams {
         @{ InfluxUrl = $null; Local = $false; GenerateOnly = $false; Upgrade = $false; Repair = $false; InfluxVersion = 'auto'; Database = 'pcmetrics'
            Username = 'telegraf'; Organization = $null; RetentionDays = 30; GrafanaLan = $false; PresentMon = $false; WireView = $false; DiskBuffer = $false
-           GrafanaUrl = $null; GrafanaDatasource = 'PC Metrics' }
+           GrafanaUrl = $null; GrafanaDatasource = 'PC Metrics'; CaseDisplay = 'Wide' }
     }
 }
 
@@ -58,8 +58,8 @@ Describe 'Install wizard (numbered fallback)' {
     }
     It 'remote InfluxDB 1.x: keeps defaults on Enter and returns typed values' {
         $pw = ConvertTo-SecureString 'pw$1' -AsPlainText -Force
-        #          action URL                       db   user  password option    grafana ready
-        Set-Answers @('1', 'http://influx.lan:8086', '', '', $pw, '1,3', '2', '1')
+        #          action URL                       db   user  password option case  grafana ready
+        Set-Answers @('1', 'http://influx.lan:8086', '', '', $pw, '1,3', '3', '2', '1')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx.lan:8086'
         $r.InfluxVersion | Should -Be '1'
@@ -69,24 +69,26 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.PresentMon | Should -BeTrue
         [bool]$r.WireView | Should -BeFalse
         [bool]$r.DiskBuffer | Should -BeTrue
+        $r.CaseDisplay | Should -Be 'Small'
         [bool]$r.Local | Should -BeFalse
         $r.ContainsKey('WhatIfPlan') | Should -BeFalse
     }
     It 'pre-fills from flags: Enter everywhere keeps them' {
         $p = Get-BaseParams; $p.InfluxUrl = 'https://influx.lan:8086'; $p.WireView = $true
-        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '')
+        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '', '')
         $r = Invoke-InstallWizard -Current $p -Manifest $null
         $r.InfluxUrl | Should -Be 'https://influx.lan:8086'
         [bool]$r.WireView | Should -BeTrue
+        $r.CaseDisplay | Should -Be 'Wide'
         $r.ContainsKey('Password') | Should -BeFalse
     }
     It 're-asks for an invalid URL' {
-        Set-Answers @('1', 'http://user:pw@influx:8086', 'not a url', 'http://influx:8086', '', '', $(New-Object Security.SecureString), '', '', '')
+        Set-Answers @('1', 'http://user:pw@influx:8086', 'not a url', 'http://influx:8086', '', '', $(New-Object Security.SecureString), '', '', '', '')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx:8086'
     }
     It 'local stack: asks retention, LAN and sign-in (default: no sign-in; with LAN only after consent), can stop at the plan' {
-        Set-Answers @('2', '90', '1', '', '1', '-', '2')
+        Set-Answers @('2', '90', '1', '', '1', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         [bool]$r.Local | Should -BeTrue
         $r.RetentionDays | Should -Be 90
@@ -95,26 +97,26 @@ Describe 'Install wizard (numbered fallback)' {
         $r.WhatIfPlan | Should -BeTrue
     }
     It 'local stack: sign-in can be required' {
-        Set-Answers @('2', '', '2', '2', '-', '2')
+        Set-Answers @('2', '', '2', '2', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'local stack: network + no sign-in without consent (Enter) keeps sign-in' {
-        Set-Answers @('2', '', '1', '', '', '-', '2')
+        Set-Answers @('2', '', '1', '', '', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         [bool]$r.GrafanaLan | Should -BeTrue
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'local stack: an existing install that requires signing in keeps it when the question is answered with Enter' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $false } }
-        Set-Answers @('4', '', '2', '', '-', '2')          # 1 upgrade, 2 repair, 3 remote, 4 local
+        Set-Answers @('4', '', '2', '', '-', '', '2')          # 1 upgrade, 2 repair, 3 remote, 4 local
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.Local | Should -BeTrue
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'local stack: an existing anonymous install stays anonymous by default' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $true } }
-        Set-Answers @('4', '', '2', '', '-', '2')
+        Set-Answers @('4', '', '2', '', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.GrafanaAnonymous | Should -BeTrue
     }
@@ -124,7 +126,7 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.Upgrade | Should -BeTrue
     }
     It 'returns $null when cancelled' {
-        Set-Answers @('3', 'http://influx:8086', '', '', '3')    # generate only: URL, database, options, Cancel
+        Set-Answers @('3', 'http://influx:8086', '', '', '', '3')    # generate only: URL, database, options, case display, Cancel
         Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null | Should -BeNullOrEmpty
     }
 }

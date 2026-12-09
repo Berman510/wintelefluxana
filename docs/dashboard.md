@@ -3,6 +3,7 @@
 [Back to the README](../README.md)
 
 - [Layout](#layout)
+- [Case display](#case-display)
 - [Collector health: can I trust what I see?](#collector-health-can-i-trust-what-i-see)
 - [Investigating a crash, stutter or reboot](#investigating-a-crash-stutter-or-reboot)
 - [PCIe recoveries](#pcie-recoveries)
@@ -38,6 +39,47 @@ Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration chang
 | **Storage** | Drive temperatures, system-drive I/O, SMART health. |
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
+
+## Case display
+
+A second, small dashboard for a screen inside the PC case, a bar monitor, a wall tablet or a kiosk:
+**Gaming PC - case display** (uid `wintelefluxana-case`). Large live tiles with a short sparkline,
+readable from a distance, refreshed every 5 seconds over the last 5 minutes: CPU and GPU temperature,
+game FPS (`no game` when none runs), CPU and GPU load, GPU and CPU power. Tiles a PC has no readings
+for are left out.
+
+The installer generates and provisions it next to the full dashboard (`-CaseDisplay`, default
+`Wide`; kept by `-Upgrade`):
+
+| `-CaseDisplay` | Arrangement | For |
+|---|---|---|
+| `Wide` | one row of tiles | bar screens such as 1920x480 or 1280x400 |
+| `Tall` | one column | the same screens mounted upright (480x1920) |
+| `Small` | two rows | 800x480, 1024x600 and similar panels, tablets |
+| `None` | not generated (a provisioned copy is removed) | |
+
+Open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `kiosk` hides Grafana's menus
+and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
+`&var-host=<PC>` when several PCs report to the same Grafana. It opens without signing in when
+Grafana allows anonymous viewing (`install.ps1 -Local -GrafanaAnonymous`).
+
+To show it on a monitor at every logon:
+
+```powershell
+.\scripts\Register-CaseDisplay.ps1               # lists the screens
+.\scripts\Register-CaseDisplay.ps1 -Screen 2     # Edge full-screen on screen 2 at logon, and now
+.\scripts\Register-CaseDisplay.ps1 -Unregister
+```
+
+This registers a logon task for **your** account (normal rights, never SYSTEM) that opens Microsoft
+Edge in kiosk mode with a profile of its own. Close it with Alt+F4 on that screen. If it opens on
+the wrong screen (possible with different display scaling per screen), pass `-Position x,y`.
+Only screens Windows sees as a normal monitor work: vendor LCDs driven by their own software
+cannot show a browser. With HWiNFO's free version the tiles stop updating when its 12-hour
+shared-memory limit ends.
+
+Other tiles or order: `scripts\New-CaseDisplayDashboard.ps1 -Tiles GpuTemp,Fps,GpuPower` writes a
+variant (`-Uid` for a separate one); import it like the main dashboard.
 
 ## Collector health: can I trust what I see?
 

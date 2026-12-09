@@ -28,7 +28,8 @@ Modes (see docs/operations.md):
                  and state.
   -Upgrade       Same, re-using the settings recorded in the install manifest (no parameters needed).
   -Repair        Like -Upgrade, but also re-uses the installed hardware profile (no re-detection).
-  -GenerateOnly  Offline: writes hardware-profile.json, telegraf.conf and dashboard.json to -OutputDir.
+  -GenerateOnly  Offline: writes hardware-profile.json, telegraf.conf, dashboard.json and
+                 case-display.json to -OutputDir.
                  Contacts nothing (except an unauthenticated version check when -InfluxVersion is
                  'auto'), installs nothing, writes nothing to InfluxDB, needs no credentials or admin.
   -Validate      Checks connectivity, credentials and write (and, with read access, read-back) to
@@ -104,6 +105,7 @@ param(
     [string]$DashboardTitle = 'Gaming PC Health & Performance',
     [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
+    [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): layout, or None
     [string]$GrafanaUrl,
     [securestring]$GrafanaToken,
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
@@ -185,7 +187,7 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
@@ -418,6 +420,10 @@ try {
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
         -WireView:$WireView -PresentMon:$PresentMon -Datasource $GrafanaDatasource
+    $caseFile = Join-Path $OutputDir 'case-display.json'
+    if ($CaseDisplay -ne 'None') {
+        & (Join-Path $Scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $dashProfiles -OutFile $caseFile -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $GrafanaDatasource
+    } elseif (Test-Path -LiteralPath $caseFile) { Remove-Item -LiteralPath $caseFile -Force }
 
     if ($GenerateOnly) {
         Step 'Done (generate only)'
@@ -580,7 +586,7 @@ try {
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            retentionDays = $RetentionDays; grafanaLan = [bool]$GrafanaLan; grafanaAnonymous = [bool]$GrafanaAnonymous; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]$GrafanaLan; grafanaAnonymous = [bool]$GrafanaAnonymous; outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
@@ -672,20 +678,24 @@ try {
     $dashFile = Join-Path $OutputDir 'dashboard.json'
     Invoke-PostCommit 'Dashboard provisioning' { if ($stack) {
         Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
-        Ok 'Dashboard provisioned into the local Grafana (it appears within 30 seconds)'
+        $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
+        if (Test-Path -LiteralPath $caseFile) { Copy-Item $caseFile $caseTarget -Force } elseif (Test-Path -LiteralPath $caseTarget) { Remove-Item -LiteralPath $caseTarget -Force }
+        Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
     } elseif ($GrafanaUrl -and $GrafanaToken) {
         Step "Importing dashboard into Grafana at $GrafanaUrl"
         & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
+        if (Test-Path -LiteralPath $caseFile) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $caseFile }
     } }
 
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
     Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"
-    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json)"
+    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json$(if ($CaseDisplay -ne 'None') { ', case-display.json' }))"
     if ($stack) {
         Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
         $signIn = if ($stack.Anonymous) { 'no sign-in needed; to change settings sign in as admin' + $(if ($stack.AdminPasswordFile) { ", password in $($stack.AdminPasswordFile)" } else { '' }) } else { "sign in with user name 'admin' and your password" }
         Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  ($signIn; task '$($stack.GrafanaTask)')"
+        if ($CaseDisplay -ne 'None') { Info "            case display: $($stack.GrafanaUrl)/d/wintelefluxana-case?kiosk&autofitpanels  (docs/dashboard.md#case-display)" }
         if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
     } elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
