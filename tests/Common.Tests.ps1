@@ -371,6 +371,30 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
     }
 }
 
+Describe 'Upgrade backup pruning' {
+    BeforeEach {
+        $script:bd = Join-Path (New-TestDirectory 'backups') 'backups'
+        foreach ($n in '20261201-100000', '20261202-100000', '20261203-100000', '20261204-100000', '20261205-100000', 'legacy-20261101-100000') {
+            $d = New-Item -ItemType Directory -Force (Join-Path $bd $n)
+            'exe' | Set-Content (Join-Path $d 'telegraf.exe'); 'exe' | Set-Content (Join-Path $d 'hwinfo-telegraf-plugin.exe'); 'conf' | Set-Content (Join-Path $d 'telegraf.conf')
+        }
+    }
+    It 'keeps the newest 3 backups, with program files only in the newest' {
+        $removed = @(Invoke-BackupPrune -BackupsDir $bd)
+        @(Get-ChildItem $bd -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('20261203-100000', '20261204-100000', '20261205-100000', 'legacy-20261101-100000')
+        @(Get-ChildItem (Join-Path $bd '20261205-100000') | ForEach-Object Name | Sort-Object) | Should -Be @('hwinfo-telegraf-plugin.exe', 'telegraf.conf', 'telegraf.exe')
+        foreach ($n in '20261203-100000', '20261204-100000') { @(Get-ChildItem (Join-Path $bd $n) | ForEach-Object Name) | Should -Be @('telegraf.conf') }
+        $removed.Count | Should -Be 6    # 2 folders + 4 program files
+    }
+    It 'leaves backups it did not name (legacy-*) untouched' {
+        $null = Invoke-BackupPrune -BackupsDir $bd
+        @(Get-ChildItem (Join-Path $bd 'legacy-20261101-100000') | ForEach-Object Name | Sort-Object) | Should -Be @('hwinfo-telegraf-plugin.exe', 'telegraf.conf', 'telegraf.exe')
+    }
+    It 'does nothing when there are no backups yet' {
+        @(Invoke-BackupPrune -BackupsDir (Join-Path $bd 'missing')).Count | Should -Be 0
+    }
+}
+
 Describe 'Test-SafeRemovalPath' {
     $bad = @(
         @{ P = '' }, @{ P = 'C:\' }, @{ P = 'C:' }, @{ P = $env:SystemRoot }, @{ P = $env:ProgramFiles }, @{ P = $env:ProgramData },

@@ -417,6 +417,26 @@ function Remove-SafePath {
     elseif ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
 }
 
+function Invoke-BackupPrune {
+    <#
+    Upgrade backups (<BackupsDir>\yyyyMMdd-HHmmss): keeps the newest -Keep folders, and the program
+    files (*.exe, ~350 MB with Telegraf) only in the newest -KeepPrograms of them. Only the newest
+    backup can still be needed to roll back the programs (the version just replaced; older versions
+    are pinned downloads); older ones keep the small files (config, profile, scripts). Never follows
+    links; other folders (legacy-*) are left alone. Returns the paths removed.
+    #>
+    param([Parameter(Mandatory)][string]$BackupsDir, [int]$Keep = 3, [int]$KeepPrograms = 1)
+    if (-not (Test-Path -LiteralPath $BackupsDir -PathType Container)) { return }
+    $dirs = @(Get-ChildItem -LiteralPath $BackupsDir -Directory -Force | Where-Object { $_.Name -match '^\d{8}-\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object Name -Descending)
+    foreach ($d in @($dirs | Select-Object -Skip $Keep)) { Remove-SafePath -Path $d.FullName -Under $BackupsDir; $d.FullName }
+    foreach ($d in @($dirs | Select-Object -First $Keep | Select-Object -Skip $KeepPrograms)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $d.FullName -File -Force -Filter '*.exe' | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+            [IO.File]::Delete($f.FullName); $f.FullName
+        }
+    }
+}
+
 # ------------------------------------------------------------------ native processes
 function ConvertTo-WindowsArgument {
     <#
@@ -690,6 +710,6 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile

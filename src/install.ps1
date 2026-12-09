@@ -665,11 +665,8 @@ try {
     } }
 
     Invoke-PostCommit 'Pruning old backups' {
-        $backupsDir = Join-Path $DataDir 'backups'
-        if (Test-Path -LiteralPath $backupsDir) {
-            Get-ChildItem -LiteralPath $backupsDir -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name -Descending | Select-Object -Skip 3 |
-                ForEach-Object { Remove-SafePath -Path $_.FullName -Under $backupsDir }
-        }
+        # The last 3 backups; the program files (~350 MB each) only in the newest.
+        $null = Invoke-BackupPrune -BackupsDir (Join-Path $DataDir 'backups')
     }
 
     $dashFile = Join-Path $OutputDir 'dashboard.json'
