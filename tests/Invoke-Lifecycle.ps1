@@ -237,7 +237,8 @@ try {
     Test-Step 'benchmark from the tray: refused from an unprotected setup folder; a timed session runs, stops itself, is saved and marked' {
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
         $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
-        $run = { param([string[]]$a) & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
+        # A refusal is reported on stderr too: judged by the exit code and the outcome file, not as an error here.
+        $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
         $name = "lifecycle tray benchmark $(Get-Random)"
         $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
         # The installer ran from this checkout, which the runner's user can change: refused.
