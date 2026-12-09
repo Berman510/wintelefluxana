@@ -126,7 +126,10 @@ try {
         # Before the "upgrade": the InfluxDB task has a definition of its own, the Grafana task is disabled and stopped.
         $it = $tasks[0]; $gt = $tasks[1]
         $xml = (Export-ScheduledTask -TaskName $it) -replace '<Description>[^<]*</Description>', '<Description>definition before the upgrade</Description>'
-        Register-ScheduledTask -TaskName $it -Xml $xml -Force | Out-Null; Start-ScheduledTask -TaskName $it
+        # Registering anew ends the running instance: stop it fully first, then start it and wait until it answers.
+        Stop-StackTask $it @($work); Register-ScheduledTask -TaskName $it -Xml $xml -Force | Out-Null; Start-ScheduledTask -TaskName $it
+        $up = $false; foreach ($n in 1..60) { try { $null = Invoke-WebRequest "$influx/ping" -UseBasicParsing -TimeoutSec 5; $up = $true; break } catch { Start-Sleep -Seconds 1 } }
+        Assert $up 'InfluxDB does not answer before the upgrade (test setup)'
         Stop-StackTask $gt @($work); Disable-ScheduledTask -TaskName $gt | Out-Null
         $t = Install-Stack -Anonymous
         $seen = "captured before the upgrade: InfluxDB $($t.TaskBefore['Influx'].State), Grafana $($t.TaskBefore['Grafana'].State)"
