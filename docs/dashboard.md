@@ -36,6 +36,7 @@ Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration chang
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
 | **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
 | **Storage** | Drive temperatures, system-drive I/O, SMART health. |
+| **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
 
 ## Collector health: can I trust what I see?

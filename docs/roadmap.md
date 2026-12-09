@@ -32,7 +32,7 @@ Reconciled 2026-12-08 with the third review. P0 (release readiness) is done:
 Now (in order):
 
 1. ~~Keep HWiNFO running when its window is closed~~ **done (1.3.0):** the installer offers HWiNFO's "Minimize Sensors instead of closing" (`MinimalizeSensorsClose=1`, seen written by HWiNFO 8.60), or gives a tip when HWiNFO already runs; the not-running message says collection stopped.
-2. **Network row** on the dashboard (maintainer request, see below).
+2. ~~Network row~~ **done (1.3.0):** throughput per physical adapter, peak, errors/discards, link speed (new `Current Bandwidth` counter: Telegraf's `net` input reports `speed=-1` on Windows). Checked against a real PC's data and loaded into its Grafana.
 3. **Third review, correctness:**
    - **HWiNFO INI write:** harden the privileged write. Refuse reparse points, write atomically (temp file plus replace), keep the encoding and line endings, give the backup the INI's ACL.
    - **Coverage panel:** semantic tests for partial first and last buckets, and for the collection interval vs. the bucket size.

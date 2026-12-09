@@ -190,7 +190,7 @@ W '  [[inputs.win_perf_counters.object]]'
 W '    Measurement = "win_net"'
 W '    ObjectName = "Network Interface"'
 W '    Instances = ["*"]'
-W '    Counters = ["Bytes Received/sec", "Bytes Sent/sec", "Packets Received/sec", "Packets Sent/sec", "Packets Received Discarded", "Packets Outbound Discarded", "Packets Received Errors", "Packets Outbound Errors"]'
+W '    Counters = ["Bytes Received/sec", "Bytes Sent/sec", "Packets Received/sec", "Packets Sent/sec", "Packets Received Discarded", "Packets Outbound Discarded", "Packets Received Errors", "Packets Outbound Errors", "Current Bandwidth"]'
 W
 W '  [[inputs.win_perf_counters.object]]'
 W '    Measurement = "win_system"'
