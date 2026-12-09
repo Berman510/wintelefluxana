@@ -552,7 +552,7 @@ try {
             # starts the tray as that user, not elevated. docs/tray-design.md.
             Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
             foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
-            $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Wtf.Common.psm1'
+            $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Wtf.Common.psm1'
             foreach ($f in @($trayScripts) + 'tray.json') {
                 $tf = Join-Path $TrayDir $f
                 $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }

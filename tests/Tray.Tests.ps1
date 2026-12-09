@@ -268,3 +268,71 @@ Describe 'Pausing collection' {
         @(& $script -StatePath $sp -CollectorStartedAt ([DateTime]'2026-12-09T23:00:00Z')).Count | Should -Be 0 -Because 'one marker per pause'
     }
 }
+
+Describe 'Benchmarks from the tray' {
+    It 'validates a start request and round-trips it through the base64 the elevated script receives' {
+        $b64 = ConvertTo-TrayBenchmarkRequest -Request @{ name = '  Cyberpunk built-in, RT  '; game = 'Cyberpunk2077.exe'; durationSeconds = 70; delaySeconds = 10; notes = "after driver 621.47 'quoted' `"double`" & | ;" }
+        $b64 | Should -Match '^[A-Za-z0-9+/]+={0,2}$'
+        $r = ConvertFrom-TrayBenchmarkRequest -Encoded $b64
+        $r.name | Should -BeExactly 'Cyberpunk built-in, RT'
+        $r.game | Should -BeExactly 'Cyberpunk2077'
+        $r.durationSeconds | Should -Be 70; $r.delaySeconds | Should -Be 10
+        $r.notes | Should -BeExactly "after driver 621.47 'quoted' `"double`" & | ;"
+    }
+    It 'refuses <Why>' -TestCases @(
+        @{ Why = 'an empty name'; R = @{ name = '  ' } }
+        @{ Why = 'a name over 100 characters'; R = @{ name = 'x' * 101 } }
+        @{ Why = 'a line break in the name'; R = @{ name = "a`nb" } }
+        @{ Why = 'a control character in the notes'; R = @{ name = 'a'; notes = "x`ty" } }
+        @{ Why = 'a path as the game'; R = @{ name = 'a'; game = 'C:\Games\x.exe' } }
+        @{ Why = 'a length under 5 s'; R = @{ name = 'a'; durationSeconds = 3 } }
+        @{ Why = 'a length over 2 h'; R = @{ name = 'a'; durationSeconds = 7201 } }
+        @{ Why = 'a delay over 10 min'; R = @{ name = 'a'; delaySeconds = 601 } }
+        @{ Why = 'a length that is not a number'; R = @{ name = 'a'; durationSeconds = '1; rm' } }
+    ) {
+        { Test-TrayBenchmarkRequest -Request $R } | Should -Throw
+    }
+    It 'refuses a malformed encoded request' {
+        { ConvertFrom-TrayBenchmarkRequest -Encoded 'not base64!' } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayBenchmarkRequest -Encoded ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('[1,2]'))) } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayBenchmarkRequest -Encoded ('A' * 4100) } | Should -Throw '*Malformed*'
+    }
+    Context 'session state on disk (shared with the CLI)' {
+        BeforeEach {
+            $script:root = Join-Path $TestDrive "bench-$(Get-Random)"
+            function New-Session([string]$Id, [string]$Status, [string]$Start, $Results) {
+                $d = Join-Path $script:root $Id; New-Item -ItemType Directory -Force -Path $d | Out-Null
+                [ordered]@{ id = $Id; name = "run $Id"; status = $Status; start = $Start; end = $null; game = 'Game'; results = $Results } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $d 'session.json')
+            }
+        }
+        It 'finds nothing when there are no sessions' {
+            $s = Get-TrayBenchmarkState -Root (Join-Path $TestDrive 'none')
+            $s.Running | Should -BeNullOrEmpty; $s.Last | Should -BeNullOrEmpty; $s.Interrupted | Should -BeFalse
+        }
+        It 'reports the running session and the newest finished one with its summary' {
+            New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ sampled_fps_avg = 141.6; sampled_fps_1pct_low = 97.2; gpu_temp_max_c = 68.4; session_duration_s = 300 }
+            New-Session '20261209-120000-b' 'running' '2026-12-09T12:00:00Z' $null
+            $s = Get-TrayBenchmarkState -Root $script:root -BootTime ([datetime]'2026-12-09T08:00:00Z')
+            $s.Running.Id | Should -Be '20261209-120000-b'
+            $s.Running.Start | Should -Be ([DateTime]::Parse('2026-12-09T12:00:00Z').ToUniversalTime())
+            $s.Interrupted | Should -BeFalse
+            $s.Last.Summary | Should -Be 'completed: run 20261209-100000-a - 142 fps average, 1% low 97 (sampled), GPU 68 C max, 5 min'
+        }
+        It 'marks a running session cut short when Windows started after it (reboot or crash), so it survives a tray restart' {
+            New-Session '20261209-120000-b' 'running' '2026-12-09T12:00:00Z' $null
+            $s = Get-TrayBenchmarkState -Root $script:root -BootTime ([datetime]'2026-12-09T12:30:00Z')
+            $s.Running.Name | Should -Be 'run 20261209-120000-b'
+            $s.Interrupted | Should -BeTrue
+        }
+        It 'skips unreadable and oversized records' {
+            New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ fps_avg = 200; fps_1pct_low = 150 }
+            $bad = Join-Path $script:root '20261209-130000-bad'; New-Item -ItemType Directory -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'session.json') -Value '{ not json'
+            $big = Join-Path $script:root '20261209-140000-big'; New-Item -ItemType Directory -Path $big | Out-Null
+            [IO.File]::WriteAllText((Join-Path $big 'session.json'), ('{"id":"x","status":"running","start":"2026-12-09T14:00:00Z","pad":"' + ('x' * 2.1MB) + '"}'))
+            $s = Get-TrayBenchmarkState -Root $script:root
+            $s.Running | Should -BeNullOrEmpty
+            $s.Last.Summary | Should -Be 'completed: run 20261209-100000-a - 200 fps average, 1% low 150 (exact)'
+        }
+    }
+}
