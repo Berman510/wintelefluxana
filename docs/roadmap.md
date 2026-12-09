@@ -18,35 +18,42 @@ Last updated: 2026-12-08
 
 ## Next up
 
-P0: release readiness
+Reconciled 2026-12-08 with the third review. P0 (release readiness) is done:
 
-1. R2-1: lifecycle job green on a clean runner (fix in `00d115a`; do not assume it was the only problem).
-2. R2-2.1/2.2/2.3: release queueing (no silently dropped pushes), ordering (an older commit never becomes latest), idempotent draft-then-publish with recovery of partial releases, run-number-based version.
-3. R2-2.4 + R2-12.1: stable `wintelefluxana.zip` asset and a README quick start tested on a clean runner against the real ZIP layout.
-4. R2-2.6: explicit trust checks in the release workflow (repository, branch, SHA, event, required jobs).
-5. Validate the first real GitHub release.
+- **Releases:** v1.0.0 to v1.2.0 were published from merged PRs. Each carries the CI-tested package, checksums and an SBOM, and the quick-start test (manual steps and the one-line `get.ps1`) ran against every real release.
+- **First real `-Local` install:** it found two bugs and a security gap, all fixed:
+  - the crash on a new InfluxDB;
+  - the coverage panel on Grafana 13;
+  - writes through Grafana's datasource. InfluxDB now requires authentication, and Grafana's account is read-only.
+- **Real PC, 2026-12-08:**
+  - **reboot:** the collector, InfluxDB and Grafana started by themselves, and HWiNFO's own logon task started HWiNFO, with readings back about 1.5 min after boot;
+  - **overhead measured:** see [performance](performance.md).
 
-P1: deployment and security correctness
+Now (in order):
 
-6. R2-3.2/3.3/3.4: manifest inside the recoverable transaction, complete rollback (service account, description, recovery actions, profile, scripts), atomic file replacement.
-7. R2-3.1: local-stack failures roll back or leave a recorded install; lifecycle test for it.
-8. R2-4.x: reparse-point-safe privileged file operations, deletion only of recorded project-owned paths, ACL checks on every file the SYSTEM service runs.
-9. R2-11.1/11.2: pinned secret scanner in CI (repo, generated configs, release staging and extracted ZIP); example sanitisation test.
-10. R2-5.x: verification ignores old log errors, checks the new collector's own data, and checks the important inputs separately.
-11. R2-3.5: every install option persisted and preserved by upgrade/repair.
+1. **Keep HWiNFO running when its window is closed.** On the real PC, HWiNFO was closed with the window's X by habit and collection stopped. Learn the "minimize instead of close" setting by watching HWiNFO write it (the maintainer toggles it), then offer it with the other optional HWiNFO settings. Also: the installer and `Get-HwinfoStatus.ps1` should say plainly "HWiNFO is not running: collection of sensor data has stopped".
+2. **Network row** on the dashboard (maintainer request, see below).
+3. **Third review, correctness:**
+   - **HWiNFO INI write:** harden the privileged write. Refuse reparse points, write atomically (temp file plus replace), keep the encoding and line endings, give the backup the INI's ACL.
+   - **Coverage panel:** semantic tests for partial first and last buckets, and for the collection interval vs. the bucket size.
+   - **`-Local` rollback:** restore task definitions and states, the firewall rule and the auth mode, not only files.
+4. **Upgrade backups:** keep the program files only in the newest backup (each holds about 350 MB of Telegraf, and three are kept); older ones keep the config.
+5. **Legacy migration on a real PC** (`-MigrateLegacy`: the second PC still runs a first-day build).
 
-P2: telemetry and diagnostic correctness
+Then:
+- case display / kiosk dashboard;
+- R2-6.7 interrupted benchmark across a real reboot;
+- R2-14 hardware fixtures with semantic assertions;
+- R2-10 multi-host consistency;
+- R2-11.3/11.4, R2-12.2 to 12.4, R2-15 hygiene;
+- R2-2.5 provenance (attestations);
+- P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
 
-12. R2-6.1-6.7: benchmark coverage from the real sampling interval, GPU selection, no blending of unrelated PresentMon apps, PID-reuse-safe stop, separate session/capture durations, explicit outlier policy, interrupted-session recovery.
-13. R2-7.1-7.4, 7.6: incident query status (failed vs absent), per-source coverage, per-GPU attribution, truncation disclosed, redaction across every export + bundle manifest.
-14. R2-9: Windows event log durability across collector downtime and reboots.
-15. R2-8.x: optional expected-online freshness alerting, per-input failure detection, reset-aware counter deltas, threshold wording, provisioning-file integration test.
-
-HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08: WinGet install on a PC without HWiNFO, INI changes and start verified (fresh readings). Found and fixed: right after installing, HWiNFO (started by its own installer) has no INI yet, which was reported as "could not be read" instead of "Shared Memory Support off". Auto Start (1.1.2): HWiNFO registers its own logon task when started with Auto Start on (seen on the real PC: runs as the user, at logon, no time limit); the installer and `Get-HwinfoStatus.ps1` now check that task (enabled, starts the installed HWiNFO, right user, no Task Scheduler time limit) instead of only looking for one. Still to do: a real reboot with data resuming ([HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08)).
-
-P3 and later: R2-13 performance measurement, R2-14 hardware fixtures with semantic assertions, R2-10 multi-host consistency, R2-11.3/11.4, R2-12.2-12.4, R2-15 hygiene, R2-2.5 provenance; then P4 (comparison dashboard, minidump metadata, more alerts, rebrand review R2-16).
-
-Also still open from before: real-hardware performance measurement (running). Done 2026-12-08: dashboard screenshots from a real PC (3DMark session with real PresentMon data, a staged 3-minute InfluxDB outage).
+HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08:
+- **Install and start:** WinGet install on a PC without HWiNFO, the INI changes and the start were verified (fresh readings).
+- **Fixed:** right after installing, HWiNFO (started by its own installer) has no INI yet. That was reported as "could not be read" instead of "Shared Memory Support off".
+- **Auto Start (1.1.2):** HWiNFO registers its own logon task when started with Auto Start on. The installer and `Get-HwinfoStatus.ps1` check that task: it is enabled, starts the installed HWiNFO, runs as the right user and has no Task Scheduler time limit.
+- **Reboot:** verified across a real reboot ([HWiNFO prerequisites](#hwinfo-prerequisites-2026-12-08)).
 
 Requested 2026-12-08 (maintainer):
 
@@ -186,9 +193,9 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 
 | ID | Finding | Priority | Status | Notes |
 |---|---|---|---|---|
-| R2-1 | Lifecycle CI job failing | P0 | partial | Run 1: no password for an auth-requiring installer (fixed `00d115a`). Run 2 found a real bug: on the runner, objects made by an elevated admin are owned by the *user*, so `Program Files\wintelefluxana` inherited a `CREATOR OWNER` full-control entry for that user and the install dir check (correctly) refused it. Fix: install folders and every missing parent are created admin-only and owned by Administrators; the check now also checks the owner; an older install's folder recorded in the manifest is repaired. Unit-tested (synthetic, non-elevated locally; nested case runs elevated in CI). Run 3 then reached service creation and found another: Windows PowerShell 5.1 does not escape quotes inside native arguments, so `sc create binPath= "\"...telegraf.exe\" --config ..."` was split apart. `Invoke-Native` now builds the command line itself (`ConvertTo-WindowsArgument`, round-trip-tested against `CommandLineToArgvW`). Also fixed: the integration fixture went stale (>3 min) before the 3.x queries on a slow runner; it is now regenerated per server. Awaiting a green run |
+| R2-1 | Lifecycle CI job failing | P0 | done (green on every PR and master run since 2026-12-08) | Run 1: no password for an auth-requiring installer (fixed `00d115a`). Run 2 found a real bug: on the runner, objects made by an elevated admin are owned by the *user*, so `Program Files\wintelefluxana` inherited a `CREATOR OWNER` full-control entry for that user and the install dir check (correctly) refused it. Fix: install folders and every missing parent are created admin-only and owned by Administrators; the check now also checks the owner; an older install's folder recorded in the manifest is repaired. Unit-tested (synthetic, non-elevated locally; nested case runs elevated in CI). Run 3 then reached service creation and found another: Windows PowerShell 5.1 does not escape quotes inside native arguments, so `sc create binPath= "\"...telegraf.exe\" --config ..."` was split apart. `Invoke-Native` now builds the command line itself (`ConvertTo-WindowsArgument`, round-trip-tested against `CommandLineToArgvW`). Also fixed: the integration fixture went stale (>3 min) before the 3.x queries on a slow runner; it is now regenerated per server. Awaiting a green run |
 | R2-2.1 | Release concurrency may drop queued runs | P0 | done | Docs checked 2026-12-08: default queue holds 1 pending run and replaces it; `queue: max` holds 100 (FIFO). Release uses `queue: max`; CI cancels an older run when a newer commit arrives (2026-12-08, on request: fewer stale runs; the newest commit, containing the older ones, is released) and skips docs-only pushes; manual `workflow_dispatch -f ci_run_id=` reconciles anything missed. Real release v2026.12.08.10 (2026-12-08) of c286f02:  three release runs queued behind each other and each ran (none dropped) |
-| R2-2.2 | Out-of-order CI completion could mark an older commit latest | P0 | partial | "latest" set explicitly by git ancestry (`Test-ShouldBeLatest`); scenario tests (out of order, drafts, same-day versions) pass on synthetic history. Real release v2026.12.08.10 (2026-12-08) of c286f02:  set as latest explicitly (the only release so far, so the out-of-order case is still only tested on synthetic history) |
+| R2-2.2 | Out-of-order CI completion could mark an older commit latest | P0 | done (v1.0.0 to v1.2.0 published in order, latest set by ancestry) | "latest" set explicitly by git ancestry (`Test-ShouldBeLatest`); scenario tests (out of order, drafts, same-day versions) pass on synthetic history. Real release v2026.12.08.10 (2026-12-08) of c286f02:  set as latest explicitly (the only release so far, so the out-of-order case is still only tested on synthetic history) |
 | R2-2.3 | Release publication not idempotent; tag-count versions can be reused | P0 | done | Version = semver from the `VERSION` file, bumped in the PR (since 2026-12-08; replaced commit date + CI run number); a merge without a bump releases nothing; same version and bytes on retry; deterministic build verified byte-identical; draft -> upload -> download-and-hash -> publish; resume/repair/complete/conflict decisions unit-tested; recovery documented in [development](development.md#recovering-a-failed-release). Real release v2026.12.08.10 (2026-12-08) of c286f02:  the CI hash matched the rebuild; the first attempt left a draft (R2-F5), and re-running it took the resume path and published it |
 | R2-2.4 | Stable `wintelefluxana.zip` asset name | P0 | done | Built with identical bytes and its own `.sha256`; README links `releases/latest/download/wintelefluxana.zip`. Real release v2026.12.08.10 (2026-12-08) of c286f02:  `wintelefluxana.zip` (254176 bytes, same as the versioned ZIP) and `.sha256` published; the README quick-start step passed against releases/latest |
 | R2-2.5 | Release payload is a rebuild, not the CI-validated artifact | P3 | partial | Kept the rebuild (no untrusted artifact consumed with write permissions), but the build is deterministic and the release refuses to publish unless its ZIP hash equals the CI package job's tested one. Attestations not added |
@@ -226,15 +233,15 @@ Status of each finding. "Verified" notes say whether the finding was confirmed i
 | R2-8.6 | Provisioning-file alert path untested | P2 | done | Integration starts Grafana with a provisioned datasource and the generated alert file; all rules load and evaluate |
 | R2-9 | Event log events lost while Telegraf is down (`from_beginning = false`) | P2 | done | `Sync-EventLog.ps1` (inputs.exec, 2 min): record-id state per log, sends events created before the agent started; one shared query definition (EventLog.psm1). Same series and timestamp as win_eventlog verified against real Telegraf 1.40.4 output (37/37 identical; automated test). Unit tests: baseline, continue, cleared log, escaping, agent-start cut-off (real event log). Not yet observed across a real crash/reboot |
 | R2-10.x | Multi-host intervals, thresholds, system drives, dashboard regression when adding a host | P3 | todo | |
-| R2-11.1 | Real secret scanning in CI | P1 | partial | Gitleaks 8.30.1 (pinned SHA-256) in CI: whole git history, the extracted release package and the config generated from it; `--redact` so values never reach logs; `.gitleaks.toml` for narrowly scoped exceptions. Awaiting the first CI run |
+| R2-11.1 | Real secret scanning in CI | P1 | done (required check on master; history, package and generated config scanned on every run) | Gitleaks 8.30.1 (pinned SHA-256) in CI: whole git history, the extracted release package and the config generated from it; `--redact` so values never reach logs; `.gitleaks.toml` for narrowly scoped exceptions. Awaiting the first CI run |
 | R2-11.2 | Example sanitisation test | P1 | done | `Repo.Tests`: examples and fixtures use only documentation/loopback/generic-LAN IPs, placeholder host names, no profile/UNC paths, e-mails or serials, credential placeholders in the example config (synthetic checks; generic rules, no list of real identifiers) |
 | R2-11.3 | Screenshot packaging | P3 | todo | |
 | R2-11.4 | SBOM schema validation, dependency classes, image digests | P3 | todo | |
-| R2-12.1 | README extraction path wrong for the versioned top-level folder | P0 | partial | ZIP now extracts to `wintelefluxana/`; README quick start is one copy-paste block ending in that folder, run verbatim by `tests/Test-QuickStart.ps1` in CI against the built ZIP (passes locally) and after publishing against the real URL |
+| R2-12.1 | README extraction path wrong for the versioned top-level folder | P0 | done (the quick start ran against every real release) | ZIP now extracts to `wintelefluxana/`; README quick start is one copy-paste block ending in that folder, run verbatim by `tests/Test-QuickStart.ps1` in CI against the built ZIP (passes locally) and after publishing against the real URL |
 | R2-12.2 | Badges | P3 | todo | |
 | R2-12.3 | Document the interactive installer | P3 | todo | |
 | R2-12.4 | README claims vs validation | P3 | todo | |
-| R2-13 | Real-world performance and outage testing | P3 | todo | Unblocked 2026-12-08: the maintainer's PC is available for a clean ``-Local`` install. Measure the local stack's CPU, RAM and disk (InfluxDB vs Grafana vs Telegraf) over a gaming session: the gate for [VictoriaMetrics](#victoriametrics-as-an-optional-local-backend) |
+| R2-13 | Real-world performance and outage testing | P3 | partial (`-Local` measured on a real PC 2026-12-08, see performance.md; FPS impact not yet measured) | Unblocked 2026-12-08: the maintainer's PC is available for a clean ``-Local`` install. Measure the local stack's CPU, RAM and disk (InfluxDB vs Grafana vs Telegraf) over a gaming session: the gate for [VictoriaMetrics](#victoriametrics-as-an-optional-local-backend) |
 | R2-14 | More hardware fixtures with semantic assertions | P3 | todo | |
 | R2-15 | Dependabot, branch rules, release recovery doc, test summaries, PS 7 leg | P3 | partial | repo settings applied 2026-12-08: fork-PR approval for all outside contributors, 14-day log retention; release recovery procedure documented |
 | R2-16 | Rebrand readiness review (no rename) | P4 | todo | |
