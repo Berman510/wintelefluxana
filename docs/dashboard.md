@@ -20,7 +20,11 @@ with more than one).
 
 Markers on every graph: **red** = crash-relevant Windows events (GPU driver faults, TDRs, WHEA,
 Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes,
-**purple** = benchmark sessions.
+**purple** = benchmark sessions, **grey region** = collection paused on purpose from the
+[tray](tray.md) (so the gap is not an outage). Each kind has a toggle at the top of the dashboard.
+
+The first row, **Legend & help** (collapsed: click it to open), explains these markers on the
+dashboard itself, with a short how-to and links to these guides.
 
 ## Layout
 
@@ -29,6 +33,7 @@ Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration chang
 | Row | What's in it |
 |---|---|
 | **Overview** | Game FPS / 1% low (sampled); counts of GPU driver faults, WHEA hardware errors, app crashes / power loss; suspected PCIe recoveries under load; best PCIe link per GPU; peak power with the GPU power limit. Peak-temperature and "% of time limited or throttling" bars. Gauges for peak VRAM, commit charge, RAM, CPU limit use, peak WireView pin current. |
+| **Legend & help** (collapsed) | What each marker means, how to use the dashboard, links to the docs and the project. |
 | **Collector & pipeline health** | See [below](#collector-health-can-i-trust-what-i-see). |
 | **Gaming** | FPS and frame time **per game**, and **CPU-bound vs GPU-bound** from PresentMon busy/wait times. |
 | **GPU** | Temperatures with the driver's slowdown threshold, power with the enforced power limit, clocks and core voltage, utilization, VRAM against the card's total, VRAM module temps, a **limit-reason timeline**, and **PCIe link health**. |

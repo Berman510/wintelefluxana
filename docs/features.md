@@ -69,7 +69,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Historical time range selection, time-series charts, stats, gauges, peak bars, state timelines and tables; per-panel descriptions explain units, normal behavior and limitations.
 - Peak or minimum aggregation for relevant sensor families (for example temperature peaks and voltage minima) rather than averaging all transients away. Events shorter than the sampling window can still be missed.
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
-- Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
+- Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
 - Optional separate compact case-display dashboard (see below).
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
 

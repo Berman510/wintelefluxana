@@ -143,4 +143,21 @@ Describe 'Dashboard markers (annotations)' {
             $a.target.tagsColumn | Should -Be "$($a.tagsColumn)"
         }
     }
+    It 'opens with a collapsed legend row that explains every marker and links the docs' {
+        $dir = Join-Path $TestDrive 'legend'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        & (Join-Path $Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx4080-intel.json') -OutFile (Join-Path $dir 'dash.json') 6>$null | Out-Null
+        $dash = Get-Content (Join-Path $dir 'dash.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $row = $dash.panels[0]
+        $row.type | Should -Be 'row'; $row.title | Should -BeLike 'Legend*'; $row.collapsed | Should -BeTrue
+        $row.gridPos.y | Should -Be 0
+        @($row.panels.type | Select-Object -Unique) | Should -Be @('text')
+        $text = ($row.panels | ForEach-Object { $_.options.content }) -join "`n"
+        foreach ($a in @($dash.annotations.list | Where-Object { $_.datasource.type -eq 'influxdb' })) { $text | Should -Match ([regex]::Escape("**$($a.name)**")) -Because "the legend explains the '$($a.name)' marker" }
+        # Rows named in the help exist; doc links point at files that exist.
+        $text | Should -Match ([regex]::Escape('**Collector & pipeline health**'))
+        @($dash.panels | Where-Object type -eq 'row' | ForEach-Object title) | Should -Contain "Collector & pipeline health - is this PC's telemetry complete?"
+        foreach ($m in [regex]::Matches($text, 'blob/master/(docs/[a-z-]+\.md)')) { Join-Path $Repo $m.Groups[1].Value | Should -Exist }
+        # Overview starts right below the one-line legend row.
+        ($dash.panels | Where-Object { $_.type -eq 'row' -and $_.title -like 'Overview*' }).gridPos.y | Should -Be 1
+    }
 }

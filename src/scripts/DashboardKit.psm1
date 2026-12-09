@@ -151,7 +151,7 @@ function New-DashboardLayout {
         }
         if (-not $lines.Count) { continue }
         $out += [ordered]@{ id = ++$rowId; type = 'row'; title = $row.Title; collapsed = [bool]$row.Collapsed; panels = @(); gridPos = [ordered]@{ h = 1; w = 24; x = 0; y = $y } }
-        $y++
+        $y++; $rowEnd = $y
         $rowPanels = @()
         foreach ($line in $lines) {
             $total = ($line | ForEach-Object { $_[1] } | Measure-Object -Sum).Sum
@@ -165,7 +165,8 @@ function New-DashboardLayout {
             }
             $y += $h
         }
-        if ($row.Collapsed) { $out[-1].panels = $rowPanels } else { $out += $rowPanels }
+        # A collapsed row takes one line; its panels keep the positions they open at.
+        if ($row.Collapsed) { $out[-1].panels = $rowPanels; $y = $rowEnd } else { $out += $rowPanels }
     }
     $out
 }

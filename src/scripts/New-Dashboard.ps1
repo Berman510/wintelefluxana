@@ -425,7 +425,39 @@ TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1, 
 ) @((Ov 'byName' 'Time' @{ 'custom.width' = 160 }))
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
+# Legend and help: a collapsed row at the top (one line until opened).
+$docs = 'https://github.com/Berman510/wintelefluxana/blob/master/docs'
+# Marker colours as symbols (this file stays ASCII): red, blue, purple circles and a grey square.
+$red, $blue, $purple, $grey = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C | ForEach-Object { [char]::ConvertFromUtf32($_) }
+TextP 1201 'Markers on the graphs' @"
+Vertical markers come from the toggles at the top of the dashboard; hover one for details.
+
+| Marker | Meaning |
+|---|---|
+| $red **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |
+| $blue **Configuration changes** | Driver, BIOS, Windows and hardware changes found automatically, and notes you add with ``Add-Annotation.ps1`` |
+| $purple **Benchmark sessions** | Start and end of each benchmark run, with its results |
+| $grey **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |
+
+Gaps with no marker mean nothing was collected: the PC was off or asleep, or the collector was not running. The **Collector & pipeline health** row says which.
+"@
+TextP 1202 'How to use this dashboard' @"
+- **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.
+- **Host** and **GPU** (top left): which PC and graphics card. One dashboard serves all your PCs.
+- **Investigating a crash or stutter:** set the range around it, check the **Overview** counts, then follow the markers down through the rows. ``Get-IncidentReport.ps1`` writes the same window up as a report.
+- **Did a change help?** Add a note before and after (``Add-Annotation.ps1``) or run benchmark sessions and compare them (``Compare-Benchmark.ps1``).
+- A panel saying **No data** has no reading of that kind in the range; panels your hardware never reports are left out.
+"@
+TextP 1203 'Links' @"
+- [Dashboard guide]($docs/dashboard.md): every row explained
+- [Full feature list]($docs/features.md)
+- [Benchmarks]($docs/benchmarks.md), [change tracking]($docs/annotations.md), [incident reports]($docs/incidents.md)
+- [Tray icon]($docs/tray.md), [alerting]($docs/alerting.md)
+- [Troubleshooting]($docs/troubleshooting.md)
+- [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues
+"@
 $layout = @(
+    @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
             @(@(101, 3, 4), @(102, 3, 4), @(103, 3, 4), @(104, 3, 4), @(105, 3, 4), @(106, 3, 4), @(107, 3, 4), @(108, 3, 4)),
             @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
