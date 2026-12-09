@@ -110,8 +110,9 @@ $targets = foreach ($p in @($dash.panels) + @($dash.panels | ForEach-Object { if
 $targets = @($targets)
 Write-Host "Dashboard: $($targets.Count) queries"
 $gpuRegex = [regex]::Escape('dGPU [#0]')
-function Expand-Query([string]$q, [string]$timeFilter) {
-    $q.Replace('${gpu:regex}', $gpuRegex).Replace('$timeFilter', $timeFilter).Replace('$__interval', '30s') `
+function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toMs) {
+    # As Grafana: the browser fills in ${__from}/${__to} (the dashboard time range, epoch ms) and the variables; the backend $timeFilter.
+    $q.Replace('${gpu:regex}', $gpuRegex).Replace('$timeFilter', $timeFilter).Replace('$__interval', '30s').Replace('${__from}', "$fromMs").Replace('${__to}', "$toMs") `
         -replace '/\^\$host\$/', "/^$hostName$/"
 }
 # Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
@@ -189,12 +190,13 @@ foreach ($v in $Versions) {
         "$($lines.Count) points"
     }
     $null = Test-Step "InfluxDB $v.x: every dashboard query runs" {
-        $tf = "time > now() - 30m"
+        $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $fromMs = $toMs - 30 * 60000
+        $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
         $errors = @(); $withData = @{}
         foreach ($t in $targets) {
             if (-not $withData.ContainsKey($t.Panel)) { $withData[$t.Panel] = $false }
             try {
-                $r = Invoke-WtfQuery -Connection $conn -Query (Expand-Query $t.Query $tf)
+                $r = Invoke-WtfQuery -Connection $conn -Query (Expand-Query $t.Query $tf $fromMs $toMs)
                 if ($r.PSObject.Properties['series'] -and $r.series) { $withData[$t.Panel] = $true }
             } catch { $errors += "panel $($t.Panel) '$($t.Title)' $($t.RefId): $(Get-HttpErrorText $_)" }
         }
@@ -203,6 +205,33 @@ foreach ($v in $Versions) {
         Assert (-not $noData.Count) "no data in panels $($noData -join ', ')"
         $n = @($withData.Values | Where-Object { $_ }).Count
         "$($targets.Count) queries, 0 errors, $n of $($withData.Count) panels with data"
+    }
+    $null = Test-Step "InfluxDB $v.x: telemetry coverage panel is exact (partial minutes, gaps, interval)" {
+        # A host with one sample every 10 s (the dashboard's collection interval) over 20 min, except a 5-minute gap.
+        # Ranges that start and end mid-minute must read the real share of time with data: the old per-minute bucket
+        # average read 80% for a fully covered 5-minute range.
+        $cov = @($targets | Where-Object Panel -eq 1003)[0].Query; Assert ([bool]$cov) 'no coverage panel'
+        $t0 = [DateTimeOffset]::UtcNow.AddMinutes(-40); $t0 = $t0.AddTicks(-($t0.UtcTicks % [TimeSpan]::TicksPerMinute)).AddSeconds(5)
+        $pts = foreach ($i in 0..119) { if ($i -lt 60 -or $i -ge 90) { "win_system,host=IT-COVERAGE System_Up_Time=$i $(($t0.AddSeconds(10 * $i)).ToUnixTimeMilliseconds() * 1000000)" } }
+        Write-WtfPoint -Connection $conn -Lines @($pts); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        $read = { param([DateTimeOffset]$a, [DateTimeOffset]$b)
+            $f = $a.ToUnixTimeMilliseconds(); $e = $b.ToUnixTimeMilliseconds()
+            $q = (Expand-Query $cov "time >= $($f)ms and time <= $($e)ms" $f $e) -replace [regex]::Escape("/^$hostName$/"), '/^IT-COVERAGE$/'
+            $r = Invoke-WtfQuery -Connection $conn -Query $q
+            if ($r.PSObject.Properties['series'] -and $r.series) { [double]$r.series[0].values[0][1] } else { $null } }
+        $cases = @(
+            @{ N = 'full 5 min, mid-minute edges'; A = 37; S = 300; Lo = 96.6; Hi = 103.4 }
+            @{ N = 'full 90 s, mid-minute edges'; A = 23; S = 90; Lo = 88.8; Hi = 111.2 }
+            @{ N = 'half gap: 10 min from minute 5'; A = 300; S = 600; Lo = 49; Hi = 52 }
+            @{ N = 'only the gap'; A = 610; S = 280; Lo = $null; Hi = $null }
+            @{ N = 'whole 20 min'; A = 0; S = 1200; Lo = 74; Hi = 76 })
+        $bad = foreach ($c in $cases) {
+            $got = & $read $t0.AddSeconds($c.A) $t0.AddSeconds($c.A + $c.S)
+            $ok = if ($null -eq $c.Lo) { $null -eq $got -or $got -eq 0 } else { $null -ne $got -and $got -ge $c.Lo -and $got -le $c.Hi }
+            if (-not $ok) { "$($c.N): got $got, expected $(if ($null -eq $c.Lo) { 'no data or 0' } else { "$($c.Lo)..$($c.Hi)" })" }
+        }
+        Assert (-not @($bad).Count) ($bad -join ' | ')
+        "$($cases.Count) ranges"
     }
     $null = Test-Step "InfluxDB $v.x: every alert rule query runs" {
         $errors = @()
@@ -327,9 +356,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $from = [string][long](([DateTimeOffset]$end.AddMinutes(-25)).ToUnixTimeMilliseconds()); $to = [string][long](([DateTimeOffset]$end.AddMinutes(1)).ToUnixTimeMilliseconds())
         $errors = @()
         foreach ($t in $targets) {
-            # Grafana's backend expands $timeFilter and $__interval; the browser fills in the dashboard variables. Nothing else is
+            # Grafana's backend expands $timeFilter and $__interval; the browser fills in the dashboard variables and ${__from}/${__to}. Nothing else is
             # substituted here: a macro Grafana does not expand (as $__range_s in Grafana 13) must fail this test.
-            $q = $t.Query.Replace('${gpu:regex}', $gpuRegex) -replace '/\^\$host\$/', "/^$hostName$/"
+            $q = $t.Query.Replace('${gpu:regex}', $gpuRegex).Replace('${__from}', $from).Replace('${__to}', $to) -replace '/\^\$host\$/', "/^$hostName$/"
             $req = @{ from = $from; to = $to; queries = @(@{ refId = 'A'; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = $q; rawQuery = $true; resultFormat = $t.Format; intervalMs = 30000; maxDataPoints = 500 }) }
             try {
                 $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))
