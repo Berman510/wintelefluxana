@@ -28,8 +28,7 @@ param(
     [string]$Repository = $env:GITHUB_REPOSITORY,
     [string]$Branch = 'master',
     [string]$OutDir = 'dist',
-    [string[]]$RequiredJobs = @('Unit tests and lint', 'Integration (InfluxDB 1/2/3, Grafana)',
-        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples'),
+    [string[]]$RequiredJobs,     # default: Get-ReleaseRequiredJob (every CI job)
     [switch]$SkipCiArtifactCheck,
     [switch]$DryRun
 )
@@ -37,6 +36,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
 if (-not $Repository) { throw 'Set -Repository or GITHUB_REPOSITORY (owner/name).' }
+if (-not $RequiredJobs) { $RequiredJobs = Get-ReleaseRequiredJob }
 if (-not $env:GH_TOKEN) { $env:GH_TOKEN = & { $ErrorActionPreference = 'Continue'; "$(& gh auth token 2>$null)".Trim() } }   # local dry runs
 
 function Write-Output2 { param([string]$Name, [string]$Value) if ($env:GITHUB_OUTPUT) { "$Name=$Value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 } }
@@ -76,7 +76,7 @@ if ($FromMergedPullRequest) {
             try { Invoke-Gh @('run', 'download', "$($r.id)", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
                   $f = Join-Path $dl 'tested-tree.txt'; if (Test-Path $f) { $tested = (Get-Content -LiteralPath $f -Raw).Trim() } } catch { $why += "run $($r.id): no release-checksum artifact"; continue }
             $rj = @((Invoke-Gh @('api', "repos/$Repository/actions/runs/$($r.id)/jobs?per_page=100") -Json).jobs)
-            $p = @(Test-PullRequestRunTrust -Run $r -Jobs $rj -Repository $Repository -TestedTree $tested -Tree $tree -RequiredJobs $RequiredJobs)
+            $p = @(Test-PullRequestRunTrust -Run $r -Jobs $rj -Repository $Repository -TestedTree $tested -Tree $tree -HeadSha "$($pr.head.sha)" -RequiredJobs $RequiredJobs)
             if (-not $p.Count) { $found = $r; break }
             $why += "run $($r.id): $($p -join '; ')"
         }
@@ -123,10 +123,8 @@ if (-not $SkipCiArtifactCheck) {
     $dl = Join-Path ([IO.Path]::GetTempPath()) "wtf-ci-$CiRunId"
     if (Test-Path $dl) { Remove-Item $dl -Recurse -Force }
     Invoke-Gh @('run', 'download', "$CiRunId", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
-    $ci = @(Get-ChildItem -LiteralPath $dl -Filter "wintelefluxana-$version.zip.sha256")
-    if (-not $ci.Count) { throw "The CI run's release-checksum artifact has no wintelefluxana-$version.zip.sha256 (version mismatch)." }
-    $ciHash = (Get-Content -LiteralPath $ci[0].FullName -Raw).Split(' ')[0].Trim().ToLower()
-    if ($ciHash -ne $zipHash) { throw "Rebuilt ZIP ($zipHash) differs from the one CI tested ($ciHash); not publishing." }
+    $bad = @(Test-ReleaseChecksum -ArtifactDir $dl -Version $version -ZipHash $zipHash)
+    if ($bad.Count) { throw "Not publishing: $($bad -join '; ')." }
     Write-Host "Rebuilt ZIP matches the CI-tested package: $zipHash"
 }
 

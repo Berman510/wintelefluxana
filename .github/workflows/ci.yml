@@ -12,11 +12,12 @@ permissions:
   contents: read
 
 # Pull requests: a new push cancels the run still going for the older commit, so only the newest
-# commit is tested. master: runs queue and always finish. A merge's run decides its release, and a
-# later docs-only merge (long jobs skipped) cannot release a version, so cancelling a master run
-# could lose the release of a VERSION bump.
+# commit is tested. master (and manual runs): one group per commit, so no run is cancelled or
+# replaced while pending (a shared group keeps only one pending run). A merge's run decides its
+# release when the fast path cannot, and a later docs-only merge (long jobs skipped) cannot release
+# a version, so losing a master run could lose the release of a VERSION bump.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Changes that cannot affect what is tested or built (Markdown, LICENSE, the wiki workflow) skip
@@ -158,7 +159,8 @@ jobs:
           $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
           $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
           $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
-          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
           key: ${{ steps.dlkey.outputs.key }}
@@ -225,7 +227,8 @@ jobs:
           $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
           $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
           $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
-          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
           key: ${{ steps.dlkey.outputs.key }}

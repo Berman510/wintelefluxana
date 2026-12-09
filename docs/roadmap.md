@@ -31,6 +31,10 @@ Reconciled 2026-12-08 with the third review. P0 (release readiness) is done:
 
 Now (in order):
 
+**1.3.0 is merged but not yet published.** The `master` CI run for its merge (cfc393c) missed the
+download cache (the old key) and two jobs ran out of time, so the release was skipped. It is
+released with the next merge to `master`; items marked "(1.3.0)" ship then.
+
 1. ~~Keep HWiNFO running when its window is closed~~ **done (1.3.0):** the installer offers HWiNFO's "Minimize Sensors instead of closing" (`MinimalizeSensorsClose=1`, seen written by HWiNFO 8.60), or gives a tip when HWiNFO already runs; the not-running message says collection stopped.
 2. ~~Network row~~ **done (1.3.0):** throughput per physical adapter, peak, errors/discards, link speed (new `Current Bandwidth` counter: Telegraf's `net` input reports `speed=-1` on Windows). Checked against a real PC's data and loaded into its Grafana.
 3. **Third review, correctness:**
@@ -44,21 +48,23 @@ Now (in order):
 8. ~~Hardware fixtures (R2-14)~~ **done (1.3.0):** a real Intel Core i9-12900K + RTX 4080 profile, rebuilt from that PC's InfluxDB history, plus synthetic Radeon and laptop profiles, with tests of what each gets. The real Intel data found three bugs, fixed: core thermal throttling is reported per core (the Overview, the CPU throttling timeline and the incident report missed it), and E-core effective clocks and E-core threads were not matched. AMD GPUs now show their throttle reasons.
 9. ~~Hygiene~~ **done (1.3.0):** README claims checked against evidence (R2-12.4, [operations](operations.md#what-has-been-verified-and-how)), installer questions documented (R2-12.3), badges (R2-12.2), Dependabot for Actions and the Compose images (now pinned by digest), a PowerShell 7 test job (it found five incompatibilities, fixed), test summaries on the run page, SBOM checks with dependency classes (R2-11.4).
 
-Then (agreed 2026-12-08):
-1. **R2-6.7** interrupted benchmark across a real reboot (the tray makes benchmarks one click away, so this must be solid first).
-2. ~~CI download cache~~ **done:** it was keyed on the whole `dependencies.json`, so an unrelated change (the Compose image digests in 1.3.0) missed the cache and the local stack job ran out of time downloading Grafana. Now keyed on the pinned downloads only (name, URL, SHA-256), with the newest cache restored on a miss (every file is SHA-256 checked anyway).
-   - ~~**Faster releases**~~ **done:** a merge whose exact file tree its pull request's CI tested is released from that run within minutes, instead of waiting about 30 minutes for CI on `master` to repeat the same tests (`Test-PullRequestRunTrust`; [development](development.md#releases)). Checked on the 1.3.0 merge: the squash commit's tree equals the tree PR #9's checks tested.
-3. **[System tray app](#system-tray-app-planned)**: design, then build.
+Then (agreed 2026-12-08; order confirmed by the PR #10 review):
+1. ~~**PR #10 review fixes**~~ **done:** the malformed `ci.yml` (checked with actionlint 1.7.12); the installation ZIP now depends only on the file tree and version, so identical trees build identical bytes (tested with two commits); one required-job list for releases, every CI job, tested against `ci.yml`; a CI concurrency group per `master` commit (a shared group drops pending runs); exact workflow-path and PR-head checks for the fast path; `get.ps1` hardened ([security](security.md#the-one-line-installer-irm-getps1--iex)).
+2. **R2-6.7** interrupted benchmark across a real reboot (the tray makes benchmarks one click away, so this must be solid first; the reboot time is the user's choice).
+3. ~~CI download cache~~ **done:** it was keyed on the whole `dependencies.json`, so an unrelated change (the Compose image digests in 1.3.0) missed the cache and the local stack job ran out of time downloading Grafana. Now keyed on the pinned downloads only (name, URL, SHA-256), with the newest cache restored on a miss (every file is SHA-256 checked anyway).
+   - **Faster releases: built, partially validated.** A merge whose exact file tree its pull request's CI tested is released from that run within minutes, instead of waiting about 30 minutes for CI on `master` to repeat the same tests (`Test-PullRequestRunTrust`; [development](development.md#releases)). Checked on the 1.3.0 merge: the squash commit's tree equals the tree PR #9's checks tested, and a test builds identical ZIPs from two commits with the same tree. Not yet exercised end to end: done only when a real merge is published through the fast path (a dry run does not count).
+4. **[System tray app](#system-tray-app-planned)**: design done ([tray-design](tray-design.md)); next phase 1 (the tray alone, no broker), validated on this PC (status file permissions, field allow-list, safe Settings launch); then the phase 2 named-pipe security proof of concept. No database actions before the real Windows privilege-boundary tests pass.
 
-Later: R2-10 multi-host consistency; R2-11.3 screenshot packaging and a case display screenshot; a test of uninstalling next to another Telegraf service; P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
+Later: alert rules set up by the installer (`-GrafanaAlerts` for `-Local`: the rules file in Grafana's provisioning folder, an optional contact point such as a Home Assistant webhook, "HWiNFO data stopped" left out with HWiNFO Free; the rules exist today in `scripts\New-GrafanaAlerts.ps1` but are never installed); `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries as write access (their mask includes `Modify`, which contains the read bits: stricter than needed, not unsafe; `get.ps1` uses the exact write bits); R2-10 multi-host consistency; R2-11.3 screenshot packaging and a case display screenshot; a test of uninstalling next to another Telegraf service; P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
 
 ### System tray app (planned)
 
 A small menu in the notification area as a frontend to what the scripts already do. Decided:
 
-- **PowerShell first** (a WinForms tray icon), no compiled binary. Code signing only if an .exe
-  comes later: SignPath Foundation needs proof of wide adoption the project does not have yet;
-  Microsoft's Trusted Signing (about $10/month) is the route then.
+- **PowerShell first** (a WinForms tray icon), no compiled binary. Authenticode signing of the
+  PowerShell scripts and modules stays on the roadmap on its own merits, whether or not an .exe
+  comes later; not a phase 1 blocker. SignPath Foundation needs proof of wide adoption the project
+  does not have yet; Microsoft's Trusted Signing (about $10/month) is the likely route.
 - **Optional in the installer** (a wizard question and a switch, off by default for
   `-NonInteractive`), removed by the uninstaller like everything else.
 - **Runs as the signed-in user, never elevated**, and never sees a credential (see the design).

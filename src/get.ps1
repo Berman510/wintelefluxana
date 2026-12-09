@@ -12,12 +12,18 @@ With installer options (any of install.ps1's):
 The release build writes its version and the SHA-256 of its ZIP into the get.ps1 it publishes. So
 get.ps1 from a release installs exactly that release's ZIP, checked against that hash.
 
-The ZIP is extracted to C:\Program Files\wintelefluxana\setup, which only administrators can change,
-replacing an earlier copy there. Then install.ps1 (or uninstall.ps1 with -Uninstall) runs in a new
-Windows PowerShell process with the options given here, in this window. The setup folder stays, so
-.\install.ps1 -Upgrade, the scripts and the uninstaller remain available.
+The ZIP is hashed and extracted from one open handle that nothing else can write to meanwhile, so
+the bytes extracted are the bytes checked. It is extracted to C:\Program Files\wintelefluxana\setup:
+before anything runs elevated, the folder above it must be changeable only by administrators and
+no folder on the way may be a link or junction, and the extracted files are checked the same way.
+An earlier copy there is replaced only if it is one of ours with no links in it; it is moved aside
+first and put back if the new one cannot be moved in. Then install.ps1 (or uninstall.ps1 with
+-Uninstall) runs in a new Windows PowerShell process (from the Windows folder, not from PATH) with
+the options given here, in this window. The setup folder stays, so .\install.ps1 -Upgrade, the
+scripts and the uninstaller remain available.
 
-This file never calls exit: piped into iex it runs in your own window.
+This file does not verify the release's build attestation: see docs/security.md to check a
+download before running it. It never calls exit: piped into iex it runs in your own window.
 
 .PARAMETER Uninstall
 Runs uninstall.ps1 of the downloaded release instead of install.ps1. The setup folder is removed afterwards when that succeeds.
@@ -47,13 +53,55 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
     if (-not $Version) { $Version = $ownVersion }
     if (-not $Version) { throw 'This get.ps1 is the repository copy and has no version: pass -Version, or use the one published with a release.' }
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version '$Version' is not MAJOR.MINOR.PATCH." }
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $isAdmin = ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin -and -not $DownloadOnly) {
         throw 'Run this in an elevated PowerShell: right-click PowerShell (or Terminal) > Run as administrator, then paste the same line again. Installing a Windows service needs it.'
     }
     # Windows PowerShell 5.1 on older Windows may not offer TLS 1.2 by default (GitHub requires it).
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+    # ---- small, standalone versions of the installer's path checks (nothing is installed yet to import)
+    # Who may change what runs elevated: SYSTEM, Administrators, TrustedInstaller. Not this user's own
+    # account: its processes that are not elevated could change it too.
+    $adminSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    # Only rights that change something (Modify also contains the read bits). 0x50000000: generic all/write.
+    $writeRights = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x50000000
+    $replaceRights = [int][Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x10000000
+    $adminsSid = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+    $isLink = { param([string]$p) ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) -ne 0 }
+    $exists = { param([string]$p) [IO.File]::Exists($p) -or [IO.Directory]::Exists($p) }
+    # The first existing component of $p (itself or a folder above it, below the drive root) that is a link or junction.
+    $linkIn = { param([string]$p)
+        $p = [IO.Path]::GetFullPath($p).TrimEnd('\')
+        while ($p -and $p.Length -gt 3) { if ((& $exists $p) -and (& $isLink $p)) { return $p }; $p = [IO.Path]::GetDirectoryName($p) }
+    }
+    # A reason why someone other than an administrator could change $p ($Rights), or nothing.
+    $aclProblem = { param([string]$p, $Rights)
+        $acl = Get-Acl -LiteralPath $p
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin $adminSids) { return "$p is owned by $($acl.Owner)" }
+        foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+            if ($r.IdentityReference.Value -in $adminSids -or $r.IdentityReference.Value -eq 'S-1-3-0') { continue }   # CREATOR OWNER: new children only
+            if (([int]$r.FileSystemRights -band $Rights) -ne 0) {
+                $who = try { $r.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $r.IdentityReference.Value }
+                return "$p can be changed by $who ($($r.FileSystemRights))"
+            }
+        }
+    }
+    # Deletes a folder tree without entering a link or junction (links are removed as links).
+    $removeTree = { param([string]$d)
+        foreach ($e in [IO.Directory]::GetFileSystemEntries($d)) {
+            $a = [IO.File]::GetAttributes($e)
+            if ($a -band [IO.FileAttributes]::ReparsePoint) { if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($e, $false) } else { [IO.File]::Delete($e) } }
+            elseif ($a -band [IO.FileAttributes]::Directory) { & $removeTree $e }
+            else { if ($a -band [IO.FileAttributes]::ReadOnly) { [IO.File]::SetAttributes($e, ($a -band -bnot [IO.FileAttributes]::ReadOnly)) }; [IO.File]::Delete($e) }
+        }
+        [IO.Directory]::Delete($d, $false)
+    }
+
+    $Destination = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
     $base = if ($BaseUrl) { $BaseUrl.TrimEnd('/') } else { "$repoUrl/releases/download/v$Version" }
     $zipName = "wintelefluxana-$Version.zip"
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('wtf-get-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -69,31 +117,85 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
             & $fetch "$base/$zipName.sha256" "$zip.sha256"
             ([IO.File]::ReadAllText("$zip.sha256").Trim() -split '\s+')[0]
         }
-        $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-        if ($got -ne $want) { throw "Checksum mismatch for ${zipName}: got $got, expected $want. Nothing was installed; try again later." }
-        Write-Host "    SHA-256 verified ($($got.ToLower()))"
-        Unblock-File -LiteralPath $zip
 
-        # Extract next to the destination (same volume), then swap it in.
+        # Where it goes: no links on the way; if it will run elevated, only administrators can change the folder above it.
+        $link = & $linkIn $Destination
+        if ($link) { throw "$link is a link or junction; nothing was changed. Pass -Destination with another folder." }
         $parent = Split-Path -Parent $Destination
-        if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-        $stage = "$Destination.new-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
-        Expand-Archive -LiteralPath $zip -DestinationPath $stage
+        if (-not (& $exists $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        if (-not $DownloadOnly) {
+            # A folder this elevated user created (now or by an earlier run) can be owned by their own
+            # account, depending on Windows policy: hand it to Administrators, then check its access list.
+            $pa = Get-Acl -LiteralPath $parent
+            if ($pa.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $me.User.Value) { $pa.SetOwner($adminsSid); Set-Acl -LiteralPath $parent -AclObject $pa }
+            $why = & $aclProblem $parent $writeRights
+            $a = Split-Path -Parent $parent
+            while (-not $why -and $a) { if (& $exists $a) { $why = & $aclProblem $a $replaceRights }; $next = Split-Path -Parent $a; if ($next -eq $a) { break }; $a = $next }
+            if ($why) { throw "Not installing into ${Destination}: $why. Code run as administrator must be changeable only by administrators. Use the default folder, or one under C:\Program Files." }
+        }
+
+        # Hash and extract from the same handle, which nobody can write to meanwhile: the bytes checked are the bytes extracted.
+        $fs = [IO.File]::Open($zip, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $got = -join ($sha.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+            if ($got -ne "$want".ToLower()) { throw "Checksum mismatch for ${zipName}: got $got, expected $("$want".ToLower()). Nothing was installed; try again later." }
+            Write-Host "    SHA-256 verified ($got)"
+            $fs.Position = 0
+            Add-Type -AssemblyName System.IO.Compression
+            # Extract next to the destination (same volume, same protection), then swap it in.
+            $stage = "$Destination.new-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
+            [void][IO.Directory]::CreateDirectory($stage)
+            $root = [IO.Path]::GetFullPath($stage).TrimEnd('\') + '\'
+            $za = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Read, $true)
+            try {
+                foreach ($e in $za.Entries) {
+                    $target = [IO.Path]::GetFullPath((Join-Path $root $e.FullName))
+                    if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "$zipName has an entry outside its folder ($($e.FullName)); nothing was installed." }
+                    if (-not $e.Name) { [void][IO.Directory]::CreateDirectory($target); continue }
+                    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                    $in = $e.Open()
+                    try { $out = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None); try { $in.CopyTo($out) } finally { $out.Dispose() } } finally { $in.Dispose() }
+                }
+                if (-not $DownloadOnly) {
+                    # Owned by Administrators, not by this user (who would own them under some Windows policies).
+                    foreach ($x in @(Get-ChildItem -LiteralPath $stage -Recurse -Force) + @(Get-Item -LiteralPath $stage -Force)) {
+                        $s = Get-Acl -LiteralPath $x.FullName; $s.SetOwner($adminsSid); Set-Acl -LiteralPath $x.FullName -AclObject $s
+                    }
+                }
+            } finally { $za.Dispose() }
+        } finally { $fs.Dispose() }
         $new = Join-Path $stage 'wintelefluxana'
         if (-not (Test-Path -LiteralPath (Join-Path $new 'install.ps1'))) { throw "$zipName does not contain wintelefluxana\install.ps1." }
-        if (Test-Path -LiteralPath $Destination) {
-            # Only an earlier copy of ours is replaced, and never through a link.
-            $old = Get-Item -LiteralPath $Destination -Force
+
+        if (& $exists $Destination) {
+            # Only an earlier copy of ours is replaced, and never through a link. It is moved aside, not
+            # deleted, until the new one is in place.
             $ours = (Test-Path -LiteralPath (Join-Path $Destination 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $Destination 'VERSION'))
             $links = @(Get-ChildItem -LiteralPath $Destination -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue)
-            if (($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $links.Count -or -not $ours) {
+            if ((& $isLink $Destination) -or $links.Count -or -not $ours) {
                 throw "$Destination exists but is not an earlier wintelefluxana setup folder (or contains links); nothing was changed. Pass -Destination with another folder."
             }
-            Remove-Item -LiteralPath $Destination -Recurse -Force
+            $previous = "$Destination.old-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
+            [IO.Directory]::Move($Destination, $previous)
+            try { [IO.Directory]::Move($new, $Destination) }
+            catch { [IO.Directory]::Move($previous, $Destination); throw "Could not put the new setup folder in place; the previous one is unchanged. $($_.Exception.Message)" }
+            try { & $removeTree $previous } catch { Write-Warning "The previous setup folder could not be removed: $previous ($($_.Exception.Message))" }
+        } else {
+            [IO.Directory]::Move($new, $Destination)
         }
-        Move-Item -LiteralPath $new -Destination $Destination
         Write-Host "    Extracted to $Destination"
         if ($DownloadOnly) { Write-Host "Ready: cd '$Destination', then .\install.ps1" -ForegroundColor Green; return }
+
+        # What is about to run as administrator: no links, and only administrators can change any of it.
+        $todo = New-Object System.Collections.Generic.Stack[string]; $todo.Push($Destination)
+        while ($todo.Count) {
+            $p = $todo.Pop()
+            if (& $isLink $p) { throw "Not running the installer: $p is a link or junction." }
+            $why = & $aclProblem $p $writeRights
+            if ($why) { throw "Not running the installer: $why." }
+            if ([IO.Directory]::Exists($p)) { foreach ($c in [IO.Directory]::GetFileSystemEntries($p)) { $todo.Push($c) } }
+        }
 
         # Rebuild the options as PowerShell source: names as given, every value single-quoted, and
         # -Switch:$false (which arrives as '-Switch:' and 'False') as a real boolean.
@@ -109,19 +211,21 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
         $entry = Join-Path $Destination $(if ($Uninstall) { 'uninstall.ps1' } else { 'install.ps1' })
         $cmd = "Set-Location -LiteralPath '$($Destination.Replace("'", "''"))'; & '$($entry.Replace("'", "''"))' $($parts -join ' '); exit `$LASTEXITCODE"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
+        # Windows PowerShell from the Windows folder (not whatever powershell.exe PATH finds first).
+        $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+        & $winPs -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
         $code = $LASTEXITCODE
         if ($Uninstall -and $code -eq 0) {
-            Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (& $isLink $Destination)) { try { & $removeTree $Destination } catch { Write-Warning "Could not remove ${Destination}: $($_.Exception.Message)" } }
             $p = Split-Path -Parent $Destination
-            if ((Test-Path -LiteralPath $p) -and -not @(Get-ChildItem -LiteralPath $p -Force).Count) { Remove-Item -LiteralPath $p -Force }
+            if ((Test-Path -LiteralPath $p) -and -not (& $isLink $p) -and -not @(Get-ChildItem -LiteralPath $p -Force).Count) { [IO.Directory]::Delete($p, $false) }
         } elseif ($code) {
             Write-Warning "$(Split-Path -Leaf $entry) exited with code $code. The files are in $Destination (cd there to run it again)."
         } else {
             Write-Host "The installer and its scripts are in $Destination (e.g. .\install.ps1 -Upgrade, .\uninstall.ps1)." -ForegroundColor DarkGray
         }
     } finally {
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $tmp) { try { & $removeTree $tmp } catch { Write-Verbose "Temporary folder left: $tmp" } }
+        if ($stage -and (Test-Path -LiteralPath $stage)) { try { & $removeTree $stage } catch { Write-Verbose "Staging folder left: $stage" } }
     }
 } @args
