@@ -254,6 +254,8 @@ the suggested value):
 .\install.ps1
 ```
 
+![The install wizard's first question](images/install-wizard.png)
+
 Or pass everything as flags (the same flags also pre-fill the questions when you add `-Interactive`):
 
 ```powershell
