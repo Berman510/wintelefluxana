@@ -156,7 +156,13 @@ Describe 'Dashboard markers (annotations)' {
         # Rows named in the help exist; doc links point at files that exist.
         $text | Should -Match ([regex]::Escape('**Collector & pipeline health**'))
         @($dash.panels | Where-Object type -eq 'row' | ForEach-Object title) | Should -Contain "Collector & pipeline health - is this PC's telemetry complete?"
-        foreach ($m in [regex]::Matches($text, 'blob/master/(docs/[a-z-]+\.md)')) { Join-Path $Repo $m.Groups[1].Value | Should -Exist }
+        $refs = [regex]::Matches($text, 'wintelefluxana/blob/([^/]+)/(docs/[a-z-]+\.md)')
+        $refs.Count | Should -BeGreaterThan 5
+        $ver = (Get-Content (Join-Path $Repo 'src\VERSION') -TotalCount 1).Trim()
+        foreach ($m in $refs) {
+            $m.Groups[1].Value | Should -Be "v$ver" -Because 'links point at the docs of the version that generated the dashboard'
+            Join-Path $Repo $m.Groups[2].Value | Should -Exist
+        }
         # Overview starts right below the one-line legend row.
         ($dash.panels | Where-Object { $_.type -eq 'row' -and $_.title -like 'Overview*' }).gridPos.y | Should -Be 1
     }
