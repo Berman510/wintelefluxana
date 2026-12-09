@@ -458,6 +458,15 @@ $annotations = @(
         query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
         textColumn = 'text'; tagsColumn = 'benchmark,status' }
 )
+# Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
+# top-level query/textColumn/tagsColumn only when a `target` exists without a query, so without
+# this no marker is drawn. Same shape as the plugin's own conversion, plus rawQuery (otherwise the
+# backend builds the query from empty builder fields and InfluxDB rejects it); the top-level fields stay
+# for older Grafana versions.
+foreach ($an in $annotations) {
+    $an.target = [ordered]@{ refId = 'Anno'; query = $an.query; rawQuery = $true; queryType = 'tags'; fromAnnotations = $true
+        textColumn = "$($an.textColumn)"; tagsColumn = "$($an.tagsColumn)"; titleColumn = "$($an.titleColumn)"; timeEndColumn = ''; name = $an.name }
+}
 $variables = @(
     (New-DatasourceVariable $Datasource)
     (New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"')
