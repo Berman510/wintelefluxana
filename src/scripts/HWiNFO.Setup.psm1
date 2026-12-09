@@ -123,9 +123,11 @@ function Copy-HwinfoFileAccess {
     # replacement is never readable or writable by more accounts than the INI itself.
     param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
     $sd = New-Object Security.AccessControl.FileSecurity
-    $sd.SetSecurityDescriptorSddlForm(([IO.File]::GetAccessControl($From)).GetSecurityDescriptorSddlForm('Access'))
+    $core = $PSVersionTable.PSEdition -eq 'Core'     # .NET: extension methods; .NET Framework: static methods
+    $cur = if ($core) { [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]$From) } else { [IO.File]::GetAccessControl($From) }
+    $sd.SetSecurityDescriptorSddlForm($cur.GetSecurityDescriptorSddlForm('Access'))
     $sd.SetAccessRuleProtection($true, $true)
-    [IO.File]::SetAccessControl($To, $sd)
+    if ($core) { [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]$To, $sd) } else { [IO.File]::SetAccessControl($To, $sd) }
 }
 
 function Set-HwinfoIniValue {

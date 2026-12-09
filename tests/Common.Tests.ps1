@@ -293,7 +293,7 @@ Describe 'Protected install directory' {
         $dir = Join-Path $script:root $levels[-1]
         New-ProtectedInstallDirectory -Path $dir | Should -BeNullOrEmpty
         foreach ($d in $levels | ForEach-Object { Join-Path $script:root $_ }) {
-            $acl = [IO.Directory]::GetAccessControl($d)     # (Get-Acl needs read access a non-elevated owner lacks)
+            $acl = if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]$d) } else { [IO.Directory]::GetAccessControl($d) }     # (Get-Acl needs read access a non-elevated owner lacks)
             $acl.AreAccessRulesProtected | Should -BeTrue -Because $d
             $sids = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
             $sids | Should -Be @('S-1-5-18', 'S-1-5-32-544') -Because $d
@@ -422,7 +422,8 @@ Describe 'Install manifest' {
         $r = Read-WtfManifest -Path $p
         $r.product | Should -Be 'wintelefluxana'
         $r.services[0].name | Should -Be 'wintelefluxana-telegraf'
-        $r.updatedAt | Should -Match 'Z$|[+-]\d\d:\d\d$'
+        # PowerShell 7's ConvertFrom-Json turns ISO dates into DateTime; Windows PowerShell keeps the string.
+        if ($r.updatedAt -is [datetime]) { $r.updatedAt.Kind | Should -Be 'Utc' } else { $r.updatedAt | Should -Match 'Z$|[+-]\d\d:\d\d$' }
     }
     It 'refuses to write a credential field' {
         $d = New-TestDirectory 'man2'

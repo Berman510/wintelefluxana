@@ -12,7 +12,9 @@
 $ErrorActionPreference = 'Stop'
 
 if (-not ('WTF.HwinfoShm2' -as [type])) {
-    Add-Type -ReferencedAssemblies System.Core -TypeDefinition @'
+    # Windows PowerShell needs System.Core named; in PowerShell 7 naming any assembly would replace the default references.
+    $refs = @{}; if ($PSVersionTable.PSEdition -ne 'Core') { $refs.ReferencedAssemblies = 'System.Core' }
+    Add-Type @refs -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.IO.MemoryMappedFiles;

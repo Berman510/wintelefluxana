@@ -129,8 +129,15 @@ function New-RestrictedDirectory {
     param([Parameter(Mandatory)][string]$Path, [switch]$SkipAcl)
     if ($SkipAcl) { [void][IO.Directory]::CreateDirectory($Path); return (Get-Item -LiteralPath $Path) }
     if (Test-Path -LiteralPath $Path) { Set-Acl -LiteralPath $Path -AclObject (New-AdminOnlySecurity -Directory) }
-    else { [void][IO.Directory]::CreateDirectory($Path, (New-AdminOnlySecurity -Directory)) }
+    else { New-DirectoryWithSecurity $Path (New-AdminOnlySecurity -Directory) }
     Get-Item -LiteralPath $Path
+}
+
+function New-DirectoryWithSecurity([string]$Path, $Security) {
+    # The ACL is applied as the folder is created. .NET Framework (Windows PowerShell) has the
+    # CreateDirectory overload; .NET (PowerShell 7) has the same as an extension method.
+    if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]$Path, $Security) }
+    else { [void][IO.Directory]::CreateDirectory($Path, $Security) }
 }
 
 if (-not ('Wtf.NativeFile' -as [type])) {
@@ -307,7 +314,7 @@ function New-ProtectedInstallDirectory {
     $missing = New-Object System.Collections.Generic.List[string]
     $p = $full
     while ($p -and -not (Test-Path -LiteralPath $p)) { $missing.Insert(0, $p); $p = Split-Path -Parent $p }
-    foreach ($m in $missing) { [void][IO.Directory]::CreateDirectory($m, (New-AdminOnlySecurity -Directory)) }
+    foreach ($m in $missing) { New-DirectoryWithSecurity $m (New-AdminOnlySecurity -Directory) }
     if ($missing.Count) { return $null }
     $why = Test-AdminOnlyAcl -Path $full -Explain
     if (-not $why) { return $null }

@@ -62,9 +62,11 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
     try {
         Write-Host "Downloading wintelefluxana $Version" -ForegroundColor Cyan
         $zip = Join-Path $tmp $zipName
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$zipName" -OutFile $zip
+        # file:// (tests, offline mirrors): PowerShell 7's Invoke-WebRequest only does http(s).
+        $fetch = { param($u, $out) $uri = [uri]$u; if ($uri.IsFile) { Copy-Item -LiteralPath $uri.LocalPath -Destination $out } else { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $out } }
+        & $fetch "$base/$zipName" $zip
         $want = if ($Version -eq $ownVersion -and $ownSha256) { $ownSha256 } else {
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/$zipName.sha256" -OutFile "$zip.sha256"
+            & $fetch "$base/$zipName.sha256" "$zip.sha256"
             ([IO.File]::ReadAllText("$zip.sha256").Trim() -split '\s+')[0]
         }
         $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
