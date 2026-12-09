@@ -3,16 +3,19 @@
 [![CI](https://github.com/Berman510/wintelefluxana/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Berman510/wintelefluxana/actions/workflows/ci.yml?query=branch%3Amaster)
 [![Release](https://github.com/Berman510/wintelefluxana/actions/workflows/release.yml/badge.svg)](https://github.com/Berman510/wintelefluxana/releases/latest)
 
-**Win**dows + **Tele**graf + In**flux**DB + Graf**ana**: continuous hardware and performance history
-for a Windows gaming PC, so that when a game stutters or crashes, or the PC reboots, you can find
-out afterwards:
+**Self-hosted observability for Windows gaming PCs.**
 
-- **What happened, and when?** GPU driver faults, WHEA hardware errors, app crashes and unexpected shutdowns, on the same timeline as every sensor.
-- **What else was happening at the same time?** Temperatures, power, clocks, throttling, frame times, memory pressure, voltages, PCIe link health, fans.
-- **What changed?** Drivers, BIOS, Windows updates, power limits, your own notes as markers on every graph.
-- **Is it recurring, and did the fix work?** Weeks of history, repeatable benchmark sessions and before/after comparisons.
+Find out what happened before your game crashed, your frame rate dropped, or your PC rebooted.
+wintelefluxana continuously records hardware telemetry, gaming performance, Windows events and
+configuration changes, so you can investigate problems after they happen instead of relying on
+whatever a live overlay happens to show.
 
-It is also a good everyday health and performance dashboard; it just doesn't stop at "the GPU is at 70 C".
+Compare drivers, BIOS settings, undervolts, cooling changes and hardware upgrades with repeatable
+benchmarks and historical data. Run the entire stack on your PC, or send metrics to your own
+InfluxDB and Grafana server.
+
+[Download latest release](https://github.com/Berman510/wintelefluxana/releases/latest) ·
+[Installation guide](docs/installation.md) · [Full feature list](docs/features.md)
 
 ![Overview row during a gaming session: FPS, error counts, PCIe link, peak power, peak temperatures, time spent limited, memory gauges](docs/images/dashboard-overview.png)
 
@@ -20,17 +23,38 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 
 ## Features
 
-- **Hardware-aware setup:** reads the sensors HWiNFO64 exposes on your PC and generates a Telegraf config and a Grafana dashboard that only show what your hardware has. One dashboard serves all your PCs and GPUs.
-- **Crash investigation:** crash-relevant Windows events drawn on every graph, peak/throttle summaries, a conservative PCIe-recovery classifier, an incident report script that separates evidence from inference.
-- **Gaming performance:** FPS, frame times and CPU- vs GPU-bound per game (HWiNFO PresentMon); benchmark sessions with exact statistics and comparisons.
-- **Case display:** a second dashboard of large live tiles for a small screen in the case, a bar monitor or a tablet, shown full-screen at logon if you like ([details](docs/dashboard.md#case-display)).
-- **Trustworthy data:** a collector-health row shows whether data is fresh, stale or missing; the outage buffer is sized from your PC's real data rate.
-- **Tray icon (optional):** a dot in the notification area that says whether collection works, with dashboard links and update notices; runs as you, never elevated, and never sees a credential ([details](docs/tray.md)).
-- **Safe to install and remove:** guided setup or flags, a dry-run mode, staged installs with automatic rollback, an uninstaller that only removes what it installed, never touching another Telegraf.
-- **Secure by default:** credentials readable only by SYSTEM and Administrators, pinned and verified downloads, TLS with private CAs. See [security](docs/security.md).
-- **Any InfluxDB:** 1.x, 2.x or 3.x on a NAS, Home Assistant or Docker, or InfluxDB + Grafana installed on the PC itself.
+- **Hardware-aware monitoring:** CPU, GPU, RAM, storage, network, power, cooling and optional
+  WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes.
+- **Crash and stability investigation:** correlate Windows errors, hardware faults, throttling,
+  memory pressure and PCIe link recoveries; generate incident reports that distinguish evidence
+  from inference.
+- **Gaming performance and benchmarks:** per-game FPS, frame times and CPU/GPU bottleneck
+  indicators from HWiNFO PresentMon, plus repeatable sessions, optional exact per-frame analysis
+  and before/after comparisons.
+- **Configuration change tracking:** automatic driver, BIOS, Windows and selected hardware changes,
+  plus manual notes to help explain when a problem started or whether a fix helped.
+- **Reliable historical data and optional alerts:** visible coverage, collector health, configurable
+  outage buffering, event recovery and Grafana alerts for hardware and collection issues.
+- **Everyday monitoring:** a full dashboard, an optional Windows tray icon (health at a glance,
+  pause/resume collection) and compact case-display layouts for small monitors and tablets.
+- **Flexible self-hosted deployment:** guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
+  server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.
+
+**[See the complete feature list →](docs/features.md)** for supported telemetry, diagnostic tools,
+installation options, security, customization and compatibility details.
 
 ## Download and install
+
+**Requirements:** Windows 10/11 x64, administrator rights for setup, and HWiNFO64 with Shared
+Memory Support. The installer can help install and configure HWiNFO and can install InfluxDB and
+Grafana locally if you do not already run them. HWiNFO Free is suitable for troubleshooting sessions
+(up to 12 hours of shared memory); HWiNFO Pro is needed for continuous monitoring beyond that limit.
+[Requirements and licensing details](docs/installation.md).
+
+- **Download and verify:** [ZIP](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) · [SHA-256](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip.sha256) · [Verify build provenance](docs/security.md#checking-where-a-release-came-from), then follow the steps by hand below.
+- **Quick install:** the one-line command below. It runs downloaded PowerShell as administrator; it
+  checks the release ZIP's SHA-256, but does not itself verify the bootstrapper's provenance
+  attestation ([details](docs/security.md#the-one-line-installer-irm-getps1--iex)).
 
 In an **elevated** PowerShell (right-click > Run as administrator):
 
@@ -53,10 +77,22 @@ With options, which are the same as `install.ps1`'s:
 ```powershell
 $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
 & $get -InfluxUrl http://192.168.1.10:8086 -Username telegraf   # your InfluxDB server (recommended)
-& $get -Local -GrafanaAnonymous                                 # InfluxDB + Grafana on this PC, no sign-in
+& $get -Local                                                   # or: InfluxDB + Grafana on this PC
+& $get -Local -Tray                                             # the same, plus the tray icon
 & $get -Upgrade                                                 # newest version, same settings
 & $get -Uninstall                                               # remove it again
 ```
+
+Add `-GrafanaAnonymous` to a local install to view the dashboard without signing in. That lets
+anyone who can reach Grafana run read queries against the datasource, not just view the prebuilt
+panels: see [security](docs/security.md#credentials).
+
+| Local (`-Local`) | Remote (your server) |
+|---|---|
+| Everything installed on this PC; no existing server needed. | Send telemetry to your existing InfluxDB/Grafana, or deploy the included [Compose example](deploy/). |
+| Simpler first install; history stored on the PC. | Lower gaming-PC resource use, history from several PCs in one place, dashboard available while the PCs are off if the server stays up. |
+
+Either way, live data is only collected while the PC is running.
 
 Then import `output\dashboard.json` into Grafana, or let the installer do it
 ([details](docs/installation.md#4-import-the-dashboard)). No InfluxDB yet?
@@ -106,6 +142,8 @@ flowchart LR
         NV["nvidia-smi"] --> TG
         TG["Telegraf service<br/>PCIe classifier<br/>self-monitoring"]
         SCR["Scripts: annotations,<br/>benchmarks, incident reports"]
+        TG -.-> ST["Health status file<br/>(no credentials)"]
+        ST -.-> TRAY["Tray icon (optional)<br/>runs as you"]
     end
     subgraph SRV["Server (recommended) or this PC (-Local)"]
         direction TB
@@ -114,18 +152,23 @@ flowchart LR
     TG -- "metrics, buffered" --> DB
     SCR -- "markers, sessions" --> DB
     DB -- "queries" --> SCR
+    TRAY -. "opens in browser" .-> GF
 ```
+
+The tray never queries InfluxDB or Grafana itself; the scripts need database credentials.
 
 ## Documentation
 
 | | |
 |---|---|
+| [Full feature list](docs/features.md) | Detailed capabilities and supported telemetry |
 | [Installation](docs/installation.md) | Prerequisites, remote vs local, InfluxDB versions, install modes and exit codes, upgrade/repair/rollback, migration, credential rotation, backup, uninstall |
 | [Dashboard guide](docs/dashboard.md) | Every row, collector health, investigating a crash, PCIe recoveries, multiple PCs and GPUs, data reference |
-| [Alerting](docs/alerting.md) | Optional Grafana alert rules |
+| [Tray icon](docs/tray.md) | Optional notification-area app: health, pause/resume, its limits |
+| [Incident reports](docs/incidents.md) | One report for a time window: evidence, inference, redaction |
 | [Benchmarks](docs/benchmarks.md) | Repeatable sessions, exact FPS statistics, before/after comparisons |
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |
-| [Incident reports](docs/incidents.md) | One report for a time window: evidence, inference, redaction |
+| [Alerting](docs/alerting.md) | Optional Grafana alert rules |
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
 | [Operations](docs/operations.md) | Durability and buffering, supported setups, what is verified, known limitations, releases |
 | [Security](docs/security.md) | Privileges, credentials, downloads, privacy |
@@ -135,6 +178,8 @@ flowchart LR
 | [Roadmap](docs/roadmap.md) | What is next and ideas for later |
 
 ## License and credits
+
+The name: **Win**dows + **Tele**graf + In**flux**DB + Graf**ana**.
 
 [MIT](LICENSE) for this project's own code and documentation. HWiNFO is **not** covered by it (see below). Built on:
 
