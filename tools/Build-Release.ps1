@@ -76,7 +76,7 @@ if (-not $Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not MAJOR.MINOR.PATCH." }
 }
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
-$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -ne 'src/VERSION' })   # VERSION is written below
+$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
 foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'scripts/Wtf.Common.psm1', 'README.md', 'LICENSE') {
     if ($must -notin @($files | ForEach-Object { Get-PackagePath $_ })) { throw "$must is missing from the package." }
@@ -118,6 +118,16 @@ $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
 $stableZip = Join-Path $OutDir 'wintelefluxana.zip'
 Copy-Item -LiteralPath $zip -Destination $stableZip -Force
 [IO.File]::WriteAllText("$stableZip.sha256", "$hash  wintelefluxana.zip`n", $utf8)
+# One-line installer (irm .../latest/download/get.ps1 | iex): this version and this ZIP's hash written in,
+# so a release's get.ps1 installs exactly that release's ZIP. Not in the ZIP itself.
+$get = [IO.File]::ReadAllText((Join-Path $repo 'src\get.ps1'))
+foreach ($k in @(@("`$ownVersion = ''", "`$ownVersion = '$Version'"), @("`$ownSha256 = ''", "`$ownSha256 = '$hash'"))) {
+    if (([regex]::Matches($get, [regex]::Escape($k[0]))).Count -ne 1) { throw "src\get.ps1 must contain exactly one line starting with $($k[0])" }
+    $get = $get.Replace($k[0], $k[1])
+}
+# ASCII without a BOM: irm decodes it as text, and iex fails on a leading BOM character.
+if ($get -match '[^\x00-\x7F]') { throw 'src\get.ps1 must be plain ASCII (it is run through irm | iex).' }
+[IO.File]::WriteAllText((Join-Path $OutDir 'get.ps1'), $get.Replace("`r`n", "`n"), $utf8)
 
 # ------------------------------------------------------------------ SBOM (CycloneDX 1.5): third-party downloads
 $deps = (Get-Content -LiteralPath (Join-Path $repo 'src\dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
@@ -156,7 +166,13 @@ $depLines = foreach ($p in $deps.dependencies.PSObject.Properties) { "| $($p.Nam
 $notes = @"
 ## wintelefluxana $Version
 
-Download **wintelefluxana.zip** (or the identical **$name.zip**), check it, then follow the [installation guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/installation.md):
+Install or upgrade in one line, in an elevated PowerShell (downloads this version, checks its SHA-256, then starts the installer):
+
+``````powershell
+irm https://github.com/Berman510/wintelefluxana/releases/download/v$Version/get.ps1 | iex
+``````
+
+Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, then follow the [installation guide](https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/installation.md):
 
 ``````powershell
 (Get-FileHash .\wintelefluxana.zip -Algorithm SHA256).Hash   # must equal: $hash
@@ -201,6 +217,14 @@ if ($SmokeTest) {
     foreach ($f in 'telegraf.conf', 'dashboard.json') { if (-not (Test-Path -LiteralPath (Join-Path $gen $f))) { throw "Smoke test: -GenerateOnly did not write $f." } }
     if ((Get-Content -LiteralPath (Join-Path $gen 'telegraf.conf') -TotalCount 1) -notmatch [regex]::Escape($Version)) { throw 'Smoke test: the generated config does not carry the release version.' }
     $null = Get-Content -LiteralPath (Join-Path $gen 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # The one-line installer, as published, against these files (download, verify, extract; no admin).
+    $gx = Join-Path $x 'get'
+    $gs = [IO.File]::ReadAllText((Join-Path $OutDir 'get.ps1'))
+    $cmd = "& ([scriptblock]::Create([IO.File]::ReadAllText('$OutDir\get.ps1'))) -DownloadOnly -Destination '$gx' -BaseUrl '$(([uri]$OutDir).AbsoluteUri)'"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $cmd | Out-Null
+    if ($LASTEXITCODE -or -not (Test-Path -LiteralPath (Join-Path $gx 'install.ps1'))) { throw 'Smoke test: get.ps1 -DownloadOnly did not extract the package.' }
+    if ([IO.File]::ReadAllText((Join-Path $gx 'VERSION')).Trim() -ne $Version) { throw 'Smoke test: get.ps1 extracted another version.' }
+    if ($gs -notmatch [regex]::Escape("`$ownSha256 = '$hash'")) { throw 'Smoke test: get.ps1 does not carry the ZIP hash.' }
     if (-not $KeepSmoke) { Remove-Item -LiteralPath $x -Recurse -Force }
-    Write-Host 'Smoke test passed: package contents, version, offline config and dashboard generation.'
+    Write-Host 'Smoke test passed: package contents, version, offline config and dashboard generation, one-line installer.'
 }

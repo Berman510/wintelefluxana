@@ -46,4 +46,18 @@ if (-not (Test-Path .\output\telegraf.conf) -or -not (Test-Path .\output\dashboa
     if ($code -ne 0 -or $out -notmatch '(?m)^OK\s*$') { throw "Quick start failed (exit $code)." }
     if ($ExpectVersion -and $out -notmatch "VERSION=$([regex]::Escape($ExpectVersion))") { throw "The downloaded package does not report version $ExpectVersion." }
     Write-Host 'Quick start passed: README commands download, verify, extract and run the package.'
+
+    # The one-liner: the README's get.ps1 URL (or the built one), fetched as irm does, run with
+    # -DownloadOnly (installing needs an elevated, interactive session).
+    $o = [regex]::Match($readme, '(?s)<!-- oneliner:begin[^>]*-->\s*```powershell\r?\n\s*irm (\S+) \| iex')
+    if (-not $o.Success) { throw 'No one-liner block (<!-- oneliner:begin --> irm <url> | iex <!-- oneliner:end -->) in README.md.' }
+    $getUrl = if ($BaseUrl) { "$($BaseUrl.TrimEnd('/'))/get.ps1" } else { $o.Groups[1].Value }
+    $dest = Join-Path $work 'setup'
+    $fetch = if ($getUrl -like 'file:*') { "[IO.File]::ReadAllText(([uri]'$getUrl').LocalPath)" } else { "Invoke-RestMethod '$getUrl'" }
+    $run = "`$src = $fetch; if (`$src[0] -eq [char]0xFEFF) { throw 'get.ps1 starts with a BOM: iex would fail.' }; & ([scriptblock]::Create(`$src)) -DownloadOnly -Destination '$dest'$(if ($BaseUrl) { " -BaseUrl '$BaseUrl'" }); 'VERSION=' + [IO.File]::ReadAllText('$dest\VERSION').Trim()"
+    $out2 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $run 2>&1 | Out-String
+    Write-Host $out2.Trim()
+    if ($LASTEXITCODE -or $out2 -notmatch 'VERSION=\d+\.\d+\.\d+' -or -not (Test-Path -LiteralPath (Join-Path $dest 'install.ps1'))) { throw 'One-line install (get.ps1 -DownloadOnly) failed.' }
+    if ($ExpectVersion -and $out2 -notmatch "VERSION=$([regex]::Escape($ExpectVersion))") { throw "get.ps1 extracted another version than $ExpectVersion." }
+    Write-Host 'One-liner passed: get.ps1 downloads, verifies and extracts the release.'
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

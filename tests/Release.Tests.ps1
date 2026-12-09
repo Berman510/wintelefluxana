@@ -152,3 +152,59 @@ Describe 'Invoke-Gh under Windows PowerShell (regression: first release run fail
     }
     It 'parses JSON on success' { (Invoke-Gh @('api', 'ok') -Json).ok | Should -BeTrue }
 }
+BeforeDiscovery { $script:isAdminDiscovery = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+Describe 'One-line installer (src/get.ps1)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+        $script:getSrc = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\get.ps1'))
+        $script:isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        # A fake release 9.9.9 whose install.ps1 records the parameters it was given.
+        function New-FakeRelease([string]$Dir) {
+            $pkg = Join-Path $Dir 'pkg\wintelefluxana'; [void][IO.Directory]::CreateDirectory($pkg)
+            [IO.File]::WriteAllText((Join-Path $pkg 'VERSION'), "9.9.9`n")
+            [IO.File]::WriteAllText((Join-Path $pkg 'install.ps1'), @'
+param([switch]$Local, [switch]$GrafanaAnonymous, [string]$InfluxUrl, [string]$Database, [int]$RetentionDays)
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'args.json'), (@{ Local = [bool]$Local; GrafanaAnonymous = [bool]$GrafanaAnonymous
+    AnonGiven = $PSBoundParameters.ContainsKey('GrafanaAnonymous'); InfluxUrl = $InfluxUrl; Database = $Database; RetentionDays = $RetentionDays } | ConvertTo-Json))
+exit 7
+'@)
+            $zip = Join-Path $Dir 'wintelefluxana-9.9.9.zip'
+            Compress-Archive -Path (Join-Path $Dir 'pkg\wintelefluxana') -DestinationPath $zip
+            [IO.File]::WriteAllText("$zip.sha256", "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  wintelefluxana-9.9.9.zip`n")
+            ([uri]$Dir).AbsoluteUri
+        }
+    }
+    It 'is plain ASCII with the two lines the release build fills in' {
+        $getSrc | Should -Not -Match '[^\x00-\x7F]'
+        ([regex]::Matches($getSrc, [regex]::Escape("`$ownVersion = ''"))).Count | Should -Be 1
+        ([regex]::Matches($getSrc, [regex]::Escape("`$ownSha256 = ''"))).Count | Should -Be 1
+        $getSrc | Should -Not -Match '(?m)^\s*exit\b'    # piped into iex it runs in the user's own window
+    }
+    It 'piped into iex without arguments it leaves no variables behind' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        $before = @(Get-Variable -Scope 0 | ForEach-Object Name)
+        { $getSrc | Invoke-Expression } | Should -Throw '*repository copy and has no version*'
+        @(Get-Variable -Scope 0 | ForEach-Object Name | Where-Object { $_ -notin $before -and $_ -ne 'before' }) | Should -BeNullOrEmpty
+    }
+    It 'refuses a download whose SHA-256 does not match, and extracts nothing' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        [IO.File]::WriteAllText("$fake\wintelefluxana-9.9.9.zip.sha256", ('0' * 64) + "  wintelefluxana-9.9.9.zip`n")
+        { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*Checksum mismatch*'
+        Test-Path "$fake\setup" | Should -BeFalse
+        @(Get-ChildItem $fake -Filter 'setup.new-*').Count | Should -Be 0
+    }
+    It 'does not replace a folder that is not an earlier setup folder' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        New-Item -ItemType Directory "$fake\setup" | Out-Null; Set-Content "$fake\setup\mine.txt" 'keep'
+        { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*not an earlier wintelefluxana setup folder*'
+        Get-Content "$fake\setup\mine.txt" | Should -Be 'keep'
+    }
+    It 'passes installer options through unchanged, including -Switch:$false and quotes (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$fake\setup" -Local -GrafanaAnonymous:$false -InfluxUrl 'http://a b:8086' -Database "it's" -RetentionDays 30 3>$null 6>$null
+        $a = Get-Content "$fake\setup\args.json" -Raw | ConvertFrom-Json
+        $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
+        $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
+        $LASTEXITCODE | Should -Be 7     # the installer's exit code is kept
+    }
+}
