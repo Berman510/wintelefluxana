@@ -97,26 +97,29 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 
 ## What has been verified, and how
 
-Each claim in the README's feature list, and what backs it. "Real PC" means a gaming PC with an
+Each claim in the README's feature list (detailed in [features](features.md)), and what backs it. "Real PC" means a gaming PC with an
 AMD Ryzen CPU and an NVIDIA RTX 5090 (and, for discovery, a second PC with an RTX 3080); "CI"
 means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R2-12.4).
 
 | README claim | Real hardware | Tests (CI) |
 |---|---|---|
-| **Hardware-aware setup:** sensors read from your PC, only what your hardware has | discovery on two PCs; generated config accepted by Telegraf 1.40.4 | profile fixtures, migration tests, every dashboard generated from every fixture |
+| **Hardware-aware monitoring:** sensors read from your PC, only what your hardware has | discovery on two PCs; generated config accepted by Telegraf 1.40.4 | profile fixtures, migration tests, every dashboard generated from every fixture |
 | One dashboard serves all your PCs | dashboard queries run against a real InfluxDB 1.13 with two hosts | dashboard structure tests (`$host` / `$gpu` filters on every query) |
-| **Crash investigation:** events on every graph, incident report | event log collection and markers on the real PC | integration: the incident report finds planted events on InfluxDB 1.x/2.x/3.x |
+| **Crash and stability investigation:** events on every graph, incident report | event log collection and markers on the real PC | integration: the incident report finds planted events on InfluxDB 1.x/2.x/3.x |
 | Conservative PCIe-recovery classifier | live data on an RTX 5090 | 11 synthetic scenarios through the real Telegraf |
-| **Gaming performance:** FPS, frame times, CPU- vs GPU-bound per game | HWiNFO PresentMon data during 3DMark and games (2026-12-08) | dashboard queries with PresentMon fixtures |
+| **Gaming performance and benchmarks:** FPS, frame times, CPU- vs GPU-bound per game | HWiNFO PresentMon data during 3DMark and games (2026-12-08) | dashboard queries with PresentMon fixtures |
 | Benchmark sessions with exact statistics and comparisons | sampled statistics on the real PC; **no** exact PresentMon capture yet | PresentMon CSV parsing, session statistics and coverage in unit tests; benchmark summary in integration |
-| **Trustworthy data:** collector health shows fresh / stale / missing | a staged 3-minute InfluxDB outage: no gap, buffer drained ([performance](performance.md)) | coverage panel exact on InfluxDB 1.x/2.x/3.x and through Grafana |
+| **Configuration change tracking:** drivers, BIOS, Windows, hardware, manual notes | the watcher run every 10 minutes by Telegraf 1.40.4 | snapshot comparison and line protocol unit tests |
+| **Reliable historical data:** collector health shows fresh / stale / missing | a staged 3-minute InfluxDB outage: no gap, buffer drained ([performance](performance.md)) | coverage panel exact on InfluxDB 1.x/2.x/3.x and through Grafana |
 | Outage buffer sized from your PC's real data rate | the same outage: 464 metrics/s with no game running, so the 140,000 limit covers 5.0 minutes (a game adds PresentMon readings: slightly less) | sizing tests: the limit covers 5 minutes at that measured rate; it scales with `-OutageMinutes`, within bounds |
-| **Safe to install and remove:** dry run, staged installs with rollback | `-Local` install, upgrades (1.0 to 1.3) and a reboot on the real PC | full lifecycle on a clean Windows runner: install, upgrade, failed upgrade rolled back, uninstall; local stack rollback incl. task definitions |
+| Optional Grafana alerts | rules pushed to Grafana 13.3.2 and evaluated without errors | every rule query run on InfluxDB 1.x/2.x/3.x; a planted GPU driver event fires its alert; the provisioning file loads and evaluates; "Collector offline" fires for a silent synthetic PC |
+| **Flexible self-hosted deployment:** dry run, staged installs with rollback | `-Local` install, upgrades (1.0 to 1.3) and a reboot on the real PC | full lifecycle on a clean Windows runner: install, upgrade, failed upgrade rolled back, uninstall; local stack rollback incl. task definitions |
 | Uninstaller removes only what it installed, never another Telegraf | not on the real PC (it keeps its install) | lifecycle test: service, program folder and manifest gone; an install folder holding files it did not create is refused. No test with another Telegraf service installed |
-| **Secure by default:** admin-only credentials, verified downloads, TLS with private CAs | ACLs and InfluxDB authentication checked on the real `-Local` install | ACL, download verification and secret escaping tests; gitleaks; CodeQL; release provenance attestation |
-| **Any InfluxDB:** 1.x, 2.x, 3.x, or local | InfluxDB 1.x (Home Assistant add-on) and the local 1.13 | integration against temporary 1.x, 2.x and 3.x servers; Docker Compose examples |
-| **Case display:** large live tiles for a small screen | every tile checked against live game data, provisioned into the real Grafana | every shape from every fixture; tiles queried on InfluxDB 1.x/2.x/3.x and through Grafana |
+| Protected credentials and verified downloads; TLS with private CAs | ACLs and InfluxDB authentication checked on the real `-Local` install | ACL, download verification and secret escaping tests; gitleaks; CodeQL; release provenance attestation |
+| InfluxDB 1.x, 2.x, 3.x, or local | InfluxDB 1.x (Home Assistant add-on) and the local 1.13 | integration against temporary 1.x, 2.x and 3.x servers; Docker Compose examples |
+| **Everyday monitoring:** case display, large live tiles for a small screen | every tile checked against live game data, provisioned into the real Grafana | every shape from every fixture; tiles queried on InfluxDB 1.x/2.x/3.x and through Grafana |
 | Case display shown full-screen at logon | **no** second screen available: screen listing only | |
+| Tray icon: health, dashboard links, update notices | running at sign-in and after upgrades on the real PC, as a standard user with no console window | health from the real Telegraf status file; install, rollback, removal and pause/resume (stopped, start mode restored, one dashboard marker) in the lifecycle test. Pausing a `-Local` install: **not** in CI |
 | One-line installer | every published release (quick start test) | package smoke test; tampered download refused; arguments passed through |
 | HWiNFO setup by the installer | WinGet install, settings, Auto Start and a reboot on the real PC | settings, autostart checks and INI write safety in unit tests |
 | WireView Pro II panels | **no** (no device available) | names from documentation; queries match loosely |
