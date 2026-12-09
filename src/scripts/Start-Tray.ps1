@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
 The optional wintelefluxana tray icon: collector health at a glance, links to the dashboards,
+pause/resume and benchmark sessions (elevated, through UAC),
 update notices, and the installer's settings (elevated, with the normal UAC prompt).
 
 .DESCRIPTION
@@ -142,12 +143,12 @@ $miDash = Add-Item 'Open dashboard' { Open-Link $script:settings.DashboardUrl }
 $miCase = Add-Item 'Open case display' { Open-Link $script:settings.CaseDisplayUrl }
 Add-Separator
 $miPause = Add-Item 'Pause collection...' { Invoke-CollectionAction }
+$miBench = Add-Item 'Start benchmark...' { Invoke-BenchmarkMenu }
+$miBenchCancel = Add-Item 'Cancel benchmark (kept, marked aborted)...' { Invoke-BenchmarkAction -Action Stop -Status aborted }
+$miBenchCancel.Visible = $false
 Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
-$miSettingsMenu = Add-Item 'Settings'
-$miKeep = Add-Item 'Stay paused after a restart' { Save-TrayState @{ keepPausedAfterRestart = $miKeep.Checked } } -Parent $miSettingsMenu
-$miKeep.CheckOnClick = $true
-$null = Add-Item 'Change the installation (administrator)...' { Open-Settings } -Parent $miSettingsMenu
+$null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings window (administrator)
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
@@ -209,7 +210,8 @@ function Update-Health {
         if ($script:paused) { Set-NotifyText "wintelefluxana`n$($h.Collector.Detail)" }
         else {
             $line = { param($n, $x) $l = "${n}: $($x.State.ToLower())"; if ($x.State -ne 'Healthy') { $l += " - $($x.Detail)" }; if ($l.Length -gt 36) { $l.Substring(0, 35) + '...' } else { $l } }
-            Set-NotifyText ("wintelefluxana`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
+            $head = if ($script:bench -and $script:bench.Running -and -not $script:bench.Interrupted) { "wintelefluxana: benchmark running" } else { 'wintelefluxana' }
+            Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
         }
         $bad = 'Degraded', 'Stale', 'Unavailable'
         if ($script:lastOverall -eq 'Healthy' -and $h.Overall -in $bad -and -not (Test-Quiet)) {
@@ -300,7 +302,7 @@ function Open-Settings {
     }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     try {
-        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"", '-Interactive')
+        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"", '-ChangeSettings')
     } catch [ComponentModel.Win32Exception] { Write-Verbose 'UAC prompt cancelled' }
 }
 
@@ -309,6 +311,9 @@ $script:collectionProc = $null; $script:paused = $false
 function Invoke-CollectionAction {
     if ($script:collectionProc) { return }
     $action = if ($script:paused) { 'Resume' } else { 'Pause' }
+    if ($action -eq 'Pause' -and $script:bench -and $script:bench.Running -and -not $script:bench.Interrupted) {
+        Show-Message "A benchmark is running ($($script:bench.Running.Name)): stop it before pausing collection, or it would have no data." 'Warning'; return
+    }
     $collectionScript = Join-Path $PSScriptRoot 'Set-Collection.ps1'
     # Only a script that only administrators can change is started elevated (as for Settings).
     $why = Find-TrayPathProblem -Path $PSScriptRoot
@@ -316,7 +321,6 @@ function Invoke-CollectionAction {
     if ($why) { Show-Message "Collection cannot be paused or resumed from here: $why. See docs/tray.md." 'Warning'; return }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$collectionScript`"", '-Action', $action)
-    if ($action -eq 'Pause' -and $miKeep.Checked) { $argList += '-KeepAfterRestart' }
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     $script:collectionProc = @{ Process = $p; Action = $action; Started = [DateTime]::UtcNow }
@@ -331,13 +335,141 @@ function Complete-CollectionAction {
     Update-Health
 }
 
+# ---------------------------------------------------------------- benchmarks: Invoke-TrayBenchmark.ps1, elevated
+# The sessions are files in this user's profile (shared with the CLI), so the menu always shows
+# what is on disk: a tray restart, a sign-out, a reboot or a crash loses nothing. A session that
+# was running when Windows restarted is shown as cut short and is finished as interrupted.
+$script:bench = $null; $script:benchProc = $null
+$script:bootTime = try { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { $null }
+$benchOutcome = Join-Path $stateDir 'tray-benchmark.json'
+function Show-BenchmarkDialog {
+    $st = Read-TrayState
+    $f = New-Object Windows.Forms.Form
+    $f.Text = 'Start a benchmark - wintelefluxana'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.Padding = New-Object Windows.Forms.Padding 10
+    $t = New-Object Windows.Forms.TableLayoutPanel; $t.ColumnCount = 3; $t.AutoSize = $true; $t.Dock = 'Fill'
+    $row = { param($label, $control, $hint)
+        $l = New-Object Windows.Forms.Label; $l.Text = $label; $l.AutoSize = $true; $l.Anchor = 'Left'; $l.Margin = New-Object Windows.Forms.Padding 3, 7, 3, 3
+        $h = New-Object Windows.Forms.Label; $h.Text = $hint; $h.AutoSize = $true; $h.Anchor = 'Left'; $h.ForeColor = [Drawing.SystemColors]::GrayText
+        $t.Controls.Add($l); $t.Controls.Add($control); $t.Controls.Add($h) }
+    $name = New-Object Windows.Forms.TextBox; $name.Width = 260; $name.MaxLength = 100
+    $name.Text = if ($st -and $st.benchName) { "$($st.benchName)" } else { 'Benchmark' }
+    $game = New-Object Windows.Forms.ComboBox; $game.Width = 260; $game.DropDownStyle = 'DropDown'; $game.MaxLength = 64
+    $skip = 'explorer', 'ApplicationFrameHost', 'TextInputHost', 'SystemSettings', 'ShellExperienceHost', 'SearchHost', 'StartMenuExperienceHost', 'powershell', 'pwsh', 'WindowsTerminal', 'HWiNFO64', 'conhost'
+    $names = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.ProcessName -notin $skip } | ForEach-Object ProcessName | Sort-Object -Unique)
+    foreach ($n in $names) { [void]$game.Items.Add($n) }
+    $game.Text = if ($st -and $st.benchGame) { "$($st.benchGame)" } else { '' }
+    $len = New-Object Windows.Forms.NumericUpDown; $len.Minimum = 0; $len.Maximum = 7200; $len.Width = 80
+    $len.Value = if ($st -and $st.benchDuration) { [math]::Min(7200, [int]$st.benchDuration) } else { 0 }
+    $delay = New-Object Windows.Forms.NumericUpDown; $delay.Minimum = 0; $delay.Maximum = 600; $delay.Width = 80
+    $delay.Value = if ($st -and $null -ne $st.benchDelay) { [math]::Min(600, [int]$st.benchDelay) } else { 10 }
+    $notes = New-Object Windows.Forms.TextBox; $notes.Width = 260; $notes.MaxLength = 500
+    & $row 'Name' $name 'same name before and after a change, to compare'
+    & $row 'Game' $game 'its process (optional): sampled FPS comes from it'
+    & $row 'Length (s)' $len '0 = until you stop it from this menu'
+    & $row 'Delay (s)' $delay 'time to switch to the game first'
+    & $row 'Notes' $notes 'optional, e.g. driver version or setting changed'
+    $buttons = New-Object Windows.Forms.FlowLayoutPanel; $buttons.FlowDirection = 'RightToLeft'; $buttons.AutoSize = $true; $buttons.Dock = 'Fill'
+    $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'
+    $ok = New-Object Windows.Forms.Button; $ok.Text = 'Start (administrator)'; $ok.AutoSize = $true; $ok.DialogResult = 'OK'
+    $buttons.Controls.Add($cancel); $buttons.Controls.Add($ok)
+    $t.Controls.Add($buttons); $t.SetColumnSpan($buttons, 3)
+    $f.Controls.Add($t); $f.AcceptButton = $ok; $f.CancelButton = $cancel
+    $script:benchReq = $null
+    $f.add_FormClosing({ param($src, $e)
+        if ($src.DialogResult -ne 'OK') { return }
+        try { $script:benchReq = Test-TrayBenchmarkRequest -Request @{ name = $name.Text; notes = $notes.Text; game = $game.Text; durationSeconds = [int]$len.Value; delaySeconds = [int]$delay.Value } }
+        catch { Show-Message $_.Exception.Message 'Warning'; $e.Cancel = $true }
+    })
+    try { $res = $f.ShowDialog() } finally { $f.Dispose() }
+    if ($res -ne 'OK' -or -not $script:benchReq) { return $null }
+    Save-TrayState @{ benchName = $script:benchReq.name; benchGame = $script:benchReq.game; benchDuration = $script:benchReq.durationSeconds; benchDelay = $script:benchReq.delaySeconds }
+    $script:benchReq
+}
+function Invoke-BenchmarkMenu {
+    Update-Benchmark
+    $b = $script:bench
+    if ($b -and $b.Running) {
+        if ($b.Interrupted) { Invoke-BenchmarkAction -Action Stop -Status interrupted } else { Invoke-BenchmarkAction -Action Stop }
+        return
+    }
+    if ($script:paused) { Show-Message 'Collection is paused: resume it first, or the benchmark would have no data.' 'Warning'; return }
+    $req = Show-BenchmarkDialog
+    if ($req) { Invoke-BenchmarkAction -Action Start -Request $req }
+}
+function Invoke-BenchmarkAction([string]$Action, [string]$Status, $Request) {
+    if ($script:benchProc -and -not $script:benchProc.Process.HasExited -and $script:benchProc.Action -eq $Action) { return }
+    $benchScript = Join-Path $PSScriptRoot 'Invoke-TrayBenchmark.ps1'
+    # Only a script that only administrators can change is started elevated (as for Settings).
+    $why = Find-TrayPathProblem -Path $PSScriptRoot
+    if (-not $why -and -not (Test-Path -LiteralPath $benchScript)) { $why = "$benchScript is missing" }
+    if ($why) { Show-Message "Benchmarks cannot be run from here: $why. Use Start-Benchmark.ps1 / Stop-Benchmark.ps1 (docs/benchmarks.md)." 'Warning'; return }
+    $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$benchScript`"", '-Action', $Action)
+    if ($Request) { $argList += @('-Request', (ConvertTo-TrayBenchmarkRequest -Request $Request)) }   # base64: nothing to quote
+    if ($Status) { $argList += @('-Status', $Status) }
+    try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
+    catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
+    # A timed session's process waits for its length: allow for it before giving up on it.
+    $limit = 5 + $(if ($Request) { ([int]$Request.durationSeconds + [int]$Request.delaySeconds) / 60 } else { 0 })
+    $script:benchProc = @{ Process = $p; Action = $Action; Started = [DateTime]::UtcNow; LimitMinutes = $limit; Delay = $(if ($Request) { [int]$Request.delaySeconds } else { 0 }) }
+    Update-Benchmark
+}
+function Read-BenchmarkOutcome([DateTime]$Since) {
+    try {
+        if (-not [IO.File]::Exists($benchOutcome) -or (New-Object IO.FileInfo $benchOutcome).Length -gt 64KB) { return $null }
+        $o = [IO.File]::ReadAllText($benchOutcome) | ConvertFrom-Json
+        $at = if ($o.at -is [datetime]) { $o.at.ToUniversalTime() } else { [DateTime]::Parse("$($o.at)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+        if ($at -lt $Since.AddSeconds(-5)) { return $null }      # an older outcome
+        $o
+    } catch { $null }
+}
+function Complete-BenchmarkAction {
+    $c = $script:benchProc; if (-not $c) { return }
+    if (-not $c.Process.HasExited -and ([DateTime]::UtcNow - $c.Started).TotalMinutes -lt $c.LimitMinutes) { return }
+    $script:benchProc = $null
+    $o = Read-BenchmarkOutcome $c.Started
+    if ($o -and -not $o.ok) { Show-Message "The benchmark did not $($c.Action.ToLower()): $($o.message)" 'Warning' }
+    elseif (-not $o -and $c.Process.HasExited) {
+        $code = $null; try { $code = $c.Process.ExitCode } catch { Write-Verbose "$_" }
+        if ($code) { Show-Message "The benchmark did not $($c.Action.ToLower()) (exit code $code). See docs/tray.md." 'Warning' }
+    } elseif ($o -and $o.ok -and $o.message -notlike 'Benchmark started*') {
+        # A result: shown even during a game is not useful, so it waits in the menu line too.
+        if (-not (Test-Quiet)) { $notify.ShowBalloonTip(10000, 'wintelefluxana benchmark', "$($o.message)", 'Info') }
+    }
+    Update-Benchmark
+}
+function Update-Benchmark {
+    try { $script:bench = Get-TrayBenchmarkState -BootTime $script:bootTime } catch { $script:bench = $null }
+    $b = $script:bench; $c = $script:benchProc
+    $short = { param($s) if ($s.Length -gt 40) { $s.Substring(0, 39) + '...' } else { $s } }
+    $miBenchCancel.Visible = $false; $miBench.Enabled = $true
+    if ($c -and -not $c.Process.HasExited -and $c.Action -eq 'Stop') { $miBench.Text = 'Stopping the benchmark...'; $miBench.Enabled = $false; return }
+    if ($b -and $b.Running) {
+        $n = & $short $b.Running.Name
+        if ($b.Interrupted) { $miBench.Text = "Finish benchmark cut short by a restart: $n..."; return }
+        $el = [DateTime]::UtcNow - $b.Running.Start
+        $miBench.Text = "Stop benchmark: $n ($([int][math]::Floor($el.TotalMinutes)):$('{0:00}' -f $el.Seconds))..."
+        $miBenchCancel.Visible = $true
+        return
+    }
+    if ($c -and -not $c.Process.HasExited -and $c.Action -eq 'Start') {
+        $left = $c.Delay - ([DateTime]::UtcNow - $c.Started).TotalSeconds
+        $miBench.Text = if ($left -gt 0) { "Benchmark starts in $([int][math]::Ceiling($left)) s: switch to the game" } else { 'Starting the benchmark...' }
+        $miBench.Enabled = $false; return
+    }
+    $miBench.Text = if ($script:paused) { 'Start benchmark... (resume collection first)' } else { 'Start benchmark...' }
+    $miBench.Enabled = -not $script:paused
+}
+$menu.add_Opening({ try { Update-Benchmark } catch { Write-Verbose "$_" } })
+
 # ---------------------------------------------------------------- loop
 $script:ticks = 0
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 15000
 $timer.add_Tick({
     try {
-        Update-Health
+        Update-Health; Update-Benchmark
         Complete-UpdateCheck
         $script:ticks++
         # First automatic check about 2 minutes after start, then daily; never while a game runs.
@@ -354,13 +486,17 @@ function Stop-Tray {
 }
 $s0 = Read-TrayState
 if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" }      # remembered result: no request needed
-$miKeep.Checked = [bool]($s0 -and $s0.keepPausedAfterRestart)
 # A pause or resume ends within seconds: check for it twice a second, not only every 15 s.
 $fast = New-Object Windows.Forms.Timer
 $fast.Interval = 500
-$fast.add_Tick({ try { Complete-CollectionAction } catch { Write-Verbose "$_" } })
+$fast.add_Tick({ try { Complete-CollectionAction; Complete-BenchmarkAction } catch { Write-Verbose "$_" } })
 $fast.Start()
 Update-Health
+Update-Benchmark
+# A session cut short by a restart (or a crash) is waiting to be finished: say so once.
+if ($script:bench -and $script:bench.Interrupted -and -not (Test-Quiet)) {
+    $notify.ShowBalloonTip(10000, 'wintelefluxana benchmark', "The benchmark '$($script:bench.Running.Name)' was cut short by a restart. Finish it from this menu to keep it as interrupted.", 'Warning')
+}
 $timer.Start()
 try { [Windows.Forms.Application]::Run() }
 finally { try { $mutex.ReleaseMutex() } catch { Write-Verbose "$_" }; $mutex.Dispose() }

@@ -201,6 +201,17 @@ function Select-BenchmarkApp {
     if ($c.Count) { $c[0] }
 }
 
+function Get-FirstQueryValue($Result) {
+    # The first value of a one-row InfluxQL result, or $null. A query that matches nothing returns a
+    # result without "series", which strict mode would refuse to read: a PC without a reading.
+    if ($null -eq $Result -or -not $Result.PSObject.Properties['series'] -or -not $Result.series) { return $null }
+    $s = @($Result.series)[0]
+    if (-not $s -or -not $s.PSObject.Properties['values'] -or -not $s.values) { return $null }
+    $row = @($s.values)[0]
+    if (@($row).Count -lt 2) { return $null }
+    $row[1]
+}
+
 function Get-BenchmarkTelemetry {
     <#
     Summary of the HWiNFO data for a host and time window, for one GPU (-Gpu, or the busiest; see
@@ -243,7 +254,7 @@ function Get-BenchmarkTelemetry {
     }
     foreach ($k in $defs.Keys) {
         $r = & $query $k $defs[$k]
-        if ($r -and $r.series) { $v = $r.series[0].values[0][1]; if ($null -ne $v) { $out[$k] = [math]::Round([double]$v, 2) } }
+        $v = Get-FirstQueryValue $r; if ($null -ne $v) { $out[$k] = [math]::Round([double]$v, 2) }
     }
 
     # ---- sampled FPS: one application, never an average across apps
@@ -255,7 +266,7 @@ function Get-BenchmarkTelemetry {
         $out['sampled_fps_avg'] = [math]::Round([double]$app.Fps, 2)
         $pm = '"sensorName" = ' + (ConvertTo-InfluxQLString "PresentMon [$($app.App).exe]")
         $r = & $query 'sampled_fps_1pct_low' "SELECT mean(""other"") FROM ""hwinfo"" WHERE $w AND $pm AND ""readingName"" = 'Framerate Presented (1% low)'"
-        if ($r -and $r.series -and $null -ne $r.series[0].values[0][1]) { $out['sampled_fps_1pct_low'] = [math]::Round([double]$r.series[0].values[0][1], 2) }
+        $v = Get-FirstQueryValue $r; if ($null -ne $v) { $out['sampled_fps_1pct_low'] = [math]::Round([double]$v, 2) }
     }
     if ($apps.Count -gt 1) { $out['sampled_fps_apps'] = $apps.Count }
 

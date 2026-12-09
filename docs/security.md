@@ -8,7 +8,7 @@
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated) | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1`, and `Set-Collection.ps1` (pause/resume, action only: no paths or other input), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated) | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1`, `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; the benchmark scripts come from the admin-only setup folder, and only for the tray's own account), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
@@ -109,7 +109,8 @@ the signature.
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
 | `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
-| `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer | the user's |
+| `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
+| `%LOCALAPPDATA%\wintelefluxana\tray-benchmark.json` | the outcome of the last tray benchmark action (message only), for the tray to show | the user's (written by the elevated script, which refuses links in that folder) |
 | `output\` (next to the scripts) | generated files, no secrets | the user's |
 
 Before the service is started, every file and folder in both `telegraf` folders is checked: owner

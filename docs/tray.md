@@ -33,7 +33,7 @@ yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
 The menu also has **Open dashboard**, **Open case display** (when generated), **Pause collection** /
-**Resume collection**, **Check for updates**, a **Settings** submenu and **Exit**. Double-click
+**Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
 ## Pausing collection
@@ -46,17 +46,52 @@ opens the dashboard. Hovering shows the three lines.
 | Remote InfluxDB/Grafana | Telegraf only | HWiNFO, your InfluxDB and Grafana |
 
 The icon shows the grey pause badge. **Resume collection...** starts everything again (InfluxDB
-first). A restart ends a pause: everything starts at boot as usual. To keep it paused across
-restarts, tick **Settings > Stay paused after a restart** before pausing; the service and the local
-tasks are then set not to start at boot until you resume, which puts back how they started.
+first). A pause lasts until you resume it, **also across restarts**: the service and the local
+tasks are set not to start at boot until you resume, which puts back how they started. To have a
+restart end a pause instead (everything starts at boot as usual), untick **Stay paused after a
+restart** in **Settings...** (the installer option `-ResumeAfterRestart`).
 
 The paused span appears on the dashboard as a grey **Collection paused** region (written by
 Telegraf once it runs again, so the gap does not look like an outage). An upgrade or repair also
 ends a pause.
 
 Without the tray, from an elevated PowerShell:
-`& 'C:\Program Files\wintelefluxana\tray\Set-Collection.ps1' -Action Pause` (`-KeepAfterRestart`),
+`& 'C:\Program Files\wintelefluxana\tray\Set-Collection.ps1' -Action Pause` (`-KeepAfterRestart:$false` or `:$true` overrides the install's choice for that pause),
 and `-Action Resume`.
+
+## Benchmarks
+
+**Start benchmark...** asks for:
+
+| Field | What for |
+|---|---|
+| **Name** | use the same name before and after a change, to [compare](benchmarks.md#listing-and-comparing) the runs |
+| **Game** | its process name (listed from open windows, optional): sampled FPS comes from it |
+| **Length** | seconds; 0 runs until you choose **Stop benchmark** |
+| **Delay** | seconds to switch to the game before the session starts |
+| **Notes** | what is being tested, for example a driver version |
+
+Windows then asks for administrator rights: the session reads the collector's InfluxDB credentials,
+as `Start-Benchmark.ps1` does in an elevated PowerShell. It must be the tray's own account approving
+the prompt (the sessions are saved in your profile); another administrator account is refused.
+
+While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
+marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
+itself. When it ends, a notification shows the result line (FPS, GPU temperature, length), unless a
+game is full screen. Results appear on the dashboard as purple markers, and in
+`Get-Benchmark.ps1` / `Compare-Benchmark.ps1`.
+
+**Restarts and crashes:** the session is a file in `%LOCALAPPDATA%\wintelefluxana\benchmarks`
+(shared with the scripts), so the tray always shows what is on disk: exiting or restarting the tray
+loses nothing. If Windows restarted or crashed during a session, the tray says so when it starts
+and offers **Finish benchmark cut short by a restart...**, which records it as `interrupted` with
+the restart time ([details](benchmarks.md#interrupted-sessions)). The Fast Startup caveat there
+applies: a plain **Shut down** keeps Windows' boot time, so that session looks still running; stop
+it normally.
+
+You cannot start a benchmark while collection is paused, or pause collection while a benchmark
+runs: the session would have no data. PresentMon frame capture (exact FPS) is not offered from the
+tray; use `Start-Benchmark.ps1 -PresentMonPath` for that.
 
 ## Where the numbers come from
 
@@ -81,8 +116,12 @@ downloads or installs anything: updating needs administrator rights, see
 
 ## Settings
 
-**Settings > Change the installation (administrator)...** runs the installed `install.ps1 -Interactive` with the normal UAC
-prompt, only after checking that its folder and every file in it can be changed only by
+**Settings...** opens the installer's settings window (the installed `install.ps1 -ChangeSettings`,
+with the normal UAC prompt) at **Change the settings of this install**: the options (gaming panels,
+GPU power connector panels, keep unsent data on disk, tray icon, **stay paused after a restart**),
+the case display and, for a local install, history and Grafana access, all pre-filled with what is
+installed now. Applying them upgrades the install in place with those settings. It opens only after
+checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
 can run the installer yourself from an elevated PowerShell.
 
@@ -94,7 +133,8 @@ can run the installer yourself from an elevated PowerShell.
 | Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
-| Settings | `.\install.ps1 -Interactive` from an elevated PowerShell |
+| Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
+| Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 
 ## Security
 
@@ -114,5 +154,7 @@ can run the installer yourself from an elevated PowerShell.
 - One account per PC. Fast user switching to another account shows no icon there.
 - An uninstall or upgrade ends the running tray abruptly; its icon stays until the pointer passes
   over it (a Windows behaviour).
-- Benchmark and database actions are not in the tray yet: they need the privileged helper of
-  [phase 2](tray-design.md#phase-2-security-proof-of-concept) and later.
+- Each pause, resume, benchmark start and stop asks for administrator rights (UAC). The privileged
+  helper of [phase 2](tray-design.md#phase-2-security-proof-of-concept) could remove the prompts later.
+- Annotations and incident reports are not in the tray: use `Add-Annotation.ps1` and
+  `Get-IncidentReport.ps1`.

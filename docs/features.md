@@ -108,7 +108,7 @@ When HWiNFO publishes PresentMon readings:
 - List sessions, inspect detailed results/configuration, and export CSV/JSON.
 - Compare baseline and candidate sessions with absolute/relative metric changes, better/worse/within-noise classification, configurable noise threshold, configuration differences and comparability warnings. Export comparison as Markdown, CSV or JSON.
 
-Sampled FPS statistics are **not** exact whole-session frame percentiles. Raw PresentMon analysis is implemented and tested with fixtures, but physical exact-capture validation is still listed separately in [Operations](operations.md#what-has-been-verified-and-how). Benchmark controls are CLI features, not tray actions.
+Sampled FPS statistics are **not** exact whole-session frame percentiles. Raw PresentMon analysis is implemented and tested with fixtures, but physical exact-capture validation is still listed separately in [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (sampled FPS; exact capture stays a CLI option).
 
 See [Benchmarks](benchmarks.md) for commands, statistical definitions and interpretation.
 
@@ -245,17 +245,18 @@ The kiosk dashboard works on displays Windows recognizes as normal monitors, not
 Optional, introduced in v1.4.0; pause/resume and the bar-chart icon added in v1.5.0.
 
 - At-a-glance collector, HWiNFO and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a three-line tooltip, descriptive menu lines and warning notifications on transitions.
-- **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A restart ends a pause unless **Settings > Stay paused after a restart** is checked. The paused span is marked on the dashboard.
+- **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
 - Reads bounded, rotated, allowlisted local Telegraf health records and service status, without database credentials or direct database queries.
-- Dashboard and case-display shortcuts, double-click to open the main dashboard.
+- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the installer at "change the settings of this install", pre-filled with the installed settings.
 - GitHub release checks with cached results and a link to the release page; no automatic downloads or installation.
 - Settings launcher uses normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
 - Runs as a normal signed-in user, not elevated; one configured user per PC, with a per-session single-instance mutex.
 - Optional logon startup and immediate start when the configured user is signed in; upgrade restart handling and removal through the installer/uninstaller.
 - Headless console startup on supported Windows builds; suppresses warning balloons and scheduled update checks in detected full-screen/presentation states.
 - Exiting the tray does not stop collection or the local stack.
+- **Benchmarks:** start (name, game, length, delay, notes), stop or cancel a session; a timed session stops itself and its result line appears as a notification. Sessions are files shared with the CLI, so a tray restart, a reboot or a crash loses nothing; a session cut short by a restart is shown and finished as interrupted.
 
-No privileged IPC broker is shipped: pause/resume runs an admin-only script through a normal UAC prompt, and nothing privileged runs in the background. Benchmark controls, annotation creation and incident execution are not tray features in this release. They remain CLI/administrative workflows; see [Tray design](tray-design.md) for gated future work. See [Tray guide](tray.md) for installation and usage.
+No privileged IPC broker is shipped: pause/resume and benchmark actions run admin-only scripts through a normal UAC prompt, and nothing privileged runs in the background except a timed session waiting for its length. Annotation creation and incident execution are not tray features in this release. They remain CLI/administrative workflows; see [Tray design](tray-design.md) for gated future work. See [Tray guide](tray.md) for installation and usage.
 
 ## Multi-PC and multi-GPU monitoring
 

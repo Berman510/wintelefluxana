@@ -233,4 +233,87 @@ function Find-TrayPathProblem {
     }
 }
 
-Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem
+# ---------------------------------------------------------------- benchmarks from the tray
+# The tray asks for a session through UAC; everything it passes is one base64 JSON request that the
+# elevated Invoke-TrayBenchmark.ps1 decodes and validates again with the same function.
+function Test-TrayBenchmarkRequest {
+    <# The validated request (ordered: name, notes, game, durationSeconds, delaySeconds), or throws. #>
+    param([Parameter(Mandatory)]$Request)
+    $h = @{}
+    if ($Request -is [Collections.IDictionary]) { foreach ($k in $Request.Keys) { $h["$k"] = $Request[$k] } } else { foreach ($p in $Request.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+    $get = { param($k) $h[$k] }
+    $name = "$(& $get 'name')".Trim(); $notes = "$(& $get 'notes')".Trim(); $game = ("$(& $get 'game')".Trim() -replace '\.exe$', '')
+    if (-not $name) { throw 'Give the benchmark a name.' }
+    if ($name.Length -gt 100) { throw 'The name is longer than 100 characters.' }
+    if ($notes.Length -gt 500) { throw 'The notes are longer than 500 characters.' }
+    if ($name -match '\p{Cc}' -or $notes -match '\p{Cc}') { throw 'The name and notes must be one line of text.' }
+    if ($game -and $game -notmatch '^[A-Za-z0-9 _.()+\-]{1,64}$') { throw "'$game' is not a process name (the game's .exe name, without a path)." }
+    $num = { param($k, $min, $max, $what)
+        $v = & $get $k; if ($null -eq $v -or "$v" -eq '') { return 0 }
+        $i = 0; if (-not [int]::TryParse("$v", [ref]$i)) { throw "$what must be a whole number of seconds." }
+        if ($i -ne 0 -and ($i -lt $min -or $i -gt $max)) { throw "$what must be 0 or $min to $max seconds." }
+        $i }
+    $duration = & $num 'durationSeconds' 5 7200 'The length'
+    $delay = & $num 'delaySeconds' 1 600 'The delay'
+    [ordered]@{ name = $name; notes = $notes; game = $game; durationSeconds = $duration; delaySeconds = $delay }
+}
+function ConvertTo-TrayBenchmarkRequest {
+    param([Parameter(Mandatory)]$Request)
+    $v = Test-TrayBenchmarkRequest -Request $Request
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($v | ConvertTo-Json -Compress)))
+}
+function ConvertFrom-TrayBenchmarkRequest {
+    param([Parameter(Mandatory)][string]$Encoded)
+    if ($Encoded.Length -gt 4096 -or $Encoded -notmatch '^[A-Za-z0-9+/]+={0,2}$') { throw 'Malformed benchmark request.' }
+    try { $j = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Encoded)) | ConvertFrom-Json } catch { throw 'Malformed benchmark request.' }
+    if ($null -eq $j -or $j -is [array] -or $j.GetType().Name -ne 'PSCustomObject') { throw 'Malformed benchmark request.' }   # one JSON object (5.1 calls almost anything a pscustomobject)
+    Test-TrayBenchmarkRequest -Request $j
+}
+
+function Get-TrayBenchmarkSummary {
+    <# One line for a finished session: "completed: Name - 142 fps average (sampled), GPU 68 C max". #>
+    param([Parameter(Mandatory)]$Session)
+    $r = $Session.results
+    $val = { param($k) if ($r -and $r.PSObject.Properties[$k] -and $null -ne $r.$k) { [double]$r.$k } else { $null } }
+    $parts = @()
+    $avg = & $val 'fps_avg'; $low = & $val 'fps_1pct_low'; $kind = 'exact'
+    if ($null -eq $avg) { $avg = & $val 'sampled_fps_avg'; $low = & $val 'sampled_fps_1pct_low'; $kind = 'sampled' }
+    if ($null -ne $avg) { $parts += "$([math]::Round($avg)) fps average$(if ($null -ne $low) { ", 1% low $([math]::Round($low))" }) ($kind)" }
+    $gt = & $val 'gpu_temp_max_c'; if ($null -ne $gt) { $parts += "GPU $([math]::Round($gt)) C max" }
+    $len = & $val 'session_duration_s'; if ($null -ne $len) { $parts += $(if ($len -ge 90) { "$([math]::Round($len / 60)) min" } else { "$([math]::Round($len)) s" }) }
+    "$($Session.status): $($Session.name)$(if ($parts) { ' - ' + ($parts -join ', ') })"
+}
+
+function Get-TrayBenchmarkState {
+    <#
+    The benchmark sessions saved for this user (the CLI and the tray share them): the running one, if
+    any, whether Windows restarted since it started (it was cut short: Stop-Benchmark.ps1 records it
+    as interrupted), and the newest finished one. Reads at most the newest -MaxSessions records,
+    each at most 2 MB; unreadable records are skipped.
+    #>
+    param([string]$Root = (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'), $BootTime, [int]$MaxSessions = 20)
+    $out = [pscustomobject]@{ Running = $null; Interrupted = $false; Last = $null }
+    if (-not [IO.Directory]::Exists($Root)) { return $out }
+    $dirs = @([IO.Directory]::GetDirectories($Root) | Sort-Object { [IO.Path]::GetFileName($_) } -Descending | Select-Object -First $MaxSessions)
+    foreach ($d in $dirs) {
+        $f = Join-Path $d 'session.json'
+        try {
+            $fi = New-Object IO.FileInfo $f
+            if (-not $fi.Exists -or $fi.Length -gt 2MB -or ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $s = [IO.File]::ReadAllText($f) | ConvertFrom-Json
+            if (-not $s.id -or -not $s.status) { continue }
+            $start = if ($s.start -is [datetime]) { $s.start.ToUniversalTime() } else { [DateTime]::Parse("$($s.start)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+        } catch { continue }
+        if ($s.status -eq 'running') {
+            if (-not $out.Running) { $out.Running = [pscustomobject]@{ Id = "$($s.id)"; Name = "$($s.name)"; Game = "$($s.game)"; Start = $start } }
+        } elseif (-not $out.Last) {
+            $out.Last = [pscustomobject]@{ Id = "$($s.id)"; Name = "$($s.name)"; Status = "$($s.status)"; Summary = (Get-TrayBenchmarkSummary -Session $s) }
+        }
+        if ($out.Running -and $out.Last) { break }
+    }
+    if ($out.Running -and $null -ne $BootTime) { $out.Interrupted = ([datetime]$BootTime).ToUniversalTime() -gt $out.Running.Start }
+    $out
+}
+
+Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState

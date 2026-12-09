@@ -36,7 +36,7 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 - **Reliable historical data and optional alerts:** visible coverage, collector health, configurable
   outage buffering, event recovery and Grafana alerts for hardware and collection issues.
 - **Everyday monitoring:** a full dashboard, an optional Windows tray icon (health at a glance,
-  pause/resume collection) and compact case-display layouts for small monitors and tablets.
+  pause/resume collection, start/stop benchmarks) and compact case-display layouts for small monitors and tablets.
 - **Flexible self-hosted deployment:** guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
   server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.
 

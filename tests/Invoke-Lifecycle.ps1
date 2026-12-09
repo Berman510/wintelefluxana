@@ -53,7 +53,7 @@ function Test-TrayInstalled {
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
         Assert ($users.Count -ge 1) "Users cannot read $d"
     }
-    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     $m = Read-WtfManifest -Path $manifest
@@ -234,14 +234,52 @@ try {
         Test-TrayInstalled
         'removed, then added again'
     }
+    Test-Step 'benchmark from the tray: refused from an unprotected setup folder; a timed session runs, stops itself, is saved and marked' {
+        $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
+        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
+        # A refusal is reported on stderr too: judged by the exit code and the outcome file, not as an error here.
+        $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
+        $name = "lifecycle tray benchmark $(Get-Random)"
+        $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
+        # The installer ran from this checkout, which the runner's user can change: refused.
+        $code = & $run @('-Action', 'Start', '-Request', $req)
+        Assert ($code -eq 1) "unprotected setup folder: exit $code"
+        $o = Get-Content $outcome -Raw | ConvertFrom-Json
+        Assert (-not $o.ok -and $o.message -like '*not protected*') "unprotected setup folder: $($o.message)"
+        # The same scripts from an admin-only copy (as the release's setup folder is): it runs.
+        $setupCopy = Join-Path $env:ProgramFiles "wtf-lc-setup-$(Get-Random)"
+        $trayJson = Join-Path $trayDir 'tray.json'; $saved = [IO.File]::ReadAllText($trayJson)
+        try {
+            Copy-Item (Join-Path $repo 'src') $setupCopy -Recurse
+            $j = $saved | ConvertFrom-Json; $j.setupDir = $setupCopy
+            [IO.File]::WriteAllText($trayJson, ($j | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+            $code = & $run @('-Action', 'Start', '-Request', $req)
+            $o = Get-Content $outcome -Raw | ConvertFrom-Json
+            Assert ($code -eq 0 -and $o.ok) "timed session: exit $code, $($o.message)"
+            $rec = Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)\session.json"
+            $s = Get-Content $rec -Raw | ConvertFrom-Json
+            Assert ($s.status -eq 'completed' -and $s.name -eq $name) "session $($s.status) / $($s.name)"
+            $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query "SELECT count(""text"") FROM ""wtf_benchmark"" WHERE ""benchmark"" = '$name'"
+            $n = if ($r.series) { $r.series[0].values[0][1] } else { 0 }
+            Assert ($n -eq 2) "expected 2 benchmark markers (started, completed), found $n"
+            $code = & $run @('-Action', 'Stop')
+            Assert ($code -eq 1) "stop with nothing running: exit $code"
+            Remove-Item (Split-Path -Parent $rec) -Recurse -Force
+        } finally {
+            [IO.File]::WriteAllText($trayJson, $saved, (New-Object Text.UTF8Encoding $false))
+            Remove-Item $setupCopy -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Assert (-not (Find-TrayPathProblem -Path $trayDir)) 'tray folder changed'
+        'refused unprotected; 5 s session completed, saved, 2 markers'
+    }
     Test-Step 'pause and resume from the tray: stopped, kept after a restart if asked, back as before, marked on the dashboard' {
         $sc = Join-Path $trayDir 'Set-Collection.ps1'
         $run = { param([string[]]$a) & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $sc @a *> (Join-Path $work "pause-$($results.Count).log"); $LASTEXITCODE }
         $before = Get-CimInstance Win32_Service -Filter "Name='$svc'"
-        $code = & $run @('-Action', 'Pause', '-KeepAfterRestart'); Assert ($code -eq 0) "pause: exit $code"
+        $code = & $run @('-Action', 'Pause'); Assert ($code -eq 0) "pause: exit $code"      # default: kept after a restart
         $now = Get-CimInstance Win32_Service -Filter "Name='$svc'"
         Assert ($now.State -eq 'Stopped') "service $($now.State) after pause"
-        Assert ($now.StartMode -eq 'Manual') "start mode $($now.StartMode) with -KeepAfterRestart"
+        Assert ($now.StartMode -eq 'Manual') "start mode $($now.StartMode) (a pause outlasts a restart by default)"
         $p = Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')
         Assert ($p.Paused -and $p.KeepAfterRestart) 'pause not recorded'
         Assert ((Get-TrayHealth -Records @() -ServiceState Stopped -Pause $p).Overall -eq 'Paused') 'tray would not show paused'

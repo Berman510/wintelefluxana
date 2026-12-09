@@ -279,12 +279,13 @@ the suggested value):
 
 | Step | Asked when | What it sets |
 |---|---|---|
-| **What do you want to do?** Upgrade / Repair the existing install (only when one is recorded), send to an existing InfluxDB server, install InfluxDB + Grafana on this PC, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
+| **What do you want to do?** Change the settings of / Upgrade / Repair the existing install (only when one is recorded), send to an existing InfluxDB server, install InfluxDB + Grafana on this PC, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
 | Upgrade / Repair **now with the recorded settings?** | upgrade or repair | nothing else is asked |
+| **Change the settings**: the steps below except where the data goes, pre-filled with the installed settings | change settings (`-ChangeSettings`, the tray's **Settings...**) | applied as `-Upgrade` with the answers |
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
-| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray` |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart` (unticked) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
 | **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand | existing server | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
@@ -403,6 +404,7 @@ Then it installs:
 | `-Validate` | Check InfluxDB connectivity and credentials, then stop. |
 | `-WhatIf` | Discover, generate and print every action an install would take. |
 | `-Interactive` / `-NonInteractive` | Always ask / never ask (fail with exit code 2 if something is missing). |
+| `-ChangeSettings` | Open the wizard at **Change the settings of this install** (what the tray's **Settings...** runs). |
 
 Other useful parameters:
 
@@ -420,6 +422,7 @@ Other useful parameters:
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-Tray` [`-TrayUser <account>`] | The optional [tray icon](tray.md) for the account signed in at the console (or the one given); `-Tray:$false` removes it. |
+| `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |

@@ -23,6 +23,9 @@ This works well with HWiNFO Free: a before/after comparison fits easily in one H
 - `-Notes` records what is being tested, for example a driver version or a setting.
 - `-NoInflux` keeps the session on this PC only.
 
+Or from the [tray icon](tray.md#benchmarks): **Start benchmark...** (name, game, length, delay,
+notes) and **Stop benchmark**, with sampled FPS. The tray and the scripts share the same sessions.
+
 Each session stores:
 
 - its results;

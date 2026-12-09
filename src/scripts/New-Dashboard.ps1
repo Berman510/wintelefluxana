@@ -426,7 +426,12 @@ TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1, 
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 # Legend and help: a collapsed row at the top (one line until opened).
-$docs = 'https://github.com/Berman510/wintelefluxana/blob/master/docs'
+# Docs of the version that generated this dashboard (its release tag), so an older install does not
+# point at instructions for features it lacks; a development checkout links to master.
+$verFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'
+$docVer = if (Test-Path -LiteralPath $verFile) { "$(Get-Content -LiteralPath $verFile -TotalCount 1)".Trim() } else { '' }
+$docRef = if ($docVer -match '^\d+\.\d+\.\d+$') { "v$docVer" } else { 'master' }
+$docs = "https://github.com/Berman510/wintelefluxana/blob/$docRef/docs"
 # Marker colours as symbols (this file stays ASCII): red, blue, purple circles and a grey square.
 $red, $blue, $purple, $grey = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C | ForEach-Object { [char]::ConvertFromUtf32($_) }
 TextP 1201 'Markers on the graphs' @"
@@ -439,7 +444,7 @@ Vertical markers come from the toggles at the top of the dashboard; hover one fo
 | $purple **Benchmark sessions** | Start and end of each benchmark run, with its results |
 | $grey **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |
 
-Gaps with no marker mean nothing was collected: the PC was off or asleep, or the collector was not running. The **Collector & pipeline health** row says which.
+Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours), the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector & pipeline health** row helps distinguish these possibilities.
 "@
 TextP 1202 'How to use this dashboard' @"
 - **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.

@@ -651,12 +651,37 @@ rationale here rather than silently weakening a requirement.
 **2026-12-09, pause and resume in phase 1 (owner's decision).** Pausing and resuming collection was
 added before the broker, as an elevated launch through UAC, the same way as Settings: the tray starts
 `Set-Collection.ps1` from its admin-only folder only after `Find-TrayPathProblem`, and passes only
-the action (`Pause`/`Resume`, optional `-KeepAfterRestart`); the script takes every path from
+the action (`Pause`/`Resume`); the script takes every path from
 `tray.json` next to it and the install manifest. Nothing privileged runs in the background, so the
 phase 1 boundary holds; the cost is a UAC prompt per action, which the broker can remove later
-without changing the menu. A restart ends a pause unless "Stay paused after a restart" is ticked.
+without changing the menu. Whether a pause outlasts a restart is an install setting (below).
 The paused span is written by Telegraf itself (`Get-CollectionEvent.ps1`, `inputs.exec`), so the
 elevated script never handles InfluxDB credentials.
+
+**2026-12-09, Settings is one item; "stay paused" is an install setting (owner's decision).** The
+tray's **Settings...** opens the installer (`install.ps1 -ChangeSettings`, elevated through UAC after
+the same path check) at "change the settings of this install", pre-filled from the manifest and
+applied as an upgrade. "Stay paused after a restart" moved there from a tray-only preference: it
+is recorded in the install manifest (`resumeAfterRestart`, default false, so a pause lasts until
+Resume), which `Set-Collection.ps1` reads elevated. The tray no longer passes a restart flag, so
+the elevated script's only input from the user session remains the action.
+
+**2026-12-09, benchmarks from the tray ahead of the broker (owner's decision).** Starting and
+stopping benchmark sessions, planned for phase 3 through the broker, was added the same way as
+pause: an elevated launch through UAC, no background service and no IPC. The tray starts
+`Invoke-TrayBenchmark.ps1` from its admin-only folder after `Find-TrayPathProblem`. Its only input
+is the action and one request (name, notes, game process name, length, delay) as base64 JSON, so
+nothing needs quoting; the elevated script decodes and validates it again with the same function
+the tray uses (`Test-TrayBenchmarkRequest`: lengths, one line of text, a bare process name, ranges).
+It runs the benchmark scripts from the setup folder recorded in `tray.json`, only if that folder
+passes the same admin-only check. The sessions live in the user's profile (shared with the CLI),
+so the elevated process must be the recorded tray user (an administrator approving a prompt for
+their own account), and it refuses links in `%LOCALAPPDATA%\wintelefluxana` before writing there.
+Session state is the existing atomic session file, so the tray restores it after a tray restart,
+reboot or crash; a running session older than the last boot is offered for finishing as
+`interrupted`. A timed session keeps one elevated, hidden PowerShell waiting for its length; it
+accepts no input. Deviation from this design: phase 3 actions before phase 2; mitigated by keeping
+the phase 1 boundary (no privileged listener). Exact PresentMon capture stays CLI-only.
 
 ## Open questions
 

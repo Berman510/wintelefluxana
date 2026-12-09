@@ -109,18 +109,45 @@ Describe 'Install wizard (numbered fallback)' {
     }
     It 'local stack: an existing install that requires signing in keeps it when the question is answered with Enter' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $false } }
-        Set-Answers @('4', '', '2', '', '-', '', '2')          # 1 upgrade, 2 repair, 3 remote, 4 local
+        Set-Answers @('5', '', '2', '', '-', '', '2')          # 1 change settings, 2 upgrade, 3 repair, 4 remote, 5 local
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.Local | Should -BeTrue
         [bool]$r.GrafanaAnonymous | Should -BeFalse
     }
     It 'local stack: an existing anonymous install stays anonymous by default' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ grafanaAnonymous = $true } }
-        Set-Answers @('4', '', '2', '', '-', '', '2')
+        Set-Answers @('5', '', '2', '', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.GrafanaAnonymous | Should -BeTrue
     }
-    It 'offers upgrade first when an install exists' {
+    It 'change settings (the tray''s Settings): pre-filled from the install, Enter everywhere keeps it, applied as an upgrade' {
+        $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{
+                presentMon = $true; wireView = $false; diskBuffer = $false; tray = $true; resumeAfterRestart = $false
+                retentionDays = 30; grafanaLan = $false; grafanaAnonymous = $true; caseDisplay = 'Tall' } }
+        $p = Get-BaseParams; $p.ChangeSettings = $true
+        #          action  days lan  sign-in options case  ready
+        Set-Answers @('', '', '', '', '', '', '1')
+        $r = Invoke-InstallWizard -Current $p -Manifest $m
+        [bool]$r.Upgrade | Should -BeTrue
+        [bool]$r.Local | Should -BeFalse          # the upgrade takes local mode from the install itself
+        $r.ContainsKey('InfluxUrl') | Should -BeFalse
+        [bool]$r.PresentMon | Should -BeTrue; [bool]$r.Tray | Should -BeTrue; [bool]$r.DiskBuffer | Should -BeFalse
+        [bool]$r.ResumeAfterRestart | Should -BeFalse     # "stay paused after a restart" stays on
+        $r.RetentionDays | Should -Be 30; [bool]$r.GrafanaAnonymous | Should -BeTrue; $r.CaseDisplay | Should -Be 'Tall'
+        $r.ContainsKey('StayPaused') | Should -BeFalse
+    }
+    It 'change settings: unticking "Stay paused after a restart" records -ResumeAfterRestart' {
+        $m = [pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ tray = $true; caseDisplay = 'None' } }
+        $p = Get-BaseParams; $p.ChangeSettings = $true
+        #          action options (1 gaming, 2 WireView, 3 disk, 4 tray, 5 stay paused)  case  ready
+        Set-Answers @('', '4', '', '1')
+        $r = Invoke-InstallWizard -Current $p -Manifest $m
+        [bool]$r.Upgrade | Should -BeTrue
+        [bool]$r.Tray | Should -BeTrue
+        [bool]$r.ResumeAfterRestart | Should -BeTrue
+        $r.CaseDisplay | Should -Be 'None'
+    }
+    It 'defaults to upgrade when an install exists and nothing else was asked for' {
         Set-Answers @('', '1')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest ([pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-01' })
         [bool]$r.Upgrade | Should -BeTrue
