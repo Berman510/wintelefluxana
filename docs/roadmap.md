@@ -80,7 +80,7 @@ Proposed menu, and how to do the same without the tray (the docs must say this):
 The benchmark, annotation and incident scripts need the InfluxDB credentials: as parameters, or
 from the install manifest when run elevated.
 
-**Design: [tray-design](tray-design.md)** (after an external security review, 2026-12-08). The tray and a privileged broker are separate, optional parts; phase 1 is the tray alone (health from a Telegraf status file, links, update check), with no privileged process. Database actions later go through a SYSTEM broker on an authenticated, local-only named pipe for an explicit operator group. The first proposal's request inbox and user-startable SYSTEM task are dropped.
+**Design: [tray-design](tray-design.md)** (after an external security review, 2026-12-08). The tray and a privileged broker are separate, optional parts; phase 1 is the tray alone (health from a Telegraf status file, links, update check), with no privileged process. Database actions later go through a privileged broker on an authenticated, local-only named pipe for an explicit operator group; that broker is gated on a real-Windows security proof of concept (server authentication without debug privilege, explicit pipe rights, fail-closed impersonation) before any database operation. The first proposal's request inbox and user-startable SYSTEM task are dropped.
 HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08:
 - **Install and start:** WinGet install on a PC without HWiNFO, the INI changes and the start were verified (fresh readings).
 - **Fixed:** right after installing, HWiNFO (started by its own installer) has no INI yet. That was reported as "could not be read" instead of "Shared Memory Support off".
