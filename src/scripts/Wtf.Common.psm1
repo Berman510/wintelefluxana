@@ -167,11 +167,16 @@ function Stop-TrayProcess {
     #>
     param([Parameter(Mandatory)][string]$TrayDir)
     $script = [IO.Path]::GetFullPath((Join-Path $TrayDir 'Start-Tray.ps1'))
+    $ended = @()
     foreach ($proc in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue)) {
         if ("$($proc.CommandLine)".IndexOf($script, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+            $ended += $proc.ProcessId
         }
     }
+    # Stop-Process does not wait: a tray started right after could still find the old one's
+    # single-instance lock held, and exit.
+    foreach ($id in $ended) { Wait-Process -Id $id -Timeout 10 -ErrorAction SilentlyContinue }
 }
 
 function New-RestrictedDirectory {

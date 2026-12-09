@@ -28,7 +28,13 @@ if (([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.Wind
 }
 $created = $false
 $mutex = New-Object Threading.Mutex($true, 'Local\wintelefluxana-tray', [ref]$created)
-if (-not $created) { $mutex.Dispose(); return }      # already running in this session
+if (-not $created) {
+    # Another copy holds it, or one that was just ended (upgrade, sign-out) has not released it yet:
+    # wait briefly. An ended copy's lock arrives as "abandoned", which is ours to take.
+    $owned = $false
+    try { $owned = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) { $mutex.Dispose(); return }    # already running in this session
+}
 
 Import-Module (Join-Path $PSScriptRoot 'Tray.psm1') -Force
 if (-not ('Wtf.TrayNative' -as [type])) {
