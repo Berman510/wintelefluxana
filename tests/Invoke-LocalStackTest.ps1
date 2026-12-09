@@ -130,7 +130,7 @@ try {
         Stop-StackTask $it @($work); Register-ScheduledTask -TaskName $it -Xml $xml -Force | Out-Null; Start-ScheduledTask -TaskName $it
         $up = $false; foreach ($n in 1..60) { try { $null = Invoke-WebRequest "$influx/ping" -UseBasicParsing -TimeoutSec 5; $up = $true; break } catch { Start-Sleep -Seconds 1 } }
         Assert $up 'InfluxDB does not answer before the upgrade (test setup)'
-        Stop-StackTask $gt @($work); Disable-ScheduledTask -TaskName $gt | Out-Null
+        Stop-StackTask $gt @((Join-Path $work 'program\grafana'), (Join-Path $work 'data\grafana')); Disable-ScheduledTask -TaskName $gt | Out-Null
         $t = Install-Stack -Anonymous
         $seen = "captured before the upgrade: InfluxDB $($t.TaskBefore['Influx'].State), Grafana $($t.TaskBefore['Grafana'].State)"
         Assert ($t.TaskBefore['Influx'].State -eq 'Running' -and $t.TaskBefore['Grafana'].State -eq 'Disabled') "wrong state $seen"
