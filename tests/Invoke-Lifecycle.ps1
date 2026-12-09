@@ -46,6 +46,7 @@ function Test-TrayInstalled {
     Assert ([bool]$task) 'no tray task'
     Assert ($task.Principal.RunLevel -eq 'Limited' -and $task.Principal.LogonType -eq 'Interactive') "tray task runs $($task.Principal.RunLevel)/$($task.Principal.LogonType)"
     Assert (@($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1) 'tray task does not start at sign-in'
+    Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)"
     foreach ($d in $trayDir, $statusDir) {
         $why = Find-TrayPathProblem -Path $d
         Assert (-not $why) "non-administrators could change ${d}: $why"

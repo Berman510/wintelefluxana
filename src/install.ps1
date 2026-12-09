@@ -565,8 +565,15 @@ try {
             if ($old -and $TrayTask -notin @(if ($manifest) { $manifest.scheduledTasks })) { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
             if ($old) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
             $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+            $trayArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`""
+            # No console window: -WindowStyle Hidden is ignored when Windows Terminal is the default terminal
+            # (a visible tab, and closing it ends the tray). Windows' own conhost.exe --headless (Windows 10
+            # 2004 and later) gives PowerShell a console without any window.
+            $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
+            $trayAction = if ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) { New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$winPs`" $trayArgs" }
+                          else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
             $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
-                -Action (New-ScheduledTaskAction -Execute $winPs -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`"") `
+                -Action $trayAction `
                 -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $trayUserName) `
                 -Principal (New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited) `
                 -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
