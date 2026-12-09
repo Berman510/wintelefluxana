@@ -121,6 +121,7 @@ editions alike), only these keys, which HWiNFO itself writes there:
 | Sensors-only mode | `SensorsOnly=1` |
 | Auto Start at logon, without the welcome dialog | `Autorun=1`, `ShowWelcomeAndProgress=0` |
 | Start the sensors window minimized | `MinimalizeSensors=1` |
+| Closing the sensors window keeps HWiNFO running ("Minimize Sensors instead of closing") | `MinimalizeSensorsClose=1` |
 
 Every other line of the INI is kept. A backup is written next to it first
 (`HWiNFO64.INI.wintelefluxana-<date>-<time>.bak`), and the result is read back to check it.

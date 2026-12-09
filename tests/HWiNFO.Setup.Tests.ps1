@@ -107,10 +107,10 @@ Describe 'HWiNFO64.INI changes keep everything else' {
     }
     It 'proposes only settings that differ, and only keys HWiNFO itself writes' {
         $c = @(Get-HwinfoConfigChange -Ini ([ordered]@{ SensorsSM = '1'; SensorsOnly = '1'; Autorun = '1'; ShowWelcomeAndProgress = '1' }))
-        $c.Name | Should -Be @('Autostart', 'Minimized')
+        $c.Name | Should -Be @('Autostart', 'Minimized', 'CloseToTray')
         $c[0].Keys.Keys | Should -Be @('ShowWelcomeAndProgress')
         $all = @(Get-HwinfoConfigChange -Ini ([ordered]@{})) | ForEach-Object { $_.Keys.Keys }
-        $all | Sort-Object | Should -Be (@('Autorun', 'MinimalizeSensors', 'SensorsOnly', 'SensorsSM', 'ShowWelcomeAndProgress') | Sort-Object)
+        $all | Sort-Object | Should -Be (@('Autorun', 'MinimalizeSensors', 'MinimalizeSensorsClose', 'SensorsOnly', 'SensorsSM', 'ShowWelcomeAndProgress') | Sort-Object)
     }
 }
 
@@ -247,7 +247,7 @@ Describe 'Installer prerequisite step' {
     }
     It 'the user declines the settings: the INI is untouched and HWiNFO is not started' {
         [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
-        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($false, $false, $false, $false) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($false, $false, $false, $false, $false) } -ParameterFilter { $Multi }
         Set-StatusSequence @(New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' })
         $r = Invoke-HwinfoPrerequisite -CanPrompt
         $r.Ok | Should -BeFalse; $r.Message | Should -Match 'Shared Memory Support must be on'
@@ -257,7 +257,7 @@ Describe 'Installer prerequisite step' {
     }
     It 'the user accepts only shared memory: other settings stay as they were' {
         [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
-        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $false, $false, $false) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $false, $false, $false, $false) } -ParameterFilter { $Multi }
         Mock -ModuleName $M Read-TuiConfirm { $true }
         Set-StatusSequence @((New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' }), (New-Status 'healthy' $inst))
         $r = Invoke-HwinfoPrerequisite -CanPrompt

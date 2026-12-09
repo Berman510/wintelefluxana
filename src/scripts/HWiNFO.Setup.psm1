@@ -26,6 +26,8 @@ $script:IniSettings = [ordered]@{
     SensorsOnly  = @{ Keys = [ordered]@{ SensorsOnly = '1' }; Label = 'Sensors-only mode (opens just the sensors window; less to load)'; Required = $false }
     Autostart    = @{ Keys = [ordered]@{ Autorun = '1'; ShowWelcomeAndProgress = '0' }; Label = 'Auto Start at logon, without the welcome dialog (metrics resume after a reboot)'; Required = $false }
     Minimized    = @{ Keys = [ordered]@{ MinimalizeSensors = '1' }; Label = 'Start the sensors window minimized'; Required = $false }
+    # HWiNFO's "Minimize Sensors instead of closing": seen written by HWiNFO 8.60 when the option was ticked (2026-12-08).
+    CloseToTray  = @{ Keys = [ordered]@{ MinimalizeSensorsClose = '1' }; Label = 'Closing the sensors window keeps HWiNFO running (collection does not stop when you click X)'; Required = $false }
 }
 
 if (-not ('WTF.ConsoleSession' -as [type])) {
@@ -298,7 +300,7 @@ function Get-HwinfoStateMessage {
         'healthy' { "HWiNFO$v publishes fresh readings through shared memory ($($Status.SharedMemory.Readings) readings, updated $($Status.SharedMemory.AgeSeconds) s ago)" }
         'missing' { "HWiNFO64 was not found (looked in the uninstall registry, running processes and Program Files). Install it, or pass -HWiNFOPath for a portable copy. Download: $script:DownloadUrl" }
         'waiting-for-login' { 'HWiNFO is installed but nobody is logged in at the console. HWiNFO runs in the gaming user''s session: log in (with HWiNFO Auto Start on) and collection begins.' }
-        'not-running' { "HWiNFO$v is installed ($($Status.Main.Path)) but not running. Start it (with Shared Memory Support on)." }
+        'not-running' { "HWiNFO$v is installed ($($Status.Main.Path)) but not running, so no sensor readings are being collected. Start it (with Shared Memory Support on). If it was closed with the window's X: HWiNFO Settings > 'Minimize Sensors instead of closing' keeps it running." }
         'shm-disabled' { "HWiNFO$v is running but Shared Memory Support is off. Turn it on in HWiNFO: Settings > Shared Memory Support (or close HWiNFO and let the installer change the setting)." }
         'shm-possibly-expired' { ("HWiNFO$v is running and Shared Memory Support is on, but it is not publishing readings. The free version of HWiNFO stops shared memory after 12 hours; " +
             "HWiNFO Pro has no limit ($script:LicenseUrl). It can also mean the sensors window was closed. wintelefluxana does not restart HWiNFO or re-enable shared memory for you.") }

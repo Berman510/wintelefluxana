@@ -251,6 +251,7 @@ try {
         if ($hwinfoSetup.Backup) { Info "HWiNFO settings backup: $($hwinfoSetup.Backup)" }
         if (-not $hwinfoSetup.Ok) { Fail 2 "$($hwinfoSetup.Message) Or pass -ProfilePath to generate from a saved hardware profile." }
         Ok $hwinfoSetup.Message
+        if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
         if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
     if ($installing -or $Plan) {
