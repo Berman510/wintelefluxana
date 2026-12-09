@@ -104,6 +104,9 @@ truth. It is written atomically, before anything is sent to InfluxDB.
 
 - **Windows restarted during the session:** `Stop-Benchmark.ps1` marks it `interrupted` (unless
   you pass `-Status`) and notes the restart time.
+  A plain **Shut down** with Fast Startup on (the Windows default) is a hibernation, not a
+  restart: Windows keeps its boot time, so such a session is not detected. Pass `-Status interrupted`,
+  or shut down fully (Shift + Shut down, or `shutdown /s /t 0`).
 - **PresentMon crashed or was closed:** the capture so far is used. A process is stopped only if
   its path and start time match the PresentMon this session started, so a reused process id never
   gets an unrelated program killed.
