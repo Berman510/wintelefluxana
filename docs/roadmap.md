@@ -82,6 +82,24 @@ Proposed menu, and how to do the same without the tray (the docs must say this):
 The benchmark, annotation and incident scripts need the InfluxDB credentials: as parameters, or
 from the install manifest when run elevated.
 
+Design (proposed, 2026-12-08):
+
+- **Status without credentials:** Telegraf already gathers its own health (`inputs.internal`:
+  gathers per input, write errors, buffer). A second output (`outputs.file`, only those metrics,
+  JSON) writes them to `C:\ProgramData\wintelefluxana\status\collector.json`, readable by Users.
+  The tray reads it: collector alive = the file is fresh; HWiNFO connected = the plugin gathered
+  readings; InfluxDB connected = writes succeed and the buffer is not growing. No extra task, and
+  `Get-HwinfoStatus.ps1` can use the same file.
+- **Actions that need the database** (start/stop benchmark, annotation, incident report): one
+  pre-registered task, running as SYSTEM, that users may start but not change. The tray drops a
+  small JSON request into an inbox folder (users can create files there, not read others'); the task
+  accepts only a fixed list of actions with strictly checked fields (length limits, no paths, no
+  code), runs the existing script with the manifest's credentials, and writes the result where the
+  tray can read it. Any local user can trigger these actions; on a single-user gaming PC that is
+  the point, and the docs must say so.
+- Rejected: a Telegraf listener on `127.0.0.1` for writes (benchmark summaries and incident reports
+  also need reads); giving the tray read credentials (the credentials stay admin-only); Grafana's
+  API (a remote Grafana may not allow anonymous queries).
 HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08:
 - **Install and start:** WinGet install on a PC without HWiNFO, the INI changes and the start were verified (fresh readings).
 - **Fixed:** right after installing, HWiNFO (started by its own installer) has no INI yet. That was reported as "could not be read" instead of "Shared Memory Support off".
