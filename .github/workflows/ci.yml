@@ -264,11 +264,19 @@ jobs:
           $v = (Get-ChildItem dist -Filter 'wintelefluxana-*.zip')[0].BaseName.Substring(15)
           .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path dist).Path).AbsoluteUri -ExpectVersion $v
           if (-not $?) { exit 1 }
+      - name: Record the tested file tree (a merge whose tree matches is released from this run)
+        shell: powershell
+        run: |
+          # On a pull request this is GitHub's merge of the PR into master: what a squash merge lands.
+          git rev-parse 'HEAD^{tree}' | Out-File -FilePath dist\tested-tree.txt -Encoding ascii
+          Get-Content dist\tested-tree.txt
       - name: Keep the checksum (the Release workflow checks its rebuild against it)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksum
-          path: dist/wintelefluxana-*.zip.sha256
+          path: |
+            dist/wintelefluxana-*.zip.sha256
+            dist/tested-tree.txt
           if-no-files-found: error
       - name: Keep the extracted package and generated config for the secret scan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -47,6 +47,7 @@ Now (in order):
 Then (agreed 2026-12-08):
 1. **R2-6.7** interrupted benchmark across a real reboot (the tray makes benchmarks one click away, so this must be solid first).
 2. ~~CI download cache~~ **done:** it was keyed on the whole `dependencies.json`, so an unrelated change (the Compose image digests in 1.3.0) missed the cache and the local stack job ran out of time downloading Grafana. Now keyed on the pinned downloads only (name, URL, SHA-256), with the newest cache restored on a miss (every file is SHA-256 checked anyway).
+   - ~~**Faster releases**~~ **done:** a merge whose exact file tree its pull request's CI tested is released from that run within minutes, instead of waiting about 30 minutes for CI on `master` to repeat the same tests (`Test-PullRequestRunTrust`; [development](development.md#releases)). Checked on the 1.3.0 merge: the squash commit's tree equals the tree PR #9's checks tested.
 3. **[System tray app](#system-tray-app-planned)**: design, then build.
 
 Later: R2-10 multi-host consistency; R2-11.3 screenshot packaging and a case display screenshot; a test of uninstalling next to another Telegraf service; P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.

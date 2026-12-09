@@ -121,10 +121,21 @@ skipped, so the PR can still merge); the secret scan of the git history always r
 A merge that bumps VERSION is released automatically by `.github/workflows/release.yml`, which
 runs `tools/Publish-Release.ps1`:
 
-1. **Trust.** Only for a successful `push` CI run on `master` of this repository, from
-   `.github/workflows/ci.yml`, at the commit being released, with every required job green. The
-   job's `if` checks this before any checked-out code runs; the script checks it again through the
-   API.
+1. **Trust.** One of two kinds of CI run, with every required job green, from
+   `.github/workflows/ci.yml` of this repository:
+   - **Fast path (minutes after the merge):** on the push to `master`, a CI run of the merged pull
+     request (never a fork's) that tested **exactly the merged file tree**. Pull request runs test
+     GitHub's merge of the PR into `master`; a squash merge lands the same tree unless `master`
+     moved in between. The CI package job records the tested tree (`tested-tree.txt` in its
+     `release-checksum` artifact). Same tree means the same code, tests and workflows, so that run
+     is as good as one on the merge commit.
+   - **Normal path:** the `push` CI run on `master` at the commit being released. When no pull
+     request run matches (`master` moved, or the PR ran before the tree was recorded), the fast
+     path does nothing and this run releases about 30 minutes later.
+
+   The job's `if` checks the trigger before any checked-out code runs; the script checks the run
+   again through the API. Both paths go through the same steps below, so whichever comes second
+   finds the identical release and changes nothing.
 2. **Version.** From `VERSION`, tagged `v<VERSION>`. When that tag already exists on an older
    commit, the merge did not bump VERSION and nothing is released (before any other check). A
    retry computes the same version, so it finishes the release instead of making another.

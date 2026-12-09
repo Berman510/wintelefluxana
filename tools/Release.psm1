@@ -28,6 +28,39 @@ function Test-VersionBump {
     $p.ToArray()
 }
 
+function Test-PullRequestRunTrust {
+    <#
+    Checks a pull request's CI run as the evidence for releasing a merge without waiting for the
+    master run (the fast path). Returns the problems; empty = trusted. The run must be a successful
+    pull_request run of the CI workflow, from this repository (never a fork), with every required job
+    successful, and it must have tested exactly the merged tree: identical files mean identical code,
+    tests and workflows, so it is as good as a run on the merge commit.
+    #>
+    param(
+        [Parameter(Mandatory)]$Run,
+        [object[]]$Jobs = @(),
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TestedTree,
+        [Parameter(Mandatory)][string]$Tree,
+        [string]$WorkflowPath = '.github/workflows/ci.yml',
+        [string[]]$RequiredJobs = @()
+    )
+    $p = New-Object System.Collections.Generic.List[string]
+    if ("$($Run.repository.full_name)" -ne $Repository) { $p.Add("run belongs to '$($Run.repository.full_name)', not $Repository") }
+    if ("$($Run.head_repository.full_name)" -ne $Repository) { $p.Add("run tested code from '$($Run.head_repository.full_name)' (a fork?), not $Repository") }
+    if ("$($Run.event)" -ne 'pull_request') { $p.Add("run was triggered by '$($Run.event)', not a pull request") }
+    if ("$($Run.conclusion)" -ne 'success') { $p.Add("run concluded '$($Run.conclusion)', not success") }
+    if ("$($Run.path)" -notlike "$WorkflowPath*") { $p.Add("run is from workflow '$($Run.path)', not $WorkflowPath") }
+    if ($Tree -notmatch '^[0-9a-f]{40}$') { $p.Add("not a tree id: '$Tree'") }
+    elseif ("$TestedTree".Trim() -ne $Tree) { $p.Add("run tested tree '$("$TestedTree".Trim())', the merge has $Tree") }
+    foreach ($name in $RequiredJobs) {
+        $j = @($Jobs | Where-Object { $_.name -eq $name })
+        if (-not $j.Count) { $p.Add("required job '$name' did not run") }
+        elseif (@($j | Where-Object { $_.conclusion -ne 'success' }).Count) { $p.Add("required job '$name' concluded '$($j[-1].conclusion)'") }
+    }
+    $p.ToArray()
+}
+
 function Test-ReleaseTrigger {
     <#
     Checks the CI run a release is about to be made from (from GET /actions/runs/{id}). Returns the
@@ -121,4 +154,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh

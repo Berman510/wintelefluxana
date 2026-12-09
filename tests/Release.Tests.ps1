@@ -39,6 +39,34 @@ Describe 'Release trigger trust' {
     }
 }
 
+Describe 'Fast path: releasing a merge from its pull request''s CI run' {
+    BeforeAll {
+        $script:tree = 'a' * 40
+        function New-PrRun([hashtable]$Override = @{}) { $o = @{ event = 'pull_request'; head_branch = 'feature'; head_sha = 'p' }; foreach ($k in $Override.Keys) { $o[$k] = $Override[$k] }; New-Run $o }
+        $script:ok = @(@{ name = 'unit'; conclusion = 'success' })
+    }
+    It 'accepts a successful pull request run of this repository that tested exactly the merged tree' {
+        Test-PullRequestRunTrust -Run (New-PrRun) -Jobs $ok -Repository o/r -TestedTree "$tree`r`n" -Tree $tree -RequiredJobs unit | Should -BeNullOrEmpty
+    }
+    It 'rejects <case>' -ForEach @(
+        @{ case = 'a fork''s pull request'; o = @{ head_repository = @{ full_name = 'evil/r' } }; tested = ('a' * 40); m = 'a fork' }
+        @{ case = 'a push run (that is the normal path)'; o = @{ event = 'push' }; tested = ('a' * 40); m = 'not a pull request' }
+        @{ case = 'a failed run'; o = @{ conclusion = 'failure' }; tested = ('a' * 40); m = 'concluded' }
+        @{ case = 'another workflow'; o = @{ path = '.github/workflows/other.yml' }; tested = ('a' * 40); m = 'workflow' }
+        @{ case = 'a run that tested other files (master moved before the merge)'; o = @{}; tested = ('b' * 40); m = 'tested tree' }
+        @{ case = 'a run from before the tree was recorded'; o = @{}; tested = ''; m = 'tested tree' }
+    ) {
+        $p = @(Test-PullRequestRunTrust -Run (New-PrRun $o) -Jobs $ok -Repository o/r -TestedTree $tested -Tree $tree -RequiredJobs unit)
+        $p.Count | Should -Be 1
+        $p[0] | Should -Match $m
+    }
+    It 'rejects a run where a required job was skipped or missing, and a malformed tree id' {
+        $p = @(Test-PullRequestRunTrust -Run (New-PrRun) -Jobs @(@{ name = 'unit'; conclusion = 'skipped' }) -Repository o/r -TestedTree $tree -Tree $tree -RequiredJobs unit, lifecycle)
+        $p | Should -HaveCount 2
+        @(Test-PullRequestRunTrust -Run (New-PrRun) -Jobs $ok -Repository o/r -TestedTree 'x' -Tree 'not-a-tree' -RequiredJobs unit)[0] | Should -Match 'not a tree id'
+    }
+}
+
 Describe 'Release ordering (latest is decided by ancestry, not completion order)' {
     It 'marks the first release latest' { Test-ShouldBeLatest -Sha c -Releases @() -IsAncestor $anc | Should -BeTrue }
     It 'marks a newer commit latest after an older one' {
