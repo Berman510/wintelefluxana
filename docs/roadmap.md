@@ -34,7 +34,7 @@ Now (in order):
 1. ~~Keep HWiNFO running when its window is closed~~ **done (1.3.0):** the installer offers HWiNFO's "Minimize Sensors instead of closing" (`MinimalizeSensorsClose=1`, seen written by HWiNFO 8.60), or gives a tip when HWiNFO already runs; the not-running message says collection stopped.
 2. ~~Network row~~ **done (1.3.0):** throughput per physical adapter, peak, errors/discards, link speed (new `Current Bandwidth` counter: Telegraf's `net` input reports `speed=-1` on Windows). Checked against a real PC's data and loaded into its Grafana.
 3. **Third review, correctness:**
-   - **HWiNFO INI write:** harden the privileged write. Refuse reparse points, write atomically (temp file plus replace), keep the encoding and line endings, give the backup the INI's ACL.
+   - ~~**HWiNFO INI write**~~ **done (1.3.0):** refuses junctions/links in the path and hard-linked files, writes a new file and swaps it in atomically (`File.Replace`), keeps encoding (BOM or ANSI), line endings and the final newline; the backup and the new file get the INI's own access rules. Unit-tested.
    - **Coverage panel:** semantic tests for partial first and last buckets, and for the collection interval vs. the bucket size.
    - **`-Local` rollback:** restore task definitions and states, the firewall rule and the auth mode, not only files.
 4. ~~Upgrade backups~~ **done (1.3.0):** the last 3 are kept, the program files (~350 MB) only in the newest (`Invoke-BackupPrune`, unit-tested).
