@@ -44,11 +44,44 @@ Now (in order):
 8. ~~Hardware fixtures (R2-14)~~ **done (1.3.0):** a real Intel Core i9-12900K + RTX 4080 profile, rebuilt from that PC's InfluxDB history, plus synthetic Radeon and laptop profiles, with tests of what each gets. The real Intel data found three bugs, fixed: core thermal throttling is reported per core (the Overview, the CPU throttling timeline and the incident report missed it), and E-core effective clocks and E-core threads were not matched. AMD GPUs now show their throttle reasons.
 9. ~~Hygiene~~ **done (1.3.0):** README claims checked against evidence (R2-12.4, [operations](operations.md#what-has-been-verified-and-how)), installer questions documented (R2-12.3), badges (R2-12.2), Dependabot for Actions and the Compose images (now pinned by digest), a PowerShell 7 test job (it found five incompatibilities, fixed), test summaries on the run page, SBOM checks with dependency classes (R2-11.4).
 
-Then:
-- R2-6.7 interrupted benchmark across a real reboot;
-- R2-10 multi-host consistency;
-- R2-11.3 screenshot packaging; a case display screenshot;
-- P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
+Then (agreed 2026-12-08):
+1. **Second PC upgrade** from its first-day build (`-MigrateLegacy` or `-Upgrade`), on the real PC.
+2. **R2-6.7** interrupted benchmark across a real reboot (the tray makes benchmarks one click away, so this must be solid first).
+3. **CI download cache:** keyed on the whole `dependencies.json`, so an unrelated change (the Compose image digests in 1.3.0) misses the cache and the local stack job ran out of time downloading Grafana. Key it on the downloads only.
+4. **[System tray app](#system-tray-app-planned)**: design, then build.
+
+Later: R2-10 multi-host consistency; R2-11.3 screenshot packaging and a case display screenshot; a test of uninstalling next to another Telegraf service; P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
+
+### System tray app (planned)
+
+A small menu in the notification area as a frontend to what the scripts already do. Decided:
+
+- **PowerShell first** (a WinForms tray icon), no compiled binary. Code signing only if an .exe
+  comes later: SignPath Foundation needs proof of wide adoption the project does not have yet;
+  Microsoft's Trusted Signing (about $10/month) is the route then.
+- **Optional in the installer** (a wizard question and a switch, off by default for
+  `-NonInteractive`), removed by the uninstaller like everything else.
+- **Runs as the signed-in user, never elevated.** The InfluxDB credentials stay admin-only: health
+  comes from a status file the SYSTEM collector writes and the user can read; writes (benchmark
+  markers, annotations) go through a narrow, pre-registered task, so there is no UAC prompt per
+  click and no credential in the user's session.
+
+Proposed menu, and how to do the same without the tray (the docs must say this):
+
+| Tray item | Without the tray |
+|---|---|
+| Collector / HWiNFO / InfluxDB health | `scripts\Get-HwinfoStatus.ps1`; the dashboard's Pipeline status row |
+| Open dashboard, open case display (local or remote Grafana) | the URLs `install.ps1` prints at the end |
+| Start / stop benchmark | `scripts\Start-Benchmark.ps1`, `scripts\Stop-Benchmark.ps1` |
+| Investigate recent incident | `scripts\Get-IncidentReport.ps1` |
+| Add annotation | `scripts\Add-Annotation.ps1` |
+| Pause collection | stop the collector service (`Stop-Service`, elevated) |
+| Settings | run `install.ps1` again (the wizard, or `-Upgrade` with changed options) |
+| Check for updates | compare with the latest release; update with the one-line installer or `install.ps1 -Upgrade` (never silently: upgrades run elevated) |
+| Exit | |
+
+The benchmark, annotation and incident scripts need the InfluxDB credentials: as parameters, or
+from the install manifest when run elevated.
 
 HWiNFO prerequisites: **implemented** (H-1 to H-10). Real PC, 2026-12-08:
 - **Install and start:** WinGet install on a PC without HWiNFO, the INI changes and the start were verified (fresh readings).
