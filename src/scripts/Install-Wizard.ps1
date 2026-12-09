@@ -112,6 +112,16 @@ function Invoke-InstallWizard {
     if ($null -eq $sel) { return $null }
     for ($k = 0; $k -lt $optList.Count; $k++) { $r[$optList[$k].Key] = [switch]$sel[$k] }
 
+    # Small-screen dashboard next to the full one (docs/dashboard.md#case-display).
+    $shapes = @('Wide', 'Tall', 'Small', 'None')
+    $cd = Read-TuiMenu -Title 'Case display dashboard' -Default ([Math]::Max(0, [array]::IndexOf($shapes, "$($Current.CaseDisplay)"))) -Options @(
+        @{ Label = 'Wide'; Description = 'one row of large tiles: bar screens such as 1920x480' },
+        @{ Label = 'Tall'; Description = 'one column: the same screens mounted upright' },
+        @{ Label = 'Small'; Description = 'two rows: 800x480 / 1024x600 panels, tablets' },
+        @{ Label = 'None'; Description = 'only the full dashboard' })
+    if ($null -eq $cd) { return $null }
+    $r.CaseDisplay = $shapes[$cd]
+
     # ---- 4. Grafana (remote installs)
     if ($mode -eq 'remote') {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
@@ -132,6 +142,7 @@ function Invoke-InstallWizard {
     if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
     if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
     $rows['Options'] = (@($optList | Where-Object { $r[$_.Key] } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
+    $rows['Case display'] = $r.CaseDisplay
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }
     Show-TuiSummary 'Summary' $rows
     $next = Read-TuiMenu -Title 'Ready' -Options @(

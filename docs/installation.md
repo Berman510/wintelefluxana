@@ -121,6 +121,7 @@ editions alike), only these keys, which HWiNFO itself writes there:
 | Sensors-only mode | `SensorsOnly=1` |
 | Auto Start at logon, without the welcome dialog | `Autorun=1`, `ShowWelcomeAndProgress=0` |
 | Start the sensors window minimized | `MinimalizeSensors=1` |
+| Closing the sensors window keeps HWiNFO running ("Minimize Sensors instead of closing") | `MinimalizeSensorsClose=1` |
 
 Every other line of the INI is kept. A backup is written next to it first
 (`HWiNFO64.INI.wintelefluxana-<date>-<time>.bak`), and the result is read back to check it.
@@ -274,6 +275,34 @@ the suggested value):
 
 ![The install wizard's first question](images/install-wizard.png)
 
+### The questions
+
+| Step | Asked when | What it sets |
+|---|---|---|
+| **What do you want to do?** Upgrade / Repair the existing install (only when one is recorded), send to an existing InfluxDB server, install InfluxDB + Grafana on this PC, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
+| Upgrade / Repair **now with the recorded settings?** | upgrade or repair | nothing else is asked |
+| **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
+| **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
+| **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer` |
+| **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
+| **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand | existing server | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource` |
+| **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
+
+HWiNFO's own questions (install it, which settings to change, start it) come after the wizard,
+from the installer itself ([details](#hwinfo-setup-by-the-installer)).
+
+**Keys:** arrow keys move, **Enter** accepts the highlighted or suggested value, **Space** ticks a
+checklist item and **A** ticks or clears all of them, a **number** picks that item, **Esc** cancels
+(nothing is changed). Secrets are typed hidden. Where the console cannot move the cursor (the
+PowerShell ISE, redirected output), the same questions are asked as numbered prompts: type the
+number (several separated by commas in a checklist, `-` for none), or press Enter for the
+suggested value.
+
+**When it appears:** with no arguments in an interactive console, or with `-Interactive` (then
+every flag you pass becomes the suggested answer). It never appears with `-NonInteractive`, or
+when input is redirected (CI, scheduled tasks): a missing required value then fails with exit code 2.
+
 Or pass everything as flags (the same flags also pre-fill the questions when you add `-Interactive`):
 
 ```powershell
@@ -355,7 +384,7 @@ Then it installs:
 | Discover hardware | Reads HWiNFO's shared memory directly and writes `output\hardware-profile.json` (schema-versioned, validated). Refuses stale data (HWiNFO hung or window closed). |
 | Generate | `output\telegraf.conf` (password/token as a `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholder) and `output\dashboard.json`. Panels whose sensors no profile has are dropped. |
 | Stage | Downloads Telegraf and the hwinfo plugin into a restricted staging folder, verifies them (SHA-256 for both, Authenticode signature for Telegraf), writes the real config with the credentials (SYSTEM and Administrators only), and validates it with `telegraf --test`: every input that can run before installing is gathered once, and its errors are read per input, because `telegraf --test` succeeds even when inputs fail. A rejected event log query stops the install; other input errors (for example performance counters on a non-English Windows) are shown as warnings. Nothing running is touched yet. |
-| Back up | The current install (binaries, config, service settings) goes to `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept. |
+| Back up | The current install (binaries, config, service settings) goes to `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept; only the newest keeps the program files (about 350 MB), the older ones keep config, profile and scripts. |
 | Install | Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers/updates the `wintelefluxana-telegraf` service (LocalSystem, delayed auto-start, restart on failure) and starts it. |
 | Verify | Waits until new HWiNFO data from this PC arrives in InfluxDB, and until this service's own statistics (tagged `wtf_collector`) show its HWiNFO plugin gathering, so another Telegraf on the same PC cannot satisfy the check (needs read access: the write user on 1.x usually has none, so pass `-ReadUsername`/`-ReadToken`, or it falls back to checking `telegraf.log`). |
 | Roll back | Any failure after the backup restores the previous files, service configuration and state (and an old `telegraf` service it stopped). With `-Local`, the local InfluxDB and Grafana are part of the same rollback: replaced program folders and configs are put back and the old versions restarted, and tasks, folders and the firewall rule this run created are removed. Existing data is never deleted. |
@@ -389,6 +418,7 @@ Other useful parameters:
 | `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
+| `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |

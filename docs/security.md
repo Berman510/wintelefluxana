@@ -51,6 +51,22 @@ listed in [installation](installation.md#hwinfo-setup-by-the-installer), after a
 
 Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
 
+### Checking where a release came from
+
+From 1.3.0, each release's ZIP, `get.ps1` and SBOM carry a signed **build provenance attestation**:
+a statement, signed through GitHub (Sigstore), that these exact bytes were built by this
+repository's release workflow from a given commit. Before a release is published, the workflow also
+rebuilds the ZIP and checks that it is byte-identical to the one CI tested. With the
+[GitHub CLI](https://cli.github.com/):
+
+```powershell
+gh attestation verify .\wintelefluxana-1.3.0.zip --repo Berman510/wintelefluxana
+gh attestation verify .\get.ps1 --repo Berman510/wintelefluxana
+```
+
+A file changed after the build, or built anywhere else, fails this check. It still means trusting
+this repository (anyone who can change its workflow can build a release), but not the download path.
+
 ### The one-line installer (`irm .../get.ps1 | iex`)
 
 `get.ps1` is a release asset built with the ZIP. It holds that release's version and the ZIP's
@@ -60,7 +76,7 @@ earlier copy there only if that copy is one of ours and contains no links, then 
 
 What it does not add: the hash protects against a damaged or swapped download, but both files come
 from the same GitHub release. So, as with the manual steps, you are trusting this repository's
-releases. To check first, download
+releases. To check first, download it and verify its [attestation](#checking-where-a-release-came-from), or download
 [get.ps1](https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1) and read it.
 It is short and does nothing else. Or use the manual steps in the README.
 `-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires

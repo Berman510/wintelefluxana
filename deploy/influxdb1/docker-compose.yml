@@ -3,7 +3,7 @@
 name: wintelefluxana-influxdb1
 services:
   influxdb:
-    image: influxdb:1.13.2-alpine
+    image: influxdb:1.13.2-alpine@sha256:4c5a9e4c2178365839e41c9d11dccd9690615873ee289127a07297a09884e91a
     restart: unless-stopped
     ports:
       - "8086:8086"
@@ -25,7 +25,7 @@ services:
       retries: 12
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     restart: unless-stopped
     ports:
       - "3000:3000"

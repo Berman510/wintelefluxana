@@ -1,0 +1,3627 @@
+{
+    "SchemaVersion":  1,
+    "GeneratedBy":  "wintelefluxana/scripts/Get-HardwareProfile.ps1 (rebuilt from one hour of InfluxDB history of a real PC, 2026-11-23, game running)",
+    "GeneratorVersion":  "history",
+    "GeneratedAt":  "2026-11-23T06:44:39Z",
+    "ComputerName":  "TEST-INTEL-PC",
+    "SystemDrive":  "C:",
+    "Os":  null,
+    "Architecture":  "AMD64",
+    "Gpu":  {
+                "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                "ShortName":  "RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                "Vendor":  "NVIDIA",
+                "NvidiaSmi":  true,
+                "NvidiaSmiIndex":  0,
+                "VramMB":  16376,
+                "PowerLimitW":  null,
+                "HasPcieCounters":  true
+            },
+    "Gpus":  [
+                 {
+                     "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                     "Vendor":  "NVIDIA",
+                     "Integrated":  false,
+                     "Readings":  91,
+                     "HasPcieCounters":  true
+                 }
+             ],
+    "Cpu":  {
+                "Vendor":  "Intel",
+                "ShortName":  "Core i9-12900K",
+                "Sensors":  {
+                                "Names":  [
+                                              "CPU [#0]: Intel Core i9-12900K",
+                                              "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                                              "CPU [#0]: Intel Core i9-12900K: DTS",
+                                              "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                                              "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons"
+                                          ],
+                                "Regex":  "^(CPU \\[#0\\]: Intel Core i9-12900K|CPU \\[#0\\]: Intel Core i9-12900K: Enhanced|CPU \\[#0\\]: Intel Core i9-12900K: DTS|CPU \\[#0\\]: Intel Core i9-12900K: C-State Residency|CPU \\[#0\\]: Intel Core i9-12900K: Performance Limit Reasons)$"
+                            }
+            },
+    "Memory":  {
+                   "Type":  "DDR5"
+               },
+    "Board":  {
+                  "Names":  [
+                                "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)"
+                            ],
+                  "Regex":  "^(ASUS TUF GAMING Z690-PLUS WIFI \\(Nuvoton NCT6798D\\))$"
+              },
+    "System":  {
+                   "Names":  [
+                                 "System: ASUS "
+                             ],
+                   "Regex":  "^(System: ASUS )$"
+               },
+    "MemTimings":  {
+                       "Names":  [
+                                     "Memory Timings"
+                                 ],
+                       "Regex":  "^(Memory Timings)$"
+                   },
+    "Dimms":  {
+                  "Names":  [
+                                "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                                "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)"
+                            ],
+                  "Regex":  "^(DDR5 DIMM \\[#1\\]: G\\.Skill F5-6400J3239G16G \\(BANK 0\\/Controller0-DIMM1\\)|DDR5 DIMM \\[#3\\]: G\\.Skill F5-6400J3239G16G \\(BANK 0\\/Controller1-DIMM1\\))$"
+              },
+    "Smart":  {
+                  "Names":  [
+                                "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]"
+                            ],
+                  "Regex":  "^(S\\.M\\.A\\.R\\.T\\.: Samsung SSD 980 PRO 2TB \\(SERIAL\\) \\[C:\\])$"
+              },
+    "Drives":  {
+                   "Names":  [
+                                 "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]"
+                             ],
+                   "Regex":  "^(Drive: Samsung SSD 980 PRO 2TB \\(SERIAL\\) \\[C:\\])$"
+               },
+    "PresentMon":  {
+                       "Enabled":  true,
+                       "State":  "active",
+                       "Exclude":  [
+                                       "dwm",
+                                       "explorer",
+                                       "ApplicationFrameHost",
+                                       "ShellHost",
+                                       "SearchHost",
+                                       "StartMenuExperienceHost",
+                                       "LockApp",
+                                       "SystemSettings",
+                                       "TextInputHost",
+                                       "smartscreen",
+                                       "backgroundTaskHost",
+                                       "StoreDesktopExtension",
+                                       "csrss",
+                                       "audiodg",
+                                       "WindowsTerminal",
+                                       "powershell",
+                                       "pwsh",
+                                       "firefox",
+                                       "chrome",
+                                       "msedge",
+                                       "msedgewebview2",
+                                       "opera",
+                                       "brave",
+                                       "vivaldi",
+                                       "Discord",
+                                       "Slack",
+                                       "Teams",
+                                       "ms-teams",
+                                       "Spotify",
+                                       "Code",
+                                       "claude",
+                                       "1Password",
+                                       "steamwebhelper",
+                                       "Steam",
+                                       "EpicWebHelper",
+                                       "EpicGamesLauncher",
+                                       "Battle\\.net",
+                                       "EADesktop",
+                                       "EACefSubProcess",
+                                       "Link2EA",
+                                       "Launcher",
+                                       "REDlauncher",
+                                       "SocialClubHelper",
+                                       "RockstarService",
+                                       "GalaxyClient",
+                                       "UbisoftConnect",
+                                       "upc",
+                                       "Overwolf",
+                                       "obs64",
+                                       "lghub",
+                                       "lghub_software_manager",
+                                       "iCUE",
+                                       "SignalRgb",
+                                       "FanControl",
+                                       "HWiNFO64",
+                                       "MSIAfterburner",
+                                       "RTSS",
+                                       "RadeonSoftware",
+                                       "NVIDIA App",
+                                       "NVIDIA Overlay",
+                                       "aquasuite",
+                                       "vlc",
+                                       "mpc-hc64",
+                                       "CrashReportClient",
+                                       "Vortex"
+                                   ]
+                   },
+    "WireView":  {
+                     "Detected":  false
+                 },
+    "Readings":  [
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Intel PCH)",
+                         "Reading":  "PCH Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "+12V",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "+5V",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "3VCC",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "3VSB_ATX",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "AVSB",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "BAT_3V",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "Chassis1",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "Chassis3",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "CPU",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "CPU",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "CPU (Weighted Value)",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "CPU Package",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "CPU_OPT",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "IMC VDD",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "Motherboard",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VCCIN_AUX",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "Vcore",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VHIF",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN2",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN3",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN4",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN6",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN8",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VIN9",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VRM",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (Nuvoton NCT6798D)",
+                         "Reading":  "VTT",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (OnSemi NCP81530)",
+                         "Reading":  "IGPU VR Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (OnSemi NCP81530)",
+                         "Reading":  "Vcore VR Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (OnSemi NCP81530)",
+                         "Reading":  "VR IOUT (Vcore Current)",
+                         "Field":  "current",
+                         "Unit":  "A"
+                     },
+                     {
+                         "Sensor":  "ASUS TUF GAMING Z690-PLUS WIFI (OnSemi NCP81530)",
+                         "Reading":  "VR VOUT (Vcore)",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Average Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Bus Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 10 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 11 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 12 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 13 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 14 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 15 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 8 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "E-core 9 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Max CPU/Thread Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "On-Demand Clock Modulation",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 0 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 1 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 2 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 3 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 4 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 5 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 6 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T0 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T1 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 T1 Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "P-core 7 VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Ring/LLC Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "SA VID",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Total CPU Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Total CPU Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K",
+                         "Reading":  "Uncore Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 10 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 10 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 10 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 11 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 11 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 11 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 12 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 12 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 12 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 13 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 13 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 13 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 14 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 14 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 14 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 15 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 15 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 15 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 8 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 8 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 8 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 9 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 9 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "E-core 9 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "Package C2 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 0 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 0 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 0 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 0 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 0 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 1 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 1 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 1 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 1 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 1 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 2 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 2 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 2 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 2 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 2 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 3 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 3 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 3 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 3 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 3 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 4 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 4 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 4 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 4 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 4 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 5 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 5 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 5 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 5 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 5 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 6 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 6 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 6 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 6 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 6 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 7 C1 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 7 C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 7 C7 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 7 T0 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: C-State Residency",
+                         "Reading":  "P-core 7 T1 C0 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "Core Max",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "CPU Package",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 10",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 10 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 10 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 10 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 10 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 11",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 11 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 11 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 11 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 11 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 12",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 12 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 12 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 12 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 12 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 13",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 13 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 13 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 13 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 13 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 14",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 14 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 14 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 14 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 14 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 15",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 15 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 15 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 15 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 15 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 8",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 8 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 8 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 8 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 8 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 9",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 9 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 9 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 9 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "E-core 9 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "Package/Ring Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "Package/Ring Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "Package/Ring Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 0",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 0 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 0 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 0 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 0 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 1",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 1 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 1 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 1 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 1 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 2",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 2 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 2 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 2 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 2 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 3",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 3 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 3 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 3 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 3 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 4",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 4 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 4 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 4 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 4 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 5",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 5 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 5 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 5 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 5 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 6",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 6 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 6 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 6 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 6 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 7",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 7 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 7 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 7 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: DTS",
+                         "Reading":  "P-core 7 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "CPU GT Cores (Graphics)",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "CPU IA Cores",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "CPU Package",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "CPU Package Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "IA Cores Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "PL1 Power Limit (Static)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "PL2 Power Limit (Static)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "Rest-of-Chip Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "System Agent Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "VDDQ TX Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "VR VCC Current (SVID IOUT)",
+                         "Field":  "current",
+                         "Unit":  "A"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "VR VCC Power (SVID POUT)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Enhanced",
+                         "Reading":  "VR VCC Temperature (SVID)",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: DDR RAPL",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Domain-Level PBM PLGT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Fuses limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Inefficient Operation",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Max VR Voltage, ICCmax, PL4",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Package-Level RAPL/PBM PL1",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Package-Level RAPL/PBM PL2,PL3",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: PROCHOT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Residency State Regulation",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Running Average Thermal Limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: Thermal Event",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: VR TDC",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "GT: VR Thermal Alert",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Electrical Design Point/Other (ICCmax,PL4,SVID,DDR RAPL)",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Max Turbo Limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Package-Level RAPL/PBM PL1",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Package-Level RAPL/PBM PL2,PL3",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: PROCHOT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Residency State Regulation",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Running Average Thermal Limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Thermal Event",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Thermal Velocity Boost",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: Turbo Attenuation (MCT)",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: VR TDC",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "IA: VR Thermal Alert",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: DDR RAPL",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Max VR Voltage, ICCmax, PL4",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Package-Level RAPL/PBM PL1",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Package-Level RAPL/PBM PL2,PL3",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: PROCHOT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Residency State Regulation",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Running Average Thermal Limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: Thermal Event",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: VR TDC",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core i9-12900K: Performance Limit Reasons",
+                         "Reading":  "RING: VR Thermal Alert",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "1.0V VOUT Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "1.8V VOUT Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "PMIC High Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "PMIC Over Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "PMIC Under Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "SPD Hub Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "Total Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "VDD (SWA) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "VDDQ (SWB) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "VIN Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#1]: G.Skill F5-6400J3239G16G (BANK 0/Controller0-DIMM1)",
+                         "Reading":  "VPP (SWC) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "1.0V VOUT Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "1.8V VOUT Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "PMIC High Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "PMIC Over Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "PMIC Under Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "SPD Hub Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "Total Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "VDD (SWA) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "VDDQ (SWB) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "VIN Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "DDR5 DIMM [#3]: G.Skill F5-6400J3239G16G (BANK 0/Controller1-DIMM1)",
+                         "Reading":  "VPP (SWC) Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Bad DLLP Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Bad TLP Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Correctable Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Fatal Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU 12VHPWR Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU 12VHPWR Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Bus Load",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Core (NVVDD) Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Core (NVVDD) Output Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Core Load",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Core Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Crossbar Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Crossbar Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU D3D Memory Dedicated",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU D3D Memory Dynamic",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU D3D Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Fan1",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Fan1",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Fan2",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Fan2",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU FBVDDQ Input Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU FBVDDQ Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Hot Spot Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Input PP Source Power (sum)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory A0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory A1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Allocated",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Available",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory B0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory B1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory C0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory C1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Clock (measured)",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Controller Load",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory D0 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory D1 Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Junction Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Memory Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Misc0 Input Power (sum)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU PCIe +12V Input Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU PCIe +12V Input Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Power Limit (max)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Power Limit (rated)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU System Domain Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Thermal Limit",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Video Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Video Decode 0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Video Encode 0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Video Encode 1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU Video Engine Load",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "GPU VR Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "LCRC Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "NAKs Received Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "NAKs Sent Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Non-Fatal Error Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 0 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 1 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 10 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 11 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 12 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 13 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 14 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 15 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 2 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 3 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 4 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 5 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 6 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 7 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 8 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Lane 9 Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "PCIe Link Speed",
+                         "Field":  "other",
+                         "Unit":  "GT/s"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - Max Operating Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - Power",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - Reliability Voltage",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - SLI GPUBoost Sync",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - Thermal",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Performance Limit - Utilization",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Receiver Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Recovery Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Replay Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Replay Rollover Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Total GPU Power (normalized) [% of TDP]",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Total GPU Power [% of TDP]",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC",
+                         "Reading":  "Unsupported Request Count",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "dGPU [#0]: NVIDIA GeForce RTX 4080: ASUS ROG STRIX RTX 4080 GAMING OC: ITE IT8915FN",
+                         "Reading":  "GPU VRM Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Rate",
+                         "Field":  "other",
+                         "Unit":  "MB/s"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Read Total",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Rate",
+                         "Field":  "other",
+                         "Unit":  "MB/s"
+                     },
+                     {
+                         "Sensor":  "Drive: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Write Total",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Command Rate",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Gear Mode",
+                         "Field":  "other",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tcas",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tras",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trc",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trcd",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trfc",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trp",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Discord.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [firefox.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [Overwatch.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (0.1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (1%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [steamwebhelper.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Available Spare",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Failure",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Remaining Life",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature 2",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Temperature 3",
+                         "Field":  "temp",
+                         "Unit":  "Â°C"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Drive Warning",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Host Reads",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (SERIAL) [C:]",
+                         "Reading":  "Total Host Writes",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "",
+                         "Field":  "none",
+                         "Unit":  ""
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Page File Total",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Page File Usage",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Page File Used",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Physical Memory Available",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Physical Memory Load",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Physical Memory Used",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Virtual Memory Available",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Virtual Memory Committed",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: ASUS ",
+                         "Reading":  "Virtual Memory Load",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     }
+                 ]
+}

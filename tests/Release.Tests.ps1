@@ -132,6 +132,41 @@ Describe 'Release build is reproducible' {
     }
 }
 
+Describe 'Release SBOM (CycloneDX 1.5)' {
+    BeforeAll {
+        $o = Join-Path $TestDrive 'sbom'
+        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -OutDir $o 3>$null 6>$null | Out-Null
+        $script:zip = @(Get-ChildItem $o -Filter 'wintelefluxana-*.zip')[0]
+        $script:bom = Get-Content (Join-Path $o ($zip.BaseName + '.sbom.cdx.json')) -Raw -Encoding UTF8 | ConvertFrom-Json
+        $script:deps = Get-Content (Join-Path $PSScriptRoot '..\src\dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    It 'has the required top-level fields and describes this ZIP' {
+        $bom.bomFormat | Should -Be 'CycloneDX'; $bom.specVersion | Should -Be '1.5'; $bom.version | Should -Be 1
+        $bom.serialNumber | Should -Match '^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        "$($bom.metadata.timestamp)" | Should -Not -BeNullOrEmpty
+        $bom.metadata.component.name | Should -Be 'wintelefluxana'
+        $bom.metadata.component.hashes[0].content | Should -Be (Get-FileHash $zip.FullName).Hash.ToLower()
+    }
+    It 'lists every pinned download and image once, with a valid type, scope, hash and class' {
+        $names = @($deps.dependencies.PSObject.Properties.Name) + @($deps.containerImages.PSObject.Properties | Where-Object Name -NotLike '_*' | ForEach-Object { ($_.Value -split '[:@]')[0] })
+        @($bom.components).Count | Should -Be $names.Count
+        foreach ($c in $bom.components) {
+            $c.type | Should -BeIn @('application', 'container', 'library', 'framework', 'file') -Because $c.name
+            $c.scope | Should -BeIn @('required', 'optional', 'excluded') -Because $c.name
+            "$($c.name)" | Should -Not -BeNullOrEmpty; "$($c.version)" | Should -Not -BeNullOrEmpty -Because $c.name
+            $c.hashes[0].alg | Should -Be 'SHA-256' -Because $c.name
+            $c.hashes[0].content | Should -Match '^[0-9a-f]{64}$' -Because $c.name
+            @($c.properties | Where-Object name -eq 'wintelefluxana:class').Count | Should -Be 1 -Because $c.name
+            @($c.properties | Where-Object name -eq 'wintelefluxana:class')[0].value | Should -BeIn @('installer', 'local-stack', 'test-only', 'deploy-example', 'other') -Because $c.name
+            if ($c.type -eq 'container') { $c.purl | Should -Match '^pkg:docker/[a-z0-9._/-]+@sha256:[0-9a-f]{64}\?tag=' }
+        }
+    }
+    It 'marks only what every install downloads as required' {
+        @($bom.components | Where-Object scope -eq 'required' | ForEach-Object name | Sort-Object) | Should -Be @('hwinfo-telegraf-plugin', 'telegraf')
+        @($bom.components | Where-Object { $_.name -in 'influxdb', 'grafana' -and $_.type -eq 'application' } | ForEach-Object scope | Select-Object -Unique) | Should -Be 'optional'
+    }
+}
+
 Describe 'Invoke-Gh under Windows PowerShell (regression: first release run failed on an expected 404)' {
     BeforeAll {
         # A fake gh: prints to stderr and exits 1 for "missing", prints JSON for "ok".

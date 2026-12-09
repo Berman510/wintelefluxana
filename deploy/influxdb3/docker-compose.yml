@@ -5,7 +5,7 @@
 name: wintelefluxana-influxdb3
 services:
   influxdb:
-    image: influxdb:3.12.3-core
+    image: influxdb:3.12.3-core@sha256:f8cd424eff20b584ce41b1ee72959261c4d1b700d2a97c0d21ff1b173b9b1b81
     restart: unless-stopped
     ports:
       - "8181:8181"
@@ -20,7 +20,7 @@ services:
       - influxdb-data:/var/lib/influxdb3
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     restart: unless-stopped
     ports:
       - "3000:3000"

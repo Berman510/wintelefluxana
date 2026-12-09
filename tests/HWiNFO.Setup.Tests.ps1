@@ -88,6 +88,49 @@ Describe 'Status right after installing (no HWiNFO64.INI yet)' {
     }
 }
 
+Describe 'HWiNFO64.INI write safety' {
+    It 'keeps LF line endings, a UTF-8 BOM and a missing final newline' {
+        $ini = Join-Path (New-TestDirectory 'ini') 'HWiNFO64.INI'
+        [IO.File]::WriteAllText($ini, "[Settings]`nSensorsSM=0`nTheme=3", (New-Object Text.UTF8Encoding $true))
+        $null = Set-HwinfoIniValue -Path $ini -Values @{ SensorsSM = '1' }
+        $bytes = [IO.File]::ReadAllBytes($ini)
+        $bytes[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
+        [Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3) | Should -BeExactly "[Settings]`nSensorsSM=1`nTheme=3"
+    }
+    It 'keeps CRLF and the final newline, and leaves no temporary file' {
+        $d = New-TestDirectory 'ini'; $ini = Join-Path $d 'HWiNFO64.INI'
+        [IO.File]::WriteAllText($ini, "[Settings]`r`nSensorsSM=0`r`n", [Text.Encoding]::Default)
+        $null = Set-HwinfoIniValue -Path $ini -Values @{ SensorsSM = '1' }
+        [IO.File]::ReadAllText($ini, [Text.Encoding]::Default) | Should -BeExactly "[Settings]`r`nSensorsSM=1`r`n"
+        @(Get-ChildItem -LiteralPath $d -Force -Filter '*.tmp').Count | Should -Be 0
+    }
+    It 'gives the backup the INI''s own access rules' {
+        $ini = Join-Path (New-TestDirectory 'ini') 'HWiNFO64.INI'
+        [IO.File]::WriteAllText($ini, "[Settings]`r`nSensorsSM=0`r`n")
+        $acl = Get-Acl -LiteralPath $ini; $acl.SetAccessRuleProtection($true, $false)
+        $acl.Access | Where-Object { $_.IdentityReference -notmatch 'SYSTEM|Administrators' } | ForEach-Object { [void]$acl.RemoveAccessRuleAll($_) }
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule ([Security.Principal.WindowsIdentity]::GetCurrent().User), 'FullControl', 'Allow'))
+        Set-Acl -LiteralPath $ini -AclObject $acl
+        $b = Set-HwinfoIniValue -Path $ini -Values @{ SensorsSM = '1' }
+        $rules = { param($f) @((Get-Acl -LiteralPath $f).Access | ForEach-Object { "$($_.IdentityReference)|$($_.FileSystemRights)|$($_.AccessControlType)" } | Sort-Object) }
+        & $rules $b | Should -Be (& $rules $ini)
+        (Get-Acl -LiteralPath $b).AreAccessRulesProtected | Should -BeTrue
+    }
+    It 'refuses a path through a junction' {
+        $d = New-TestDirectory 'ini'; $real = New-Item -ItemType Directory (Join-Path $d 'real')
+        [IO.File]::WriteAllText((Join-Path $real 'HWiNFO64.INI'), "[Settings]`r`nSensorsSM=0`r`n")
+        $null = New-Item -ItemType Junction -Path (Join-Path $d 'link') -Target $real.FullName
+        { Set-HwinfoIniValue -Path (Join-Path $d 'link\HWiNFO64.INI') -Values @{ SensorsSM = '1' } } | Should -Throw '*junction or link*'
+        [IO.File]::ReadAllText((Join-Path $real 'HWiNFO64.INI')) | Should -Match 'SensorsSM=0'
+    }
+    It 'refuses a hard-linked INI' {
+        $d = New-TestDirectory 'ini'; $other = Join-Path $d 'elsewhere.ini'; [IO.File]::WriteAllText($other, "[Settings]`r`nSensorsSM=0`r`n")
+        $ini = Join-Path $d 'HWiNFO64.INI'; $null = New-Item -ItemType HardLink -Path $ini -Target $other
+        { Set-HwinfoIniValue -Path $ini -Values @{ SensorsSM = '1' } } | Should -Throw '*hard link*'
+        [IO.File]::ReadAllText($other) | Should -Match 'SensorsSM=0'
+    }
+}
+
 Describe 'HWiNFO64.INI changes keep everything else' {
     It 'changes only the given keys, keeps other keys, sections, comments and order, and backs up' {
         $d = New-TestDirectory 'ini'; $ini = Join-Path $d 'HWiNFO64.INI'
@@ -107,10 +150,10 @@ Describe 'HWiNFO64.INI changes keep everything else' {
     }
     It 'proposes only settings that differ, and only keys HWiNFO itself writes' {
         $c = @(Get-HwinfoConfigChange -Ini ([ordered]@{ SensorsSM = '1'; SensorsOnly = '1'; Autorun = '1'; ShowWelcomeAndProgress = '1' }))
-        $c.Name | Should -Be @('Autostart', 'Minimized')
+        $c.Name | Should -Be @('Autostart', 'Minimized', 'CloseToTray')
         $c[0].Keys.Keys | Should -Be @('ShowWelcomeAndProgress')
         $all = @(Get-HwinfoConfigChange -Ini ([ordered]@{})) | ForEach-Object { $_.Keys.Keys }
-        $all | Sort-Object | Should -Be (@('Autorun', 'MinimalizeSensors', 'SensorsOnly', 'SensorsSM', 'ShowWelcomeAndProgress') | Sort-Object)
+        $all | Sort-Object | Should -Be (@('Autorun', 'MinimalizeSensors', 'MinimalizeSensorsClose', 'SensorsOnly', 'SensorsSM', 'ShowWelcomeAndProgress') | Sort-Object)
     }
 }
 
@@ -247,7 +290,7 @@ Describe 'Installer prerequisite step' {
     }
     It 'the user declines the settings: the INI is untouched and HWiNFO is not started' {
         [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
-        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($false, $false, $false, $false) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($false, $false, $false, $false, $false) } -ParameterFilter { $Multi }
         Set-StatusSequence @(New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' })
         $r = Invoke-HwinfoPrerequisite -CanPrompt
         $r.Ok | Should -BeFalse; $r.Message | Should -Match 'Shared Memory Support must be on'
@@ -257,7 +300,7 @@ Describe 'Installer prerequisite step' {
     }
     It 'the user accepts only shared memory: other settings stay as they were' {
         [IO.File]::WriteAllText($inst.IniPath, "[Settings]`r`nSensorsSM=0`r`nTheme=3`r`n")
-        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $false, $false, $false) } -ParameterFilter { $Multi }
+        Mock -ModuleName $M Read-TuiMenu { [bool[]]@($true, $false, $false, $false, $false) } -ParameterFilter { $Multi }
         Mock -ModuleName $M Read-TuiConfirm { $true }
         Set-StatusSequence @((New-Status 'not-running' $inst @{ SensorsSM = '0'; Theme = '3' }), (New-Status 'healthy' $inst))
         $r = Invoke-HwinfoPrerequisite -CanPrompt

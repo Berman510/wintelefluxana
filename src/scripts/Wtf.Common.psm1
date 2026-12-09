@@ -129,8 +129,15 @@ function New-RestrictedDirectory {
     param([Parameter(Mandatory)][string]$Path, [switch]$SkipAcl)
     if ($SkipAcl) { [void][IO.Directory]::CreateDirectory($Path); return (Get-Item -LiteralPath $Path) }
     if (Test-Path -LiteralPath $Path) { Set-Acl -LiteralPath $Path -AclObject (New-AdminOnlySecurity -Directory) }
-    else { [void][IO.Directory]::CreateDirectory($Path, (New-AdminOnlySecurity -Directory)) }
+    else { New-DirectoryWithSecurity $Path (New-AdminOnlySecurity -Directory) }
     Get-Item -LiteralPath $Path
+}
+
+function New-DirectoryWithSecurity([string]$Path, $Security) {
+    # The ACL is applied as the folder is created. .NET Framework (Windows PowerShell) has the
+    # CreateDirectory overload; .NET (PowerShell 7) has the same as an extension method.
+    if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]$Path, $Security) }
+    else { [void][IO.Directory]::CreateDirectory($Path, $Security) }
 }
 
 if (-not ('Wtf.NativeFile' -as [type])) {
@@ -307,7 +314,7 @@ function New-ProtectedInstallDirectory {
     $missing = New-Object System.Collections.Generic.List[string]
     $p = $full
     while ($p -and -not (Test-Path -LiteralPath $p)) { $missing.Insert(0, $p); $p = Split-Path -Parent $p }
-    foreach ($m in $missing) { [void][IO.Directory]::CreateDirectory($m, (New-AdminOnlySecurity -Directory)) }
+    foreach ($m in $missing) { New-DirectoryWithSecurity $m (New-AdminOnlySecurity -Directory) }
     if ($missing.Count) { return $null }
     $why = Test-AdminOnlyAcl -Path $full -Explain
     if (-not $why) { return $null }
@@ -415,6 +422,26 @@ function Remove-SafePath {
     $full = [IO.Path]::GetFullPath($Path)
     if ([IO.Directory]::Exists($full)) { Remove-TreeNoFollow -Directory $full }
     elseif ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
+}
+
+function Invoke-BackupPrune {
+    <#
+    Upgrade backups (<BackupsDir>\yyyyMMdd-HHmmss): keeps the newest -Keep folders, and the program
+    files (*.exe, ~350 MB with Telegraf) only in the newest -KeepPrograms of them. Only the newest
+    backup can still be needed to roll back the programs (the version just replaced; older versions
+    are pinned downloads); older ones keep the small files (config, profile, scripts). Never follows
+    links; other folders (legacy-*) are left alone. Returns the paths removed.
+    #>
+    param([Parameter(Mandatory)][string]$BackupsDir, [int]$Keep = 3, [int]$KeepPrograms = 1)
+    if (-not (Test-Path -LiteralPath $BackupsDir -PathType Container)) { return }
+    $dirs = @(Get-ChildItem -LiteralPath $BackupsDir -Directory -Force | Where-Object { $_.Name -match '^\d{8}-\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object Name -Descending)
+    foreach ($d in @($dirs | Select-Object -Skip $Keep)) { Remove-SafePath -Path $d.FullName -Under $BackupsDir; $d.FullName }
+    foreach ($d in @($dirs | Select-Object -First $Keep | Select-Object -Skip $KeepPrograms)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $d.FullName -File -Force -Filter '*.exe' | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+            [IO.File]::Delete($f.FullName); $f.FullName
+        }
+    }
 }
 
 # ------------------------------------------------------------------ native processes
@@ -690,6 +717,6 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile

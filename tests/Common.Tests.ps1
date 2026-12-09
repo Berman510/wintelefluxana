@@ -12,14 +12,16 @@ Describe 'TOML string escaping' {
         @{ V = 'plain' }, @{ V = 'with "quotes"' }, @{ V = 'back\slash' }, @{ V = 'dollar $HOME and ${VAR} and $$' },
         @{ V = "tab`tnewline`nreturn`r" }, @{ V = 'unicode ' + [char]0xE9 + ' ' + [char]0xFC + ' ' + [char]0x6F22 + [char]0x5B57 }, @{ V = '' }, @{ V = 'ctrl' + [char]1 + 'x' }
     )
-    It 'round-trips <V>' -TestCases $cases {
+    # Test names show control characters as \xNN: a raw one makes the NUnit result file invalid XML.
+    foreach ($c in $cases) { $c.N = [regex]::Replace($c.V, '[\x00-\x1F]', { param($m) '\x{0:X2}' -f [int][char]$m.Value }) }
+    It 'round-trips <N>' -TestCases $cases {
         param($V)
         ConvertFrom-TomlString (ConvertTo-TomlString $V) | Should -BeExactly $V
     }
     It 'doubles $ so Telegraf does not expand environment variables' {
         ConvertTo-TomlString 'a$b' | Should -BeExactly '"a$$b"'
     }
-    It 'survives Telegraf''s own parser for <V>' -TestCases $cases {
+    It 'survives Telegraf''s own parser for <N>' -TestCases $cases {
         param($V)
         if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
         if ($V -eq '') { Set-ItResult -Skipped -Because 'Telegraf drops empty tags'; return }
@@ -293,7 +295,7 @@ Describe 'Protected install directory' {
         $dir = Join-Path $script:root $levels[-1]
         New-ProtectedInstallDirectory -Path $dir | Should -BeNullOrEmpty
         foreach ($d in $levels | ForEach-Object { Join-Path $script:root $_ }) {
-            $acl = [IO.Directory]::GetAccessControl($d)     # (Get-Acl needs read access a non-elevated owner lacks)
+            $acl = if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]$d) } else { [IO.Directory]::GetAccessControl($d) }     # (Get-Acl needs read access a non-elevated owner lacks)
             $acl.AreAccessRulesProtected | Should -BeTrue -Because $d
             $sids = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
             $sids | Should -Be @('S-1-5-18', 'S-1-5-32-544') -Because $d
@@ -371,6 +373,30 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
     }
 }
 
+Describe 'Upgrade backup pruning' {
+    BeforeEach {
+        $script:bd = Join-Path (New-TestDirectory 'backups') 'backups'
+        foreach ($n in '20261201-100000', '20261202-100000', '20261203-100000', '20261204-100000', '20261205-100000', 'legacy-20261101-100000') {
+            $d = New-Item -ItemType Directory -Force (Join-Path $bd $n)
+            'exe' | Set-Content (Join-Path $d 'telegraf.exe'); 'exe' | Set-Content (Join-Path $d 'hwinfo-telegraf-plugin.exe'); 'conf' | Set-Content (Join-Path $d 'telegraf.conf')
+        }
+    }
+    It 'keeps the newest 3 backups, with program files only in the newest' {
+        $removed = @(Invoke-BackupPrune -BackupsDir $bd)
+        @(Get-ChildItem $bd -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('20261203-100000', '20261204-100000', '20261205-100000', 'legacy-20261101-100000')
+        @(Get-ChildItem (Join-Path $bd '20261205-100000') | ForEach-Object Name | Sort-Object) | Should -Be @('hwinfo-telegraf-plugin.exe', 'telegraf.conf', 'telegraf.exe')
+        foreach ($n in '20261203-100000', '20261204-100000') { @(Get-ChildItem (Join-Path $bd $n) | ForEach-Object Name) | Should -Be @('telegraf.conf') }
+        $removed.Count | Should -Be 6    # 2 folders + 4 program files
+    }
+    It 'leaves backups it did not name (legacy-*) untouched' {
+        $null = Invoke-BackupPrune -BackupsDir $bd
+        @(Get-ChildItem (Join-Path $bd 'legacy-20261101-100000') | ForEach-Object Name | Sort-Object) | Should -Be @('hwinfo-telegraf-plugin.exe', 'telegraf.conf', 'telegraf.exe')
+    }
+    It 'does nothing when there are no backups yet' {
+        @(Invoke-BackupPrune -BackupsDir (Join-Path $bd 'missing')).Count | Should -Be 0
+    }
+}
+
 Describe 'Test-SafeRemovalPath' {
     $bad = @(
         @{ P = '' }, @{ P = 'C:\' }, @{ P = 'C:' }, @{ P = $env:SystemRoot }, @{ P = $env:ProgramFiles }, @{ P = $env:ProgramData },
@@ -398,7 +424,8 @@ Describe 'Install manifest' {
         $r = Read-WtfManifest -Path $p
         $r.product | Should -Be 'wintelefluxana'
         $r.services[0].name | Should -Be 'wintelefluxana-telegraf'
-        $r.updatedAt | Should -Match 'Z$|[+-]\d\d:\d\d$'
+        # PowerShell 7's ConvertFrom-Json turns ISO dates into DateTime; Windows PowerShell keeps the string.
+        if ($r.updatedAt -is [datetime]) { $r.updatedAt.Kind | Should -Be 'Utc' } else { $r.updatedAt | Should -Match 'Z$|[+-]\d\d:\d\d$' }
     }
     It 'refuses to write a credential field' {
         $d = New-TestDirectory 'man2'

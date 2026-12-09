@@ -1,0 +1,1568 @@
+{
+    "SchemaVersion":  1,
+    "GeneratedBy":  "wintelefluxana/tests/fixtures/New-SyntheticProfiles.ps1 (synthetic: not a captured PC)",
+    "GeneratorVersion":  "synthetic",
+    "GeneratedAt":  "2026-12-08T00:00:00Z",
+    "ComputerName":  "TEST-LAPTOP-PC",
+    "SystemDrive":  "C:",
+    "Os":  {
+               "Caption":  "Microsoft Windows 11 Pro",
+               "Version":  "10.0.26200",
+               "Build":  26200
+           },
+    "Architecture":  "AMD64",
+    "Gpu":  {
+                "Sensor":  null,
+                "ShortName":  null,
+                "Vendor":  "Unknown",
+                "NvidiaSmi":  false,
+                "NvidiaSmiIndex":  null,
+                "VramMB":  null,
+                "PowerLimitW":  null,
+                "HasPcieCounters":  false
+            },
+    "Gpus":  [
+
+             ],
+    "Cpu":  {
+                "Vendor":  "Intel",
+                "ShortName":  "Core Ultra 7 155H",
+                "Sensors":  {
+                                "Names":  [
+                                              "CPU [#0]: Intel Core Ultra 7 155H",
+                                              "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                                              "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                                              "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                                              "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency"
+                                          ],
+                                "Regex":  "^(CPU \\[#0\\]: Intel Core Ultra 7 155H|CPU \\[#0\\]: Intel Core Ultra 7 155H: DTS|CPU \\[#0\\]: Intel Core Ultra 7 155H: Enhanced|CPU \\[#0\\]: Intel Core Ultra 7 155H: Performance Limit Reasons|CPU \\[#0\\]: Intel Core Ultra 7 155H: C-State Residency)$"
+                            }
+            },
+    "Memory":  {
+                   "Type":  "Unknown"
+               },
+    "Board":  null,
+    "System":  {
+                   "Names":  [
+                                 "System: Dell XPS 14 9440"
+                             ],
+                   "Regex":  "^(System: Dell XPS 14 9440)$"
+               },
+    "MemTimings":  {
+                       "Names":  [
+                                     "Memory Timings"
+                                 ],
+                       "Regex":  "^(Memory Timings)$"
+                   },
+    "Dimms":  null,
+    "Smart":  {
+                  "Names":  [
+                                "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]"
+                            ],
+                  "Regex":  "^(S\\.M\\.A\\.R\\.T\\.: Micron 2550 NVMe 1TB \\(XXXXXXXXXXXX\\) \\[C:\\])$"
+              },
+    "Drives":  {
+                   "Names":  [
+                                 "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]"
+                             ],
+                   "Regex":  "^(Drive: Micron 2550 NVMe 1TB \\(XXXXXXXXXXXX\\) \\[C:\\])$"
+               },
+    "PresentMon":  {
+                       "Enabled":  true,
+                       "State":  "inactive",
+                       "Exclude":  [
+                                       "dwm",
+                                       "explorer",
+                                       "ApplicationFrameHost",
+                                       "ShellHost",
+                                       "SearchHost",
+                                       "StartMenuExperienceHost",
+                                       "LockApp",
+                                       "SystemSettings",
+                                       "TextInputHost",
+                                       "smartscreen",
+                                       "backgroundTaskHost",
+                                       "StoreDesktopExtension",
+                                       "csrss",
+                                       "audiodg",
+                                       "WindowsTerminal",
+                                       "powershell",
+                                       "pwsh",
+                                       "firefox",
+                                       "chrome",
+                                       "msedge",
+                                       "msedgewebview2",
+                                       "opera",
+                                       "brave",
+                                       "vivaldi",
+                                       "Discord",
+                                       "Slack",
+                                       "Teams",
+                                       "ms-teams",
+                                       "Spotify",
+                                       "Code",
+                                       "claude",
+                                       "1Password",
+                                       "steamwebhelper",
+                                       "Steam",
+                                       "EpicWebHelper",
+                                       "EpicGamesLauncher",
+                                       "Battle\\.net",
+                                       "EADesktop",
+                                       "EACefSubProcess",
+                                       "Link2EA",
+                                       "Launcher",
+                                       "REDlauncher",
+                                       "SocialClubHelper",
+                                       "RockstarService",
+                                       "GalaxyClient",
+                                       "UbisoftConnect",
+                                       "upc",
+                                       "Overwolf",
+                                       "obs64",
+                                       "lghub",
+                                       "lghub_software_manager",
+                                       "iCUE",
+                                       "SignalRgb",
+                                       "FanControl",
+                                       "HWiNFO64",
+                                       "MSIAfterburner",
+                                       "RTSS",
+                                       "RadeonSoftware",
+                                       "NVIDIA App",
+                                       "NVIDIA Overlay",
+                                       "aquasuite",
+                                       "vlc",
+                                       "mpc-hc64",
+                                       "CrashReportClient",
+                                       "Vortex"
+                                   ]
+                   },
+    "WireView":  {
+                     "Detected":  false
+                 },
+    "Readings":  [
+                     {
+                         "Sensor":  "Battery: BYD DELL 2V5KH",
+                         "Reading":  "Battery Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "Battery: BYD DELL 2V5KH",
+                         "Reading":  "Charge Level",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Battery: BYD DELL 2V5KH",
+                         "Reading":  "Charge Rate",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "Battery: BYD DELL 2V5KH",
+                         "Reading":  "Wear Level",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Average Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Bus Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 10 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 10 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 10 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 11 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 11 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 11 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 12 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 12 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 12 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 13 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 13 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 13 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 6 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 6 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 6 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 7 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 7 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 7 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 8 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 8 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 8 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 9 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 9 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "E-core 9 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "LP E-core 14 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "LP E-core 14 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "LP E-core 15 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "LP E-core 15 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Max CPU/Thread Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 0 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 0 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 0 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 0 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 1 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 1 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 1 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 1 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 2 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 2 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 2 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 2 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 3 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 3 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 3 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 3 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 4 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 4 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 4 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 4 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 5 Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 5 T0 Effective Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 5 T0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "P-core 5 T1 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Ring/LLC Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Total CPU Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H",
+                         "Reading":  "Total CPU Utility",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Core C0 Residency (avg)",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Core C7 Residency (avg)",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Package C2 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Package C3 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Package C6 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: C-State Residency",
+                         "Reading":  "Package C8 Residency",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "Core Max",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "CPU Package",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 10",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 10 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 10 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 10 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 10 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 11",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 11 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 11 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 11 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 11 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 12",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 12 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 12 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 12 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 12 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 13",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 13 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 13 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 13 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 13 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 6",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 6 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 6 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 6 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 6 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 7",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 7 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 7 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 7 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 7 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 8",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 8 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 8 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 8 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 8 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 9",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 9 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 9 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 9 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "E-core 9 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "Package/Ring Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "Package/Ring Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "Package/Ring Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 0",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 0 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 0 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 0 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 0 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 1",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 1 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 1 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 1 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 1 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 2",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 2 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 2 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 2 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 2 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 3",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 3 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 3 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 3 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 3 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 4",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 4 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 4 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 4 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 4 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 5",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 5 Critical Temperature",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 5 Distance to TjMAX",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 5 Power Limit Exceeded",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: DTS",
+                         "Reading":  "P-core 5 Thermal Throttling",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "CPU GT Cores (Graphics)",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "CPU IA Cores",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "CPU Package",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "CPU Package Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "GT Cores Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "IA Cores Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "PL1 Power Limit (Static)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "PL2 Power Limit (Static)",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "Rest-of-Chip Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "System Agent Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Enhanced",
+                         "Reading":  "VDDQ TX Voltage",
+                         "Field":  "volt",
+                         "Unit":  "V"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: Max Turbo Limit",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: Package-Level RAPL/PBM PL1",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: Package-Level RAPL/PBM PL2,PL3",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: PROCHOT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: Thermal Event",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "IA: VR TDC",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "RING: PROCHOT",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "CPU [#0]: Intel Core Ultra 7 155H: Performance Limit Reasons",
+                         "Reading":  "RING: Thermal Event",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "Ambient",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "CPU",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "CPU Fan",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "Other",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "SODIMM",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "Dell EC",
+                         "Reading":  "Video Fan",
+                         "Field":  "fan",
+                         "Unit":  "RPM"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Read Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Read Rate",
+                         "Field":  "other",
+                         "Unit":  "MB/s"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Read Total",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Total Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Write Activity",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Write Rate",
+                         "Field":  "other",
+                         "Unit":  "MB/s"
+                     },
+                     {
+                         "Sensor":  "Drive: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Write Total",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU Compute Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU D3D Memory Dedicated",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU D3D Memory Dynamic",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU D3D Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU Power",
+                         "Field":  "power",
+                         "Unit":  "W"
+                     },
+                     {
+                         "Sensor":  "iGPU [#0]: Intel Arc Graphics",
+                         "Reading":  "GPU Video Decode 0 Usage",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Command Rate",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock",
+                         "Field":  "clock",
+                         "Unit":  "MHz"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Memory Clock Ratio",
+                         "Field":  "other",
+                         "Unit":  "x"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tcas",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Tras",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trc",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trcd",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trfc",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Memory Timings",
+                         "Reading":  "Trp",
+                         "Field":  "other",
+                         "Unit":  "T"
+                     },
+                     {
+                         "Sensor":  "Network: Intel Wi-Fi 7 BE200 320MHz - Wi-Fi",
+                         "Reading":  "Current DL rate",
+                         "Field":  "other",
+                         "Unit":  "KB/s"
+                     },
+                     {
+                         "Sensor":  "Network: Intel Wi-Fi 7 BE200 320MHz - Wi-Fi",
+                         "Reading":  "Current UP rate",
+                         "Field":  "other",
+                         "Unit":  "KB/s"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Animation Error (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "CPU Busy (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "CPU Wait (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Frame Time Displayed (1% high)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "GPU Busy (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [dwm.exe]",
+                         "Reading":  "GPU Wait (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Animation Error (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "CPU Busy (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "CPU Wait (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Frame Time Displayed (1% high)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Frame Time Presented (99%)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Frame Time Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Framerate Displayed (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Framerate Displayed (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Framerate Presented (0.1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Framerate Presented (1% low)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "Framerate Presented (avg)",
+                         "Field":  "other",
+                         "Unit":  "FPS"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "GPU Busy (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "PresentMon [explorer.exe]",
+                         "Reading":  "GPU Wait (avg)",
+                         "Field":  "other",
+                         "Unit":  "ms"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Available Spare",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Failure",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Remaining Life",
+                         "Field":  "usage",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Temperature",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Temperature 2",
+                         "Field":  "temp",
+                         "Unit":  "°C"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Drive Warning",
+                         "Field":  "other",
+                         "Unit":  "Yes/No"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Total Host Reads",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "S.M.A.R.T.: Micron 2550 NVMe 1TB (XXXXXXXXXXXX) [C:]",
+                         "Reading":  "Total Host Writes",
+                         "Field":  "other",
+                         "Unit":  "GB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Page File Total",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Page File Usage",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Page File Used",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Physical Memory Available",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Physical Memory Load",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Physical Memory Used",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Virtual Memory Available",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Virtual Memory Committed",
+                         "Field":  "other",
+                         "Unit":  "MB"
+                     },
+                     {
+                         "Sensor":  "System: Dell XPS 14 9440",
+                         "Reading":  "Virtual Memory Load",
+                         "Field":  "other",
+                         "Unit":  "%"
+                     },
+                     {
+                         "Sensor":  "Windows Hardware Errors (WHEA)",
+                         "Reading":  "Total Errors",
+                         "Field":  "other",
+                         "Unit":  ""
+                     }
+                 ]
+}

@@ -39,8 +39,20 @@ function New-LocalStackTransaction {
     $existed = [ordered]@{ InstallRoot = (Test-Path -LiteralPath $InstallRoot); DataRoot = (Test-Path -LiteralPath $DataRoot)
         FirewallRule = [bool]($FirewallRule -and (Get-NetFirewallRule -DisplayName $FirewallRule -ErrorAction SilentlyContinue)) }
     foreach ($k in $Paths.Keys) { $existed[$k] = Test-Path -LiteralPath $Paths[$k] }
-    foreach ($k in $Tasks.Keys) { $existed["$($k)Task"] = [bool](Get-ScheduledTask -TaskName $Tasks[$k] -ErrorAction SilentlyContinue) }
-    [ordered]@{ InstallRoot = $InstallRoot; DataRoot = $DataRoot; Paths = $Paths; Tasks = $Tasks; FirewallRule = $FirewallRule; Existed = $existed
+    # Existing tasks: their whole definition and state, because an upgrade registers them anew (Undo puts them back as they were).
+    $taskBefore = @{}
+    foreach ($k in $Tasks.Keys) {
+        $tk = Get-ScheduledTask -TaskName $Tasks[$k] -ErrorAction SilentlyContinue | Select-Object -First 1
+        $existed["$($k)Task"] = [bool]$tk
+        if ($tk) {
+            # "Running" also when the program runs from its folder while Task Scheduler no longer counts it as the
+            # task's instance (seen after a task was registered anew over a running one).
+            $state = "$($tk.State)"; $homeDir = $Paths["$($k)Home"]
+            if ($state -eq 'Ready' -and $homeDir -and @(Get-StackProcess -Roots @($homeDir.TrimEnd('\') + '\')).Count) { $state = 'Running' }
+            $taskBefore[$k] = [pscustomobject]@{ Xml = (Export-ScheduledTask -TaskName $tk.TaskName -TaskPath $tk.TaskPath); State = $state }
+        }
+    }
+    [ordered]@{ InstallRoot = $InstallRoot; DataRoot = $DataRoot; Paths = $Paths; Tasks = $Tasks; FirewallRule = $FirewallRule; Existed = $existed; TaskBefore = $taskBefore
         ProgramPrevious = [ordered]@{}; ConfigPrevious = [ordered]@{}; Done = $false }
 }
 
@@ -56,7 +68,9 @@ function Undo-LocalStack {
     <#
     Puts the local stack back as it was: replaced program folders and configs are restored, what this
     run created (program and data folders, tasks, the firewall rule) is removed, and tasks that existed
-    before are started again. Returns what could not be undone (nothing = clean).
+    before get their previous definition and state back (enabled/disabled, running or not). An existing
+    firewall rule is never changed by an install, so it needs no restore. Returns what could not be
+    undone (nothing = clean).
     #>
     param($Transaction)
     $t = $Transaction
@@ -83,6 +97,14 @@ function Undo-LocalStack {
         } catch { $errs.Add("$k data/config: $_") }
         try {
             if (-not $t.Existed["$($k)Task"]) { if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $task -Confirm:$false } }
+            elseif ($t.Contains('TaskBefore') -and $t.TaskBefore.ContainsKey($k)) {
+                # The definition it had (program path, arguments, account, triggers, settings) and its state:
+                # disabled stays disabled, a task that was running is started, one that was stopped stays stopped.
+                $b = $t.TaskBefore[$k]
+                Register-ScheduledTask -TaskName $task -Xml $b.Xml -Force | Out-Null
+                if ($b.State -eq 'Disabled') { Disable-ScheduledTask -TaskName $task | Out-Null }
+                elseif ($b.State -eq 'Running') { Start-ScheduledTask -TaskName $task }
+            }
             elseif (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName $task }
         } catch { $errs.Add("$k task: $_") }
     }

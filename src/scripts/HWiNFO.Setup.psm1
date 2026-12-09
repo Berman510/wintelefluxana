@@ -13,6 +13,7 @@ Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'HWiNFO.psm1')
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')   # Find-ReparsePointInPath
 
 $script:WingetId = 'REALiX.HWiNFO'
 $script:DownloadUrl = 'https://www.hwinfo.com/download/'
@@ -26,6 +27,8 @@ $script:IniSettings = [ordered]@{
     SensorsOnly  = @{ Keys = [ordered]@{ SensorsOnly = '1' }; Label = 'Sensors-only mode (opens just the sensors window; less to load)'; Required = $false }
     Autostart    = @{ Keys = [ordered]@{ Autorun = '1'; ShowWelcomeAndProgress = '0' }; Label = 'Auto Start at logon, without the welcome dialog (metrics resume after a reboot)'; Required = $false }
     Minimized    = @{ Keys = [ordered]@{ MinimalizeSensors = '1' }; Label = 'Start the sensors window minimized'; Required = $false }
+    # HWiNFO's "Minimize Sensors instead of closing": seen written by HWiNFO 8.60 when the option was ticked (2026-12-08).
+    CloseToTray  = @{ Keys = [ordered]@{ MinimalizeSensorsClose = '1' }; Label = 'Closing the sensors window keeps HWiNFO running (collection does not stop when you click X)'; Required = $false }
 }
 
 if (-not ('WTF.ConsoleSession' -as [type])) {
@@ -101,20 +104,56 @@ function Read-HwinfoIni {
     $r
 }
 
+function Get-HwinfoIniFormat {
+    # How the INI is stored, so a rewrite keeps it: encoding (BOM, else the ANSI code page HWiNFO
+    # uses), line ending, and whether the last line ends with one.
+    param([byte[]]$Bytes)
+    if (-not $Bytes) { $Bytes = [byte[]]@() }
+    $enc = [Text.Encoding]::Default; $skip = 0
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $enc = New-Object Text.UTF8Encoding $true; $skip = 3 }
+    elseif ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) { $enc = New-Object Text.UnicodeEncoding $false, $true; $skip = 2 }
+    elseif ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) { $enc = New-Object Text.UnicodeEncoding $true, $true; $skip = 2 }
+    $text = if ($Bytes.Length) { $enc.GetString($Bytes, $skip, $Bytes.Length - $skip) } else { '' }
+    $eol = if ($text -match "`r`n") { "`r`n" } elseif ($text -match "`n") { "`n" } else { "`r`n" }
+    [pscustomobject]@{ Encoding = $enc; Text = $text; NewLine = $eol; FinalNewLine = ($text.Length -eq 0 -or $text.EndsWith("`n")) }
+}
+
+function Copy-HwinfoFileAccess {
+    # Gives $To the access rules of $From (inherited ones become explicit), so a backup or a
+    # replacement is never readable or writable by more accounts than the INI itself.
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
+    $sd = New-Object Security.AccessControl.FileSecurity
+    $core = $PSVersionTable.PSEdition -eq 'Core'     # .NET: extension methods; .NET Framework: static methods
+    $cur = if ($core) { [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]$From) } else { [IO.File]::GetAccessControl($From) }
+    $sd.SetSecurityDescriptorSddlForm($cur.GetSecurityDescriptorSddlForm('Access'))
+    $sd.SetAccessRuleProtection($true, $true)
+    if ($core) { [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]$To, $sd) } else { [IO.File]::SetAccessControl($To, $sd) }
+}
+
 function Set-HwinfoIniValue {
     <#
     Sets the given [Settings] keys and changes nothing else: other keys, sections, comments and
-    their order are kept. A backup is written next to the file first (returned; $null if there was
-    no file), and put back if writing fails. HWiNFO must not be running (it rewrites the INI on exit).
+    their order, the encoding and the line endings are kept. Runs elevated on a file in a folder
+    users may control (portable HWiNFO), so: refuses a path through a junction, symbolic link or
+    other reparse point, and a file with more than one hard link; writes a new file next to it and
+    swaps it in atomically (a crash leaves the old or the new INI, never half of one); the backup
+    (returned; $null if there was no file) and the new file get the INI's own access rules.
+    HWiNFO must not be running (it rewrites the INI on exit).
     #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][System.Collections.IDictionary]$Values)
-    $enc = [Text.Encoding]::Default
+    $Path = [IO.Path]::GetFullPath($Path)
+    $rp = Find-ReparsePointInPath -Path $Path
+    if ($rp) { throw "Refusing to change '$Path': '$rp' is a junction or link, so the file may really be somewhere else." }
+    $exists = [IO.File]::Exists($Path)
+    if ($exists -and (Get-HwinfoHardLinkCount -Path $Path) -gt 1) { throw "Refusing to change '$Path': it is a hard link to another file." }
+    $fmt = Get-HwinfoIniFormat -Bytes $(if ($exists) { [IO.File]::ReadAllBytes($Path) } else { [byte[]]@() })
     $lines = New-Object System.Collections.Generic.List[string]
+    if ($fmt.Text.Length) { $lines.AddRange([string[]]($fmt.Text -split "`r?`n")); if ($fmt.FinalNewLine) { $lines.RemoveAt($lines.Count - 1) } }
     $backup = $null
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        $lines.AddRange([string[]][IO.File]::ReadAllLines($Path, $enc))
-        $backup = "$Path.wintelefluxana-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss')).bak"
-        Copy-Item -LiteralPath $Path $backup
+    if ($exists) {
+        $backup = "$Path.wintelefluxana-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss')).bak"; $n = 1
+        while ([IO.File]::Exists($backup) -or [IO.Directory]::Exists($backup)) { $backup = "$Path.wintelefluxana-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss'))-$n.bak"; $n++ }
+        [IO.File]::Copy($Path, $backup, $false); Copy-HwinfoFileAccess -From $Path -To $backup
     }
     $pending = [ordered]@{}; foreach ($k in $Values.Keys) { $pending[$k] = "$($Values[$k])" }
     $sec = ''; $end = -1; $has = $false
@@ -130,11 +169,28 @@ function Set-HwinfoIniValue {
         if ($has) { $at = $end; while ($at -gt 0 -and $lines[$at - 1].Trim() -eq '') { $at-- }; $lines.InsertRange($at, $new) }
         else { $lines.InsertRange(0, [string[]](@('[Settings]') + $new + @(if ($lines.Count) { '' }))) }
     }
-    try { [IO.File]::WriteAllLines($Path, $lines.ToArray(), $enc) }
-    catch { if ($backup) { Copy-Item -LiteralPath $backup $Path -Force }; throw }
+    $text = ($lines.ToArray() -join $fmt.NewLine) + $(if ($fmt.FinalNewLine) { $fmt.NewLine } else { '' })
+    $tmp = Join-Path ([IO.Path]::GetDirectoryName($Path)) ('.' + [IO.Path]::GetFileName($Path) + '.wintelefluxana-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
+    try {
+        $fs = New-Object IO.FileStream $tmp, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None)
+        try { $pre = $fmt.Encoding.GetPreamble(); $body = $fmt.Encoding.GetBytes($text); $fs.Write($pre, 0, $pre.Length); $fs.Write($body, 0, $body.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+        if ($exists) { Copy-HwinfoFileAccess -From $Path -To $tmp; [IO.File]::Replace($tmp, $Path, [NullString]::Value, $true) }
+        else { [IO.File]::Move($tmp, $Path) }
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
     $backup
 }
 
+function Get-HwinfoHardLinkCount {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not ('WTF.FileLinks' -as [type])) {
+        Add-Type -Namespace WTF -Name FileLinks -MemberDefinition @"
+[StructLayout(LayoutKind.Sequential, Pack = 4)] public struct BY_HANDLE_FILE_INFORMATION { public uint Attributes; public long Created; public long Accessed; public long Written; public uint Volume; public uint SizeHigh; public uint SizeLow; public uint Links; public uint IndexHigh; public uint IndexLow; }
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
+"@
+    }
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $info = New-Object WTF.FileLinks+BY_HANDLE_FILE_INFORMATION; if (-not [WTF.FileLinks]::GetFileInformationByHandle($fs.SafeFileHandle, [ref]$info)) { throw 'GetFileInformationByHandle failed' }; [int]$info.Links } finally { $fs.Dispose() }
+}
 function Get-HwinfoSharedMemoryState {
     <#
     fresh / stale (published, but not updated within -FreshSeconds) / dead (HWiNFO closed it: exited,
@@ -298,7 +354,7 @@ function Get-HwinfoStateMessage {
         'healthy' { "HWiNFO$v publishes fresh readings through shared memory ($($Status.SharedMemory.Readings) readings, updated $($Status.SharedMemory.AgeSeconds) s ago)" }
         'missing' { "HWiNFO64 was not found (looked in the uninstall registry, running processes and Program Files). Install it, or pass -HWiNFOPath for a portable copy. Download: $script:DownloadUrl" }
         'waiting-for-login' { 'HWiNFO is installed but nobody is logged in at the console. HWiNFO runs in the gaming user''s session: log in (with HWiNFO Auto Start on) and collection begins.' }
-        'not-running' { "HWiNFO$v is installed ($($Status.Main.Path)) but not running. Start it (with Shared Memory Support on)." }
+        'not-running' { "HWiNFO$v is installed ($($Status.Main.Path)) but not running, so no sensor readings are being collected. Start it (with Shared Memory Support on). If it was closed with the window's X: HWiNFO Settings > 'Minimize Sensors instead of closing' keeps it running." }
         'shm-disabled' { "HWiNFO$v is running but Shared Memory Support is off. Turn it on in HWiNFO: Settings > Shared Memory Support (or close HWiNFO and let the installer change the setting)." }
         'shm-possibly-expired' { ("HWiNFO$v is running and Shared Memory Support is on, but it is not publishing readings. The free version of HWiNFO stops shared memory after 12 hours; " +
             "HWiNFO Pro has no limit ($script:LicenseUrl). It can also mean the sensors window was closed. wintelefluxana does not restart HWiNFO or re-enable shared memory for you.") }

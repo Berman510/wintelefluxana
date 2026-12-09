@@ -166,6 +166,10 @@ The script picks up where the last attempt stopped:
 | published, identical | nothing (latest is re-applied) |
 | published with different bytes, extra assets, or tag on another commit | **stop**, change nothing |
 
+The provenance attestation runs after every one of these except "stop", so a run that failed while
+attesting is also fixed by re-running it (an extra attestation for the same bytes is harmless).
+Check with `gh attestation verify <file> --repo Berman510/wintelefluxana`.
+
 A "stop" means a release does not match its commit. Investigate before deleting anything. Never
 replace the assets of a published release. If a release is really wrong, delete it and its tag
 and re-run: the same version is rebuilt.

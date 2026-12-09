@@ -44,4 +44,14 @@ if ($Analyze) {
     $failed += $errors
 }
 Write-Host "Passed $($r.PassedCount), failed $($r.FailedCount), skipped $($r.SkippedCount)"
+if ($env:GITHUB_STEP_SUMMARY) {
+    # The run's summary page: counts, then every failed or skipped test with its first error line.
+    $md = New-Object System.Collections.Generic.List[string]
+    $md.Add("### Unit tests (PowerShell $($PSVersionTable.PSVersion))"); $md.Add('')
+    $md.Add("| Passed | Failed | Skipped | Lint errors |"); $md.Add('|---|---|---|---|')
+    $md.Add("| $($r.PassedCount) | $($r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount) | $($r.SkippedCount) | $(if ($Analyze) { $errors } else { 'not run' }) |")
+    foreach ($t in @($r.Failed)) { $md.Add("- FAILED **$($t.ExpandedPath -replace '\|', '/')**: $((("$($t.ErrorRecord[0])" -split "`n")[0]) -replace '\|', '/')") }
+    foreach ($t in @($r.Skipped)) { $md.Add("- skipped $($t.ExpandedPath -replace '\|', '/')") }
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($md -join "`n") -Encoding UTF8
+}
 if ($CI -and $failed) { exit 1 }

@@ -97,18 +97,33 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 
 ## What has been verified, and how
 
-| Capability | Verified on real hardware | Verified with synthetic data / tests |
+Each claim in the README's feature list, and what backs it. "Real PC" means a gaming PC with an
+AMD Ryzen CPU and an NVIDIA RTX 5090 (and, for discovery, a second PC with an RTX 3080); "CI"
+means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R2-12.4).
+
+| README claim | Real hardware | Tests (CI) |
 |---|---|---|
-| Hardware discovery (AMD CPU + NVIDIA RTX 5090 / RTX 3080, DDR5/DDR4, WireView absent) | yes (two PCs) | profile fixtures, migration tests |
-| Generated Telegraf config accepted by Telegraf 1.40.4 | yes | `telegraf --test` in tests |
-| Dashboard queries | yes: every query run against a real InfluxDB 1.13 for two hosts | dashboard structure tests |
-| PCIe classification | live data on an RTX 5090 | 11 synthetic scenarios through the real Telegraf |
-| Secret escaping (`$`, quotes, backslashes, Unicode) | | through the real Telegraf parser |
-| Install / upgrade / rollback / uninstall | plan (`-WhatIf`) and generate-only on a real PC | full lifecycle: CI on a clean Windows runner |
-| InfluxDB 2.x / 3.x | | integration tests against temporary servers |
+| **Hardware-aware setup:** sensors read from your PC, only what your hardware has | discovery on two PCs; generated config accepted by Telegraf 1.40.4 | profile fixtures, migration tests, every dashboard generated from every fixture |
+| One dashboard serves all your PCs | dashboard queries run against a real InfluxDB 1.13 with two hosts | dashboard structure tests (`$host` / `$gpu` filters on every query) |
+| **Crash investigation:** events on every graph, incident report | event log collection and markers on the real PC | integration: the incident report finds planted events on InfluxDB 1.x/2.x/3.x |
+| Conservative PCIe-recovery classifier | live data on an RTX 5090 | 11 synthetic scenarios through the real Telegraf |
+| **Gaming performance:** FPS, frame times, CPU- vs GPU-bound per game | HWiNFO PresentMon data during 3DMark and games (2026-12-08) | dashboard queries with PresentMon fixtures |
+| Benchmark sessions with exact statistics and comparisons | sampled statistics on the real PC; **no** exact PresentMon capture yet | PresentMon CSV parsing, session statistics and coverage in unit tests; benchmark summary in integration |
+| **Trustworthy data:** collector health shows fresh / stale / missing | a staged 3-minute InfluxDB outage: no gap, buffer drained ([performance](performance.md)) | coverage panel exact on InfluxDB 1.x/2.x/3.x and through Grafana |
+| Outage buffer sized from your PC's real data rate | the same outage: 464 metrics/s with no game running, so the 140,000 limit covers 5.0 minutes (a game adds PresentMon readings: slightly less) | sizing tests: the limit covers 5 minutes at that measured rate; it scales with `-OutageMinutes`, within bounds |
+| **Safe to install and remove:** dry run, staged installs with rollback | `-Local` install, upgrades (1.0 to 1.3) and a reboot on the real PC | full lifecycle on a clean Windows runner: install, upgrade, failed upgrade rolled back, uninstall; local stack rollback incl. task definitions |
+| Uninstaller removes only what it installed, never another Telegraf | not on the real PC (it keeps its install) | lifecycle test: service, program folder and manifest gone; an install folder holding files it did not create is refused. No test with another Telegraf service installed |
+| **Secure by default:** admin-only credentials, verified downloads, TLS with private CAs | ACLs and InfluxDB authentication checked on the real `-Local` install | ACL, download verification and secret escaping tests; gitleaks; CodeQL; release provenance attestation |
+| **Any InfluxDB:** 1.x, 2.x, 3.x, or local | InfluxDB 1.x (Home Assistant add-on) and the local 1.13 | integration against temporary 1.x, 2.x and 3.x servers; Docker Compose examples |
+| **Case display:** large live tiles for a small screen | every tile checked against live game data, provisioned into the real Grafana | every shape from every fixture; tiles queried on InfluxDB 1.x/2.x/3.x and through Grafana |
+| Case display shown full-screen at logon | **no** second screen available: screen listing only | |
+| One-line installer | every published release (quick start test) | package smoke test; tampered download refused; arguments passed through |
+| HWiNFO setup by the installer | WinGet install, settings, Auto Start and a reboot on the real PC | settings, autostart checks and INI write safety in unit tests |
 | WireView Pro II panels | **no** (no device available) | names from documentation; queries match loosely |
-| AMD / Intel GPUs, Intel CPUs | **no** | sensor patterns from HWiNFO naming conventions |
-| Interactive menus | numbered fallback | key handling and wizard flows in unit tests |
+| Intel CPUs | history of a real Core i9-12900K + RTX 4080 PC (Z690), rebuilt into a sanitized fixture: it showed that Intel reports thermal throttling per core, which the dashboard now counts | hardware tests on that fixture: detection, throttling, E-core clocks, buffer sizing, every tile |
+| AMD GPUs | reading names from the AMD iGPU of the real PC (`Throttle Reason - *`, `GPU Memory Usage` in MB); **no** discrete Radeon | synthetic Radeon fixture: limit panels, case display tiles, no nvidia-smi |
+| Laptops / integrated graphics only | **no** | synthetic laptop fixture: no GPU, no board chip, no DIMM sensors; everything still generates |
+| Interactive installer | numbered fallback | key handling and wizard flows in unit tests |
 
 ## Known limitations
 
@@ -124,8 +139,9 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 
 A merge to `master` that bumps the version and passes the tests produces a GitHub Release automatically:
 
-- Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
-- Assets: `wintelefluxana-<version>.zip` (only the files needed to run it), its `.sha256`, and `dependencies.json` (every third-party component with version, URL, hash and license).
+- Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `src/VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
+- Assets: `wintelefluxana-<version>.zip` (only the files needed to run it) and the same file as `wintelefluxana.zip` (for the permanent "latest" download link), each with a `.sha256`; `get.ps1` (the one-line installer); and `wintelefluxana-<version>.sbom.cdx.json`, a CycloneDX SBOM of every third-party component (version, URL, hash, license, and whether every install needs it).
+- Provenance: GitHub build attestations for the ZIPs, `get.ps1` and the SBOM; check them with `gh attestation verify` ([security](security.md#checking-where-a-release-came-from)).
 - Release notes: the commits since the previous release.
 
 The workflow is described in [development](development.md#releases).

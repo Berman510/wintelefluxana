@@ -63,7 +63,6 @@ $SYSDRIVES = '^(' + ((@($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.Sy
 $CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -eq 0) { 100 } else { 95 }
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
-$COVB = [Math]::Max(60, [int]$CollectionIntervalSeconds)   # coverage bucket (s)
 $GPUTAG = '("gpu" =~ /^${gpu:regex}: / OR "gpu" = '''')'      # gpu_pcie_health points; older points have no gpu tag
 $CRASHSRC = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
 $RIGHT_V = @{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' }
@@ -87,10 +86,11 @@ StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (s
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
 StatP 1003 'Telemetry coverage (range)' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
-    # Mean samples per bucket over the whole range (empty buckets = 0), as a share of the expected count.
-    # Not count / $__range_s: Grafana 13 no longer fills that in for these queries (InfluxDB: "missing parameter: __range_s").
-    Q "SELECT mean(""c"") * $CollectionIntervalSeconds * 100 / $COVB FROM (SELECT count(""System_Up_Time"") AS ""c"" FROM ""win_system"" WHERE $TF GROUP BY time($($COVB)s) fill(0))" 'Coverage'
-) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA'
+    # Samples x interval / length of the selected range (${__from}/${__to}: epoch ms, filled in by Grafana from the dashboard's
+    # time range). Exact for any range: no partial first/last time buckets. Not $__range_s: Grafana 13 no longer fills that in for
+    # these queries (InfluxDB: "missing parameter: __range_s"). One sample more than fits (a sample on each edge) is shown as 100.
+    Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM ""win_system"" WHERE $TF" 'Coverage'
+) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA' @() 'auto' @([ordered]@{ type = 'range'; options = [ordered]@{ from = 100; to = 1000000; result = [ordered]@{ text = '100%'; color = 'green' } } })
 StatP 1004 'Dropped / failed writes (range)' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
     Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TF GROUP BY time(1m), ""output"")" 'Dropped metrics'
     Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TF GROUP BY time(1m), ""output"")" 'Write errors'
@@ -164,11 +164,15 @@ BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature ov
 BarP 110 'Time spent limited / throttling (range)' 'Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU "Reliability Voltage" is reported as always on by modern NVIDIA cards and is not shown.)' @(
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Power'" 'GPU power limit' (Has $GPU '^Performance Limit - Power$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Thermal'" 'GPU thermal limit' (Has $GPU '^Performance Limit - Thermal$' 'other')
+    # AMD GPUs (HWiNFO names, as on a captured Radeon): Throttle Reason - Power / Thermal / Current
+    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Power'" 'GPU power limit (AMD)' (Has $GPU '^Throttle Reason - Power$' 'other')
+    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Thermal'" 'GPU thermal limit (AMD)' (Has $GPU '^Throttle Reason - Thermal$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Max Operating Voltage'" 'GPU max voltage limit' (Has $GPU '^Performance Limit - Max Operating Voltage$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (HTC)'" 'CPU thermal throttle (HTC)' (Has $CPU '^Thermal Throttling \(HTC\)$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT CPU)'" 'CPU PROCHOT' (Has $CPU '^Thermal Throttling \(PROCHOT CPU\)$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT EXT)'" 'PROCHOT external (VRM)' (Has $CPU '^Thermal Throttling \(PROCHOT EXT\)$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Core Thermal Throttling'" 'CPU core thermal throttling' (Has $CPU '^Core Thermal Throttling$' 'other')
+    # Intel reports core throttling per core (P-core 0 Thermal Throttling, ...): share of intervals in which any core throttled.
+    Q "SELECT mean(""m"")*100 FROM (SELECT max(""other"") AS ""m"" FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval)) WHERE `$timeFilter" 'CPU core thermal throttling (any core)' (Has $CPU '^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$' 'other')
     Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Package/Ring Thermal Throttling'" 'CPU package thermal throttling' (Has $CPU '^Package\/Ring Thermal Throttling$' 'other')
 ) 'percent' 0 100 'green:0,orange:1,red:10' @(
     (Ov 'byRegexp' '/power limit|max voltage/' @{ 'thresholds' = (Th 'green:0,orange:50,red:101') })
@@ -232,8 +236,9 @@ TS 305 'VRAM in use' 'Dedicated VRAM in use (peak per interval), with the card''
 BarP 306 'VRAM module temps (peak in range)' 'Peak temperature of each memory module. One module much hotter than the rest = thermal pad/contact problem.' @(
     Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY ""readingName""" '$tag_readingName' (Has $GPU '^GPU Memory [A-H][01] Temperature$' 'temp')
 ) 'celsius' 0 110 'green:0,orange:90,red:100'
-StateP 307 'GPU limit reasons' 'What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.' @(
+StateP 307 'GPU limit reasons' 'What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). AMD GPUs report Throttle Reason - Power / Thermal / Current (current = electrical limit). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.' @(
     Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$' 'other')
+    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Throttle Reason - (Power|Thermal|Current)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Throttle Reason - (Power|Thermal|Current)$' 'other')
     Q "SELECT max(""other"")*2 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Reliability Voltage' GROUP BY time(`$__interval) fill(null)" 'Reliability Voltage (normal)' (Has $GPU '^Performance Limit - Reliability Voltage$' 'other')
 )
 $pcieErrRx = '^(Replay Count|Replay Rollover Count|Receiver Errors|Correctable Error Count|Non-Fatal Error Count|Fatal Error Count|Bad TLP Count|Bad DLLP Count|NAKs Received Count|NAKs Sent Count|LCRC Error Count|Unsupported Request Count|PCIe Lane [0-9]+ Errors)$'
@@ -305,12 +310,13 @@ TS 404 'CPU usage: total vs busiest thread' 'Total CPU usage vs the single busie
     HQ 'max' 'usage' $CPU '^Max CPU\/Thread Usage$' 'Busiest thread'
 ) 'percent' 0 100 'green:0'
 TS 405 'CPU effective clocks' 'Average and per-core effective clocks, with the global frequency limit where reported. Clocks collapsing well below the limit under load = throttling.' @(
-    HQ 'mean' 'clock' $CPU '^Average Effective Clock$|^Core \d+ T0 Effective Clock$|^P-core \d+ T0 Effective Clock$|^E-core \d+ Effective Clock$|^Frequency Limit - Global$'
+    HQ 'mean' 'clock' $CPU '^Average Effective Clock$|^Core \d+ T0 Effective Clock$|^P-core \d+ T0 Effective Clock$|^E-core \d+ (T0 )?Effective Clock$|^Frequency Limit - Global$'
 ) 'suffix: MHz' 0 $null 'green:0' @(
     (Ov 'byName' 'Frequency Limit - Global' @{ 'custom.lineStyle' = $DASHED; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } })
 )
 StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT EXT = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.' @(
     HQ 'max' 'other' $CPU '^Thermal Throttling \((HTC|PROCHOT CPU|PROCHOT EXT)\)$|^Core Thermal Throttling$|^Package\/Ring Thermal Throttling$|^Core Critical Temperature$|^Package\/Ring Critical Temperature$'
+    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval) fill(null)" 'Any core thermal throttling' (Has $CPU '^[PE]-core \d+ Thermal Throttling$' 'other')
 ) 'THROTTLING'
 
 # ======================================================================== 5. MEMORY
@@ -377,6 +383,27 @@ StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining Life / 
     (Ov 'byRegexp' '/Failure|Warning/' @{ 'unit' = 'none'; 'thresholds' = (Th 'green:0,red:0.5'); 'mappings' = $OKBAD_MAP })
 ) 'value_and_name'
 
+# ======================================================================== 7b. NETWORK
+# Physical adapters only: virtual, tunnel and capture adapters would double-count or add noise.
+$NETF = '"instance" !~ /(?i)(isatap|teredo|6to4|ip-https|loopback|pseudo|virtual|hyper-v|vethernet|vpn|wan miniport|tap-|wireguard|tailscale|zerotier|npcap|bluetooth|kernel debug|vmware|virtualbox)/'
+TS 1101 'Network throughput per adapter' 'Bits per second per physical network adapter: received above the line, sent below it (negative). Virtual adapters (Hyper-V, VPN, loopback...) are hidden, and so are adapters without traffic. A game stuttering while the line spikes points at downloads or streaming competing with the game; lag with a quiet line points at the network or the server, not the PC.' @(
+    Q "SELECT mean(""Bytes_Received_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF AND ""Bytes_Received_persec"" > 0 GROUP BY time(`$__interval), ""instance"" fill(null)" 'In $tag_instance'
+    Q "SELECT mean(""Bytes_Sent_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF AND ""Bytes_Sent_persec"" > 0 GROUP BY time(`$__interval), ""instance"" fill(null)" 'Out $tag_instance'
+) 'bps' $null $null 'green:0' @(
+    (Ov 'byRegexp' '/^Out /' @{ 'custom.transform' = 'negative-Y' })
+)
+TS 1102 'Network errors & discards' 'Packets per interval that the adapter received or sent with errors, or discarded (for example for lack of buffers). Should stay at 0: errors point at a cable, port, driver or Wi-Fi signal problem; discards at an overloaded adapter or driver.' @(
+    Q "SELECT non_negative_difference(max(""e"")) FROM (SELECT ""Packets_Received_Errors"" + ""Packets_Outbound_Errors"" AS ""e"" FROM ""win_net"" WHERE $TF AND $NETF) WHERE `$timeFilter GROUP BY time(`$__interval), ""instance"" fill(null)" 'Errors $tag_instance'
+    Q "SELECT non_negative_difference(max(""d"")) FROM (SELECT ""Packets_Received_Discarded"" + ""Packets_Outbound_Discarded"" AS ""d"" FROM ""win_net"" WHERE $TF AND $NETF) WHERE `$timeFilter GROUP BY time(`$__interval), ""instance"" fill(null)" 'Discards $tag_instance'
+) 'short' 0 $null 'green:0,red:1' @() (TSCustom 'bars' 60)
+StatP 1103 'Network link speed' 'Speed each adapter negotiated with the switch, router or Wi-Fi access point (Windows "Current Bandwidth", latest in range), for adapters that carried traffic. A wired port at 100 Mbit/s instead of 1 Gbit/s or more usually means a damaged cable or a port/driver problem; Wi-Fi rates change with signal. Shown after the collector is upgraded to 1.3.0.' @(
+    Q "SELECT last(""Current_Bandwidth"") FROM ""win_net"" WHERE $TF AND $NETF AND ""Current_Bandwidth"" > 0 AND ""Bytes_Received_persec"" > 0 GROUP BY ""instance""" '$tag_instance'
+) 'bps' 'orange:0,green:1000000000' 'lastNotNull' 'n/a' @() 'value_and_name'
+StatP 1104 'Peak network throughput (range)' 'Highest received and sent rate of any physical adapter in the selected range.' @(
+    Q "SELECT max(""Bytes_Received_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF" 'Received'
+    Q "SELECT max(""Bytes_Sent_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF" 'Sent'
+) 'bps' 'blue:0' 'max' '0' @() 'value_and_name'
+
 # ======================================================================== 8. EVENT LOG + CHANGES
 $tblMap = @([ordered]@{ type = 'value'; options = [ordered]@{
             Critical = [ordered]@{ color = 'dark-red'; index = 0 }; Error = [ordered]@{ color = 'red'; index = 1 }; Warning = [ordered]@{ color = 'orange'; index = 2 } } })
@@ -412,6 +439,7 @@ $layout = @(
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }
     @{ Title = 'Storage'; Lines = @(, @(@(701, 8, 7), @(702, 8, 7), @(703, 8, 7))) }
+    @{ Title = 'Network - was it lag or the PC?'; Lines = @(@(@(1101, 18, 8), @(1104, 6, 8)), @(@(1102, 18, 6), @(1103, 6, 6))) }
     @{ Title = 'Windows Event Log & configuration changes'; Lines = @(@(, @(801, 24, 11)), @(, @(802, 24, 7))) }
     @{ Title = 'Benchmark sessions'; Lines = @(, @(, @(803, 24, 8))) }
 )
