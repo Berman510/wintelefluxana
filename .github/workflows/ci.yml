@@ -148,10 +148,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Keyed on the pinned downloads only (name, URL, SHA-256), not the whole dependencies.json:
+      # an unrelated change (image digests) must not throw the ~650 MB cache away. On a miss the
+      # newest cache is restored anyway: every file is SHA-256 checked before use, a missing one downloaded.
+      - name: Download cache key
+        id: dlkey
+        shell: pwsh
+        run: |
+          $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
+          $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
+          $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
+          key: ${{ steps.dlkey.outputs.key }}
+          restore-keys: wtf-downloads-
       - name: Fill the download cache
         shell: powershell
         run: |
@@ -204,10 +215,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The integration job fills this cache; here it is only read (a missing file is downloaded, and
       # cached files get the same SHA-256 check).
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Keyed on the pinned downloads only (name, URL, SHA-256), not the whole dependencies.json:
+      # an unrelated change (image digests) must not throw the ~650 MB cache away. On a miss the
+      # newest cache is restored anyway: every file is SHA-256 checked before use, a missing one downloaded.
+      - name: Download cache key
+        id: dlkey
+        shell: pwsh
+        run: |
+          $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
+          $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
+          $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
+          key: ${{ steps.dlkey.outputs.key }}
+          restore-keys: wtf-downloads-
       - name: Run
         shell: powershell
         run: |
