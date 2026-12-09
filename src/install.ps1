@@ -147,7 +147,7 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
 $LegacyName = 'telegraf'
-$ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1')     # run by the service (inputs.exec); live next to telegraf.exe
+$ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1', 'Get-CollectionEvent.ps1')     # run by the service (inputs.exec); live next to telegraf.exe
 $script:Actions = New-Object Collections.Generic.List[string]
 
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
@@ -549,11 +549,12 @@ try {
             # starts the tray as that user, not elevated. docs/tray-design.md.
             Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
             foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
-            foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'tray.json') {
+            $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Wtf.Common.psm1'
+            foreach ($f in @($trayScripts) + 'tray.json') {
                 $tf = Join-Path $TrayDir $f
                 $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }
             }
-            foreach ($f in 'Start-Tray.ps1', 'Tray.psm1') { Write-PublicReadFile -Path (Join-Path $TrayDir $f) -Content ([IO.File]::ReadAllText((Join-Path $Scripts $f))) }
+            foreach ($f in $trayScripts) { Write-PublicReadFile -Path (Join-Path $TrayDir $f) -Content ([IO.File]::ReadAllText((Join-Path $Scripts $f))) }
             $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } elseif ($GrafanaUrl) { $GrafanaUrl.TrimEnd('/') } else { $null }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $(if ($grafanaBase) { "$grafanaBase/d/$DashboardUid" })

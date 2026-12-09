@@ -51,34 +51,79 @@ $version = if ($script:settings -and $script:settings.Version) { $script:setting
 $stateDir = Join-Path $env:LOCALAPPDATA 'wintelefluxana'
 $stateFile = Join-Path $stateDir 'tray-state.json'
 
-# ---------------------------------------------------------------- icons (a coloured dot per state)
+# ---------------------------------------------------------------- icons
+# A bar-chart tile (telemetry) with a status overlay: green, amber or red dot; a grey pause badge;
+# a blue "starting" arrow while there is not enough data yet. Drawn at the system's small-icon size
+# (16, 20, 24 or 32 px with display scaling), dark tile so it reads on light and dark taskbars.
 $script:handles = New-Object System.Collections.Generic.List[IntPtr]
-function New-DotIcon([Drawing.Color]$Color) {
-    $b = New-Object Drawing.Bitmap 16, 16
+$green = [Drawing.Color]::FromArgb(46, 160, 67); $amber = [Drawing.Color]::FromArgb(240, 160, 32)
+$red = [Drawing.Color]::FromArgb(229, 72, 77); $grey = [Drawing.Color]::FromArgb(138, 143, 152); $blue = [Drawing.Color]::FromArgb(59, 160, 255)
+function New-RoundedPath([float]$X, [float]$Y, [float]$W, [float]$H, [float]$R) {
+    $p = New-Object Drawing.Drawing2D.GraphicsPath
+    $p.AddArc($X, $Y, 2 * $R, 2 * $R, 180, 90); $p.AddArc($X + $W - 2 * $R, $Y, 2 * $R, 2 * $R, 270, 90)
+    $p.AddArc($X + $W - 2 * $R, $Y + $H - 2 * $R, 2 * $R, 2 * $R, 0, 90); $p.AddArc($X, $Y + $H - 2 * $R, 2 * $R, 2 * $R, 90, 90)
+    $p.CloseFigure(); $p
+}
+function New-StatusIcon($Overlay) {      # a colour (dot), 'pause' or 'starting'
+    $s = [math]::Max(16, [Windows.Forms.SystemInformation]::SmallIconSize.Width)
+    $b = New-Object Drawing.Bitmap $s, $s
     $g = [Drawing.Graphics]::FromImage($b)
     try {
         $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.Clear([Drawing.Color]::Transparent)
-        $br = New-Object Drawing.SolidBrush $Color; $g.FillEllipse($br, 1, 1, 14, 14); $br.Dispose()
-        $pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(150, 0, 0, 0)); $g.DrawEllipse($pen, 1, 1, 13, 13); $pen.Dispose()
+        $u = $s / 16.0
+        $tile = New-RoundedPath (0.5 * $u) (0.5 * $u) (15 * $u) (15 * $u) (3.5 * $u)
+        $br = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 24, 36, 52)); $g.FillPath($br, $tile); $br.Dispose()
+        $pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(255, 70, 92, 120)), ([float]$u); $g.DrawPath($pen, $tile); $pen.Dispose(); $tile.Dispose()
+        $bars = @(@(2.6, 8.6, [Drawing.Color]::FromArgb(47, 128, 237)), @(5.6, 5.8, [Drawing.Color]::FromArgb(59, 160, 255)), @(8.6, 2.8, [Drawing.Color]::FromArgb(120, 200, 255)))
+        foreach ($bar in $bars) {
+            $br = New-Object Drawing.SolidBrush $bar[2]
+            $g.FillRectangle($br, [float]($bar[0] * $u), [float]($bar[1] * $u), [float](2.3 * $u), [float]((12.8 - $bar[1]) * $u)); $br.Dispose()
+        }
+        if ($Overlay) {
+            $d = 6.6 * $u; $x = $s - $d; $y = $s - $d
+            $ring = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 24, 36, 52)); $g.FillEllipse($ring, [float]($x - $u), [float]($y - $u), [float]($d + 2 * $u), [float]($d + 2 * $u)); $ring.Dispose()
+            switch ($Overlay) {
+                'pause' {
+                    $br = New-Object Drawing.SolidBrush $grey; $g.FillEllipse($br, [float]$x, [float]$y, [float]$d, [float]$d); $br.Dispose()
+                    $w = New-Object Drawing.SolidBrush ([Drawing.Color]::White)
+                    $g.FillRectangle($w, [float]($x + 1.8 * $u), [float]($y + 1.6 * $u), [float](1.1 * $u), [float](3.4 * $u))
+                    $g.FillRectangle($w, [float]($x + 3.7 * $u), [float]($y + 1.6 * $u), [float](1.1 * $u), [float](3.4 * $u)); $w.Dispose()
+                }
+                'starting' {
+                    $pen = New-Object Drawing.Pen $blue, ([float](1.6 * $u))
+                    $g.DrawArc($pen, [float]($x + 1.1 * $u), [float]($y + 1.1 * $u), [float]($d - 2.2 * $u), [float]($d - 2.2 * $u), 300, 270); $pen.Dispose()
+                    $br = New-Object Drawing.SolidBrush $blue
+                    $cx = $x + $d - 1.2 * $u; $cy = $y + 2.0 * $u
+                    $g.FillPolygon($br, [Drawing.PointF[]]@((New-Object Drawing.PointF ([float]($cx - 2.2 * $u)), ([float]($cy - 0.6 * $u))), (New-Object Drawing.PointF ([float]($cx + 0.9 * $u)), ([float]($cy - 2.0 * $u))), (New-Object Drawing.PointF ([float]($cx + 0.9 * $u)), ([float]($cy + 1.4 * $u))))); $br.Dispose()
+                }
+                default { $br = New-Object Drawing.SolidBrush $Overlay; $g.FillEllipse($br, [float]$x, [float]$y, [float]$d, [float]$d); $br.Dispose() }
+            }
+        }
     } finally { $g.Dispose() }
     $h = $b.GetHicon(); $b.Dispose(); $script:handles.Add($h)
     [Drawing.Icon]::FromHandle($h)
 }
-$icons = @{
-    Healthy = New-DotIcon ([Drawing.Color]::FromArgb(46, 160, 67)); Degraded = New-DotIcon ([Drawing.Color]::FromArgb(219, 136, 0))
-    Stale = New-DotIcon ([Drawing.Color]::FromArgb(207, 34, 46)); Unavailable = New-DotIcon ([Drawing.Color]::FromArgb(207, 34, 46))
-    Unknown = New-DotIcon ([Drawing.Color]::FromArgb(140, 140, 140)); Unsupported = New-DotIcon ([Drawing.Color]::FromArgb(140, 140, 140))
+function New-MenuDot([Drawing.Color]$Color) {
+    $b = New-Object Drawing.Bitmap 16, 16; $g = [Drawing.Graphics]::FromImage($b)
+    try { $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias; $br = New-Object Drawing.SolidBrush $Color; $g.FillEllipse($br, 3, 3, 10, 10); $br.Dispose() } finally { $g.Dispose() }
+    $b
 }
-$dots = @{}; foreach ($k in @($icons.Keys)) { $dots[$k] = $icons[$k].ToBitmap() }
+$icons = @{
+    Healthy = New-StatusIcon $green; Degraded = New-StatusIcon $amber; Stale = New-StatusIcon $red; Unavailable = New-StatusIcon $red
+    Paused = New-StatusIcon 'pause'; Unknown = New-StatusIcon 'starting'; Unsupported = New-StatusIcon 'starting'
+}
+$dots = @{ Healthy = New-MenuDot $green; Degraded = New-MenuDot $amber; Stale = New-MenuDot $red; Unavailable = New-MenuDot $red
+    Paused = New-MenuDot $grey; Unknown = New-MenuDot ([Drawing.Color]::FromArgb(140, 140, 140)); Unsupported = New-MenuDot ([Drawing.Color]::FromArgb(140, 140, 140)) }
 
 # ---------------------------------------------------------------- menu
 $menu = New-Object Windows.Forms.ContextMenuStrip
-function Add-Item([string]$Text, [scriptblock]$OnClick, [switch]$Disabled) {
+function Add-Item([string]$Text, [scriptblock]$OnClick, [switch]$Disabled, $Parent) {
     $i = New-Object Windows.Forms.ToolStripMenuItem $Text
     if ($Disabled) { $i.Enabled = $false }
     if ($OnClick) { $i.Tag = $OnClick; $i.add_Click({ param($source) try { & $source.Tag } catch { Show-Message "That did not work: $($_.Exception.Message)" 'Warning' } }) }
-    [void]$menu.Items.Add($i); $i
+    if ($Parent) { [void]$Parent.DropDownItems.Add($i) } else { [void]$menu.Items.Add($i) }
+    $i
 }
 function Add-Separator { [void]$menu.Items.Add((New-Object Windows.Forms.ToolStripSeparator)) }
 function Show-Message([string]$Text, [string]$Icon = 'Information') { [void][Windows.Forms.MessageBox]::Show($Text, 'wintelefluxana', 'OK', $Icon) }
@@ -96,8 +141,13 @@ Add-Separator
 $miDash = Add-Item 'Open dashboard' { Open-Link $script:settings.DashboardUrl }
 $miCase = Add-Item 'Open case display' { Open-Link $script:settings.CaseDisplayUrl }
 Add-Separator
+$miPause = Add-Item 'Pause collection...' { Invoke-CollectionAction }
+Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
-$null = Add-Item 'Settings (administrator)...' { Open-Settings }
+$miSettingsMenu = Add-Item 'Settings'
+$miKeep = Add-Item 'Stay paused after a restart' { Save-TrayState @{ keepPausedAfterRestart = $miKeep.Checked } } -Parent $miSettingsMenu
+$miKeep.CheckOnClick = $true
+$null = Add-Item 'Change the installation (administrator)...' { Open-Settings } -Parent $miSettingsMenu
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
@@ -107,6 +157,17 @@ $miCase.Visible = [bool]($script:settings -and $script:settings.CaseDisplayUrl)
 $notify = New-Object Windows.Forms.NotifyIcon
 $notify.Icon = $icons.Unknown
 $notify.Text = 'wintelefluxana: checking'
+function Set-NotifyText([string]$Text) {
+    # Windows shows up to 127 characters; .NET Framework's setter refuses more than 63, so a longer
+    # tooltip is set on its field and the icon refreshed (falls back to 63 if that ever changes).
+    if ($Text.Length -gt 127) { $Text = $Text.Substring(0, 127) }
+    if ($Text.Length -le 63) { $notify.Text = $Text; return }
+    try {
+        $t = [Windows.Forms.NotifyIcon]
+        $t.GetField('text', [Reflection.BindingFlags]'NonPublic, Instance').SetValue($notify, $Text)
+        if ($notify.Visible) { [void]$t.GetMethod('UpdateIcon', [Reflection.BindingFlags]'NonPublic, Instance').Invoke($notify, @($true)) }
+    } catch { $notify.Text = $Text.Substring(0, 63) }
+}
 $notify.ContextMenuStrip = $menu
 $notify.add_DoubleClick({ try { if ($script:settings.DashboardUrl) { Open-Link $script:settings.DashboardUrl } } catch { Write-Verbose "$_" } })
 $notify.Visible = $true
@@ -132,15 +193,24 @@ function Update-Health {
         $svc = Get-Service -Name $script:settings.ServiceName -ErrorAction SilentlyContinue
         $svcState = if ($svc) { "$($svc.Status)" } else { 'Missing' }
         $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes 20000 } else { @{ Records = @(); Exists = $false } }
-        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists
+        $pause = if ($script:settings.StatusFile) { Read-TrayCollectionState -Path (Join-Path (Split-Path -Parent $script:settings.StatusFile) 'collection.json') } else { $null }
+        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause
+        $script:paused = $h.Overall -eq 'Paused'
+        if (-not $script:collectionProc) {
+            $miPause.Text = if ($script:paused) { 'Resume collection...' } else { 'Pause collection...' }
+            $miPause.Enabled = $svcState -ne 'Missing'
+        }
         foreach ($p in @(@($miCollector, 'Collector', $h.Collector), @($miHwinfo, 'HWiNFO', $h.HWiNFO), @($miInflux, 'InfluxDB', $h.InfluxDB))) {
             $t = "$($p[1]): $($p[2].State.ToLower()) - $($p[2].Detail)"
             $p[0].Text = if ($t.Length -gt 110) { $t.Substring(0, 107) + '...' } else { $t }
             $p[0].Image = $dots[$p[2].State]
         }
         $notify.Icon = $icons[$h.Overall]
-        $tip = "wintelefluxana: $($h.Overall.ToLower())"
-        $notify.Text = if ($tip.Length -gt 63) { $tip.Substring(0, 63) } else { $tip }
+        if ($script:paused) { Set-NotifyText "wintelefluxana`n$($h.Collector.Detail)" }
+        else {
+            $line = { param($n, $x) $l = "${n}: $($x.State.ToLower())"; if ($x.State -ne 'Healthy') { $l += " - $($x.Detail)" }; if ($l.Length -gt 36) { $l.Substring(0, 35) + '...' } else { $l } }
+            Set-NotifyText ("wintelefluxana`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
+        }
         $bad = 'Degraded', 'Stale', 'Unavailable'
         if ($script:lastOverall -eq 'Healthy' -and $h.Overall -in $bad -and -not (Test-Quiet)) {
             $worst = @($h.Collector, $h.HWiNFO, $h.InfluxDB) | Where-Object { $_.State -eq $h.Overall } | Select-Object -First 1
@@ -155,10 +225,15 @@ function Update-Health {
 # ---------------------------------------------------------------- update check (background, bounded, cached)
 $script:update = $null; $script:updateUrl = $null
 function Read-TrayState { try { if (Test-Path -LiteralPath $stateFile) { return Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } } catch { Write-Verbose "$_" }; $null }
-function Save-TrayState([string]$Latest) {
+function Save-TrayState([hashtable]$Values) {
+    # Merges into the per-user state (update check result, tray preferences).
     try {
         [void][IO.Directory]::CreateDirectory($stateDir)
-        @{ lastCheckUtc = [DateTime]::UtcNow.ToString('o'); latest = $Latest } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+        $s = [ordered]@{}
+        $old = Read-TrayState
+        if ($old) { foreach ($p in $old.PSObject.Properties) { $s[$p.Name] = $p.Value } }
+        foreach ($k in $Values.Keys) { $s[$k] = $Values[$k] }
+        $s | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
     } catch { Write-Verbose "$_" }
 }
 function Set-UpdateResult([string]$Latest, [switch]$Manual) {
@@ -197,7 +272,7 @@ function Complete-UpdateCheck {
     try {
         $out = @($u.PS.EndInvoke($u.Handle)); $latest = "$($out | Select-Object -Last 1)"
         if ($u.PS.HadErrors -or $latest -notmatch '^v?\d+\.\d+\.\d+$') { throw "unexpected answer$(if ($u.PS.Streams.Error.Count) { ": $($u.PS.Streams.Error[0])" })" }
-        Save-TrayState $latest
+        Save-TrayState @{ lastCheckUtc = [DateTime]::UtcNow.ToString('o'); latest = $latest }
         Set-UpdateResult $latest -Manual:$u.Manual
     } catch {
         if ($u.Manual) { Show-Message "Could not check for updates: $($_.Exception.Message)" 'Warning' }
@@ -229,6 +304,33 @@ function Open-Settings {
     } catch [ComponentModel.Win32Exception] { Write-Verbose 'UAC prompt cancelled' }
 }
 
+# ---------------------------------------------------------------- pause / resume: Set-Collection.ps1, elevated
+$script:collectionProc = $null; $script:paused = $false
+function Invoke-CollectionAction {
+    if ($script:collectionProc) { return }
+    $action = if ($script:paused) { 'Resume' } else { 'Pause' }
+    $collectionScript = Join-Path $PSScriptRoot 'Set-Collection.ps1'
+    # Only a script that only administrators can change is started elevated (as for Settings).
+    $why = Find-TrayPathProblem -Path $PSScriptRoot
+    if (-not $why -and -not (Test-Path -LiteralPath $collectionScript)) { $why = "$collectionScript is missing" }
+    if ($why) { Show-Message "Collection cannot be paused or resumed from here: $why. See docs/tray.md." 'Warning'; return }
+    $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$collectionScript`"", '-Action', $action)
+    if ($action -eq 'Pause' -and $miKeep.Checked) { $argList += '-KeepAfterRestart' }
+    try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
+    catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
+    $script:collectionProc = @{ Process = $p; Action = $action; Started = [DateTime]::UtcNow }
+    $miPause.Text = if ($action -eq 'Pause') { 'Pausing...' } else { 'Resuming...' }; $miPause.Enabled = $false
+}
+function Complete-CollectionAction {
+    $c = $script:collectionProc; if (-not $c) { return }
+    if (-not $c.Process.HasExited -and ([DateTime]::UtcNow - $c.Started).TotalMinutes -lt 3) { return }
+    $script:collectionProc = $null
+    $code = $null; try { $code = $c.Process.ExitCode } catch { Write-Verbose "$_" }
+    if ($c.Process.HasExited -and $code) { Show-Message "$($c.Action) did not complete (exit code $code). Run scripts\Set-Collection.ps1 -Action $($c.Action) from an elevated PowerShell to see why." 'Warning' }
+    Update-Health
+}
+
 # ---------------------------------------------------------------- loop
 $script:ticks = 0
 $timer = New-Object Windows.Forms.Timer
@@ -243,7 +345,7 @@ $timer.add_Tick({
     } catch { Write-Verbose "$_" }
 })
 function Stop-Tray {
-    $timer.Stop(); $timer.Dispose()
+    $timer.Stop(); $timer.Dispose(); if ($fast) { $fast.Stop(); $fast.Dispose() }
     if ($script:update) { try { $script:update.PS.Stop(); $script:update.PS.Dispose() } catch { Write-Verbose "$_" } }
     $notify.Visible = $false; $notify.Dispose(); $menu.Dispose()
     foreach ($i in $icons.Values) { $i.Dispose() }; foreach ($b in $dots.Values) { $b.Dispose() }
@@ -252,6 +354,12 @@ function Stop-Tray {
 }
 $s0 = Read-TrayState
 if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" }      # remembered result: no request needed
+$miKeep.Checked = [bool]($s0 -and $s0.keepPausedAfterRestart)
+# A pause or resume ends within seconds: check for it twice a second, not only every 15 s.
+$fast = New-Object Windows.Forms.Timer
+$fast.Interval = 500
+$fast.add_Tick({ try { Complete-CollectionAction } catch { Write-Verbose "$_" } })
+$fast.Start()
 Update-Health
 $timer.Start()
 try { [Windows.Forms.Application]::Run() }

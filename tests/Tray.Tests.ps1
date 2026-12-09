@@ -233,3 +233,38 @@ $internal
         Remove-Item -LiteralPath $d -Recurse -Force
     }
 }
+
+Describe 'Pausing collection' {
+    BeforeEach { $script:d = New-TestDirectory 'wtf-pause'; $script:sp = Join-Path $d 'collection.json' }
+    AfterEach { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'reads the pause record, and treats a missing or broken one as not paused' {
+        (Read-TrayCollectionState -Path $sp).Paused | Should -BeFalse
+        Set-Content -LiteralPath $sp -Value '{ not json'
+        (Read-TrayCollectionState -Path $sp).Paused | Should -BeFalse
+        @{ state = 'paused'; pausedAt = '2026-12-09T20:15:00Z'; keepAfterRestart = $true; scope = 'local' } | ConvertTo-Json | Set-Content -LiteralPath $sp
+        $p = Read-TrayCollectionState -Path $sp
+        $p.Paused | Should -BeTrue; $p.KeepAfterRestart | Should -BeTrue; $p.Scope | Should -Be 'local'
+        $p.Since | Should -Be ([DateTimeOffset]'2026-12-09T20:15:00Z')
+    }
+    It 'shows a pause as paused, not as a failure, and as over once the collector runs again' {
+        $p = [pscustomobject]@{ Paused = $true; Since = [DateTimeOffset]::UtcNow.AddMinutes(-5); KeepAfterRestart = $false; Scope = 'remote' }
+        $h = Get-TrayHealth -Records @() -ServiceState Stopped -Pause $p
+        $h.Overall | Should -Be Paused; $h.Collector.State | Should -Be Paused; $h.InfluxDB.Detail | Should -Match 'not written'
+        $r = @(New-Interval $T0) + @(New-Interval ($T0 + 10) -Hw 250 -Written 120)
+        (Get-TrayHealth -Records $r -ServiceState Running -Now (Get-Now ($T0 + 15)) -Pause $p).Overall | Should -Be Healthy
+    }
+    It 'writes one marker spanning the pause once the collector has started again, then marks the pause ended' {
+        # As Telegraf runs it: a child process whose standard output is the line protocol.
+        $exe = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+        $file = Join-Path $PSScriptRoot '..\src\scripts\Get-CollectionEvent.ps1'
+        $script = { param($StatePath, $CollectorStartedAt) & $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file -StatePath $StatePath -CollectorStartedAt $CollectorStartedAt.ToString('o') | Where-Object { $_ } }
+        @{ state = 'paused'; pausedAt = '2026-12-09T20:00:00Z'; keepAfterRestart = $false; scope = 'local' } | ConvertTo-Json | Set-Content -LiteralPath $sp
+        # Started before the pause ended? Then it is not over: nothing.
+        @(& $script -StatePath $sp -CollectorStartedAt ([DateTime]'2026-12-09T19:00:00Z')).Count | Should -Be 0
+        $line = @(& $script -StatePath $sp -CollectorStartedAt ([DateTime]'2026-12-09T22:30:00Z'))
+        $line.Count | Should -Be 1
+        $line[0] | Should -Match '^wtf_collection_pause,scope=local title="Collection paused",text="Paused from the tray for 2\.5 h \(Telegraf, InfluxDB and Grafana stopped\)\.",time_end=1796855400000i 1796846400000000000$'
+        (Get-Content -LiteralPath $sp -Raw | ConvertFrom-Json).state | Should -Be 'running'
+        @(& $script -StatePath $sp -CollectorStartedAt ([DateTime]'2026-12-09T23:00:00Z')).Count | Should -Be 0 -Because 'one marker per pause'
+    }
+}

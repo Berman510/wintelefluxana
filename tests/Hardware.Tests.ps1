@@ -135,12 +135,12 @@ Describe 'Dashboard markers (annotations)' {
         $dir = Join-Path $TestDrive 'anno'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
         & (Join-Path $Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx4080-intel.json') -OutFile (Join-Path $dir 'dash.json') 6>$null | Out-Null
         $list = @((Get-Content (Join-Path $dir 'dash.json') -Raw | ConvertFrom-Json).annotations.list | Where-Object { $_.datasource.type -eq 'influxdb' })
-        @($list.name) | Should -Be @('Windows crash events', 'Configuration changes', 'Benchmark sessions')
+        @($list.name) | Should -Be @('Windows crash events', 'Configuration changes', 'Benchmark sessions', 'Collection paused')
         foreach ($a in $list) {
             $a.target.query | Should -Be $a.query -Because $a.name
             $a.target.rawQuery | Should -BeTrue -Because "$($a.name): without it the backend builds a query from empty builder fields"
-            $a.target.textColumn | Should -Be $a.textColumn
-            $a.target.tagsColumn | Should -Be $a.tagsColumn
+            $a.target.textColumn | Should -Be "$($a.textColumn)"
+            $a.target.tagsColumn | Should -Be "$($a.tagsColumn)"
         }
     }
 }

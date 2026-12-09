@@ -53,7 +53,7 @@ function Test-TrayInstalled {
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
         Assert ($users.Count -ge 1) "Users cannot read $d"
     }
-    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     $m = Read-WtfManifest -Path $manifest
@@ -233,6 +233,34 @@ try {
         Assert ($code -in 0, 10) "exit $code (adding it again)"
         Test-TrayInstalled
         'removed, then added again'
+    }
+    Test-Step 'pause and resume from the tray: stopped, kept after a restart if asked, back as before, marked on the dashboard' {
+        $sc = Join-Path $trayDir 'Set-Collection.ps1'
+        $run = { param([string[]]$a) & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $sc @a *> (Join-Path $work "pause-$($results.Count).log"); $LASTEXITCODE }
+        $before = Get-CimInstance Win32_Service -Filter "Name='$svc'"
+        $code = & $run @('-Action', 'Pause', '-KeepAfterRestart'); Assert ($code -eq 0) "pause: exit $code"
+        $now = Get-CimInstance Win32_Service -Filter "Name='$svc'"
+        Assert ($now.State -eq 'Stopped') "service $($now.State) after pause"
+        Assert ($now.StartMode -eq 'Manual') "start mode $($now.StartMode) with -KeepAfterRestart"
+        $p = Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')
+        Assert ($p.Paused -and $p.KeepAfterRestart) 'pause not recorded'
+        Assert ((Get-TrayHealth -Records @() -ServiceState Stopped -Pause $p).Overall -eq 'Paused') 'tray would not show paused'
+        $acl = Find-TrayPathProblem -Path $statusDir; Assert (-not $acl) "status folder after pause: $acl"
+        Start-Sleep -Seconds 5
+        $code = & $run @('-Action', 'Resume'); Assert ($code -eq 0) "resume: exit $code"
+        $now = Get-CimInstance Win32_Service -Filter "Name='$svc'"
+        Assert ($now.State -eq 'Running') "service $($now.State) after resume"
+        Assert ($now.StartMode -eq $before.StartMode -and $now.DelayedAutoStart -eq $before.DelayedAutoStart) "start mode $($now.StartMode)/delayed $($now.DelayedAutoStart), was $($before.StartMode)/$($before.DelayedAutoStart)"
+        # The marker comes from Telegraf itself (pause-marker input, every minute) once it runs again.
+        $deadline = (Get-Date).AddSeconds(150); $n = 0
+        while ((Get-Date) -lt $deadline -and -not $n) {
+            Start-Sleep -Seconds 10
+            $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query 'SELECT count("time_end") FROM "wtf_collection_pause"'
+            if ($r.series) { $n = $r.series[0].values[0][1] }
+        }
+        Assert ($n -eq 1) "expected 1 pause marker in InfluxDB, found $n"
+        Assert (-not (Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')).Paused) 'pause record not closed'
+        'paused (manual start), resumed (start mode restored), 1 marker'
     }
     Test-Step 'uninstall removes everything it installed' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
