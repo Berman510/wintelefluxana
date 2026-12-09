@@ -39,6 +39,84 @@ Describe 'Release trigger trust' {
     }
 }
 
+Describe 'Fast path: releasing a merge from its pull request''s CI run' {
+    BeforeAll {
+        $script:tree = 'a' * 40
+        function New-PrRun([hashtable]$Override = @{}) { $o = @{ event = 'pull_request'; head_branch = 'feature'; head_sha = 'p' }; foreach ($k in $Override.Keys) { $o[$k] = $Override[$k] }; New-Run $o }
+        $script:ok = @(@{ name = 'unit'; conclusion = 'success' })
+    }
+    It 'accepts a successful pull request run of this repository that tested exactly the merged tree' {
+        Test-PullRequestRunTrust -Run (New-PrRun) -Jobs $ok -Repository o/r -TestedTree "$tree`r`n" -Tree $tree -RequiredJobs unit | Should -BeNullOrEmpty
+    }
+    It 'rejects <case>' -ForEach @(
+        @{ case = 'a fork''s pull request'; o = @{ head_repository = @{ full_name = 'evil/r' } }; tested = ('a' * 40); m = 'a fork' }
+        @{ case = 'a push run (that is the normal path)'; o = @{ event = 'push' }; tested = ('a' * 40); m = 'not a pull request' }
+        @{ case = 'a failed run'; o = @{ conclusion = 'failure' }; tested = ('a' * 40); m = 'concluded' }
+        @{ case = 'another workflow'; o = @{ path = '.github/workflows/other.yml' }; tested = ('a' * 40); m = 'workflow' }
+        @{ case = 'a run that tested other files (master moved before the merge)'; o = @{}; tested = ('b' * 40); m = 'tested tree' }
+        @{ case = 'a run from before the tree was recorded'; o = @{}; tested = ''; m = 'tested tree' }
+    ) {
+        $p = @(Test-PullRequestRunTrust -Run (New-PrRun $o) -Jobs $ok -Repository o/r -TestedTree $tested -Tree $tree -RequiredJobs unit)
+        $p.Count | Should -Be 1
+        $p[0] | Should -Match $m
+    }
+    It 'rejects a run where a required job was skipped or missing, and a malformed tree id' {
+        $p = @(Test-PullRequestRunTrust -Run (New-PrRun) -Jobs @(@{ name = 'unit'; conclusion = 'skipped' }) -Repository o/r -TestedTree $tree -Tree $tree -RequiredJobs unit, lifecycle)
+        $p | Should -HaveCount 2
+        @(Test-PullRequestRunTrust -Run (New-PrRun) -Jobs $ok -Repository o/r -TestedTree 'x' -Tree 'not-a-tree' -RequiredJobs unit)[0] | Should -Match 'not a tree id'
+    }
+    It 'rejects a run of another head commit than the merged pull request''s (a stale run)' {
+        @(Test-PullRequestRunTrust -Run (New-PrRun @{ head_sha = 'old' }) -Jobs $ok -Repository o/r -TestedTree $tree -Tree $tree -HeadSha p -RequiredJobs unit)[0] | Should -Match 'head'
+        Test-PullRequestRunTrust -Run (New-PrRun) -Jobs $ok -Repository o/r -TestedTree $tree -Tree $tree -HeadSha p -RequiredJobs unit | Should -BeNullOrEmpty
+    }
+    It 'matches the workflow file exactly (not a file whose name starts the same)' {
+        @(Test-PullRequestRunTrust -Run (New-PrRun @{ path = '.github/workflows/ci.yml.copy' }) -Jobs $ok -Repository o/r -TestedTree $tree -Tree $tree -RequiredJobs unit)[0] | Should -Match 'workflow'
+        @(Test-ReleaseTrigger -Run (New-Run @{ path = '.github/workflows/ci.yml2' }) -Repository o/r -Branch master -Sha c)[0] | Should -Match 'workflow'
+        Test-PullRequestRunTrust -Run (New-PrRun @{ path = '.github/workflows/ci.yml@refs/pull/10/merge' }) -Jobs $ok -Repository o/r -TestedTree $tree -Tree $tree -RequiredJobs unit | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Required release jobs (one policy, kept in step with the CI workflow)' {
+    It 'lists exactly the jobs of ci.yml, by display name' {
+        $lines = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\.github\workflows\ci.yml'))
+        # Each job's first 4-space "name:" between its id line and the next job id line.
+        $names = New-Object System.Collections.Generic.List[string]; $inJobs = $false; $want = $false
+        foreach ($l in $lines) {
+            if ($l -match '^jobs:\s*$') { $inJobs = $true; continue }
+            if (-not $inJobs) { continue }
+            if ($l -match '^\S') { break }
+            if ($l -match '^  [a-z][a-z0-9_-]*:\s*$') { $want = $true; continue }
+            if ($want -and $l -match '^    name:\s*(.+?)\s*$') { $names.Add($Matches[1].Trim("'", '"')); $want = $false }
+        }
+        @($names).Count | Should -BeGreaterThan 5
+        @($names | Sort-Object) | Should -Be @(Get-ReleaseRequiredJob | Sort-Object)
+    }
+    It 'is what the publisher uses unless told otherwise' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\tools\Publish-Release.ps1'))
+        $src | Should -Match '\$RequiredJobs = Get-ReleaseRequiredJob'
+        $src | Should -Not -Match "RequiredJobs = @\('"
+    }
+}
+
+Describe 'Release checksum check (rebuild against the CI-tested ZIP)' {
+    BeforeAll { $script:h = 'ab' * 32 }
+    It '<case>' -ForEach @(
+        @{ case = 'accepts the same hash'; file = "$('ab' * 32)  wintelefluxana-1.2.3.zip`n"; zip = ('AB' * 32); m = $null }
+        @{ case = 'rejects another hash'; file = "$('cd' * 32)  wintelefluxana-1.2.3.zip`n"; zip = ('ab' * 32); m = 'differs' }
+        @{ case = 'rejects a malformed file'; file = "nonsense`n"; zip = ('ab' * 32); m = 'malformed' }
+    ) {
+        $d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d)
+        [IO.File]::WriteAllText((Join-Path $d 'wintelefluxana-1.2.3.zip.sha256'), $file)
+        $p = @(Test-ReleaseChecksum -ArtifactDir $d -Version 1.2.3 -ZipHash $zip)
+        if ($m) { $p[0] | Should -Match $m } else { $p | Should -BeNullOrEmpty }
+    }
+    It 'rejects an artifact without this version''s checksum' {
+        $d = Join-Path $TestDrive 'other'; [void][IO.Directory]::CreateDirectory($d)
+        [IO.File]::WriteAllText((Join-Path $d 'wintelefluxana-1.2.2.zip.sha256'), "$h  wintelefluxana-1.2.2.zip`n")
+        @(Test-ReleaseChecksum -ArtifactDir $d -Version 1.2.3 -ZipHash $h)[0] | Should -Match 'no wintelefluxana-1\.2\.3'
+    }
+}
+
 Describe 'Release ordering (latest is decided by ancestry, not completion order)' {
     It 'marks the first release latest' { Test-ShouldBeLatest -Sha c -Releases @() -IsAncestor $anc | Should -BeTrue }
     It 'marks a newer commit latest after an older one' {
@@ -130,6 +208,45 @@ Describe 'Release build is reproducible' {
         (Get-FileHash (Join-Path $o1 'wintelefluxana.zip')).Hash | Should -Be (Get-FileHash $z.FullName).Hash
         (Get-Content (Join-Path $o1 'wintelefluxana.zip.sha256') -Raw) | Should -Match ('^' + (Get-FileHash $z.FullName).Hash.ToLower() + '  wintelefluxana\.zip')
     }
+    It 'builds the same installation payload from two commits with the same tree, and an SBOM naming each commit' {
+        # A pull request's test merge and its squash merge: same files, different commit ids and times.
+        $ErrorActionPreference = 'Continue'
+        $src = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $d = Join-Path $TestDrive 'twin'
+        & git clone -q --shared $src $d 2>$null; $LASTEXITCODE | Should -Be 0
+        # This checkout's uncommitted tracked changes too, so the test checks the code under test.
+        foreach ($f in @(& git -C $src diff --name-only HEAD)) { if (Test-Path -LiteralPath (Join-Path $src $f)) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $d $f) -Force } }
+        $id = @('-c', 'user.name=wtf-test', '-c', 'user.email=wtf-test@example.invalid', '-c', 'commit.gpgsign=false')
+        $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-01-02T03:04:05Z'
+        & git -C $d @id commit -q -a --allow-empty -m 'first' 2>$null
+        $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = '2026-06-07T08:09:10Z'
+        & git -C $d @id commit -q --allow-empty -m 'second, same tree' 2>$null
+        Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE
+        $c1 = (& git -C $d rev-parse HEAD~1).Trim(); $c2 = (& git -C $d rev-parse HEAD).Trim()
+        $c1 | Should -Not -Be $c2
+        (& git -C $d rev-parse "$c1^{tree}") | Should -Be (& git -C $d rev-parse "$c2^{tree}")
+        $out = @{}
+        foreach ($c in $c1, $c2) {
+            & git -C $d checkout -q $c 2>$null; $LASTEXITCODE | Should -Be 0
+            $out[$c] = Join-Path $TestDrive "twin-$c"
+            & (Join-Path $d 'tools\Build-Release.ps1') -OutDir $out[$c] 3>$null 6>$null | Out-Null
+        }
+        $z = @(Get-ChildItem $out[$c1] -Filter 'wintelefluxana-*.zip')[0]
+        foreach ($n in $z.Name, "$($z.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', 'get.ps1') {
+            (Get-FileHash (Join-Path $out[$c1] $n)).Hash | Should -Be (Get-FileHash (Join-Path $out[$c2] $n)).Hash -Because "$n depends only on the tree and version"
+        }
+        # The release's check of its rebuild (commit 2) against what CI built (commit 1) passes.
+        $version = $z.BaseName.Substring(15)
+        Test-ReleaseChecksum -ArtifactDir $out[$c1] -Version $version -ZipHash (Get-FileHash (Join-Path $out[$c2] $z.Name)).Hash | Should -BeNullOrEmpty
+        # The SBOM is about the published commit: its id and time.
+        foreach ($c in $c1, $c2) {
+            $bom = Get-Content (Join-Path $out[$c] ($z.BaseName + '.sbom.cdx.json')) -Raw | ConvertFrom-Json
+            $bom.metadata.component.externalReferences[0].url | Should -Match "/tree/$c$"
+        }
+        $t1 = (Get-Content (Join-Path $out[$c1] ($z.BaseName + '.sbom.cdx.json')) -Raw | ConvertFrom-Json).metadata.timestamp
+        $t2 = (Get-Content (Join-Path $out[$c2] ($z.BaseName + '.sbom.cdx.json')) -Raw | ConvertFrom-Json).metadata.timestamp
+        "$t1" | Should -Not -Be "$t2"
+    }
 }
 
 Describe 'Release SBOM (CycloneDX 1.5)' {
@@ -208,6 +325,28 @@ exit 7
             [IO.File]::WriteAllText("$zip.sha256", "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  wintelefluxana-9.9.9.zip`n")
             ([uri]$Dir).AbsoluteUri
         }
+        # A folder only administrators can change (where an elevated run is allowed to install).
+        function New-AdminOnlyDirectory {
+            $d = Join-Path $env:ProgramData ('wtf-get-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            [void][IO.Directory]::CreateDirectory($d)
+            $s = New-Object Security.AccessControl.DirectorySecurity
+            $s.SetAccessRuleProtection($true, $false)
+            $s.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+            $inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+            foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') { $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', $inh, 'None', 'Allow'))) }
+            $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', $inh, 'None', 'Allow')))
+            Set-Acl -LiteralPath $d -AclObject $s
+            $d
+        }
+        # A release whose ZIP has an entry that climbs out of the extraction folder (correct hash).
+        function New-EscapingRelease([string]$Dir) {
+            Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+            $zip = Join-Path $Dir 'wintelefluxana-9.9.9.zip'
+            $z = [IO.Compression.ZipFile]::Open($zip, 'Create')
+            try { foreach ($n in 'wintelefluxana/install.ps1', 'wintelefluxana/VERSION', '../escaped.txt') { $w = New-Object IO.StreamWriter($z.CreateEntry($n).Open()); $w.Write('x'); $w.Dispose() } } finally { $z.Dispose() }
+            [IO.File]::WriteAllText("$zip.sha256", "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  wintelefluxana-9.9.9.zip`n")
+            ([uri]$Dir).AbsoluteUri
+        }
     }
     It 'is plain ASCII with the two lines the release build fills in' {
         $getSrc | Should -Not -Match '[^\x00-\x7F]'
@@ -236,10 +375,48 @@ exit 7
     }
     It 'passes installer options through unchanged, including -Switch:$false and quotes (needs admin)' -Skip:(-not $isAdminDiscovery) {
         $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
-        & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$fake\setup" -Local -GrafanaAnonymous:$false -InfluxUrl 'http://a b:8086' -Database "it's" -RetentionDays 30 3>$null 6>$null
-        $a = Get-Content "$fake\setup\args.json" -Raw | ConvertFrom-Json
-        $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
-        $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
-        $LASTEXITCODE | Should -Be 7     # the installer's exit code is kept
+        $prot = New-AdminOnlyDirectory
+        try {
+            & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -Local -GrafanaAnonymous:$false -InfluxUrl 'http://a b:8086' -Database "it's" -RetentionDays 30 3>$null 6>$null
+            $LASTEXITCODE | Should -Be 7     # the installer's exit code is kept
+            $a = Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json
+            $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
+            $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'will not run the installer from a folder a standard user can change (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake    # under TEMP: the user can write there
+        { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$fake\setup" 3>$null 6>$null } | Should -Throw '*changeable only by administrators*'
+        Test-Path "$fake\setup" | Should -BeFalse
+        @(Get-ChildItem $fake -Filter 'setup.new-*').Count | Should -Be 0
+    }
+    It 'refuses a ZIP entry that would land outside the extraction folder, and leaves nothing behind' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-EscapingRelease $fake
+        { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\out\setup" 3>$null 6>$null } | Should -Throw '*outside its folder*'
+        Test-Path "$fake\out\escaped.txt" | Should -BeFalse
+        Test-Path "$fake\escaped.txt" | Should -BeFalse
+        Test-Path "$fake\out\setup" | Should -BeFalse
+        @(Get-ChildItem "$fake\out" -Filter 'setup.new-*').Count | Should -Be 0
+    }
+    It 'refuses a destination reached through a junction' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        $real = Join-Path $fake 'real'; [void][IO.Directory]::CreateDirectory($real)
+        $null = & cmd.exe /c mklink /J "$fake\via" "$real"
+        { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\via\setup" 3>$null 6>$null } | Should -Throw '*link or junction*'
+        @(Get-ChildItem $real -Force).Count | Should -Be 0
+        [IO.Directory]::Delete("$fake\via", $false)
+    }
+    It 'replaces an earlier setup folder of its own, and the new one is complete' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" 6>$null
+        Set-Content "$fake\setup\stale.txt" 'from before'
+        & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" 6>$null
+        Test-Path "$fake\setup\install.ps1" | Should -BeTrue
+        Test-Path "$fake\setup\stale.txt" | Should -BeFalse
+        @(Get-ChildItem $fake | Where-Object Name -Match '^setup\.(new|old)-').Count | Should -Be 0     # no .new- or .old- folders left
+    }
+    It 'starts Windows PowerShell by its full path in the Windows folder, not through PATH' {
+        $getSrc | Should -Match "GetFolderPath\('System'\)\) 'WindowsPowerShell\\v1\.0\\powershell\.exe'"
+        $getSrc | Should -Not -Match '(?m)^\s*&\s*powershell(\.exe)?\s'
     }
 }

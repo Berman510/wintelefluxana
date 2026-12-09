@@ -70,15 +70,31 @@ this repository (anyone who can change its workflow can build a release), but no
 ### The one-line installer (`irm .../get.ps1 | iex`)
 
 `get.ps1` is a release asset built with the ZIP. It holds that release's version and the ZIP's
-SHA-256, downloads exactly that ZIP, and refuses it if the hash differs. It extracts the ZIP to
-`C:\Program Files\wintelefluxana\setup`, which only administrators can change. It replaces an
-earlier copy there only if that copy is one of ours and contains no links, then runs `install.ps1`.
+SHA-256, downloads exactly that ZIP, and refuses it if the hash differs. It hashes and extracts the
+ZIP from one open handle that nothing can write to meanwhile, so the extracted bytes are the checked
+ones, and refuses entries that would land outside the extraction folder. It extracts to
+`C:\Program Files\wintelefluxana\setup`. Before anything runs as administrator:
+
+- no folder on the way may be a link or junction;
+- the folder above `setup` must be owned by and changeable only by SYSTEM, Administrators or
+  TrustedInstaller (not by your own account, which your processes that are not elevated share), and
+  the folders above it must not let anyone else replace what is below;
+- the extracted files are owned by Administrators and checked the same way, one by one.
+
+An earlier copy is replaced only if it is one of ours with no links in it; it is moved aside, not
+deleted, until the new one is in place, and put back if that fails. `install.ps1` runs in Windows
+PowerShell started by its full path in the Windows folder, not whatever `powershell.exe` comes
+first on PATH. With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
+skips the administrator-only checks.
 
 What it does not add: the hash protects against a damaged or swapped download, but both files come
-from the same GitHub release. So, as with the manual steps, you are trusting this repository's
-releases. To check first, download it and verify its [attestation](#checking-where-a-release-came-from), or download
+from the same GitHub release. **`irm ... | iex` does not verify the build attestation**: it runs
+`get.ps1` straight from the download. So, as with the manual steps, you are trusting this
+repository's releases and GitHub's delivery. To check first, download `get.ps1` and the ZIP, run
+`gh attestation verify` on both ([above](#checking-where-a-release-came-from)), then run the
+downloaded `get.ps1` or install from the ZIP by hand. Or download
 [get.ps1](https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1) and read it.
-It is short and does nothing else. Or use the manual steps in the README.
+It does nothing else. Or use the manual steps in the README.
 `-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires
 the signature.
 

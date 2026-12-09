@@ -12,11 +12,12 @@ permissions:
   contents: read
 
 # Pull requests: a new push cancels the run still going for the older commit, so only the newest
-# commit is tested. master: runs queue and always finish. A merge's run decides its release, and a
-# later docs-only merge (long jobs skipped) cannot release a version, so cancelling a master run
-# could lose the release of a VERSION bump.
+# commit is tested. master (and manual runs): one group per commit, so no run is cancelled or
+# replaced while pending (a shared group keeps only one pending run). A merge's run decides its
+# release when the fast path cannot, and a later docs-only merge (long jobs skipped) cannot release
+# a version, so losing a master run could lose the release of a VERSION bump.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Changes that cannot affect what is tested or built (Markdown, LICENSE, the wiki workflow) skip
@@ -148,10 +149,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Keyed on the pinned downloads only (name, URL, SHA-256), not the whole dependencies.json:
+      # an unrelated change (image digests) must not throw the ~650 MB cache away. On a miss the
+      # newest cache is restored anyway: every file is SHA-256 checked before use, a missing one downloaded.
+      - name: Download cache key
+        id: dlkey
+        shell: pwsh
+        run: |
+          $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
+          $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
+          $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
+          key: ${{ steps.dlkey.outputs.key }}
+          restore-keys: wtf-downloads-
       - name: Fill the download cache
         shell: powershell
         run: |
@@ -204,10 +217,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The integration job fills this cache; here it is only read (a missing file is downloaded, and
       # cached files get the same SHA-256 check).
+      # Keyed on the pinned downloads only (name, URL, SHA-256), not the whole dependencies.json:
+      # an unrelated change (image digests) must not throw the ~650 MB cache away. On a miss the
+      # newest cache is restored anyway: every file is SHA-256 checked before use, a missing one downloaded.
+      - name: Download cache key
+        id: dlkey
+        shell: pwsh
+        run: |
+          $d = (Get-Content src/dependencies.json -Raw | ConvertFrom-Json).dependencies
+          $s = ($d.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value.url) $($_.Value.sha256)" }) -join "`n"
+          $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s))).ToLower()
+          "key=wtf-downloads-$h" >> $env:GITHUB_OUTPUT
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/wtf-downloads
-          key: wtf-downloads-${{ hashFiles('src/dependencies.json') }}
+          key: ${{ steps.dlkey.outputs.key }}
+          restore-keys: wtf-downloads-
       - name: Run
         shell: powershell
         run: |
@@ -242,11 +267,19 @@ jobs:
           $v = (Get-ChildItem dist -Filter 'wintelefluxana-*.zip')[0].BaseName.Substring(15)
           .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path dist).Path).AbsoluteUri -ExpectVersion $v
           if (-not $?) { exit 1 }
+      - name: Record the tested file tree (a merge whose tree matches is released from this run)
+        shell: powershell
+        run: |
+          # On a pull request this is GitHub's merge of the PR into master: what a squash merge lands.
+          git rev-parse 'HEAD^{tree}' | Out-File -FilePath dist\tested-tree.txt -Encoding ascii
+          Get-Content dist\tested-tree.txt
       - name: Keep the checksum (the Release workflow checks its rebuild against it)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksum
-          path: dist/wintelefluxana-*.zip.sha256
+          path: |
+            dist/wintelefluxana-*.zip.sha256
+            dist/tested-tree.txt
           if-no-files-found: error
       - name: Keep the extracted package and generated config for the secret scan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

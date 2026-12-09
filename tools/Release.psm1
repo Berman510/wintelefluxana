@@ -28,6 +28,67 @@ function Test-VersionBump {
     $p.ToArray()
 }
 
+function Get-ReleaseRequiredJob {
+    <#
+    The CI jobs a release needs to have succeeded: every job of .github/workflows/ci.yml, by display
+    name. One list for both release paths (master run and pull request run); a test checks it against
+    the workflow, so adding a CI job without deciding about it here fails the tests.
+    #>
+    @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
+        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Local stack (real InfluxDB + Grafana start, rollback)',
+        'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples')
+}
+
+function Test-WorkflowPath([string]$Path, [string]$Expected) { $Path -eq $Expected -or $Path -like "$Expected@*" }
+
+function Test-ReleaseChecksum {
+    <#
+    Compares the rebuilt ZIP's SHA-256 with the one in the CI run's release-checksum artifact (the
+    package CI built and smoke-tested). Returns the problems; empty = the same bytes.
+    #>
+    param([Parameter(Mandatory)][string]$ArtifactDir, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$ZipHash)
+    $f = @(Get-ChildItem -LiteralPath $ArtifactDir -Filter "wintelefluxana-$Version.zip.sha256" -ErrorAction SilentlyContinue)
+    if (-not $f.Count) { return "the CI run's release-checksum artifact has no wintelefluxana-$Version.zip.sha256 (version mismatch?)" }
+    $ci = ([IO.File]::ReadAllText($f[0].FullName)).Trim().Split(' ')[0].ToLower()
+    if ($ci -notmatch '^[0-9a-f]{64}$') { return "the CI checksum file is malformed" }
+    if ($ci -ne $ZipHash.ToLower()) { return "rebuilt ZIP ($($ZipHash.ToLower())) differs from the one CI tested ($ci)" }
+}
+
+function Test-PullRequestRunTrust {
+    <#
+    Checks a pull request's CI run as the evidence for releasing a merge without waiting for the
+    master run (the fast path). Returns the problems; empty = trusted. The run must be a successful
+    pull_request run of the CI workflow, from this repository (never a fork), with every required job
+    successful, and it must have tested exactly the merged tree: identical files mean identical code,
+    tests and workflows, so it is as good as a run on the merge commit.
+    #>
+    param(
+        [Parameter(Mandatory)]$Run,
+        [object[]]$Jobs = @(),
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TestedTree,
+        [Parameter(Mandatory)][string]$Tree,
+        [string]$HeadSha,                       # the pull request's head commit, as GitHub reports it for the merged PR
+        [string]$WorkflowPath = '.github/workflows/ci.yml',
+        [string[]]$RequiredJobs = @()
+    )
+    $p = New-Object System.Collections.Generic.List[string]
+    if ("$($Run.repository.full_name)" -ne $Repository) { $p.Add("run belongs to '$($Run.repository.full_name)', not $Repository") }
+    if ("$($Run.head_repository.full_name)" -ne $Repository) { $p.Add("run tested code from '$($Run.head_repository.full_name)' (a fork?), not $Repository") }
+    if ("$($Run.event)" -ne 'pull_request') { $p.Add("run was triggered by '$($Run.event)', not a pull request") }
+    if ("$($Run.conclusion)" -ne 'success') { $p.Add("run concluded '$($Run.conclusion)', not success") }
+    if (-not (Test-WorkflowPath "$($Run.path)" $WorkflowPath)) { $p.Add("run is from workflow '$($Run.path)', not $WorkflowPath") }
+    if ($HeadSha -and "$($Run.head_sha)" -ne $HeadSha) { $p.Add("run tested head $($Run.head_sha), the pull request's head is $HeadSha") }
+    if ($Tree -notmatch '^[0-9a-f]{40}$') { $p.Add("not a tree id: '$Tree'") }
+    elseif ("$TestedTree".Trim() -ne $Tree) { $p.Add("run tested tree '$("$TestedTree".Trim())', the merge has $Tree") }
+    foreach ($name in $RequiredJobs) {
+        $j = @($Jobs | Where-Object { $_.name -eq $name })
+        if (-not $j.Count) { $p.Add("required job '$name' did not run") }
+        elseif (@($j | Where-Object { $_.conclusion -ne 'success' }).Count) { $p.Add("required job '$name' concluded '$($j[-1].conclusion)'") }
+    }
+    $p.ToArray()
+}
+
 function Test-ReleaseTrigger {
     <#
     Checks the CI run a release is about to be made from (from GET /actions/runs/{id}). Returns the
@@ -50,7 +111,7 @@ function Test-ReleaseTrigger {
     if ("$($Run.head_branch)" -ne $Branch) { $p.Add("run is for branch '$($Run.head_branch)', not $Branch") }
     if ("$($Run.conclusion)" -ne 'success') { $p.Add("run concluded '$($Run.conclusion)', not success") }
     if ("$($Run.head_sha)" -ne $Sha) { $p.Add("run tested $($Run.head_sha), not $Sha") }
-    if ("$($Run.path)" -notlike "$WorkflowPath*") { $p.Add("run is from workflow '$($Run.path)', not $WorkflowPath") }
+    if (-not (Test-WorkflowPath "$($Run.path)" $WorkflowPath)) { $p.Add("run is from workflow '$($Run.path)', not $WorkflowPath") }
     foreach ($name in $RequiredJobs) {
         $j = @($Jobs | Where-Object { $_.name -eq $name })
         if (-not $j.Count) { $p.Add("required job '$name' did not run") }
@@ -121,4 +182,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh

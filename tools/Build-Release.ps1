@@ -10,10 +10,13 @@ Only files matched by the allowlist below go into the ZIP (never tests, CI files
 .env files or logs); anything unexpected in an allowed folder fails the build instead of being
 shipped silently. A VERSION file is added so the scripts report the release version.
 
-The ZIP extracts to a single "wintelefluxana" folder. The build is deterministic: entry order,
-timestamps (the commit time) and the SBOM serial number derive from the commit, so rebuilding the
-same commit produces identical bytes. The release workflow relies on that to verify and recover
-a partially published release.
+The ZIP extracts to a single "wintelefluxana" folder. The installation payload (the ZIP, its
+stable-name copy, their .sha256 files and get.ps1) depends only on the file tree and the version:
+fixed entry order and one fixed entry time, nothing from commit metadata. Two commits with the same
+tree (a pull request's test merge and its squash merge) build identical bytes, so the release can
+check its rebuild against the ZIP CI tested. Commit-specific facts (commit id, commit time) go only
+into the SBOM and the release notes, which are about the published commit; they are deterministic
+per commit, so a retried release of the same commit rebuilds them identically.
 
 The version is semver (MAJOR.MINOR.PATCH) from the VERSION file in the repository root, which a
 pull request bumps when its merge should be released. The same commit always builds the same
@@ -99,9 +102,10 @@ foreach ($f in $files) {
 $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-# Entries are rooted at one folder, in ordinal order, all stamped with the commit time: deterministic bytes.
-# (Local file times differ between checkouts; the commit time does not.) / separators for every unzip tool.
-$entryTime = [DateTimeOffset]::new($commitTime.UtcDateTime.AddTicks(-($commitTime.UtcDateTime.Ticks % [TimeSpan]::TicksPerSecond)), [TimeSpan]::Zero)
+# Entries are rooted at one folder, in ordinal order, all with one fixed time: the bytes depend only on the
+# files. (Local file times differ between checkouts, and the commit time differs between commits with the
+# same tree, such as a pull request's test merge and its squash merge.) / separators for every unzip tool.
+$entryTime = [DateTimeOffset]::new(2020, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
 $entries = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Rel = $top + '/' + $_.FullName.Substring($stage.Length + 1).Replace('\', '/') } })
 [Array]::Sort([string[]]($entries | ForEach-Object Rel), [object[]]$entries, [StringComparer]::Ordinal)
 $z = [IO.Compression.ZipFile]::Open($zip, 'Create')

@@ -12,6 +12,10 @@ Safe to re-run: the version and the bytes are the same every time, so a retry fi
 release instead of making a second one, and a published release is never overwritten.
 Writes version=, tag=, latest= and action= to $env:GITHUB_OUTPUT when present.
 
+Fast path (-FromMergedPullRequest, on the push to master): when a successful CI run of the merged pull
+request tested exactly the merged file tree, that run is the evidence and the release does not wait for
+CI on master. Otherwise nothing happens here, and the release follows the master CI run as before.
+
 Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f ci_run_id=<id>).
 
 .EXAMPLE
@@ -19,12 +23,12 @@ Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][long]$CiRunId,
+    [long]$CiRunId,
+    [switch]$FromMergedPullRequest,
     [string]$Repository = $env:GITHUB_REPOSITORY,
     [string]$Branch = 'master',
     [string]$OutDir = 'dist',
-    [string[]]$RequiredJobs = @('Unit tests and lint', 'Integration (InfluxDB 1/2/3, Grafana)',
-        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples'),
+    [string[]]$RequiredJobs,     # default: Get-ReleaseRequiredJob (every CI job)
     [switch]$SkipCiArtifactCheck,
     [switch]$DryRun
 )
@@ -32,6 +36,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
 if (-not $Repository) { throw 'Set -Repository or GITHUB_REPOSITORY (owner/name).' }
+if (-not $RequiredJobs) { $RequiredJobs = Get-ReleaseRequiredJob }
 if (-not $env:GH_TOKEN) { $env:GH_TOKEN = & { $ErrorActionPreference = 'Continue'; "$(& gh auth token 2>$null)".Trim() } }   # local dry runs
 
 function Write-Output2 { param([string]$Name, [string]$Value) if ($env:GITHUB_OUTPUT) { "$Name=$Value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 } }
@@ -56,11 +61,42 @@ if ($tagSha -and $tagSha -ne $sha -and (Test-Ancestor $tagSha $sha)) {
 }
 
 # ------------------------------------------------------------------ 1. trust the trigger
-$run = Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId") -Json
-$jobs = @((Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId/jobs?per_page=100") -Json).jobs)
-$problems = @(Test-ReleaseTrigger -Run $run -Jobs $jobs -Repository $Repository -Branch $Branch -Sha $sha -RequiredJobs $RequiredJobs)
-if ($problems.Count) { throw "Not releasing CI run ${CiRunId}:`n - $($problems -join "`n - ")" }
-Write-Host "CI run $CiRunId (#$($run.run_number)) is a successful $Branch push of $sha with all required jobs green."
+if ($FromMergedPullRequest) {
+    # Which pull request was merged as this commit, and did one of its CI runs test exactly this tree?
+    $tree = Invoke-GitQuiet rev-parse "$sha^{tree}"
+    $prs = @(Invoke-Gh @('api', "repos/$Repository/commits/$sha/pulls") -Json | Where-Object { $_.merged_at -and $_.merge_commit_sha -eq $sha -and $_.base.ref -eq $Branch })
+    $found = $null; $why = @()
+    foreach ($pr in $prs) {
+        $cand = @((Invoke-Gh @('api', "repos/$Repository/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$($pr.head.sha)&per_page=20") -Json).workflow_runs | Sort-Object id -Descending)
+        foreach ($r in $cand) {
+            if ("$($r.conclusion)" -ne 'success') { $why += "run $($r.id): $($r.conclusion)"; continue }
+            $dl = Join-Path ([IO.Path]::GetTempPath()) "wtf-pr-$($r.id)"
+            if (Test-Path $dl) { Remove-Item $dl -Recurse -Force }
+            $tested = ''
+            try { Invoke-Gh @('run', 'download', "$($r.id)", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
+                  $f = Join-Path $dl 'tested-tree.txt'; if (Test-Path $f) { $tested = (Get-Content -LiteralPath $f -Raw).Trim() } } catch { $why += "run $($r.id): no release-checksum artifact"; continue }
+            $rj = @((Invoke-Gh @('api', "repos/$Repository/actions/runs/$($r.id)/jobs?per_page=100") -Json).jobs)
+            $p = @(Test-PullRequestRunTrust -Run $r -Jobs $rj -Repository $Repository -TestedTree $tested -Tree $tree -HeadSha "$($pr.head.sha)" -RequiredJobs $RequiredJobs)
+            if (-not $p.Count) { $found = $r; break }
+            $why += "run $($r.id): $($p -join '; ')"
+        }
+        if ($found) { break }
+    }
+    if (-not $found) {
+        Write-Host "No pull request run tested exactly this tree ($tree); the release follows the CI run on $Branch."
+        foreach ($w in $why) { Write-Host "  $w" }
+        Write-Output2 action skip; Write-Output2 latest false; return
+    }
+    $CiRunId = [long]$found.id
+    Write-Host "Fast path: CI run $CiRunId (#$($found.run_number)) of pull request #$($prs[0].number) tested exactly this tree ($tree), every required job green."
+} else {
+    if (-not $CiRunId) { throw 'Give -CiRunId, or -FromMergedPullRequest.' }
+    $run = Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId") -Json
+    $jobs = @((Invoke-Gh @('api', "repos/$Repository/actions/runs/$CiRunId/jobs?per_page=100") -Json).jobs)
+    $problems = @(Test-ReleaseTrigger -Run $run -Jobs $jobs -Repository $Repository -Branch $Branch -Sha $sha -RequiredJobs $RequiredJobs)
+    if ($problems.Count) { throw "Not releasing CI run ${CiRunId}:`n - $($problems -join "`n - ")" }
+    Write-Host "CI run $CiRunId (#$($run.run_number)) is a successful $Branch push of $sha with all required jobs green."
+}
 
 # ------------------------------------------------------------------ 2. existing releases and their commits
 $list = @(Invoke-Gh @('api', "repos/$Repository/releases?per_page=100") -Json)
@@ -87,10 +123,8 @@ if (-not $SkipCiArtifactCheck) {
     $dl = Join-Path ([IO.Path]::GetTempPath()) "wtf-ci-$CiRunId"
     if (Test-Path $dl) { Remove-Item $dl -Recurse -Force }
     Invoke-Gh @('run', 'download', "$CiRunId", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
-    $ci = @(Get-ChildItem -LiteralPath $dl -Filter "wintelefluxana-$version.zip.sha256")
-    if (-not $ci.Count) { throw "The CI run's release-checksum artifact has no wintelefluxana-$version.zip.sha256 (version mismatch)." }
-    $ciHash = (Get-Content -LiteralPath $ci[0].FullName -Raw).Split(' ')[0].Trim().ToLower()
-    if ($ciHash -ne $zipHash) { throw "Rebuilt ZIP ($zipHash) differs from the one CI tested ($ciHash); not publishing." }
+    $bad = @(Test-ReleaseChecksum -ArtifactDir $dl -Version $version -ZipHash $zipHash)
+    if ($bad.Count) { throw "Not publishing: $($bad -join '; ')." }
     Write-Host "Rebuilt ZIP matches the CI-tested package: $zipHash"
 }
 

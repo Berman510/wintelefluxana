@@ -4,7 +4,11 @@ name: Release
 # tools/Publish-Release.ps1 verifies the CI run, rebuilds deterministically, checks the bytes against
 # the CI package job, publishes draft -> verified -> public, and sets "latest" by commit ancestry.
 # Re-running a failed Release run (or dispatching it with the CI run id) finishes a partial release.
+# Fast path: on the push to master, a merge whose exact file tree a pull request's CI run tested is
+# released from that run right away; otherwise that run does nothing and the CI-completion run releases.
 on:
+  push:
+    branches: [master]
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -30,6 +34,7 @@ jobs:
     # (Publish-Release.ps1 re-checks all of this, plus every required job, through the API.)
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'master' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
@@ -47,7 +52,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
+          PUSH_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
         run: |
+          if ($env:PUSH_SHA) {     # fast path: the merge commit itself; the run is found from its pull request
+            if ($env:PUSH_SHA -notmatch '^[0-9a-f]{40}$') { throw "Not a commit: $env:PUSH_SHA" }
+            "id=0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "sha=$env:PUSH_SHA" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
           if ($env:RUN_ID -notmatch '^\d+$') { throw "Not a run id: $env:RUN_ID" }
           $sha = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" --jq .head_sha
           if ($LASTEXITCODE -or $sha -notmatch '^[0-9a-f]{40}$') { throw "Cannot read CI run $env:RUN_ID" }
@@ -65,7 +77,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.run.outputs.id }}
         run: |
-          .\tools\Publish-Release.ps1 -CiRunId ([long]$env:RUN_ID) -OutDir dist
+          if ($env:RUN_ID -eq '0') { .\tools\Publish-Release.ps1 -FromMergedPullRequest -OutDir dist }
+          else { .\tools\Publish-Release.ps1 -CiRunId ([long]$env:RUN_ID) -OutDir dist }
           if (-not $?) { exit 1 }
       - name: Build provenance for the published files
         # Signed statement that these exact bytes came from this workflow, this commit and this repository:
