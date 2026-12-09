@@ -284,7 +284,7 @@ the suggested value):
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
-| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer` |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray` |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
 | **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand | existing server | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
@@ -419,6 +419,7 @@ Other useful parameters:
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
+| `-Tray` [`-TrayUser <account>`] | The optional [tray icon](tray.md) for the account signed in at the console (or the one given); `-Tray:$false` removes it. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |

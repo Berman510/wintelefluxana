@@ -497,12 +497,12 @@ review transcript is needed. Track each test as passed, failed, skipped or pendi
 
 ### Phase 1: tray and public status
 
-- [ ] Real Telegraf output contains only approved measurements, field/tag keys and values; synthetic
+- [x] Real Telegraf output contains only approved measurements, field/tag keys and values; synthetic
   secret and unexpected-tag sentinels are absent, including after rotation and failure.
 - [ ] Ordinary users can read but not modify, replace, redirect or delete public status/settings.
-- [ ] Bounded tail reads tolerate rotation, partial JSON, stale/missing files, counter resets and
+- [x] Bounded tail reads tolerate rotation, partial JSON, stale/missing files, counter resets and
   service restarts without blocking the collector.
-- [ ] InfluxDB outage is not reported as healthy merely because file output succeeds; empty buffer
+- [x] InfluxDB outage is not reported as healthy merely because file output succeeds; empty buffer
   and unavailable evidence are handled honestly.
 - [ ] Tray runs as intended user without elevation, including alternate-admin installation and
   multiple sessions; one instance per session; no additional privileged broker for tray-only mode.
@@ -618,8 +618,25 @@ Follow-up review findings from published documentation, not runtime validation:
   The exact safe fields/tags and their values still require a pinned-version output test.
 - PowerShell Authenticode signing is possible without a compiled application.
 
-No broker implementation, privilege-boundary test, or tray performance test is established by
-this review. Append dated evidence as work progresses; do not change proposals to verified facts
+2026-12-09, phase 1 implementation (Windows 11, Windows PowerShell 5.1 and PowerShell 7.7, Telegraf 1.40.4):
+
+- Telegraf's `internal` input tags include `host`, `version`, `go_version` and every global tag;
+  `internal_agent` sums all outputs, so it cannot tell InfluxDB from the status file. The status
+  output therefore keeps `fieldinclude`/`taginclude` allow-lists at output level, and health uses
+  `internal_write` per output (`output=influxdb...`) and `internal_gather` per input alias.
+- A test runs the real Telegraf binary with sentinel host, database, credentials and global tag,
+  an unreachable InfluxDB output and a 2 KB rotation size: every file, including the rotated one,
+  holds only the allowed measurements, tag keys and numeric fields, no sentinel, and the InfluxDB
+  output's errors are visible (tests/Tray.Tests.ps1).
+- Health logic: stale, missing, partial-line, rotated and future-dated input; counter resets give
+  "unknown"; an InfluxDB outage with a working file output is "degraded" (unit tests).
+- The tray started as a standard user (`runas /trustlevel:0x20000`): one process, a second launch
+  exits; idle CPU 0.062 s over 60 s (0.0065 % of 16 logical CPUs), working set about 140 MB.
+- The install lifecycle test (CI) adds the tray through an upgrade and checks Users read / admins
+  change on both folders, a not-elevated sign-in task, the health a tray would show from the real
+  service, survival of a rolled-back upgrade, removal with `-Tray:$false`, and removal by uninstall.
+
+No broker implementation or privilege-boundary test is established yet. Append dated evidence as work progresses; do not change proposals to verified facts
 without corresponding test results.
 
 ## Decisions that differ from the review

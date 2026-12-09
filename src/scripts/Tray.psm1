@@ -17,6 +17,7 @@ function Read-TrayStatusFile {
     a timestamp in the future are dropped. Returns @{ Records; Skipped; Exists }.
     #>
     param([Parameter(Mandatory)][string]$Path, [int]$MaxBytes = 65536, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+    $readLimit = [math]::Max(1024, $MaxBytes)
     $out = New-Object System.Collections.Generic.List[object]; $skipped = 0
     $files = @()
     if ([IO.File]::Exists($Path)) { $files += $Path }
@@ -27,7 +28,7 @@ function Read-TrayStatusFile {
         param([string]$f)
         $fs = [IO.File]::Open($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {
-            $start = [math]::Max(0, $fs.Length - $MaxBytes)
+            $start = [math]::Max(0, $fs.Length - $readLimit)
             $fs.Position = $start
             $buf = New-Object byte[] ([int]($fs.Length - $start))
             $n = 0; while ($n -lt $buf.Length) { $r = $fs.Read($buf, $n, $buf.Length - $n); if ($r -le 0) { break }; $n += $r }
