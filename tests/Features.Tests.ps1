@@ -267,6 +267,69 @@ Describe 'PresentMon CSV' {
         [IO.File]::WriteAllLines($p, @('Application,Foo', 'a.exe,1'))
         { Read-PresentMonCsv -Path $p } | Should -Throw '*frame-time column*'
     }
+    It 'finds the game in a capture of every process, leaving out desktop apps and launchers' {
+        # As captured on a real PC without a game name: a launcher helper and dwm had more frames than the game.
+        $p = Join-Path $script:Dir 'all.csv'
+        $rows = @('Application,ProcessID,FrameTime') + (1..40 | ForEach-Object { 'SocialClubHelper.exe,1,8' }) + (1..30 | ForEach-Object { 'dwm.exe,2,8' }) +
+            (1..20 | ForEach-Object { 'RDR2.exe,3,11.6' }) + (1..5 | ForEach-Object { 'Discord.exe,4,16' })
+        [IO.File]::WriteAllLines($p, $rows)
+        $ex = @(Get-DefaultPresentMonExclude) -join '|'
+        Get-PresentMonCsvApp -Path $p -ExcludePattern $ex | Should -Be 'RDR2'
+        Get-PresentMonCsvApp -Path $p | Should -Be 'SocialClubHelper'
+        [IO.File]::WriteAllLines($p, @('Application,FrameTime', 'dwm.exe,8'))
+        Get-PresentMonCsvApp -Path $p -ExcludePattern $ex | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Frame capture (PresentMon console app)' {
+    BeforeAll {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\FrameCapture.psm1') -Force
+        $script:Dir = New-TestDirectory
+        $script:Fake = Join-Path $script:Dir 'PresentMon-2.6.1-x64.exe'
+        [IO.File]::WriteAllBytes($script:Fake, [byte[]](0x4D, 0x5A, 0, 0))
+    }
+    It 'accepts only a file named like the console app and signed by Intel' {
+        Test-PresentMonConsole -Path $script:Fake | Should -BeFalse     # right name, not signed
+        Test-PresentMonConsole -Path (Join-Path $script:Dir 'missing.exe') | Should -BeFalse
+        $other = Join-Path $script:Dir 'PresentMonApp.exe'; Copy-Item $script:Fake $other
+        Test-PresentMonConsole -Path $other | Should -BeFalse
+    }
+    It 'finds nothing when no copy passes, and never installs an unsigned copy' {
+        Find-PresentMonConsole -InstallRoot (Join-Path $script:Dir 'root') -Candidate @($script:Fake) | Should -BeNullOrEmpty
+        { Install-PresentMonConsole -InstallRoot (Join-Path $script:Dir 'root') -SourcePath $script:Fake } | Should -Throw '*not Intel*'
+        Test-Path (Join-Path $script:Dir 'root\presentmon\PresentMon.exe') | Should -BeFalse
+    }
+    It 'keeps its copy in a presentmon folder of the install root' {
+        Get-FrameCaptureDirectory -InstallRoot 'C:\Program Files\wintelefluxana' | Should -Be 'C:\Program Files\wintelefluxana\presentmon'
+    }
+    It 'is pinned: HTTPS, SHA-256, Intel signature required, optional in the SBOM' {
+        $d = (Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\dependencies.json') -Raw | ConvertFrom-Json).dependencies.presentmon
+        $d.signature.required | Should -BeTrue
+        $d.signature.publisher | Should -Be 'Intel Corporation'
+        @($d.usedBy) | Should -Not -Contain 'install.ps1'
+    }
+}
+
+Describe 'Benchmark table columns follow frame capture' {
+    It 'has the exact columns only with -FrameCapture' {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $prof = Join-Path $repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+        foreach ($fc in $false, $true) {
+            $out = Join-Path ([IO.Path]::GetTempPath()) ("wtf-dash-fc-" + [guid]::NewGuid().ToString('N') + '.json')
+            try {
+                & (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $prof -OutFile $out -FrameCapture:$fc 6>$null | Out-Null
+                $d = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
+                $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
+                $q = $p.targets[0].query
+                $q | Should -Match '"sampled_fps_avg"'
+                if ($fc) { $q | Should -Match '"fps_avg" AS "FPS avg \(exact\)"'; $q | Should -Match '"stutters"' }
+                else { $q | Should -Not -Match '"fps_avg"|"stutters"|"frametime_p99_ms"' }
+                $names = @($p.transformations[0].options.indexByName.PSObject.Properties.Name)
+                $over = @($p.fieldConfig.overrides | Where-Object { $_.matcher.id -eq 'byName' } | ForEach-Object { $_.matcher.options })
+                @($names | Where-Object { $_ -ne 'Time' }) + 'End' | Sort-Object | Should -Be ($over | Sort-Object)
+            } finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
+        }
+    }
 }
 
 Describe 'Benchmark sessions' {

@@ -77,9 +77,16 @@ if ($s.presentMon) {
         if (-not $pm.WaitForExit(10000)) { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue }
     } elseif ($pm) { Write-Warning "Not stopping process $($s.presentMon.pid): $($check.Reason)." }
     if (Test-Path -LiteralPath $s.presentMon.csv) {
-        $stats = Get-FrameTimeStats -FrameTimesMs (Read-PresentMonCsv -Path $s.presentMon.csv -ProcessName $s.game) -MaxFrameTimeMs $MaxFrameTimeMs
+        # Without a game name every process was captured: the game is the application with the most frames,
+        # leaving out desktop apps, browsers and launchers.
+        $app = $s.game
+        if (-not $app) {
+            $app = Get-PresentMonCsvApp -Path $s.presentMon.csv -ExcludePattern (@(Get-DefaultPresentMonExclude) -join '|')
+            if ($app) { $results['capture_app'] = $app; $notes.Add("exact values are for $app.exe, the application with the most frames (name the game to choose)") }
+        }
+        $stats = if ($app) { Get-FrameTimeStats -FrameTimesMs (Read-PresentMonCsv -Path $s.presentMon.csv -ProcessName $app) -MaxFrameTimeMs $MaxFrameTimeMs } else { $null }
         if ($stats) { foreach ($k in $stats.Keys) { $results[$k] = $stats[$k] }; $exact = $true }
-        else { Write-Warning 'The PresentMon capture has fewer than 2 frames: was the game running and in focus?' }
+        else { Write-Warning 'The PresentMon capture has fewer than 2 frames of a game: was the game running and in focus?' }
         if ($stats -and $stats['frames_excluded']) { $notes.Add("$($stats['frames_excluded']) frame(s) longer than $MaxFrameTimeMs ms excluded (longest $($stats['excluded_max_ms']) ms)") }
     } else { Write-Warning "No PresentMon capture found at $($s.presentMon.csv)." }
 }

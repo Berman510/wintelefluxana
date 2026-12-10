@@ -95,7 +95,10 @@ in. The installer sets this up by itself; the only manual step is choosing the s
      send the dashboard (`-GrafanaToken` / `-GrafanaCredential`, or "Send it to my Grafana now").
      Sharing a dashboard as a public link needs an organization **Admin** account (permission
      `dashboards.public:write`); an Editor may send the dashboards but not share them. With an
-     Editor, the installer says so and the install goes on without a link.
+     Editor, the installer says so and the install goes on without a link. So that this Admin
+     role does not cover your own dashboards, give wintelefluxana
+     [an organization of its own](installation.md#accounts-wintelefluxana-uses-on-your-servers)
+     and a service account that is Admin there only.
    The installer prints the link and records it: upgrades keep it, and the tray's
    **Open case display** opens it. `-NoKioskLink` skips all this (recorded, kept by upgrades).
 2. **The screen (one command).** As the user who signs in on this PC:

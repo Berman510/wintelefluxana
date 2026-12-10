@@ -115,6 +115,7 @@ param(
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',   # a dashboard edited in Grafana (import-dashboard.ps1)
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
+    [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
     [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
@@ -146,6 +147,7 @@ Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
 Import-Module (Join-Path $Scripts 'HWiNFO.Setup.psm1') -Force
 Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
+Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -184,6 +186,8 @@ try {
     if ($Interactive -or ($nothingChosen -and -not $NonInteractive -and (Test-TuiAvailable))) {
         $cur = @{}
         foreach ($k in $MyInvocation.MyCommand.Parameters.Keys) { $cur[$k] = Get-Variable -Name $k -ValueOnly -ErrorAction SilentlyContinue }
+        # Frame capture is preselected when PresentMon is already on this PC (nothing to download).
+        if (-not $PSBoundParameters.ContainsKey('FrameCapture') -and (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir))) { $cur.FrameCapture = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
         if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
@@ -203,7 +207,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
+        foreach ($k in 'WireView', 'PresentMon', 'FrameCapture', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -474,6 +478,7 @@ try {
         } else {
             if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
             Ok "Grafana $($gCheck.Version): '$($gCheck.Identity)' may create dashboards and use '$GrafanaDatasource'"
+            $orgNote = Get-GrafanaOrgAdvice $gCheck; if ($orgNote) { Info $orgNote }
         }
     }
 
@@ -496,9 +501,14 @@ try {
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
     & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
+    # Exact frame capture: on with -FrameCapture, and when PresentMon's console app is already on this PC (unless
+    # -FrameCapture:$false). The dashboard's exact columns are there only with it.
+    $pmFound = Find-PresentMonConsole -InstallRoot $InstallRoot
+    $useCapture = if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { [bool]$FrameCapture -or [bool]$pmFound }   # upgrades: recorded
+    if ($useCapture -and $pmFound -and $pmFound.Source -eq 'existing') { Info "PresentMon found at $($pmFound.Path): used for exact benchmark frame capture (copied to an administrators-only folder)" }
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
-        -WireView:$WireView -PresentMon:$PresentMon -Datasource $GrafanaDatasource
+        -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$useCapture -Datasource $GrafanaDatasource
     $caseFile = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -ne 'None') {
         & (Join-Path $Scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $dashProfiles -OutFile $caseFile -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $GrafanaDatasource
@@ -518,6 +528,9 @@ try {
     if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
     if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
     Planned "copy binaries to $InstallDir and the config to $installedConf"
+    if ($useCapture -and -not ($pmFound -and $pmFound.Source -eq 'installed')) {
+        Planned "frame capture: $(if ($pmFound) { "copy $($pmFound.Path)" } else { "download Intel PresentMon $((Get-WtfDependency 'presentmon').version) (SHA-256 and signature verified)" }) to $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot)"
+    } elseif (-not $useCapture -and $pmFound -and $pmFound.Source -eq 'installed') { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
@@ -605,6 +618,20 @@ try {
         if ($mine.Count) { Fail 4 "Files the SYSTEM service uses can be changed by non-administrators: $(($mine | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')" }
         foreach ($x in @($trust | Where-Object Scope -eq 'ancestor')) { Write-Warning "$($x.Path): $($x.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses; restrict that folder's permissions." }
         Ok "Installed to $InstallDir; config $installedConf; $(if ($trust.Count) { "$($trust.Count) permission warning(s)" } else { 'every file the service uses is admin-only' })"
+
+        # Frame capture: not needed for collecting, so a failure is a warning (benchmarks then have sampled FPS only).
+        $pmPath = $null; $pmDir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
+        if ($useCapture) {
+            try {
+                $src = if ($pmFound -and $pmFound.Source -eq 'existing') { $pmFound.Path } else { $null }
+                $pmi = if ($pmFound -and $pmFound.Source -eq 'installed') { [pscustomobject]@{ Path = $pmFound.Path; From = 'installed' } }
+                       else { Install-PresentMonConsole -InstallRoot $InstallRoot -SourcePath $src -DownloadDirectory (Join-Path $stage 'dl') }
+                $pmPath = $pmi.Path
+                Ok "Frame capture: $pmPath ($(switch ($pmi.From) { 'installed' { 'unchanged' } 'download' { "PresentMon $($pmi.Version), SHA-256 verified, signed by Intel" } default { "copied from $($pmi.From), signed by Intel" } }))"
+            } catch { Write-Warning "Frame capture was not set up: $($_.Exception.Message). Benchmarks will have sampled FPS only; run again to retry." }
+        } elseif (Test-Path -LiteralPath $pmDir) {
+            try { Remove-SafePath -Path $pmDir -Under @($InstallRoot); Ok "Frame capture removed ($pmDir)" } catch { Write-Warning "Could not remove ${pmDir}: $($_.Exception.Message)" }
+        }
 
         if ($Tray) {
             # Nothing privileged: public files only (users read, administrators change) and a task that
@@ -715,6 +742,7 @@ try {
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
+            frameCapture = $pmPath     # the PresentMon copy Start-Benchmark.ps1 captures with ($null: off)
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.

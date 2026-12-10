@@ -302,6 +302,46 @@ try {
         Assert (-not (Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')).Paused) 'pause record not closed'
         'paused (manual start), resumed (start mode restored), 1 marker'
     }
+    Test-Step 'frame capture: -FrameCapture installs Intel''s PresentMon admin-only, benchmarks capture with it, the dashboard gets the exact columns; turned off again' {
+        $pmExe = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon\PresentMon.exe'
+        $exact = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
+            $p.targets[0].query -match '"fps_avg"' }
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc'))
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (Test-Path $pmExe) "$pmExe missing"
+        $sig = Get-AuthenticodeSignature $pmExe
+        Assert ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Intel Corporation') "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+        Assert (-not @(Find-ServiceTrustProblem -Path (Split-Path -Parent $pmExe) | Where-Object Scope -eq 'tree').Count) 'PresentMon folder is not admin-only'
+        $m = Read-WtfManifest -Path $manifest
+        Assert ($m.settings.frameCapture -eq $pmExe) "manifest frameCapture: $($m.settings.frameCapture)"
+        Assert (& $exact (Join-Path $work 'out-fc')) 'dashboard without the exact columns'
+        # A benchmark without -PresentMonPath captures with the installed copy (elevated, as from the tray).
+        $bm = Join-Path $repo 'src\scripts'
+        $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle capture $(Get-Random)" -NoInflux *>&1
+        Import-Module (Join-Path $bm 'Benchmark.psm1') -Force
+        $s = @(Get-BenchmarkSession -Active)[0]
+        try {
+            Assert ($s -and $s.presentMon -and $s.presentMon.path -eq $pmExe) "session capture: $(if ($s) { $s.presentMon | ConvertTo-Json -Compress } else { 'no session' })"
+            Assert (Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue) 'PresentMon is not running'
+        } finally {
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Status aborted -NoInflux *>&1
+            if ($s) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($s.id)") -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        Assert (-not (Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue)) 'PresentMon still running after Stop-Benchmark'
+        # Kept by an upgrade that does not mention it; removed by -FrameCapture:$false.
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc2'))
+        Assert ($code -in 0, 10 -and (Test-Path $pmExe) -and (& $exact (Join-Path $work 'out-fc2'))) "plain upgrade: exit $code, kept $(Test-Path $pmExe)"
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', 'false', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc3'))
+        Assert ($code -in 0, 10) "turning it off: exit $code"
+        Assert (-not (Test-Path (Split-Path -Parent $pmExe))) 'PresentMon folder left behind'
+        Assert (-not (Read-WtfManifest -Path $manifest).settings.frameCapture) 'manifest still records frame capture'
+        Assert (-not (& $exact (Join-Path $work 'out-fc3'))) 'dashboard still has the exact columns'
+        # On again, for the uninstall step to remove.
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc4'))
+        Assert ($code -in 0, 10 -and (Test-Path $pmExe)) "on again: exit $code"
+        'installed and verified, captured, kept, removed, installed again'
+    }
     Test-Step 'uninstall removes everything it installed' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
         $code = $LASTEXITCODE
@@ -311,6 +351,7 @@ try {
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
+        Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'))) 'frame capture folder still exists'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'exit 0'
     }

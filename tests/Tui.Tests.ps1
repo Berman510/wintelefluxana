@@ -126,7 +126,7 @@ Describe 'Install wizard (numbered fallback)' {
     It 'change settings (the tray''s Settings): pre-filled from the install, Enter everywhere keeps it, applied as an upgrade' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{
                 presentMon = $true; wireView = $false; diskBuffer = $false; tray = $true; resumeAfterRestart = $false
-                retentionDays = 30; grafanaLan = $false; grafanaAnonymous = $true; caseDisplay = 'Tall' } }
+                retentionDays = 30; grafanaLan = $false; grafanaAnonymous = $true; caseDisplay = 'Tall'; frameCapture = 'C:\Program Files\wintelefluxana\presentmon\PresentMon.exe' } }
         $p = Get-BaseParams; $p.ChangeSettings = $true
         #          action  days lan  sign-in options case  ready
         Set-Answers @('', '', '', '', '', '', '1')
@@ -138,6 +138,7 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.ResumeAfterRestart | Should -BeFalse     # "stay paused after a restart" stays on
         $r.RetentionDays | Should -Be 30; [bool]$r.GrafanaAnonymous | Should -BeTrue; $r.CaseDisplay | Should -Be 'Tall'
         $r.ContainsKey('StayPaused') | Should -BeFalse
+        [bool]$r.FrameCapture | Should -BeTrue      # recorded as the installed copy's path: kept
     }
     It 'change settings: unticking "Stay paused after a restart" records -ResumeAfterRestart' {
         $m = [pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ tray = $true; caseDisplay = 'None' } }
@@ -148,6 +149,7 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.Upgrade | Should -BeTrue
         [bool]$r.Tray | Should -BeTrue
         [bool]$r.ResumeAfterRestart | Should -BeTrue
+        [bool]$r.FrameCapture | Should -BeFalse     # off unless chosen (or PresentMon is already on the PC)
         $r.CaseDisplay | Should -Be 'None'
     }
     It 'change settings on a remote install: asks for the tray''s dashboard link, pre-filled from the install; - removes it' {

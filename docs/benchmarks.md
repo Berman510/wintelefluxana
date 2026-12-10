@@ -39,20 +39,48 @@ a purple region on the dashboard from start to end.
 
 ## Exact or sampled FPS
 
-| | Sampled (default) | Exact (`-PresentMonPath`) |
+| | Sampled (every run) | Exact (frame capture) |
 |---|---|---|
 | Source | HWiNFO's PresentMon sensor, one value per second | Intel PresentMon capture of every frame |
-| Extra tools | none | [PresentMon](https://github.com/GameTechDev/PresentMon/releases) console app (2.x) |
+| Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or any copy with `-PresentMonPath` |
 | Values | `sampled_fps_avg`, `sampled_fps_1pct_low` | `fps_avg`, `fps_1pct_low`, `fps_01pct_low`, frame-time percentiles, stutters |
 | Good for | trends, big differences | small differences, stutter |
+| Dashboard | **FPS avg / 1% low (sampled)** columns | **FPS avg / 1% low (exact)**, **Frame time p99 ms** and **Stutters** columns, only on installs with frame capture |
+
+### Setting up frame capture
+
+Frame capture is **off by default**: it adds a program. Turn it on with the setup wizard's option
+**Exact benchmark FPS (frame capture)**, or:
 
 ```powershell
+.\install.ps1 -Upgrade -FrameCapture          # on; -FrameCapture:$false turns it off again
+```
+
+- **Already on this PC?** A PresentMon console app installed before, through WinGet
+  (`Intel.PresentMon.Console`) or on PATH, is found and used, and frame capture is then on (the
+  wizard preselects it). It must carry Intel's valid signature.
+- **Otherwise** the installer downloads the pinned version (2.6.1, about 1 MB) from Intel's GitHub
+  releases and checks its SHA-256 and Intel's signature, like Telegraf.
+- **Where it goes:** a copy in `C:\Program Files\wintelefluxana\presentmon\PresentMon.exe`, which
+  only administrators can change, because benchmarks run it elevated. A copy found elsewhere is
+  copied there and left where it was.
+- **The dashboard** gets the exact columns only on installs with frame capture; without it the
+  benchmark table shows the sampled values only.
+- **Removing:** `-FrameCapture:$false`, or uninstalling, deletes that copy. A PresentMon you
+  installed yourself is never removed.
+
+With frame capture set up, every benchmark captures, from the tray or from an elevated PowerShell
+(capturing needs administrator rights). Name the game process to capture only that game; without a
+name, every process is captured and the game is the application with the most frames, leaving out
+desktop apps, browsers and launchers (the session notes say which one). `-NoCapture` skips it for
+one run, and `-PresentMonPath` uses another copy:
+
+```powershell
+.\scripts\Start-Benchmark.ps1 -Name 'CP2077' -Game Cyberpunk2077 -DurationSeconds 70
 .\scripts\Start-Benchmark.ps1 -Name 'CP2077' -Game Cyberpunk2077 -PresentMonPath C:\Tools\PresentMon.exe -DurationSeconds 70
 ```
 
-PresentMon is not bundled or downloaded; use the official signed build. The script warns when
-the file is not validly signed. It captures only the named game, and the CSV is kept with the
-session.
+`-PresentMonPath` warns when the file is not validly signed. The CSV is kept with the session.
 
 Definitions, from per-frame times:
 

@@ -27,6 +27,7 @@ BeforeAll {
     $script:Healthy = @{
         'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0'; database = 'ok' } }
         'GET /api/user' = @{ Status = 200; Body = @{ login = 'wintelefluxana' } }
+        'GET /api/org' = @{ Status = 200; Body = @{ id = 2; name = 'wintelefluxana' } }
         'GET /api/access-control/user/permissions' = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*'); 'dashboards.public:write' = @('dashboards:*') } }
         'GET /api/frontend/settings' = @{ Status = 200; Body = @{ datasources = @{ 'PC Metrics' = @{ type = 'influxdb'; uid = 'ds1' } } } }
     }
@@ -69,6 +70,20 @@ Describe 'Test-GrafanaConnection' {
         $t.Ok | Should -BeTrue
         $t.Version | Should -BeNullOrEmpty
         $t.Identity | Should -Be 'wintelefluxana'
+    }
+    It 'says which organization the dashboards go to, and advises one of its own instead of the first' {
+        New-FakeGrafana $script:Healthy
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Org | Should -Be 'wintelefluxana'; $t.OrgId | Should -Be 2
+        Get-GrafanaOrgAdvice $t | Should -Be "Dashboards go to the organization 'wintelefluxana'."
+        $r = $script:Healthy.Clone(); $r['GET /api/org'] = @{ Status = 200; Body = @{ id = 1; name = 'Main Org.' } }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        Get-GrafanaOrgAdvice $t | Should -BeLike "*'Main Org.', Grafana's first*Recommended: an organization just for wintelefluxana*"
+        $r.Remove('GET /api/org'); New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Ok | Should -BeTrue -Because 'an org that cannot be read is not a problem'
+        Get-GrafanaOrgAdvice $t | Should -BeNullOrEmpty
     }
     It 'an Editor may write dashboards but not share them as public links (Grafana 13.3)' {
         $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*') } }

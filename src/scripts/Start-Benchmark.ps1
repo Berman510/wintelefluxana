@@ -7,9 +7,12 @@ configuration, and optionally captures every frame with PresentMon for exact FPS
 Run the same benchmark (a game's built-in benchmark, or a fixed route) before and after a change,
 then compare the sessions with Compare-Benchmark.ps1.
 
-- Without -PresentMonPath, FPS values come from HWiNFO's PresentMon sensor (sampled, approximate).
-- With -PresentMonPath (Intel PresentMon 2.x console app, https://github.com/GameTechDev/PresentMon/releases)
-  and -Game, every frame of that game is captured to a CSV and exact percentiles are computed.
+- FPS values always come from HWiNFO's PresentMon sensor (sampled, approximate).
+- Exact values: with frame capture installed (install.ps1 -FrameCapture), every frame is captured by the
+  installed Intel PresentMon console app; -PresentMonPath names another copy (PresentMon 2.x console app,
+  https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. With -Game only that game is
+  captured; without it, every process, and the game is the application with the most frames. Capturing
+  needs administrator rights (the tray runs benchmarks elevated).
 - With -DurationSeconds the session stops by itself; otherwise run Stop-Benchmark.ps1.
 
 Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to InfluxDB
@@ -25,7 +28,8 @@ param(
     [Parameter(Mandatory)][ValidateLength(1, 100)][string]$Name,
     [string]$Notes = '',
     [string]$Game,                          # process name (with or without .exe)
-    [string]$PresentMonPath,
+    [string]$PresentMonPath,                # default: the copy installed with -FrameCapture, if any
+    [switch]$NoCapture,                     # no frame capture even if one is installed
     [ValidateRange(5, 7200)][int]$DurationSeconds,
     [ValidateRange(0, 600)][int]$DelaySeconds = 0,   # time to switch to the game before the session starts
     [ValidateRange(-1, 15)][int]$Gpu = -1,             # GPU index for the telemetry summary (default: the busiest, flagged if ambiguous)
@@ -39,12 +43,26 @@ Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'ConfigSnapshot.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'FrameCapture.psm1') -Force
 
 $running = @(Get-BenchmarkSession -Active)
 if ($running.Count) { throw "Session '$($running[0].id)' is still running. Stop it first: .\scripts\Stop-Benchmark.ps1" }
+if ($NoCapture) { $PresentMonPath = $null }
+elseif (-not $PresentMonPath) {
+    # The copy installed with -FrameCapture (admin-only folder; the manifest is readable only elevated, as capturing needs).
+    try {
+        $mf = Read-WtfManifest
+        if ($mf -and $mf.settings.PSObject.Properties['frameCapture'] -and $mf.settings.frameCapture) {
+            if (Test-PresentMonConsole -Path $mf.settings.frameCapture) { $PresentMonPath = $mf.settings.frameCapture }
+            else { Write-Warning "Frame capture is set up, but $($mf.settings.frameCapture) is missing or not Intel's signed PresentMon: FPS will be sampled only. Repair: .\install.ps1 -Repair" }
+        }
+    } catch { Write-Verbose "Install manifest not readable (run elevated for frame capture): $_" }
+}
 if ($PresentMonPath) {
-    if (-not $Game) { throw '-PresentMonPath needs -Game (the process to capture).' }
     if (-not (Test-Path -LiteralPath $PresentMonPath)) { throw "PresentMon not found: $PresentMonPath" }
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Warning 'PresentMon needs administrator rights (or membership of Performance Log Users) to capture: run from an elevated PowerShell, or the exact values will be missing.'
+    }
     $sig = Get-AuthenticodeSignature -LiteralPath $PresentMonPath
     if ($sig.Status -ne 'Valid') { Write-Warning "PresentMon at $PresentMonPath has no valid signature ($($sig.Status)). Official builds are signed by Intel." }
 }
@@ -74,7 +92,7 @@ $session = [ordered]@{
 $dir = Save-BenchmarkSession -Session $session
 if ($PresentMonPath) {
     $csv = Join-Path $dir 'presentmon.csv'
-    $pmArgs = @('--process_name', "$($session.game).exe", '--output_file', $csv, '--session_name', "wtf_$($id -replace '-', '_')", '--stop_existing_session', '--no_console_stats')
+    $pmArgs = @(if ($session.game) { '--process_name', "$($session.game).exe" }) + @('--output_file', $csv, '--session_name', "wtf_$($id -replace '-', '_')", '--stop_existing_session', '--no_console_stats')
     if ($DurationSeconds) { $pmArgs += @('--timed', "$DurationSeconds", '--terminate_after_timed') }
     $p = Start-Process -FilePath $PresentMonPath -ArgumentList $pmArgs -PassThru -WindowStyle Hidden
     # Path and start time identify this process later: Stop-Benchmark never kills a reused process id.

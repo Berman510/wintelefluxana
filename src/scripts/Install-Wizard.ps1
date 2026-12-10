@@ -46,7 +46,7 @@ function Invoke-InstallWizard {
     $changing = $mode -eq 'change'
     if ($changing) {
         $Current = $Current.Clone(); $s = $Manifest.settings
-        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
+        foreach ($k in 'PresentMon', 'FrameCapture', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
@@ -78,6 +78,8 @@ function Invoke-InstallWizard {
         $r.InfluxVersion = "$major"
         $r.Database = Read-TuiText -Prompt $(if ($major -eq 2) { 'Bucket' } else { 'Database' }) -Default $Current.Database
         if ($mode -eq 'remote') {
+            Write-Host '   Recommended: accounts just for wintelefluxana, with access to this database only, not an admin account' -ForegroundColor DarkGray
+            Write-Host '   (setup-influxdb.ps1 creates them). Then they can be limited and revoked on their own.' -ForegroundColor DarkGray
             if ($major -eq 1) {
                 $r.Username = Read-TuiText -Prompt 'User name Telegraf writes with' -Default $Current.Username -Help 'Create it with setup-influxdb.ps1 if it does not exist yet.'
                 $pw = Read-TuiText -Prompt 'Password (Enter = none / keep the installed one)' -Secure -AllowEmpty
@@ -125,6 +127,8 @@ function Invoke-InstallWizard {
         $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume in the notification area, for the signed-in user' }
         # Shown as "stay paused" (on by default); recorded as its opposite, -ResumeAfterRestart.
         $optList += @{ Key = 'StayPaused'; Label = 'Stay paused after a restart'; Description = 'a pause from the tray lasts until you resume it, also across restarts' }
+        # Last, so the positions of the options above stay as they were.
+        $optList += @{ Key = 'FrameCapture'; Label = 'Exact benchmark FPS (frame capture)'; Description = "every frame with Intel PresentMon (MIT, signed): 1% lows, frame times, stutters; $(if ($Current.FrameCapture) { 'preselected: PresentMon is already on this PC' } else { 'downloads it (about 1 MB)' })" }
     }
     $isOn = { param($o) if ($o.Key -eq 'StayPaused') { -not $Current.ResumeAfterRestart } else { [bool]$Current[$o.Key] } }
     $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { & $isOn $_ }))
@@ -163,9 +167,12 @@ function Invoke-InstallWizard {
         while ($gi -eq 0) {
             $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($r.GrafanaUrl) { $r.GrafanaUrl } elseif ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'https://' }) `
                 -Validate { param($v) try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
+            Write-Host '   Recommended: a Grafana organization just for wintelefluxana, with its own InfluxDB datasource and a service' -ForegroundColor DarkGray
+            Write-Host '   account that is Admin there only (Admin is needed for the kiosk link). Its dashboards then stay apart from' -ForegroundColor DarkGray
+            Write-Host '   everyone else''s. How: docs/installation.md, "Accounts wintelefluxana uses on your servers".' -ForegroundColor DarkGray
             $how = Read-TuiMenu -Title 'Sign in to Grafana with' -Options @(
-                @{ Label = 'A service-account token'; Description = 'recommended: Administration > Users and access > Service accounts, Editor role' },
-                @{ Label = 'A user name and password'; Description = 'a Grafana user with the Editor role; https only' })
+                @{ Label = 'A service-account token'; Description = 'recommended: a service account in the organization for wintelefluxana (Admin there; Editor if no kiosk link)' },
+                @{ Label = 'A user name and password'; Description = 'a Grafana user just for wintelefluxana (Admin of its organization; Editor if no kiosk link); https only' })
             if ($null -eq $how) { return $null }
             $r.Remove('GrafanaToken'); $r.Remove('GrafanaCredential')
             if ($how -eq 0) { $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure }
@@ -180,7 +187,11 @@ function Invoke-InstallWizard {
                 $c = if ($r.GrafanaToken) { New-GrafanaConnection -Url $r.GrafanaUrl -Token $r.GrafanaToken } else { New-GrafanaConnection -Url $r.GrafanaUrl -Credential $r.GrafanaCredential }
                 $t = Test-GrafanaConnection $c -Datasource $r.GrafanaDatasource; $problems = @($t.Problems)
             } catch { $problems = @($_.Exception.Message) }
-            if (-not $problems.Count) { Write-Host "  Grafana $($t.Version): '$($t.Identity)' may create dashboards and use '$($r.GrafanaDatasource)'" -ForegroundColor Green; break }
+            if (-not $problems.Count) {
+                Write-Host "  Grafana $($t.Version): '$($t.Identity)' may create dashboards and use '$($r.GrafanaDatasource)'" -ForegroundColor Green
+                $orgNote = Get-GrafanaOrgAdvice $t; if ($orgNote) { Write-Host "  $orgNote" -ForegroundColor $(if ($t.OrgId -eq 1) { 'Yellow' } else { 'Gray' }) }
+                break
+            }
             foreach ($p in $problems) { Write-Host "  $p" -ForegroundColor Yellow }
             $again = Read-TuiMenu -Title 'Grafana check failed' -Options @(
                 @{ Label = 'Try again'; Description = 'change the address, the account or the datasource name' },

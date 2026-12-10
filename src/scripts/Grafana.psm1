@@ -87,7 +87,9 @@ function Test-GrafanaConnection {
     param([Parameter(Mandatory)]$Connection, [string]$Datasource = 'PC Metrics')
     # CanShare (not needed for Ok): may share a dashboard as a public link, for the case display's kiosk link
     # (permission dashboards.public:write: an org Admin, not an Editor; checked with Grafana 13.3).
-    $res = [ordered]@{ Ok = $false; Version = $null; Identity = $null; Role = $null; CanWrite = $false; CanShare = $false; DatasourceUid = $null; Problems = New-Object System.Collections.Generic.List[string] }
+    # Org, OrgId: the organization the dashboards go to (1 is Grafana's first, usually everyone's "Main Org.").
+    $res = [ordered]@{ Ok = $false; Version = $null; Identity = $null; Role = $null; CanWrite = $false; CanShare = $false; DatasourceUid = $null; Org = $null; OrgId = $null
+        Problems = New-Object System.Collections.Generic.List[string] }
     # Grafana leaves fields out (no version with hide_version, as a local install with anonymous viewing
     # sets): read every optional one through $prop, which also works under Set-StrictMode.
     $prop = { param($o, [string]$n) if ($null -ne $o -and $o.PSObject.Properties[$n]) { $o.$n } else { $null } }
@@ -101,6 +103,8 @@ function Test-GrafanaConnection {
     }
     if ($u.Status -ne 200) { $res.Problems.Add("Grafana answered $($u.Status) for the signed-in account: $(Get-GrafanaErrorText $u)"); return [pscustomobject]$res }
     $res.Identity = "$(& $prop $u.Data 'login')"
+    $og = Invoke-GrafanaApi $Connection 'api/org'
+    if ($og.Status -eq 200 -and $og.Data) { $res.Org = "$(& $prop $og.Data 'name')"; $oid = & $prop $og.Data 'id'; if ($null -ne $oid) { $res.OrgId = [int]$oid } }
 
     # What it may do: Grafana's own permission list (RBAC, Grafana 9+); the org role where that is missing.
     $p = Invoke-GrafanaApi $Connection 'api/access-control/user/permissions'
@@ -271,6 +275,19 @@ function Set-GrafanaPublicDashboard {
     [pscustomobject]@{ AccessToken = "$($pd.accessToken)"; Url = "$($Connection.Root)/public-dashboards/$($pd.accessToken)" }
 }
 
+function Get-GrafanaOrgAdvice {
+    <#
+    One line about where the dashboards go, from Test-GrafanaConnection's Org/OrgId: in Grafana's first
+    organization (usually everyone's "Main Org."), the advice to give wintelefluxana an organization of
+    its own (docs/installation.md#accounts-wintelefluxana-uses-on-your-servers); $null otherwise.
+    #>
+    param([Parameter(Mandatory)]$Check)
+    if (-not $Check.Org) { return $null }
+    if ($Check.OrgId -eq 1) {
+        "Dashboards go to the organization '$($Check.Org)', Grafana's first, which other people's dashboards usually share. Recommended: an organization just for wintelefluxana (its own datasource and service account, Admin only there); see docs/installation.md, 'Accounts wintelefluxana uses on your servers'."
+    } else { "Dashboards go to the organization '$($Check.Org)'." }
+}
+
 function Select-DashboardUpdate {
     <#
     .SYNOPSIS
@@ -376,4 +393,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

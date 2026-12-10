@@ -31,6 +31,7 @@ param(
     [switch]$NoPrune,
     [switch]$WireView,       # keep the WireView panels even if no profile has seen one yet
     [switch]$PresentMon,     # keep the gaming panels even if no profile has PresentMon data
+    [switch]$FrameCapture,   # benchmarks capture every frame (install.ps1 -FrameCapture): add the exact FPS and frame-time columns
     [string]$Datasource = 'PC Metrics',   # Grafana datasource selected by default in the InfluxDB dropdown
     [ValidateRange(1, 3600)][int]$CollectionIntervalSeconds = 10    # Telegraf [agent] interval, for the telemetry-coverage stat
 )
@@ -115,7 +116,7 @@ TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature va
 StatP 101 'Game FPS (avg, sampled)' 'Average of HWiNFO''s PresentMon framerate samples per game over the selected range. Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '$tag_sensorName' $PM
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'mean' 'no game'
-StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, per game. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: use Start-Benchmark.ps1 -PresentMonPath for exact session values). A big gap to the average FPS means stutter.' @(
+StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, per game. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '$tag_sensorName' $PM
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'mean' 'no game'
 StatP 103 'GPU driver faults' ('GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which.' + $NOTE_COVERAGE) @(
@@ -420,24 +421,31 @@ TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.p
     Q "SELECT ""title"" AS ""Change"", ""text"" AS ""Details"", ""kind"" AS ""Kind"", ""category"" AS ""Category"" FROM ""wtf_annotation"" WHERE $TF ORDER BY time DESC LIMIT 200" '' $true 'table'
 )
 
-# Benchmark sessions: sampled FPS (every run) before the exact columns, which only a PresentMon capture of every frame
-# fills (Start-Benchmark.ps1 -PresentMonPath; never from the tray): those say "no capture" rather than stay blank.
-# Every column has a width that fits its values (Grafana does not size table columns to their content), and long
-# headers wrap. Start and End in the same format.
-$bmCols = [ordered]@{
-    'Start' = 155; 'End' = 155; 'Duration' = 80; 'Benchmark' = 190; 'Session' = 235
-    'FPS avg (sampled)' = 90; '1% low (sampled)' = 90; 'FPS avg (exact)' = 95; '1% low (exact)' = 95; 'Frame time p99 ms' = 95; 'Stutters' = 95
-    'GPU max C' = 75; 'GPU W avg' = 75; 'CPU max C' = 75; 'Coverage %' = 85 }
-$bmOv = @((Ov 'byRegexp' '.*' @{ 'custom.wrapHeaderText' = $true })) + @(foreach ($c in $bmCols.Keys) {
-    $p = @{ 'custom.width' = $bmCols[$c] }
-    if ($c -in 'Start', 'End') { $p.unit = 'dateTimeAsIso'; $p['custom.align'] = 'left' }
-    if ($c -eq 'Duration') { $p.unit = 's'; $p.decimals = 0 }
-    if ($c -in 'FPS avg (exact)', '1% low (exact)', 'Frame time p99 ms', 'Stutters') { $p.noValue = 'no capture' }
-    Ov 'byName' $c $p
+# Benchmark sessions. Sampled FPS comes from HWiNFO in every run. The exact columns are filled only by a
+# PresentMon capture of every frame, so they are there only where benchmarks capture (-FrameCapture); a run
+# without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
+# size table columns to their content), and long headers wrap. Start and End in the same format.
+$bmCols = @(
+    @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235)
+    @('sampled_fps_avg', 'FPS avg (sampled)', 90), @('sampled_fps_1pct_low', '1% low (sampled)', 90)
+    @('fps_avg', 'FPS avg (exact)', 95, 'x'), @('fps_1pct_low', '1% low (exact)', 95, 'x'), @('frametime_p99_ms', 'Frame time p99 ms', 95, 'x'), @('stutters', 'Stutters', 95, 'x')
+    @('gpu_temp_max_c', 'GPU max C', 75), @('gpu_power_avg_w', 'GPU W avg', 75), @('cpu_temp_max_c', 'CPU max C', 75), @('coverage_pct', 'Coverage %', 85)
+) | Where-Object { $FrameCapture -or $_.Count -lt 4 }
+$bmOv = @((Ov 'byRegexp' '.*' @{ 'custom.wrapHeaderText' = $true })) + @(foreach ($c in $bmCols) {
+    $p = @{ 'custom.width' = $c[2] }
+    if ($c[1] -in 'Start', 'End') { $p.unit = 'dateTimeAsIso'; $p['custom.align'] = 'left' }
+    if ($c[1] -eq 'Duration') { $p.unit = 's'; $p.decimals = 0 }
+    if ($c.Count -ge 4) { $p.noValue = 'no capture' }
+    Ov 'byName' $c[1] $p
 })
-$bmIndex = [ordered]@{}; $i = 0; foreach ($c in $bmCols.Keys) { $bmIndex[$(if ($c -eq 'End') { 'Time' } else { $c })] = $i++ }
-TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO (one per second, every run); "exact" values and the frame-time columns only from a PresentMon capture of every frame (Start-Benchmark.ps1 -PresentMonPath), otherwise "no capture". Do not compare a sampled run with an exact one. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.' @(
-    Q "SELECT ""start_ms"" AS ""Start"", ""session_duration_s"" AS ""Duration"", ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
+$bmIndex = [ordered]@{}; $i = 0; foreach ($c in $bmCols) { $bmIndex[$(if ($c[1] -eq 'End') { 'Time' } else { $c[1] })] = $i++ }
+$bmSelect = (@($bmCols | Where-Object { $_[0] } | ForEach-Object { """$($_[0])"" AS ""$($_[1])""" })) -join ', '
+$bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO, one per second. ' +
+    $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
+      else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
+    'Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.'
+TableP 803 'Benchmark sessions' $bmDesc @(
+    Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
 ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)

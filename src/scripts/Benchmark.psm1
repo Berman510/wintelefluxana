@@ -82,6 +82,21 @@ function Test-BenchmarkCaptureProcess {
     if (-not $started -or [math]::Abs(($started - $want).TotalSeconds) -gt 2) { return @{ Ours = $false; Reason = "pid $($Process.Id) started at $started, not $want (id reused)" } }
     @{ Ours = $true; Reason = '' }
 }
+function Get-PresentMonCsvApp {
+    <#
+    The application with the most frames in a PresentMon CSV, leaving out names matching
+    ^(-ExcludePattern)$ (desktop apps, browsers, launchers: Get-DefaultPresentMonExclude). For a capture
+    of every process, made when no game was named. $null if none is left.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [string]$ExcludePattern)
+    $rows = @(Import-Csv -LiteralPath $Path)
+    if (-not $rows.Count) { return $null }
+    $appCol = @('Application', 'ProcessName') | Where-Object { $_ -in $rows[0].PSObject.Properties.Name } | Select-Object -First 1
+    if (-not $appCol) { return $null }
+    $top = $rows | ForEach-Object { $_.$appCol -replace '\.exe$', '' } | Where-Object { $_ -and -not ($ExcludePattern -and $_ -match "^($ExcludePattern)$") } |
+        Group-Object | Sort-Object Count -Descending | Select-Object -First 1
+    if ($top) { $top.Name } else { $null }
+}
 function Read-PresentMonCsv {
     <#
     Frame times (ms) from a PresentMon CSV. Supports PresentMon 1.x (MsBetweenPresents) and 2.x
@@ -334,5 +349,5 @@ function Compare-BenchmarkResult {
 }
 
 Export-ModuleMember -Function ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
-    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu,
+    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Get-PresentMonCsvApp,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess
