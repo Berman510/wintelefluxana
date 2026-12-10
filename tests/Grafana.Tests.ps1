@@ -1,0 +1,209 @@
+BeforeAll {
+    $script:Repo = Split-Path -Parent $PSScriptRoot
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Grafana.psm1') -Force
+
+    # A fake Grafana: "METHOD path" -> @{ Status; Body }; every call is recorded in $script:Calls.
+    function New-FakeGrafana([hashtable]$Routes) {
+        $script:Routes = $Routes
+        $script:Calls = New-Object System.Collections.Generic.List[object]
+        Mock -ModuleName Grafana Invoke-GrafanaHttp {
+            $path = ([uri]$Uri).PathAndQuery -replace '^/grafana', ''
+            $script:Calls.Add([pscustomobject]@{ Method = $Method; Path = $path; Body = $Body; Headers = $Headers })
+            $key = "$Method $path"
+            if ($script:Routes.ContainsKey($key)) {
+                $r = $script:Routes[$key]
+                if ($r -is [scriptblock]) { $r = & $r $Body }
+                $b = if ($r.Body -is [string]) { $r.Body } else { $r.Body | ConvertTo-Json -Depth 20 -Compress }
+                return @{ Status = $r.Status; Body = $b }
+            }
+            @{ Status = 404; Body = '{"message":"Not found"}' }
+        }
+    }
+    function New-TestConnection([string]$Kind = 'token') {
+        if ($Kind -eq 'token') { New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan/grafana' -Token (ConvertTo-SecureString 'tok' -AsPlainText -Force) }
+        else { New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan/grafana' -Credential ([pscredential]::new('wtf', (ConvertTo-SecureString 'pw' -AsPlainText -Force))) }
+    }
+    $script:Healthy = @{
+        'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0'; database = 'ok' } }
+        'GET /api/user' = @{ Status = 200; Body = @{ login = 'wintelefluxana' } }
+        'GET /api/access-control/user/permissions' = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*') } }
+        'GET /api/frontend/settings' = @{ Status = 200; Body = @{ datasources = @{ 'PC Metrics' = @{ type = 'influxdb'; uid = 'ds1' } } } }
+    }
+}
+
+Describe 'New-GrafanaConnection' {
+    It 'sends a token as Bearer and a password as Basic' {
+        (New-TestConnection 'token').Headers.Authorization | Should -Be 'Bearer tok'
+        $c = New-TestConnection 'password'
+        $c.Headers.Authorization | Should -Be ('Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('wtf:pw')))
+        $c.Kind | Should -Be 'password'
+    }
+    It 'refuses to send a password over http to another machine, but allows this PC' {
+        $cred = [pscredential]::new('wtf', (ConvertTo-SecureString 'pw' -AsPlainText -Force))
+        { New-GrafanaConnection -Url 'http://graf.lan:3000' -Root 'http://graf.lan:3000' -Credential $cred } | Should -Throw '*only over https*'
+        (New-GrafanaConnection -Url 'http://localhost:3000' -Root 'http://localhost:3000' -Credential $cred).Kind | Should -Be 'password'
+        (New-GrafanaConnection -Url 'http://graf.lan:3000' -Root 'http://graf.lan:3000' -Token (ConvertTo-SecureString 't' -AsPlainText -Force)).Kind | Should -Be 'token'
+    }
+    It 'needs a credential' {
+        { New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan' } | Should -Throw '*token or a user name*'
+    }
+}
+
+Describe 'Test-GrafanaConnection' {
+    It 'passes with an account that may write dashboards and use the datasource' {
+        New-FakeGrafana $script:Healthy
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Ok | Should -BeTrue
+        $t.Version | Should -Be '13.3.0'
+        $t.Identity | Should -Be 'wintelefluxana'
+        $t.DatasourceUid | Should -Be 'ds1'
+        @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0 -Because 'the check changes nothing'
+    }
+    It 'names a rejected credential and stops there' {
+        $r = $script:Healthy.Clone(); $r['GET /api/user'] = @{ Status = 401; Body = @{ message = 'invalid API key' } }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Ok | Should -BeFalse
+        $t.Problems[0] | Should -BeLike '*did not accept the token (invalid API key)*'
+    }
+    It 'names a missing dashboard permission (Viewer)' {
+        $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:read' = @('dashboards:*') } }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Ok | Should -BeFalse
+        ($t.Problems -join ' ') | Should -BeLike '*may not create and change dashboards*Editor*'
+    }
+    It 'falls back to the org role where the permission list is missing' {
+        $r = $script:Healthy.Clone(); $r.Remove('GET /api/access-control/user/permissions')
+        $r['GET /api/user/orgs'] = @{ Status = 200; Body = @(@{ orgId = 1; role = 'Viewer' }) }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Role | Should -Be 'Viewer'
+        ($t.Problems -join ' ') | Should -BeLike "*role 'Viewer'*Editor or Admin*"
+    }
+    It 'names a missing or wrong-type datasource' {
+        $r = $script:Healthy.Clone(); $r['GET /api/frontend/settings'] = @{ Status = 200; Body = @{ datasources = @{ 'Other' = @{ type = 'influxdb'; uid = 'x' } } } }
+        New-FakeGrafana $r
+        ((Test-GrafanaConnection (New-TestConnection)).Problems -join ' ') | Should -BeLike "*No InfluxDB datasource named 'PC Metrics'*"
+        $r['GET /api/frontend/settings'] = @{ Status = 200; Body = @{ datasources = @{ 'PC Metrics' = @{ type = 'prometheus'; uid = 'x' } } } }
+        New-FakeGrafana $r
+        ((Test-GrafanaConnection (New-TestConnection)).Problems -join ' ') | Should -BeLike '*is prometheus, not InfluxDB*'
+    }
+}
+
+Describe 'Get-GrafanaDashboardState' {
+    BeforeAll {
+        $script:Shipped = @{ uid = 'u1'; title = 'T'; version = 3; time = @{ from = 'now-6h'; to = 'now' }; panels = @(@{ id = 1; title = 'CPU' })
+            templating = @{ list = @(@{ name = 'host'; current = @{ value = 'PC-1' } }) } }
+        function Set-Live($Live, [object[]]$Versions) {
+            New-FakeGrafana @{
+                'GET /api/dashboards/uid/u1' = @{ Status = 200; Body = @{ dashboard = $Live; meta = @{ folderUid = 'f' } } }
+                'GET /api/dashboards/uid/u1/versions?limit=100' = @{ Status = 200; Body = @{ versions = $Versions } }
+            }
+        }
+    }
+    It 'reports a missing dashboard' {
+        New-FakeGrafana @{}
+        $s = Get-GrafanaDashboardState (New-TestConnection) -Uid 'wintelefluxana-gaming'
+        $s.Exists | Should -BeFalse
+        $s.Edited | Should -BeFalse
+    }
+    It 'is not edited when the newest version is a wintelefluxana save (old and new message)' {
+        foreach ($m in 'wintelefluxana 1.7.2', 'Imported by wintelefluxana') {
+            Set-Live $script:Shipped @(@{ version = 3; message = $m; createdBy = 'wintelefluxana' }, @{ version = 2; message = 'mine'; createdBy = 'alice' })
+            (Get-GrafanaDashboardState (New-TestConnection) -Uid 'u1').Edited | Should -BeFalse -Because $m
+        }
+    }
+    It 'is not edited at version 1, which Grafana records as "Initial save" whatever the message' {
+        Set-Live $script:Shipped @(@{ version = 1; message = 'Initial save'; createdBy = 'wintelefluxana' })
+        (Get-GrafanaDashboardState (New-TestConnection) -Uid 'u1').Edited | Should -BeFalse
+    }
+    It 'is not edited when a later save changed only the time range and variable selections' {
+        $live = @{ uid = 'u1'; title = 'T'; version = 4; time = @{ from = 'now-24h'; to = 'now' }; panels = @(@{ id = 1; title = 'CPU' })
+            templating = @{ list = @(@{ name = 'host'; current = @{ value = 'PC-2' } }) } }
+        Set-Live $live @(@{ version = 4; message = ''; createdBy = 'alice' }, @{ version = 3; message = 'wintelefluxana 1.7.2'; createdBy = 'wintelefluxana'; data = $script:Shipped })
+        (Get-GrafanaDashboardState (New-TestConnection) -Uid 'u1').Edited | Should -BeFalse
+    }
+    It 'is edited when a later save changed a panel (the saved version fetched when the list omits it)' {
+        $live = @{ uid = 'u1'; title = 'T'; version = 4; time = $script:Shipped.time; panels = @(@{ id = 1; title = 'CPU (mine)' }); templating = $script:Shipped.templating }
+        Set-Live $live @(@{ version = 4; message = ''; createdBy = 'alice' }, @{ version = 3; message = 'wintelefluxana 1.7.2'; createdBy = 'wintelefluxana' })
+        $script:Routes['GET /api/dashboards/uid/u1/versions/3'] = @{ Status = 200; Body = @{ version = 3; data = $script:Shipped } }
+        $s = Get-GrafanaDashboardState (New-TestConnection) -Uid 'u1'
+        $s.Edited | Should -BeTrue
+        $s.LastBy | Should -Be 'alice'
+        $s.OursVersion | Should -Be 3
+        $s.FolderUid | Should -Be 'f'
+    }
+    It 'falls back to the newest save''s message without a version history (older Grafana list shape)' {
+        New-FakeGrafana @{
+            'GET /api/dashboards/uid/u1' = @{ Status = 200; Body = @{ dashboard = @{ version = 4; title = 'T' }; meta = @{} } }
+            'GET /api/dashboards/uid/u1/versions?limit=100' = @{ Status = 200; Body = @(@{ version = 4; message = 'tweak'; createdBy = 'alice' }) }
+        }
+        (Get-GrafanaDashboardState (New-TestConnection) -Uid 'u1').Edited | Should -BeTrue
+    }
+}
+
+Describe 'Publish-GrafanaDashboard' {
+    It 'saves with the version message, without id or version, and leaves the caller''s object alone' {
+        New-FakeGrafana @{ 'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'u1'; url = '/grafana/d/u1/t'; version = 5 } } }
+        $d = [pscustomobject]@{ id = 7; uid = 'u1'; title = 'T'; version = 2 }
+        $r = Publish-GrafanaDashboard (New-TestConnection) -Dashboard $d -Version '1.8.0' -Overwrite -FolderUid 'f'
+        $r.version | Should -Be 5
+        $sent = $script:Calls[-1].Body | ConvertFrom-Json
+        $sent.message | Should -Be 'wintelefluxana 1.8.0'
+        $sent.overwrite | Should -BeTrue
+        $sent.folderUid | Should -Be 'f'
+        $sent.dashboard.PSObject.Properties.Name | Should -Not -Contain 'id'
+        $sent.dashboard.PSObject.Properties.Name | Should -Not -Contain 'version'
+        $d.id | Should -Be 7
+    }
+    It 'says why Grafana refused' {
+        New-FakeGrafana @{ 'POST /api/dashboards/db' = @{ Status = 412; Body = @{ message = 'A dashboard with the same uid already exists'; status = 'name-exists' } } }
+        { Publish-GrafanaDashboard (New-TestConnection) -Dashboard ([pscustomobject]@{ uid = 'u1'; title = 'T' }) } | Should -Throw '*refused*same uid already exists*'
+    }
+}
+
+Describe 'ConvertTo-FixedDashboard' {
+    It 'writes the values in, escapes regex values, and removes the variables' {
+        $d = [pscustomobject]@{ uid = 'case'; title = 'Case'; id = 3
+            templating = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'host' }, [pscustomobject]@{ name = 'gpu' }) }
+            panels = @([pscustomobject]@{ datasource = [pscustomobject]@{ uid = '${ds}' }; targets = @([pscustomobject]@{ query = 'SELECT 1 FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/ AND "sensorName" =~ /^${gpu:regex}: / GROUP BY time($__interval)' }) }) }
+        $f = ConvertTo-FixedDashboard $d -Values @{ host = 'PC-1'; gpu = 'dGPU [#0]'; ds = 'ds1' } -Uid 'case-pc-1' -Title 'Case (PC-1)'
+        $q = $f.panels[0].targets[0].query
+        $q | Should -BeLike '*"host" =~ /^PC-1$/*'
+        $q.Contains('/^dGPU \[#0\]: /') | Should -BeTrue -Because $q
+        $q | Should -BeLike '*$timeFilter*$__interval*'
+        $f.panels[0].datasource.uid | Should -Be 'ds1'
+        @($f.templating.list).Count | Should -Be 0
+        $f.uid | Should -Be 'case-pc-1'
+        $f.PSObject.Properties.Name | Should -Not -Contain 'id'
+        [regex]::IsMatch('dGPU [#0]: NVIDIA', ($q -replace '.*"sensorName" =~ /(.*?)/.*', '$1')) | Should -BeTrue
+    }
+    It 'refuses when a variable has no value' {
+        $d = [pscustomobject]@{ panels = @([pscustomobject]@{ targets = @([pscustomobject]@{ query = 'WHERE "host" =~ /^$host$/ AND x = ''${gpu}''' }) }) }
+        { ConvertTo-FixedDashboard $d -Values @{ host = 'PC-1' } } | Should -Throw '*gpu*'
+    }
+}
+
+Describe 'Set-GrafanaPublicDashboard' {
+    It 'creates a public link when there is none' {
+        New-FakeGrafana @{ 'POST /api/dashboards/uid/u1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p1'; accessToken = 'abc'; isEnabled = $true } } }
+        $p = Set-GrafanaPublicDashboard (New-TestConnection) -Uid 'u1'
+        $p.Url | Should -Be 'https://graf.lan/grafana/public-dashboards/abc'
+        ($script:Calls[-1].Body | ConvertFrom-Json).share | Should -Be 'public'
+    }
+    It 'reuses an existing link, turning it back on' {
+        New-FakeGrafana @{
+            'GET /api/dashboards/uid/u1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p1'; accessToken = 'abc'; isEnabled = $false } }
+            'PATCH /api/dashboards/uid/u1/public-dashboards/p1' = @{ Status = 200; Body = @{ uid = 'p1' } }
+        }
+        (Set-GrafanaPublicDashboard (New-TestConnection) -Uid 'u1').AccessToken | Should -Be 'abc'
+        @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
+        @($script:Calls | Where-Object Method -eq 'PATCH').Count | Should -Be 1
+    }
+    It 'explains a refusal' {
+        New-FakeGrafana @{ 'POST /api/dashboards/uid/u1/public-dashboards' = @{ Status = 403; Body = @{ message = 'Forbidden' } } }
+        { Set-GrafanaPublicDashboard (New-TestConnection) -Uid 'u1' } | Should -Throw '*public dashboards may be turned off*'
+    }
+}

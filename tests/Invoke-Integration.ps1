@@ -446,6 +446,46 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         }
         $res -join ', '
     }
+    $null = Test-Step 'Grafana: import-dashboard.ps1 checks first, then keeps, copies or replaces a dashboard edited in Grafana' -If ([bool]$gImported) -Body {
+        Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
+        $imp = Join-Path $repo 'src\import-dashboard.ps1'
+        # Read and save as a browser would, in UTF-8: Windows PowerShell's Invoke-RestMethod decodes Grafana's replies
+        # (no charset) as Latin-1, and saving that back garbles the legend's emoji, which is a real edit.
+        $post = { param($d, $m) $r = Invoke-GrafanaApi $c 'api/dashboards/db' -Method POST -Body @{ dashboard = $d; overwrite = $true; message = $m }; Assert ($r.Status -eq 200) "save: $($r.Text)" }
+        $live = { (Invoke-GrafanaApi $c 'api/dashboards/uid/it-edits').Data.dashboard }
+        $file = Join-Path $env:TEMP "wtf-it-edits-$gport.json"
+        $d = $dash | ConvertTo-Json -Depth 100 | ConvertFrom-Json; $d.uid = 'it-edits'; $d.title = 'IT edits'
+        [IO.File]::WriteAllText($file, ($d | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
+        # Checked before anything is sent: a wrong token, and a Viewer (named as the reason).
+        $bad = (Test-GrafanaConnection (New-GrafanaConnection -Url $gurl -Token (ConvertTo-SecureString 'glsa_wrong' -AsPlainText -Force))).Problems -join ' '
+        Assert ($bad -match 'did not accept the token') "wrong token: $bad"
+        $vpw = 'It-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+        $null = Invoke-RestMethod -Method Post "$gurl/api/admin/users" -Headers $gh -ContentType 'application/json' -Body (@{ name = 'IT viewer'; login = 'it-viewer'; password = $vpw } | ConvertTo-Json)
+        $viewer = New-Object pscredential 'it-viewer', (ConvertTo-SecureString $vpw -AsPlainText -Force)
+        $msg = try { $null = & $imp -GrafanaUrl $gurl -Credential $viewer -DashboardPath $file 6>$null; 'sent' } catch { $_.Exception.Message }
+        Assert ($msg -like 'Nothing was sent*create and change dashboards*') "Viewer: $msg"
+        $c = New-GrafanaConnection -Url $gurl -Credential (New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force))
+        Assert (Test-GrafanaConnection $c).Ok 'admin refused'
+        $run = { param($how) @(& $imp -Connection $c -DashboardPath $file -DashboardUpdate $how 6>$null)[0] }
+        Assert ((& $run 'Copy').Action -eq 'Created') 'first send'
+        Assert ((& $run 'Copy').Action -eq 'Replaced') 'an unedited dashboard is replaced'
+        # Saving only another time range in Grafana is not an edit.
+        $x = & $live; $x.time = @{ from = 'now-24h'; to = 'now' }; & $post $x 'time range'
+        $st = Get-GrafanaDashboardState $c -Uid 'it-edits'
+        Assert (-not $st.Edited) "a saved time range counted as an edit: $($st.Difference)"
+        # A panel renamed in Grafana is.
+        $x = & $live; $x.panels[0].title = 'Mine'; & $post $x 'my panel'
+        Assert (Get-GrafanaDashboardState $c -Uid 'it-edits').Edited 'a renamed panel was not seen as an edit'
+        Assert ((& $run 'Keep').Action -eq 'Kept' -and (& $live).panels[0].title -eq 'Mine') 'Keep changed the edited dashboard'
+        $cp = & $run 'Copy'
+        Assert ($cp.Action -eq 'Copied' -and $cp.Uid -eq 'it-edits-new' -and (& $live).panels[0].title -eq 'Mine') "Copy: $($cp.Action) $($cp.Uid)"
+        Assert ((Invoke-RestMethod "$gurl/api/dashboards/uid/it-edits-new" -Headers $gh).dashboard.title -like 'IT edits (wintelefluxana *)') 'the copy''s title'
+        Assert ((& $run 'Replace').Action -eq 'Replaced' -and (& $live).panels[0].title -ne 'Mine') 'Replace'
+        $msgs = @((Invoke-RestMethod "$gurl/api/dashboards/uid/it-edits/versions?limit=50" -Headers $gh) | ForEach-Object { if ($_.PSObject.Properties['versions']) { $_.versions } else { $_ } } | ForEach-Object { $_.message })
+        Assert ($msgs -contains 'my panel') 'the edit is not in the version history'
+        Remove-Item -LiteralPath $file -Force
+        "wrong token and Viewer refused before sending; time range alone not an edit; Keep, Copy (it-edits-new) and Replace (edit kept in history)"
+    }
     $null = Test-Step 'Grafana: alert rules (API and provisioning file) evaluate, and fire only where they should' -If ([bool]$gImported) -Body {
         $cred = New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force)
         # A fresh GPU driver fault: the "GPU driver fault" rule must fire for this host.

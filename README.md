@@ -21,6 +21,16 @@ InfluxDB and Grafana server.
 
 More screenshots in the [dashboard guide](docs/dashboard.md).
 
+## Contents
+
+- [Features](#features)
+- [Download and install](#download-and-install)
+  - [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [Documentation](#documentation)
+- [License and credits](#license-and-credits)
+  - [HWiNFO licensing](#hwinfo-licensing)
+
 ## Features
 
 - **Hardware-aware monitoring:** CPU, GPU, RAM, storage, network, power, cooling and optional
@@ -55,6 +65,8 @@ Grafana locally if you do not already run them. HWiNFO Free is suitable for trou
 - **Quick install:** the one-line command below. It runs downloaded PowerShell as administrator; it
   checks the release ZIP's SHA-256, but does not itself verify the bootstrapper's provenance
   attestation ([details](docs/security.md#the-one-line-installer-irm-getps1--iex)).
+
+### Quick start
 
 In an **elevated** PowerShell (right-click > Run as administrator):
 
