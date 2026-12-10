@@ -394,8 +394,9 @@ function Invoke-BenchmarkCaptureWatch {
         $free = if ($null -ne $FreeBytes) { [long]$FreeBytes } else { $drive.AvailableFreeSpace }
         $reason = Get-CaptureStopReason -CsvBytes $csv -MaxBytes $MaxBytes -FreeBytes $free -MinFreeBytes $MinFreeBytes
         if ($reason) {
-            $null = Stop-BenchmarkCaptureProcess -Capture $Capture -Record $Record
+            # The reason first: it is there whenever PresentMon is gone (Stop-Benchmark.ps1 may run right after).
             Write-Utf8File -Path (Join-Path $Capture.Directory 'stopped.json') -Content ([ordered]@{ reason = $reason; csvBytes = $csv; freeBytes = $free; utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+            $null = Stop-BenchmarkCaptureProcess -Capture $Capture -Record $Record
             return $reason
         }
         Start-Sleep -Seconds $IntervalSeconds

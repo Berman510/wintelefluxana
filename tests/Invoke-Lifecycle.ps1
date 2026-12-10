@@ -507,7 +507,8 @@ try {
                 '[agent]', '  interval = "10s"', '  omit_hostname = false'
                 '[[outputs.influxdb]]', "  urls = [""$url""]", '  database = "pcmetrics"', '  username = "telegraf"', "  password = ""$telegrafPw"""
                 '[[inputs.cpu]]', '  percpu = false') -join "`n") + "`n")
-            $null = & (Join-Path $legacyDir 'telegraf.exe') --service install --service-name telegraf --config $lconf 2>&1
+            # Telegraf warns on stderr (strict environment variable handling): collected, not thrown.
+            $null = & { $ErrorActionPreference = 'Continue'; & (Join-Path $legacyDir 'telegraf.exe') --service install --service-name telegraf --config $lconf 2>&1 }
             Start-Service telegraf
             Assert ((Get-Service telegraf).Status -eq 'Running') 'test setup: the legacy service did not start'
             # No -Password: the migration reuses the one in the legacy config.
