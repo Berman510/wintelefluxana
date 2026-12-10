@@ -67,7 +67,8 @@ Next (added 2026-12-09), in order:
      - **shutdown:** from the logged shutdown to the boot;
      - **crash or no log:** from the collector's last run to the boot.
    - Crash events stay instant markers.
-   - **Also fixed:** every marker now shows only the PC chosen in **Host**. Before, with several PCs on one server, each dashboard showed the others' crash events, changes and pauses.
+   - **Correction (1.7.2):** 1.7.0 said every marker now showed only the PC chosen in **Host** and that the others' markers showed before. That was wrong: the markers' time filter (`$TF`) already included the host. 1.7.0 added the filter a second time, which 1.7.2 removes.
+   - **Regions fixed in 1.7.2:** in 1.7.0 every region (benchmark, off or asleep, pause) was drawn as a line on a real Grafana 13. Its InfluxDB plugin names each annotation column `<measurement>.<field>` and matches the end-time and title columns exactly, so a bare `time_end` never matched (found in the plugin's `src/response_parser.ts`). The columns now carry their full name, and an integration step applies the plugin's matching rules to Grafana's own response, the step the 1.7.0 tests skipped. The **Benchmark sessions** table now starts with **Start**, **End** and **Duration** (the start is stored with results from 1.7.2 on).
    - **Tests:** unit tests with simulated sleep, shutdown and crash events; integration on InfluxDB 1, 2 and 3 runs every marker query and checks another PC's markers are left out.
    - **Not yet seen on a real PC:** the first region appears after the next sleep or restart following the upgrade.
 5. **Export diagnostics from the tray** (added 2026-12-09): a tray submenu **Export diagnostics** that saves the metrics of a time window as a file to analyse elsewhere or share with other developers and vendors.

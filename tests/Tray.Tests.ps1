@@ -307,6 +307,7 @@ Describe 'Spans on the graphs: benchmark sessions and downtime' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Stop-Benchmark.ps1'))
         $src | Should -Match 'Write-WtfPoint -Connection \$Conn -Lines @\(\$line, \(ConvertTo-BenchmarkSpanLine -Session \$Session\)\)'
         $src | Should -Match 'restartedAt'
+        $src | Should -Match 'start_ms = \[long\]' -Because 'the Benchmark sessions table shows the start'
     }
     It 'records a baseline first, then writes one span per sleep and per shutdown, once' {
         $sp = Join-Path $TestDrive 'downtime.json'

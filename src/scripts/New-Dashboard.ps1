@@ -421,8 +421,10 @@ TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.p
 )
 
 TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1, newest first: compare before/after a change. "exact" values come from a PresentMon capture of every frame; "sampled" from HWiNFO (approximate); do not mix them. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.' @(
-    Q "SELECT ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
-) @((Ov 'byName' 'Time' @{ 'custom.width' = 160 }))
+    Q "SELECT ""start_ms"" AS ""Start"", ""session_duration_s"" AS ""Duration"", ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
+) @((Ov 'byName' 'Start' @{ 'custom.width' = 160; 'unit' = 'dateTimeAsLocal' }), (Ov 'byName' 'End' @{ 'custom.width' = 160 }),
+    (Ov 'byName' 'Duration' @{ 'custom.width' = 90; 'unit' = 's'; 'decimals' = 0 })) `
+  @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = [ordered]@{ Start = 0; Time = 1; Duration = 2 } } })
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 # Legend and help: a collapsed row at the top (one line until opened).
@@ -488,24 +490,28 @@ $panels = New-DashboardLayout -Layout $layout
 $ds = Get-DsRef
 $annotations = @(
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
-        query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""host"" =~ /^`$host$/ AND ""Source"" =~ $CRASHSRC"
-        textColumn = 'Message'; tagsColumn = 'Source,EventID' }
+        query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
+        textColumn = 'win_eventlog.Message'; tagsColumn = 'win_eventlog.Source,win_eventlog.EventID' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'blue'; name = 'Configuration changes'
-        query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF AND ""host"" =~ /^`$host$/"
-        titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'category' }
+        query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF"
+        titleColumn = 'wtf_annotation.title'; textColumn = 'wtf_annotation.text'; tagsColumn = 'wtf_annotation.category' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
-        query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TF AND ""host"" =~ /^`$host$/"
-        titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'benchmark,status'; timeEndColumn = 'time_end' }
+        query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TF"
+        titleColumn = 'wtf_benchmark_span.title'; textColumn = 'wtf_benchmark_span.text'; tagsColumn = 'wtf_benchmark_span.benchmark,wtf_benchmark_span.status'; timeEndColumn = 'wtf_benchmark_span.time_end' }
     [ordered]@{ datasource = $ds; enable = $false; hide = $false; iconColor = 'purple'; name = 'Benchmark start and stop'
-        query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF AND ""host"" =~ /^`$host$/"
-        textColumn = 'text'; tagsColumn = 'benchmark,status' }
+        query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
+        textColumn = 'wtf_benchmark.text'; tagsColumn = 'wtf_benchmark.benchmark,wtf_benchmark.status' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#5c6b7a'; name = 'PC off or asleep'
-        query = "SELECT ""title"", ""text"", ""time_end"", ""kind"" FROM ""wtf_downtime"" WHERE $TF AND ""host"" =~ /^`$host$/"
-        titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'kind'; timeEndColumn = 'time_end' }
+        query = "SELECT ""title"", ""text"", ""time_end"", ""kind"" FROM ""wtf_downtime"" WHERE $TF"
+        titleColumn = 'wtf_downtime.title'; textColumn = 'wtf_downtime.text'; tagsColumn = 'wtf_downtime.kind'; timeEndColumn = 'wtf_downtime.time_end' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#8e8e8e'; name = 'Collection paused'
-        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF AND ""host"" =~ /^`$host$/"
-        titleColumn = 'title'; textColumn = 'text'; timeEndColumn = 'time_end' }
+        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF"
+        titleColumn = 'wtf_collection_pause.title'; textColumn = 'wtf_collection_pause.text'; timeEndColumn = 'wtf_collection_pause.time_end' }
 )
+# Column names: Grafana 13's InfluxDB plugin (grafana-influxdb-datasource, src/response_parser.ts) names each column of
+# an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly, textColumn and
+# tagsColumn by "contains" (tags first). So every mapping carries the full name: with a bare "time_end" every region
+# was drawn as a line, and the tag "benchmark" is contained in every "wtf_benchmark_span.*" column, text and end included.
 # Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
 # top-level query/textColumn/tagsColumn only when a `target` exists without a query, so without
 # this no marker is drawn. Same shape as the plugin's own conversion, plus rawQuery (otherwise the

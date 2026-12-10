@@ -320,7 +320,8 @@ foreach ($v in $Versions) {
             Assert ($a.name -notin 'Configuration changes', 'Benchmark sessions', 'Benchmark start and stop', 'PC off or asleep' -or $n -ge 1) "'$($a.name)' found no marker for $hostName (one was planted)"
             if ($a.target.timeEndColumn -and $n) {
                 $cols = @($mine.series[0].columns)
-                Assert ($cols -contains $a.target.timeEndColumn) "'$($a.name)' does not return its end column $($a.target.timeEndColumn)"
+                $endCol = ($a.target.timeEndColumn -split '\.')[-1]     # InfluxDB returns the bare field name; Grafana prefixes the measurement
+                Assert ($cols -contains $endCol) "'$($a.name)' does not return its end column $endCol"
             }
             "$($a.name) $n"
         }
@@ -408,6 +409,39 @@ if ($Grafana -and $conns.ContainsKey('1')) {
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
+    $null = Test-Step 'Grafana: every marker becomes an annotation, spans as regions (as the InfluxDB plugin maps them)' -If $gImported -Body {
+        # What the plugin does (grafana-influxdb-datasource, src/response_parser.ts, transformAnnotationResponse): it sends the
+        # query with refId metricFindQuery, names a column after each returned frame ("<measurement>.<field>"), matches the
+        # time column by name, titleColumn and timeEndColumn exactly, tagsColumn and textColumn by "contains", and keeps a row
+        # only when no column is null. A mapping that does not match leaves the end at the start: a line, not a region.
+        $from = [string][long](([DateTimeOffset]$end.AddMinutes(-25)).ToUnixTimeMilliseconds()); $to = [string][long](([DateTimeOffset]$end.AddMinutes(1)).ToUnixTimeMilliseconds())
+        $res = foreach ($a in @($dash.annotations.list | Where-Object { $_.datasource.type -eq 'influxdb' })) {
+            $q = $a.target.query -replace '/\^\$host\$/', "/^$hostName$/"
+            $req = @{ from = $from; to = $to; queries = @(@{ refId = 'metricFindQuery'; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = $q; rawQuery = $true }) }
+            $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 6)))
+            $frames = @($r.results.metricFindQuery.frames)
+            if (-not $frames.Count -or -not $frames[0].data.values[0].Count) { "$($a.name) 0"; continue }
+            $names = @($frames | ForEach-Object { $_.schema.name })
+            $cols = @('Time') + $names
+            $timeEnd = 0; $title = 0; $text = 0
+            for ($c = 1; $c -lt $cols.Count; $c++) {
+                $n = $cols[$c]
+                if ($a.target.titleColumn -and $n -ceq $a.target.titleColumn) { $title = $c; continue }
+                if (@("$($a.target.tagsColumn)".Replace(' ', '').Split(',') | Where-Object { $_ -and $n.Contains($_) }).Count) { continue }
+                if ($a.target.textColumn -and $n.Contains($a.target.textColumn)) { $text = $c; continue }
+                if ($a.target.timeEndColumn -and $n -ceq $a.target.timeEndColumn) { $timeEnd = $c; continue }
+            }
+            if ($a.target.titleColumn) { Assert ($title -gt 0) "'$($a.name)': title column '$($a.target.titleColumn)' matches none of $($names -join ', ')" }
+            if ($a.target.textColumn) { Assert ($text -gt 0) "'$($a.name)': text column '$($a.target.textColumn)' is taken by an earlier rule (a tag?) or matches none of $($names -join ', ')" }
+            if ($a.target.timeEndColumn) {
+                Assert ($timeEnd -gt 0) "'$($a.name)': end column '$($a.target.timeEndColumn)' matches none of $($names -join ', '): drawn as a line, not a region"
+                $t0 = [double]$frames[0].data.values[0][0]; $t1 = [double]$frames[$timeEnd - 1].data.values[1][0]
+                Assert ($t1 -gt $t0) "'$($a.name)': the region ends at $t1, not after its start $t0"
+                "$($a.name) region of $([math]::Round(($t1 - $t0) / 1000)) s"
+            } else { "$($a.name) $($frames[0].data.values[0].Count)" }
+        }
+        $res -join ', '
+    }
     $null = Test-Step 'Grafana: alert rules (API and provisioning file) evaluate, and fire only where they should' -If ([bool]$gImported) -Body {
         $cred = New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force)
         # A fresh GPU driver fault: the "GPU driver fault" rule must fire for this host.

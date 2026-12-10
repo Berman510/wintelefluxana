@@ -38,7 +38,8 @@ $influxArgs = @{ InfluxUrl = $InfluxUrl; InfluxVersion = $InfluxVersion; Databas
 $connect = { Connect-WtfInflux @influxArgs }
 function Send-Result($Session, $Conn) {
     # Same tags and timestamp every time: re-sending overwrites the point instead of duplicating it.
-    $fields = [ordered]@{ text = "Benchmark $($Session.status): $($Session.name)" }
+    $fields = [ordered]@{ text = "Benchmark $($Session.status): $($Session.name)"
+        start_ms = [long][DateTimeOffset]::new((ConvertTo-LocalTime $Session.start).ToUniversalTime()).ToUnixTimeMilliseconds() }   # the table's Start column
     # In-process results are a dictionary; a session read back from JSON (-Resync) has an object.
     if ($Session.results -is [System.Collections.IDictionary]) { foreach ($k in $Session.results.Keys) { $fields[$k] = $Session.results[$k] } }
     else { foreach ($p in $Session.results.PSObject.Properties) { $fields[$p.Name] = $p.Value } }
