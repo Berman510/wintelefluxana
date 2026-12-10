@@ -173,13 +173,13 @@ function New-DashboardLayout {
 
 function New-DashboardModel {
     param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Uid, [string]$Description, [object[]]$Panels, [object[]]$Variables,
-          [object[]]$Annotations = @(), [string[]]$Tags = @('wintelefluxana'), [string]$From = 'now-3h', [string]$Refresh = '10s')
+          [object[]]$Annotations = @(), [string[]]$Tags = @('wintelefluxana'), [string]$From = 'now-3h', [string]$Refresh = '10s', [object[]]$Links = @())
     [ordered]@{
         annotations = [ordered]@{ list = @(
                 [ordered]@{ builtIn = 1; datasource = [ordered]@{ type = 'grafana'; uid = '-- Grafana --' }; enable = $true; hide = $true
                     iconColor = 'rgba(0, 211, 255, 1)'; name = 'Annotations & Alerts'; type = 'dashboard' }) + @($Annotations) }
         description = $Description
-        editable = $true; fiscalYearStartMonth = 0; graphTooltip = 1; links = @(); liveNow = $false
+        editable = $true; fiscalYearStartMonth = 0; graphTooltip = 1; links = @($Links); liveNow = $false
         panels = @($Panels)
         refresh = $Refresh; schemaVersion = 39; tags = @($Tags)
         templating = [ordered]@{ list = @($Variables) }
@@ -198,5 +198,25 @@ function New-QueryVariable([string]$Name, [string]$Label, [string]$Query, [strin
         current = [ordered]@{}; hide = 0; includeAll = [bool]$IncludeAll; multi = [bool]$Multi; refresh = $Refresh; regex = $Regex; sort = $Sort; options = @() }
 }
 
-Export-ModuleMember -Function Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Q, HQ, HV, Th, Ov, TSCustom, Reduce,
+function New-ConstantVariable([string]$Name, [string]$Value) {
+    <# A hidden variable with one fixed value: the queries keep using $Name, nobody can pick another. #>
+    [ordered]@{ name = $Name; type = 'constant'; query = $Value; hide = 2; skipUrlSync = $true
+        current = [ordered]@{ selected = $true; text = $Value; value = $Value }; options = @([ordered]@{ selected = $true; text = $Value; value = $Value }) }
+}
+
+# Per-PC dashboards and the All PCs overview find each other by this tag (Grafana builds the links, so they work
+# behind a proxy that serves Grafana under a path, such as the Home Assistant add-on).
+$script:PcTag = 'wintelefluxana-pcs'
+function Get-PcDashboardTag { $script:PcTag }
+function Get-PcDashboardUid([Parameter(Mandatory)][string]$HostName) {
+    # One dashboard per PC (several PCs share a Grafana); Grafana uids are at most 40 characters.
+    $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-')
+    'wintelefluxana-pc-' + $h.Substring(0, [Math]::Min(22, $h.Length))
+}
+function New-PcDashboardLink {
+    [ordered]@{ title = 'All PCs'; type = 'dashboards'; tags = @($script:PcTag); asDropdown = $true; includeVars = $false; keepTime = $true
+        targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
+}
+
+Export-ModuleMember -Function New-ConstantVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Q, HQ, HV, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

@@ -155,7 +155,7 @@ try {
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir
             if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) {
                 # The manifest, the copy kept by the last upgrade, and the record of an unfinished install.
-                foreach ($p in $manifestPath, "$manifestPath.previous", (Join-Path $DataRoot 'install-transaction.json')) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+                foreach ($p in $manifestPath, "$manifestPath.previous", (Join-Path $DataRoot 'install-transaction.json'), (Join-Path $DataRoot 'grafana-token.json')) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
             }
             if ($RemoveData) { Remove-Folder $dataRoot $null 'all local data (InfluxDB history, Grafana settings)' }
             elseif (@(Get-ChildItem -LiteralPath $dataRoot -Force -ErrorAction SilentlyContinue).Count) { Info "Kept $dataRoot (local InfluxDB data / Grafana settings). Re-run with -RemoveData to delete it." }

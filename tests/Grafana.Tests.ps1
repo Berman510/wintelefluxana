@@ -324,3 +324,66 @@ Describe 'Kiosk dashboard' {
         $script:Calls.Count | Should -Be 0
     }
 }
+
+Describe 'Per-PC dashboards in a shared Grafana' {
+    BeforeAll { Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force }
+    It 'has one uid per PC, at most 40 characters' {
+        Get-PcDashboardUid 'MY-GAMING-PC' | Should -Be 'wintelefluxana-pc-my-gaming-pc'
+        (Get-PcDashboardUid 'a-very-long-dns-host-name-for-this-pc').Length | Should -BeLessOrEqual 40
+        Get-PcDashboardUid 'PC_1.lan' | Should -Be 'wintelefluxana-pc-pc-1-lan'
+    }
+    It 'uses the wintelefluxana folder, and makes it only when missing' {
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 200; Body = @{ uid = 'wintelefluxana' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+        @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
+        New-FakeGrafana @{ 'POST /api/folders' = @{ Status = 200; Body = @{ uid = 'wintelefluxana' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+        ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json | ForEach-Object { $_.uid + '/' + $_.title } | Should -Be 'wintelefluxana/wintelefluxana'
+    }
+    It 'sends to the top level, with a warning, when the folder cannot be made' {
+        New-FakeGrafana @{ 'POST /api/folders' = @{ Status = 403; Body = @{ message = 'Permission denied' } } }
+        Initialize-GrafanaFolder (New-TestConnection) -WarningVariable w 3>$null | Should -BeNullOrEmpty
+        "$w" | Should -Match 'Permission denied'
+    }
+    It 'marks the shared dashboard of earlier versions as replaced, once, keeping its panels and folder' {
+        $live = @{ uid = 'wintelefluxana-gaming'; title = 'Gaming PC Health & Performance'; panels = @(@{ id = 1; title = 'Mine' }) }
+        New-FakeGrafana @{
+            'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = $live; meta = @{ folderUid = 'f1' } } }
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'wintelefluxana-gaming'; version = 4 } }
+        }
+        Set-GrafanaDashboardReplaced (New-TestConnection) -Version '1.9.0' | Should -BeTrue
+        $sent = ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json
+        $sent.dashboard.title | Should -Be 'Gaming PC Health & Performance (replaced by one dashboard per PC: see All PCs)'
+        $sent.dashboard.panels[0].title | Should -Be 'Mine'
+        $sent.folderUid | Should -Be 'f1'
+        $live.title = $sent.dashboard.title
+        New-FakeGrafana @{ 'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = $live; meta = @{} } } }
+        Set-GrafanaDashboardReplaced (New-TestConnection) | Should -BeFalse
+        @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
+        New-FakeGrafana @{}
+        Set-GrafanaDashboardReplaced (New-TestConnection) | Should -BeFalse -Because 'there is none'
+    }
+    It 'builds a PC''s own dashboard with the host fixed, and the overview from no profile' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-pc-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        try {
+            $prof = Join-Path $script:Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $prof -OutFile "$dir\pc.json" -HostName 'GAMING-PC' 6>$null | Out-Null
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $prof -OutFile "$dir\shared.json" 6>$null | Out-Null
+            & (Join-Path $script:Repo 'src\scripts\New-OverviewDashboard.ps1') -OutFile "$dir\ov.json" 6>$null | Out-Null
+            $pc = Get-Content "$dir\pc.json" -Raw | ConvertFrom-Json; $sh = Get-Content "$dir\shared.json" -Raw | ConvertFrom-Json; $ov = Get-Content "$dir\ov.json" -Raw | ConvertFrom-Json
+            $pc.uid | Should -Be 'wintelefluxana-pc-gaming-pc'
+            $pc.title | Should -Be 'Gaming PC Health & Performance: GAMING-PC'
+            $h = $pc.templating.list | Where-Object name -eq 'host'
+            "$($h.type)/$($h.query)/$($h.hide)" | Should -Be 'constant/GAMING-PC/2'
+            $pc.tags | Should -Contain 'wintelefluxana-pcs'
+            $pc.links[0].type | Should -Be 'dashboards'; $pc.links[0].tags | Should -Be @('wintelefluxana-pcs')
+            @($pc.panels).Count | Should -Be @($sh.panels).Count -Because 'the same panels as the shared dashboard from the same profile'
+            $sh.uid | Should -Be 'wintelefluxana-gaming'; ($sh.templating.list | Where-Object name -eq 'host').type | Should -Be 'query'; $sh.tags | Should -Not -Contain 'wintelefluxana-pcs'
+            $ov.uid | Should -Be 'wintelefluxana-overview'; $ov.tags | Should -Contain 'wintelefluxana-pcs'
+            ($ov.panels | Where-Object type -eq 'dashlist').options.tags | Should -Be @('wintelefluxana-pcs')
+            $q = @($ov.panels | Where-Object { $_.PSObject.Properties['targets'] } | ForEach-Object { $_.targets.query })
+            $q.Count | Should -BeGreaterThan 8
+            @($q | Where-Object { $_ -notmatch '"host" =~ /\^\$host\$/' -or $_ -notmatch 'GROUP BY.*"host"' }) | Should -BeNullOrEmpty -Because 'one line per selected PC'
+        } finally { Remove-Item $dir -Recurse -Force }
+    }
+}

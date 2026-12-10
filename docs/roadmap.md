@@ -8,26 +8,11 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-10 (1.8.1).
+Last updated: 2026-12-10 (1.9.0).
 
 ## Next up
 
-1. **Dashboards that follow the hardware of every PC** (1.9.0). Today one shared dashboard keeps
-   only the queries for the hardware it was built from, so an install that sends it to Grafana
-   from one PC can drop panels another PC needs (another GPU brand, a WireView), and a hardware
-   change needs a reinstall to show up. Decided 2026-12-10: a dashboard per PC.
-   - **A dashboard per PC**, built from that PC's own hardware profile, with its own uid from the
-     computer name (as the case display's kiosk copy is), all in a `wintelefluxana` folder in
-     Grafana. No host dropdown, no empty panels for hardware that PC lacks. A small **All PCs**
-     overview (status, FPS, temperatures and power per PC, links to each) stays shared.
-   - **Refresh after a hardware change** (a new GPU, a WireView Pro II): one command and a tray
-     action that discover the hardware again, regenerate this PC's config and dashboard, and send
-     it, without the rest of an upgrade. Sending needs a Grafana token kept admin-only on the PC.
-   - **Moving existing installs:** the shared dashboard is kept (not deleted) and its title says
-     it is replaced; edits made in Grafana are never overwritten without asking (as today).
-   - **Why not one shared dashboard** that hides rows for hardware the selected PC lacks: Grafana
-     has no built-in way to hide an empty panel, and the workarounds depend on Grafana versions.
-2. **Export diagnostics from the tray** (1.10.0, its own release). A tray submenu that saves the
+1. **Export diagnostics from the tray** (1.10.0, its own release). A tray submenu that saves the
    metrics of a time window as a ZIP to analyse elsewhere or share with vendors:
    - **Windows:** the last 30 minutes; a recent incident's window (the crash events behind the red
      markers, newest first, for 24 hours); or a custom range with natural-language times
@@ -37,29 +22,29 @@ Last updated: 2026-12-10 (1.8.1).
    - **How:** reading InfluxDB needs the collector's credentials, so it runs through UAC like
      pause; the tray passes only a validated request. A small built-in time parser, tested against
      a fixed list of phrases.
-3. **Choose what the uninstaller removes** (1.11.0). A list of the components this install added
+2. **Choose what the uninstaller removes** (1.11.0). A list of the components this install added
    (collector, tray, frame capture, local InfluxDB and Grafana, their data, HWiNFO if the installer
    installed it), each kept or removed, with flags for the same. Anything that was on the PC
    before (HWiNFO, PresentMon, an InfluxDB or Grafana) is never offered: the installer records
    what it added.
-4. **A local install next to an existing InfluxDB or Grafana** (1.11.0). Find an InfluxDB or
+3. **A local install next to an existing InfluxDB or Grafana** (1.11.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
-   it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 3 never
+   it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 2 never
    offers to remove it.
-5. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
+4. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
    `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, PresentMon, Gitleaks).
    A weekly workflow that compares each pin with its latest upstream release and opens a pull
    request (hash verified; CI decides).
-6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+5. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-7. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+6. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
    rights, fail-closed impersonation) before any database action goes through it. It would also
    remove the UAC prompt for pausing.
-8. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+7. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -93,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.9.0 | 2026-12-10 | A dashboard per PC for your own Grafana, built from its own hardware (no Host dropdown, no panels it cannot fill), the shared All PCs overview, all in a `wintelefluxana` folder; the shared dashboard of earlier versions kept and marked replaced; the tray's **Update for new hardware...**; a Grafana token kept admin-only for later upgrades |
 | 1.8.1 | 2026-12-10 | Fixes from real installs: `get.ps1` names a mistyped option; the tray always runs an admin-only installer copy (an upgrade from a download or checkout no longer breaks Settings, Pause and benchmarks); Windows PowerShell started from PowerShell 7 can check signatures; a storage budget for frame captures (size, free space, kept captures); legacy migration verified on a real PC and in the lifecycle test |
 | 1.8.0 | 2026-12-10 | Exact benchmark FPS from the installer (`-FrameCapture`, hardened after two reviews); one game per FPS stat and a Games table; connect-first remote Grafana with dedicated accounts; dashboard edits kept across upgrades; kiosk links for the case display |
 | 1.7.2 | 2026-12-10 | Regions drawn on Grafana 13; Start, End and Duration in the benchmark table |
@@ -347,4 +333,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app (planned)
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 7 of [Next up](#next-up).
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 6 of [Next up](#next-up).

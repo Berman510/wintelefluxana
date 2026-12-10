@@ -110,8 +110,9 @@ param(
     [switch]$NoKioskLink,                           # no public link for the case display (a kiosk screen then has to sign in: docs/dashboard.md#kiosk-mode-setup)
     [string]$GrafanaUrl,
     [string]$DashboardLink,                         # remote: what the tray's "Open dashboard" opens, used as given ('' removes it)
-    [securestring]$GrafanaToken,                    # remote: send the dashboard with a service-account token (Editor), or
-    [pscredential]$GrafanaCredential,               # with a Grafana user (Editor; https only). Neither is stored.
+    [securestring]$GrafanaToken,                    # remote: send the dashboards with a service-account token (Editor); kept admin-only for later upgrades and the tray's refresh, or
+    [pscredential]$GrafanaCredential,               # with a Grafana user (Editor; https only), never stored
+    [switch]$ForgetGrafanaToken,                    # delete the saved Grafana token (and save none this time)
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',   # a dashboard edited in Grafana (import-dashboard.ps1)
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
@@ -147,6 +148,7 @@ Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
 Import-Module (Join-Path $Scripts 'HWiNFO.Setup.psm1') -Force
 Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
+Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force      # Get-PcDashboardUid
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
@@ -231,6 +233,19 @@ try {
     }
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
+    # A shared Grafana (remote): each PC gets its own dashboard, built from its own hardware, plus the shared All PCs
+    # overview. The shared dashboard of earlier versions (one uid for every PC) moves to this PC's own uid, as does a
+    # tray link to it. A local install has its own Grafana and one PC: one dashboard, as before.
+    $perPc = -not $Local
+    $pcHost = [Net.Dns]::GetHostName()            # the host tag Telegraf writes (as the case display's kiosk copy uses)
+    if ($perPc -and -not $PSBoundParameters.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
+    $sharedLinkRx = '/d/wintelefluxana-gaming(?=[/?#]|$)'
+    if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and "$DashboardLink" -match $sharedLinkRx) {
+        $DashboardLink = $DashboardLink -replace $sharedLinkRx, "/d/$DashboardUid"
+        Info "The tray's Open dashboard now opens this PC's own dashboard: $(Protect-Url $DashboardLink)"
+    }
+    $grafanaTokenFile = Join-Path $DataRoot 'grafana-token.json'
+    $savedGrafanaToken = $false
     $StatusDir = Join-Path $DataRoot 'status'; $TrayDir = Join-Path $InstallRoot 'tray'; $TrayTask = 'wintelefluxana-tray'
     $wasTray = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['tray'] -and $manifest.settings.tray)
     $trayUserSid = $null; $trayUserName = $null
@@ -473,6 +488,21 @@ try {
 
     # ============================================================== Grafana (remote): check before changing anything
     $grafanaConn = $null
+    if ($ForgetGrafanaToken -and (Test-Path -LiteralPath $grafanaTokenFile)) {
+        if (-not $Plan) { Remove-Item -LiteralPath $grafanaTokenFile -Force }
+        Info "Deleted the saved Grafana token ($grafanaTokenFile)"
+    }
+    # The token saved by an earlier install (admin-only), only for the Grafana it was given for: upgrades and the tray's
+    # refresh send this PC's dashboard without asking for it again.
+    if (-not $Local -and $GrafanaUrl -and -not $GrafanaToken -and -not $GrafanaCredential -and -not $ForgetGrafanaToken -and -not $GenerateOnly -and (Test-Path -LiteralPath $grafanaTokenFile)) {
+        try {
+            $saved = Get-Content -LiteralPath $grafanaTokenFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ("$($saved.url)".TrimEnd('/') -eq "$GrafanaUrl".TrimEnd('/') -and "$($saved.token)") {
+                $GrafanaToken = New-Object Security.SecureString; foreach ($ch in "$($saved.token)".ToCharArray()) { $GrafanaToken.AppendChar($ch) }; $GrafanaToken.MakeReadOnly()
+                $savedGrafanaToken = $true
+            } else { Info "The saved Grafana token is for another Grafana ($(Protect-Url "$($saved.url)")): not used" }
+        } catch { Write-Warning "Could not read the saved Grafana token ($grafanaTokenFile): $($_.Exception.Message)" }
+    }
     if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
         Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
         $problems = @()
@@ -484,6 +514,7 @@ try {
         if ($problems.Count) {
             $grafanaConn = $null
             foreach ($p in $problems) { Write-Warning $p }
+            if ($savedGrafanaToken) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
             Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
         } else {
             if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
@@ -524,10 +555,14 @@ try {
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     $newDashboard = {
         param([bool]$Exact)
+        $pcArg = if ($perPc) { @{ HostName = $pcHost } } else { @{} }
         & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
-            -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$Exact -Datasource $GrafanaDatasource -HwinfoInterval $HwinfoInterval
+            -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$Exact -Datasource $GrafanaDatasource -HwinfoInterval $HwinfoInterval @pcArg
     }
     & $newDashboard ($useCapture -or $wasCapture)
+    $overviewFile = Join-Path $OutputDir 'overview.json'
+    if ($perPc) { & (Join-Path $Scripts 'New-OverviewDashboard.ps1') -OutFile $overviewFile -Datasource $GrafanaDatasource }
+    elseif (Test-Path -LiteralPath $overviewFile) { Remove-Item -LiteralPath $overviewFile -Force }
     $caseFile = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -ne 'None') {
         & (Join-Path $Scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $dashProfiles -OutFile $caseFile -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $GrafanaDatasource
@@ -946,9 +981,22 @@ try {
         if (-not $installGrafana) { Info 'Dashboards replaced without checking for edits made in Grafana (no Grafana token for wintelefluxana; edits stay in Grafana''s version history).' }
         Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
     } elseif ($grafanaConn) {
-        Step "Sending the dashboard to Grafana at $(Protect-Url $GrafanaUrl)"
+        Step "Sending the dashboards to Grafana at $(Protect-Url $GrafanaUrl)"
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardPath (@($dashFile, $caseFile) | Where-Object { Test-Path -LiteralPath $_ }) -DashboardUpdate $update
+        $folder = Initialize-GrafanaFolder $grafanaConn
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update `
+            -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn)) {
+            Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
+        }
+        # A token given now is kept (administrators only) for this Grafana, so later upgrades and the tray's refresh can
+        # send this PC's dashboard. A user name and password are never kept.
+        if ($GrafanaToken -and -not $savedGrafanaToken -and -not $ForgetGrafanaToken) {
+            $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(($b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($GrafanaToken)))
+            try { Write-RestrictedFile -Path $grafanaTokenFile -Content ([ordered]@{ url = "$GrafanaUrl".TrimEnd('/'); token = $plain } | ConvertTo-Json) }
+            finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b); $plain = $null }
+            Ok "Grafana token saved for later upgrades and the tray's refresh: $grafanaTokenFile (administrators only; -ForgetGrafanaToken deletes it)"
+        } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
     } }
 
     $kioskUrl = $prevKioskUrl
@@ -985,7 +1033,9 @@ try {
         if ($dashBefore -and (ConvertTo-ComparableDashboard $dashBefore) -ne (ConvertTo-ComparableDashboard (Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json))) {
             Info 'Dashboard:  this version changed it: import it again (an edited copy in Grafana is not replaced without asking by import-dashboard.ps1)'
         }
-        Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>"
+        $toImport = (@($dashFile, $(if ($perPc) { $overviewFile })) | Where-Object { $_ }) -join ' and '
+        Info "Dashboard:  import $toImport in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>"
+        if ($perPc) { Info "            this PC's own dashboard ($DashboardUid) and the All PCs overview; or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
         if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
     if ($delivery -eq 'unverified') { $exitCode = 10 }

@@ -39,8 +39,8 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Token')][securestring]$Token,
     [Parameter(Mandatory, ParameterSetName = 'Credential')][pscredential]$Credential,
     [Parameter(Mandatory, ParameterSetName = 'Connection')]$Connection,   # the installer's, already checked
-    [string[]]$DashboardPath,                 # default: .\output\dashboard.json and, if there, .\output\case-display.json
-    [string]$FolderUid,                       # for a new dashboard; an existing one stays in its folder
+    [string[]]$DashboardPath,                 # default: .\output\dashboard.json and, if there, .\output\overview.json and .\output\case-display.json
+    [string]$FolderUid,                       # for a new dashboard (default: the 'wintelefluxana' folder, made if missing); an existing one stays in its folder
     [string]$Datasource = 'PC Metrics',
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask'
 )
@@ -52,6 +52,8 @@ Import-Module (Join-Path $scripts 'Wtf.Tui.psm1')
 
 if (-not $DashboardPath) {
     $DashboardPath = @(Join-Path $PSScriptRoot 'output\dashboard.json')
+    $overview = Join-Path $PSScriptRoot 'output\overview.json'
+    if (Test-Path -LiteralPath $overview) { $DashboardPath += $overview }
     $case = Join-Path $PSScriptRoot 'output\case-display.json'
     if (Test-Path -LiteralPath $case) { $DashboardPath += $case }
 }
@@ -66,6 +68,7 @@ if (-not $Connection) {
 
 
 $version = Get-WtfVersion
+if (-not $PSBoundParameters.ContainsKey('FolderUid')) { $FolderUid = Initialize-GrafanaFolder $Connection }   # the wintelefluxana folder
 # Links only where Grafana is at the address given: behind a redirecting proxy (the Home Assistant add-on) the
 # found root is for the API; a browser that signs in there breaks the add-on in Home Assistant (docs/installation.md).
 $link = { param($uid) if ($Connection.Root -eq "$($Connection.Given)".TrimEnd('/')) { "$($Connection.Root)/d/$uid" } }
