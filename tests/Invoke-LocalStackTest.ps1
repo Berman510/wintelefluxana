@@ -167,7 +167,7 @@ try {
         $loaded = { $d = & $live; $d -and $d.PSObject.Properties['description'] -and $d.description -eq $marker }
         $deadline = (Get-Date).AddSeconds(90); while (-not (& $loaded) -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
         Assert (& $loaded) 'Grafana did not load the provisioned file within 90 s'
-        Start-Sleep 35      # one whole provisioner cycle (30 s) after loading it, before editing
+        Start-Sleep 12      # one whole provisioner cycle (10 s) after loading it, before editing
         $x = & $live; $x.panels[0].title = 'Mine'
         $saved = Invoke-GrafanaApi $c 'api/dashboards/db' -Method POST -Body @{ dashboard = $x; overwrite = $true; message = 'my edit' }
         Assert ($saved.Status -eq 200 -and (& $live).panels[0].title -eq 'Mine') "the edit was not saved: $($saved.Status), title '$((& $live).panels[0].title)'"
@@ -175,7 +175,7 @@ try {
         $newFile = Join-Path $work 'case-new.json'; $n = Get-Content $case -Raw | ConvertFrom-Json; $n.description = 'next version'
         [IO.File]::WriteAllText($newFile, ($n | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
         $a1 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Keep -Version '0.0.0'
-        Start-Sleep 40      # longer than the provisioner's 30 s
+        Start-Sleep 35      # three provisioner cycles (10 s): with 30 s, Grafana 13.3.2 reloaded the file over the edit here
         Assert ($a1 -eq 'Kept' -and (& $live).panels[0].title -eq 'Mine') "Keep: $a1, title '$((& $live).panels[0].title)'; file written $((Get-Item $target).LastWriteTimeUtc.ToString('o')); versions: $(& $history)"
         $a2 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Replace -Version '0.0.0'
         $deadline = (Get-Date).AddSeconds(60); while ((& $live).description -ne 'next version' -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
