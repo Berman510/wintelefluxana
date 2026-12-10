@@ -504,12 +504,14 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         }
         $sent = @(& (Join-Path $repo 'src\import-dashboard.ps1') -Connection $c -DashboardPath (@($files) + $overviewPath) -DashboardUpdate Copy 6>$null)
         Assert ($sent.Count -eq 3 -and -not @($sent | Where-Object Action -ne 'Created').Count) "sent: $(($sent | ForEach-Object { "$($_.Uid) $($_.Action)" }) -join ', ')"
-        $inFolder = @(Invoke-RestMethod "$gurl/api/search?folderUIDs=wintelefluxana&type=dash-db" -Headers $gh | ForEach-Object uid | Sort-Object)
-        $want = @('wintelefluxana-overview', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost)) | Sort-Object
-        Assert ((@($inFolder) -join ',') -eq (@($want) -join ',')) "in the folder: $($inFolder -join ', ')"
+        # Each one's own record says where it is (the search index may lag behind a save).
+        $want = @('wintelefluxana-overview', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost))
+        $where = @(foreach ($u in $want) { "$u=$((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).meta.folderUid)" })
+        Assert (-not @($where | Where-Object { $_ -notlike '*=wintelefluxana' }).Count) "folders: $($where -join ', ')"
         # The menu and the overview's list find the dashboards by tag: the overview and both PCs.
-        $tagged = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh).Count
-        Assert ($tagged -eq 3) "$tagged dashboards with the tag"
+        $tagged = 0
+        for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
+        Assert ($tagged -eq 3) "$tagged dashboards with the tag after 10 s"
         # Each PC's dashboard shows only that PC: the host is fixed, as saved in Grafana.
         $mine = (Invoke-RestMethod "$gurl/api/dashboards/uid/$(Get-PcDashboardUid $otherHost)" -Headers $gh).dashboard
         $hv = $mine.templating.list | Where-Object name -eq 'host'
