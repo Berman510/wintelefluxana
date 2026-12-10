@@ -167,9 +167,10 @@ function Read-TraySettings {
     #>
     param([Parameter(Mandatory)][string]$Path)
     $j = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-    $s = [ordered]@{ Version = $null; DashboardUrl = $null; CaseDisplayUrl = $null; StatusFile = $null; SetupDir = $null; ServiceName = 'wintelefluxana-telegraf'; IntervalSeconds = 10 }
+    $s = [ordered]@{ Version = $null; DashboardUrl = $null; CaseDisplayUrl = $null; Remote = $false; StatusFile = $null; SetupDir = $null; ServiceName = 'wintelefluxana-telegraf'; IntervalSeconds = 10 }
     if ("$($j.version)" -match '^\d+\.\d+\.\d+$') { $s.Version = "$($j.version)" }
     foreach ($k in 'dashboardUrl', 'caseDisplayUrl') { if (Test-TrayUrl "$($j.$k)") { $s[$k.Substring(0, 1).ToUpper() + $k.Substring(1)] = "$($j.$k)" } }
+    if ($j.PSObject.Properties['remote'] -and $j.remote -eq $true) { $s.Remote = $true }
     foreach ($k in 'statusFile', 'setupDir') { $v = "$($j.$k)"; if ($v -and [IO.Path]::IsPathRooted($v) -and $v -notmatch '^\\\\') { $s[$k.Substring(0, 1).ToUpper() + $k.Substring(1)] = $v } }
     if ("$($j.serviceName)" -match '^[A-Za-z0-9_.-]{1,80}$') { $s.ServiceName = "$($j.serviceName)" }
     $iv = 0; if ([int]::TryParse("$($j.intervalSeconds)", [ref]$iv) -and $iv -ge 1 -and $iv -le 3600) { $s.IntervalSeconds = $iv }

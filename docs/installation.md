@@ -307,7 +307,7 @@ the suggested value):
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart` (unticked) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
-| **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand; by hand, the **Grafana address** for the tray's dashboard links (optional) | existing server; the address also when changing settings | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource` |
+| **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
 
 HWiNFO's own questions (install it, which settings to change, start it) come after the wizard,
@@ -353,14 +353,20 @@ Pick one:
   Or pass `-GrafanaUrl` and `-GrafanaToken` to `install.ps1` (or answer "Import it now" in the
   questions) so it imports in the same step.
 
-**The tray's dashboard links** need your Grafana's address. Give it even when you import the
-dashboard by hand: `-GrafanaUrl` alone, the question after "I will import it myself", or later
-from the tray's **Settings...** (no token needed). Any page of your Grafana will do, a dashboard
-link included. The installer finds where Grafana really lives by following its redirects to its
-`/api/health`, without signing in, and builds the links from there. So with Grafana behind a
-proxy that moves it to a sub-path, such as the Home Assistant add-on below, the plain
-`https://<home-assistant-host>:3000` is enough. If no Grafana answers during the install, the
-links use the address as given.
+**The tray's Open dashboard** on a remote install opens only the address you give it, as you give
+it: `-DashboardLink`, the question after the Grafana dashboard step, or later the tray's
+**Settings...** (`-` removes it). Copy it from your browser while the dashboard is open. Without
+one, the tray shows a greyed-out **Dashboard: open it in your Grafana**. No link is built from the
+Grafana address: whether a browser can use one depends on how your Grafana is set up (proxies,
+sign-in), which the installer cannot see.
+
+For Grafana in Home Assistant, use the add-on's panel address, such as
+`https://<home-assistant-host>/a0d7b954_grafana` (Home Assistant signs you in there). It opens
+Grafana's home page, so make the dashboard Grafana's home dashboard (**Administration > Default
+preferences > Home dashboard**). Do not use the add-on's direct port (`:3000`) for a browser:
+Grafana refuses a session signed in there ("origin not allowed"), and because browsers share
+cookies across ports, that session also breaks the add-on in Home Assistant's sidebar until the
+`grafana_session` cookies for your Home Assistant host are deleted.
 
 **Grafana in Home Assistant (the Grafana add-on):** the add-on is opened through Home Assistant
 (ingress) and has no network port by default, so nothing else can reach it. To import over the
@@ -368,7 +374,7 @@ API, open the add-on's **Configuration > Network**, enter a host port for `80/tc
 `3000`), save and restart the add-on. If the add-on has `ssl: true`, that port is HTTPS with your
 Home Assistant certificate: use the host name the certificate is for. The port redirects to
 Grafana's ingress path (`https://<home-assistant-host>:3000/api/hassio_ingress/<long id>`). The
-installer finds that path by itself, for the import and for the tray's links, so
+installer finds that path by itself for the import, so
 `https://<home-assistant-host>:3000` is enough. `import-dashboard.ps1` on its own needs the full
 ingress address.
 Your Home Assistant login does not sign you in there: create the service account in Grafana
