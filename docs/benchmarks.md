@@ -42,7 +42,7 @@ a purple region on the dashboard from start to end.
 | | Sampled (every run) | Exact (frame capture) |
 |---|---|---|
 | Source | HWiNFO's PresentMon sensor, one value per second | Intel PresentMon capture of every frame |
-| Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or any copy with `-PresentMonPath` |
+| Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or Intel's signed copy with `-PresentMonPath` |
 | Values | `sampled_fps_avg`, `sampled_fps_1pct_low` | `fps_avg`, `fps_1pct_low`, `fps_01pct_low`, frame-time percentiles, stutters |
 | Good for | trends, big differences | small differences, stutter |
 | Dashboard | **FPS avg / 1% low (sampled)** columns | **FPS avg / 1% low (exact)**, **Frame time p99 ms** and **Stutters** columns, only on installs with frame capture |
@@ -57,30 +57,72 @@ Frame capture is **off by default**: it adds a program. Turn it on with the setu
 ```
 
 - **Already on this PC?** A PresentMon console app installed before, through WinGet
-  (`Intel.PresentMon.Console`) or on PATH, is found and used, and frame capture is then on (the
-  wizard preselects it). It must carry Intel's valid signature.
+  (`Intel.PresentMon.Console`) or on PATH, is found and used, and on a first install frame capture
+  is then on (the wizard preselects it). It must carry Intel's valid signature and be a supported
+  version (PresentMon 2.x with every option the benchmarks use, checked by running its `--help`);
+  otherwise the pinned version is used instead.
 - **Otherwise** the installer downloads the pinned version (2.6.1, about 1 MB) from Intel's GitHub
   releases and checks its SHA-256 and Intel's signature, like Telegraf.
 - **Where it goes:** a copy in `C:\Program Files\wintelefluxana\presentmon\PresentMon.exe`, which
   only administrators can change, because benchmarks run it elevated. A copy found elsewhere is
   copied there and left where it was.
-- **The dashboard** gets the exact columns only on installs with frame capture; without it the
-  benchmark table shows the sampled values only.
-- **Removing:** `-FrameCapture:$false`, or uninstalling, deletes that copy. A PresentMon you
+- **What is recorded:** the install manifest keeps its path, version, SHA-256 and source (`download`,
+  or the path of the copy it came from).
+- **Upgrades:** the copy is checked again every time (signature, permissions, version). It is
+  replaced only when its source changed: a new pinned version in a wintelefluxana release, or a new
+  file at the copy it came from (a WinGet update, say). Otherwise it is kept as it is.
+- **Failed installs:** setting it up or removing it is part of the install. If the install fails
+  and is rolled back, the previous copy (or none) is put back exactly. If only frame capture fails
+  (no download, say), the install goes on without it, with a warning, and the dashboard and
+  manifest show it as not set up.
+- **The dashboard** gets the exact columns once frame capture has been set up on the install, and
+  keeps them if it is turned off later, so earlier exact results stay visible. Installs that never
+  had it show the sampled values only.
+- **On and off:** your choice is recorded. Turned off, it stays off on later upgrades, even with
+  PresentMon on the PC. `-FrameCapture:$false`, or uninstalling, deletes the copy. A PresentMon you
   installed yourself is never removed.
 
 With frame capture set up, every benchmark captures, from the tray or from an elevated PowerShell
-(capturing needs administrator rights). Name the game process to capture only that game; without a
-name, every process is captured and the game is the application with the most frames, leaving out
-desktop apps, browsers and launchers (the session notes say which one). `-NoCapture` skips it for
-one run, and `-PresentMonPath` uses another copy:
+(capturing needs administrator rights; without them the run has sampled values only). Name the game
+process to capture only that game. Without a name, every process except desktop apps, browsers and
+launchers is captured, and the game is the application with the most frames. `-NoCapture` skips it
+for one run, and `-PresentMonPath` uses another copy:
 
 ```powershell
 .\scripts\Start-Benchmark.ps1 -Name 'CP2077' -Game Cyberpunk2077 -DurationSeconds 70
 .\scripts\Start-Benchmark.ps1 -Name 'CP2077' -Game Cyberpunk2077 -PresentMonPath C:\Tools\PresentMon.exe -DurationSeconds 70
 ```
 
-`-PresentMonPath` warns when the file is not validly signed. The CSV is kept with the session.
+`-PresentMonPath` takes only Intel's signed console app (`PresentMon.exe` or
+`PresentMon-<version>-x64.exe`); anything else is refused.
+
+**Where captures are, and why.** The benchmark runs elevated, so it never runs a program, or writes
+or reads a capture, anywhere a non-administrator could change it. Each session gets its own
+admin-only folder, `C:\ProgramData\wintelefluxana\captures\<session id>`, with a copy of PresentMon
+that is checked there (Intel's signature, permissions, version) before it runs, and the capture
+CSV. `Stop-Benchmark.ps1` finds both from the session id alone, never from the session file in
+your profile. It stops only that copy, and only a process that runs from that folder and started
+when the session recorded. The newest 10 capture folders are kept; uninstalling removes them. Their
+results stay in the sessions.
+
+**Limits.** A capture stops by itself after the session length (`-DurationSeconds`), or after
+`-MaxCaptureMinutes` (default 120) for a session you stop yourself. Before it starts, there must be
+1 GB plus 25 MB per minute free on the system drive; if not, the run has sampled values only, with
+a warning. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
+Windows PowerShell), so long captures do not fill memory.
+
+**Which game, for every FPS value.** One application is measured, for the exact and the sampled
+values alike: `-Game` if given; otherwise the application with the most captured frames; with no
+capture, the one HWiNFO sampled most. `app` names it and `app_source` says how it was chosen
+(`named`, `capture` or `sampled`). The notes say:
+
+- when another application had at least a quarter as many frames (`app_ambiguous`): run it again
+  with the game's name;
+- when the game presented in several windows or processes: only the busiest one is used, never a
+  mix;
+- when the frames cover clearly less than the session (`capture_complete` false): the game started
+  late, the capture limit was reached, or PresentMon stopped;
+- when lines at the end of the capture were incomplete (a capture cut short).
 
 Definitions, from per-frame times:
 
@@ -113,9 +155,10 @@ none was, `gpu_selection` is `ambiguous` and a note says to pass `-Gpu`; the bus
 rather than a silent GPU 0.
 
 **Which game, for sampled FPS.** Only one application's PresentMon samples are used, never an
-average across applications: `-Game` if given, otherwise the application with the most samples
-after removing desktop apps, browsers and launchers (the dashboard's exclusion list).
-`sampled_fps_app` names it, and `sampled_fps_apps` counts the applications that were presenting.
+average across applications: the same application as the exact values (see above), otherwise the
+application with the most samples after removing desktop apps, browsers and launchers (the
+dashboard's exclusion list). `sampled_fps_app` names it, and `sampled_fps_apps` counts the
+applications that were presenting.
 
 **Coverage.** `coverage_pct` is the share of HWiNFO polling intervals in the window that hold at
 least one sample. It uses the interval recorded at start: `-HwinfoIntervalSec`, else the installed
@@ -139,9 +182,13 @@ truth. It is written atomically, before anything is sent to InfluxDB.
   A plain **Shut down** with Fast Startup on (the Windows default) is a hibernation, not a
   restart: Windows keeps its boot time, so such a session is not detected. Pass `-Status interrupted`,
   or shut down fully (Shift + Shut down, or `shutdown /s /t 0`).
-- **PresentMon crashed or was closed:** the capture so far is used. A process is stopped only if
-  its path and start time match the PresentMon this session started, so a reused process id never
-  gets an unrelated program killed.
+- **PresentMon crashed or was closed:** the capture so far is used; incomplete last lines are
+  skipped and counted. A process is stopped only if it runs from the session's own capture folder
+  and started when the session recorded, so a reused process id never gets an unrelated program
+  killed.
+- **Sessions from an earlier version** recorded a program path in the session file: their capture
+  is not used (sampled values only, with a note), and a PresentMon still running from them must be
+  ended in Task Manager.
 - **InfluxDB unreachable at stop:** the result is kept locally with `synced = false`. Send it
   later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. Re-sending overwrites the same point;
   it does not create a duplicate.

@@ -77,6 +77,23 @@ function Write-CiError([string]$Title, [string]$Text) {
     if ($enc.Length -gt 3500) { $enc = $enc.Substring($enc.Length - 3500) }
     Write-Host "::error title=$($Title.Replace(',', ' ').Replace(':', ' '))::$enc"
 }
+# The benchmark table's exact columns in a generated dashboard.
+$script:ExactColumns = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
+    $p.targets[0].query -match '"fps_avg"' }
+# A window that animates (WPF), for PresentMon to capture real frames from.
+$script:FrameWindow = @'
+param([int]$Seconds = 20)
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+$w = New-Object System.Windows.Window
+$w.Title = 'wintelefluxana frame source'; $w.Width = 320; $w.Height = 240; $w.Topmost = $true
+$r = New-Object System.Windows.Shapes.Rectangle; $r.Width = 80; $r.Height = 80; $r.Fill = [System.Windows.Media.Brushes]::SteelBlue
+$rt = New-Object System.Windows.Media.RotateTransform; $r.RenderTransform = $rt; $r.RenderTransformOrigin = '0.5,0.5'; $w.Content = $r
+$a = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 360, [TimeSpan]::FromSeconds(1)); $a.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+$rt.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $a)
+$t = New-Object System.Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromSeconds($Seconds); $t.Add_Tick({ $w.Close() }); $t.Start()
+$null = $w.ShowDialog()
+'@
 function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0) {
     # A child process, like a user running the script; the password reaches -Password as a SecureString through a
     # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
@@ -302,45 +319,131 @@ try {
         Assert (-not (Read-TrayCollectionState -Path (Join-Path $statusDir 'collection.json')).Paused) 'pause record not closed'
         'paused (manual start), resumed (start mode restored), 1 marker'
     }
-    Test-Step 'frame capture: -FrameCapture installs Intel''s PresentMon admin-only, benchmarks capture with it, the dashboard gets the exact columns; turned off again' {
-        $pmExe = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon\PresentMon.exe'
-        $exact = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
-            $p.targets[0].query -match '"fps_avg"' }
+    Test-Step 'frame capture: -FrameCapture installs Intel''s PresentMon admin-only and records it; a benchmark measures real frames of the busiest app without a game name; kept by a plain upgrade' {
+        $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'; $pmExe = Join-Path $pmDir 'PresentMon.exe'
         $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc'))
         Assert ($code -in 0, 10) "exit $code"
         Assert (Test-Path $pmExe) "$pmExe missing"
         $sig = Get-AuthenticodeSignature $pmExe
         Assert ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Intel Corporation') "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
-        Assert (-not @(Find-ServiceTrustProblem -Path (Split-Path -Parent $pmExe) | Where-Object Scope -eq 'tree').Count) 'PresentMon folder is not admin-only'
-        $m = Read-WtfManifest -Path $manifest
-        Assert ($m.settings.frameCapture -eq $pmExe) "manifest frameCapture: $($m.settings.frameCapture)"
-        Assert (& $exact (Join-Path $work 'out-fc')) 'dashboard without the exact columns'
-        # A benchmark without -PresentMonPath captures with the installed copy (elevated, as from the tray).
+        Assert (-not @(Find-ServiceTrustProblem -Path $pmDir | Where-Object Scope -eq 'tree').Count) 'PresentMon folder is not admin-only'
+        $pin = Get-WtfDependency 'presentmon'
+        $m = Read-WtfManifest -Path $manifest; $rec = $m.settings.frameCapture
+        Assert ($rec.path -eq $pmExe -and $rec.version -eq $pin.version -and $rec.sha256 -eq "$($pin.sha256)".ToUpperInvariant() -and $rec.source -eq 'download') "manifest record: $($rec | ConvertTo-Json -Compress)"
+        Assert ($m.settings.frameCaptureChoice -eq 'on' -and $m.settings.exactColumns) "manifest choice: $($m.settings.frameCaptureChoice), exactColumns $($m.settings.exactColumns)"
+        Assert (& $script:ExactColumns (Join-Path $work 'out-fc')) 'dashboard without the exact columns'
+        Copy-Item $pmExe (New-Item -ItemType Directory -Force (Join-Path $work 'pm-saved')).FullName      # a signed copy for the "already on this PC" step
+
+        # Real frames, no game named: a window that animates, run by a renamed copy of powershell.exe (not a desktop
+        # app on the exclude list), is measured from the capture; the exact and sampled values name the same app.
         $bm = Join-Path $repo 'src\scripts'
-        $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle capture $(Get-Random)" -NoInflux *>&1
         Import-Module (Join-Path $bm 'Benchmark.psm1') -Force
-        $s = @(Get-BenchmarkSession -Active)[0]
+        $fdir = (New-Item -ItemType Directory -Force (Join-Path $work 'frames')).FullName
+        Copy-Item (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') (Join-Path $fdir 'wtf-frames.exe')
+        Set-Content -LiteralPath (Join-Path $fdir 'frames.ps1') -Encoding ascii -Value $script:FrameWindow
+        $win = Start-Process (Join-Path $fdir 'wtf-frames.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $fdir 'frames.ps1'), '-Seconds', '25') -PassThru
+        $ids = @()
         try {
-            Assert ($s -and $s.presentMon -and $s.presentMon.path -eq $pmExe) "session capture: $(if ($s) { $s.presentMon | ConvertTo-Json -Compress } else { 'no session' })"
-            Assert ([bool](Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue)) 'PresentMon is not running'
-        } finally {
+            Start-Sleep -Seconds 4
+            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle frames $(Get-Random)" -DurationSeconds 8 -NoInflux *>&1 | Out-String
+            $s = Get-BenchmarkSession -Id latest; $ids += $s.id
+            $r = $s.results
+            Assert ($s.status -eq 'completed' -and $s.capture -and $s.capture.version -eq $pin.version) "session: $($s.status), capture $($s.capture | ConvertTo-Json -Compress)`n$out"
+            Assert ($r.exact -and $r.app -eq 'wtf-frames' -and $r.app_source -eq 'capture') "exact $($r.exact), app '$($r.app)' ($($r.app_source)); notes: $($r.notes)`n$out"
+            Assert ([int]$r.frames -ge 50 -and [double]$r.fps_avg -gt 5 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), complete $($r.capture_complete)"
+            $cap = Join-Path $env:ProgramData "wintelefluxana\captures\$($s.id)"
+            Assert ((Test-Path (Join-Path $cap 'presentmon.csv')) -and -not @(Find-ServiceTrustProblem -Path $cap | Where-Object Scope -eq 'tree').Count) "capture folder $cap missing or not admin-only"
+            Assert (-not @(Get-Process -Name PresentMon -ErrorAction SilentlyContinue).Count) 'PresentMon still running after a timed session'
+            $frames = "$($r.frames) frames, $($r.fps_avg) FPS"
+
+            # A session stopped by Stop-Benchmark: it stops its own PresentMon.
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle stop $(Get-Random)" -NoInflux *>&1
+            $s = @(Get-BenchmarkSession -Active)[0]; if ($s) { $ids += $s.id }
+            Assert ($s -and $s.capture -and [bool](Get-Process -Id $s.capture.pid -ErrorAction SilentlyContinue)) "untimed capture not running: $($s.capture | ConvertTo-Json -Compress)"
+            Assert ((Get-Process -Id $s.capture.pid).Path -eq (Join-Path $env:ProgramData "wintelefluxana\captures\$($s.id)\PresentMon.exe")) 'PresentMon does not run from the session''s capture folder'
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Status aborted -NoInflux *>&1
-            if ($s) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($s.id)") -Recurse -Force -ErrorAction SilentlyContinue }
+            Assert (-not (Get-Process -Id $s.capture.pid -ErrorAction SilentlyContinue)) 'PresentMon still running after Stop-Benchmark'
+        } finally {
+            if (-not $win.HasExited) { Stop-Process -Id $win.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($i in $ids) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$i") -Recurse -Force -ErrorAction SilentlyContinue }
         }
-        Assert (-not (Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue)) 'PresentMon still running after Stop-Benchmark'
-        # Kept by an upgrade that does not mention it; removed by -FrameCapture:$false.
+        # A plain upgrade keeps the copy as it is (same file: not downloaded again).
+        $hash = (Get-FileHash $pmExe).Hash
         $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc2'))
-        Assert ($code -in 0, 10 -and (Test-Path $pmExe) -and (& $exact (Join-Path $work 'out-fc2'))) "plain upgrade: exit $code, kept $(Test-Path $pmExe)"
+        Assert ($code -in 0, 10 -and (Get-FileHash $pmExe).Hash -eq $hash -and (& $script:ExactColumns (Join-Path $work 'out-fc2'))) "plain upgrade: exit $code, kept $(Test-Path $pmExe)"
+        "installed and recorded (PresentMon $($pin.version)); measured wtf-frames.exe without a game name: $frames; stopped its own PresentMon; kept"
+    }
+    Test-Step 'untrusted session files: no program or capture path from them is used, no unrelated process is stopped, links are refused' {
+        $bm = Join-Path $repo 'src\scripts'
+        $root = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
+        $marker = Join-Path $work 'planted-ran.txt'; $planted = Join-Path $work 'planted.cmd'
+        Set-Content -LiteralPath $planted -Encoding ascii -Value "@echo ran > `"$marker`""
+        $secret = Join-Path $work 'not-a-capture.csv'
+        Set-Content -LiteralPath $secret -Encoding ascii -Value "Application,MsBetweenPresents`r`ngame.exe,10`r`ngame.exe,10`r`ngame.exe,10"
+        $victim = Start-Process ping.exe -ArgumentList '-n', '120', '127.0.0.1' -PassThru -WindowStyle Hidden
+        $id = '20200101-000000-tampered'; $link = '20200101-000001-link'; $target = Join-Path $work 'link-target'
+        try {
+            # A running session whose file names a program to run, a CSV to read, an ETW session to stop, and an unrelated process.
+            $d = (New-Item -ItemType Directory -Force (Join-Path $root $id)).FullName
+            [ordered]@{ schemaVersion = 3; id = $id; name = 'tampered'; status = 'running'; host = $env:COMPUTERNAME; game = $null; start = (Get-Date).AddSeconds(-30).ToUniversalTime().ToString('o')
+                capture = @{ pid = $victim.Id; startUtc = $victim.StartTime.ToUniversalTime().ToString('o') }
+                presentMon = @{ path = $planted; pid = $victim.Id; csv = $secret; sessionName = 'EventLog-System' }; results = $null; influx = $false } |
+                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $d 'session.json') -Encoding UTF8
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -NoInflux *>&1
+            $r = Get-Content -LiteralPath (Join-Path $d 'session.json') -Raw | ConvertFrom-Json
+            Assert (-not (Test-Path $marker)) 'the program named in the session file ran'
+            Assert (-not $victim.HasExited) 'an unrelated process named in the session file was stopped'
+            Assert ($r.status -eq 'completed' -and -not $r.results.exact) "the CSV named in the session file was used: status $($r.status), exact $($r.results.exact)"
+            # A session folder that is a junction: not found, and nothing written through it.
+            New-Item -ItemType Directory -Force $target | Out-Null
+            Set-Content -LiteralPath (Join-Path $target 'session.json') -Encoding UTF8 -Value "{`"id`":`"$link`",`"status`":`"running`",`"start`":`"2020-01-01T00:00:01Z`"}"
+            New-Item -ItemType Junction -Path (Join-Path $root $link) -Target $target | Out-Null
+            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $link -NoInflux *>&1 | Out-String
+            Assert ($out -match "No session '$link'") "a session through a junction was used: $out"
+            Assert ((Get-Content -LiteralPath (Join-Path $target 'session.json') -Raw) -match 'running') 'the file behind the junction was changed'
+        } finally {
+            Stop-Process -Id $victim.Id -Force -ErrorAction SilentlyContinue
+            if (Test-Path (Join-Path $root $link)) { [IO.Directory]::Delete((Join-Path $root $link)) }
+            Remove-Item (Join-Path $root $id) -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        'planted program not run, unrelated process untouched, planted CSV not read, junction refused'
+    }
+    Test-Step 'frame capture and failed upgrades: turning it off, or on, is rolled back with the rest' {
+        $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'; $pmExe = Join-Path $pmDir 'PresentMon.exe'
+        $fail = @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', '30', '-Interval', '15s', '-ProfilePath', $profilePath)
+        $hash = (Get-FileHash $pmExe).Hash; $mHash = (Get-FileHash $manifest).Hash
+        $code = Invoke-Installer ($fail + @('-FrameCapture', 'false', '-OutputDir', (Join-Path $work 'out-fc-rb1'))) -ExpectExit 4
+        Assert ($code -eq 4) "exit $code, expected 4"
+        Assert ((Test-Path $pmExe) -and (Get-FileHash $pmExe).Hash -eq $hash) 'a failed upgrade that turned frame capture off did not put PresentMon back'
+        Assert ((Get-FileHash $manifest).Hash -eq $mHash -and -not (Test-Path "$pmDir.previous")) 'manifest changed, or the folder kept for the rollback was left behind'
+        # Off for real: removed, recorded as off; the dashboard keeps the exact columns for the earlier results.
         $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', 'false', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc3'))
-        Assert ($code -in 0, 10) "turning it off: exit $code"
-        Assert (-not (Test-Path (Split-Path -Parent $pmExe))) 'PresentMon folder left behind'
-        Assert (-not (Read-WtfManifest -Path $manifest).settings.frameCapture) 'manifest still records frame capture'
-        Assert (-not (& $exact (Join-Path $work 'out-fc3'))) 'dashboard still has the exact columns'
-        # On again, for the uninstall step to remove.
-        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc4'))
-        Assert ($code -in 0, 10 -and (Test-Path $pmExe)) "on again: exit $code"
-        'installed and verified, captured, kept, removed, installed again'
+        $m = Read-WtfManifest -Path $manifest
+        Assert ($code -in 0, 10 -and -not (Test-Path $pmDir) -and -not (Test-Path "$pmDir.previous")) "turning it off: exit $code, folder left $(Test-Path $pmDir)"
+        Assert (-not $m.settings.frameCapture -and $m.settings.frameCaptureChoice -eq 'off') "manifest: $($m.settings.frameCapture | ConvertTo-Json -Compress), choice $($m.settings.frameCaptureChoice)"
+        Assert (& $script:ExactColumns (Join-Path $work 'out-fc3')) 'the exact columns went with frame capture (earlier exact results would be hidden)'
+        $mHash = (Get-FileHash $manifest).Hash
+        $code = Invoke-Installer ($fail + @('-FrameCapture', '-OutputDir', (Join-Path $work 'out-fc-rb2'))) -ExpectExit 4
+        Assert ($code -eq 4) "exit $code, expected 4"
+        Assert (-not (Test-Path $pmDir) -and -not (Test-Path "$pmDir.previous")) 'a failed upgrade that turned frame capture on left PresentMon installed'
+        Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+        'off: rolled back (same file); off for real; on: rolled back (nothing left)'
+    }
+    Test-Step 'turned off stays off with PresentMon on this PC; turned on, the copy on this PC is used' {
+        $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'; $pmExe = Join-Path $pmDir 'PresentMon.exe'
+        $onPath = (New-Item -ItemType Directory -Force (Join-Path $work 'pm-on-path')).FullName
+        Copy-Item (Join-Path $work 'pm-saved\PresentMon.exe') (Join-Path $onPath 'PresentMon.exe') -Force
+        $oldPath = $env:PATH; $env:PATH = "$onPath;$env:PATH"       # the installer runs as a child process with this PATH
+        try {
+            $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc5'))
+            Assert ($code -in 0, 10 -and -not (Test-Path $pmDir)) "plain upgrade with PresentMon on PATH turned frame capture back on: exit $code"
+            Assert ((Read-WtfManifest -Path $manifest).settings.frameCaptureChoice -eq 'off') 'choice no longer off'
+            $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-FrameCapture', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-fc6'))
+            $rec = (Read-WtfManifest -Path $manifest).settings.frameCapture
+            Assert ($code -in 0, 10 -and (Test-Path $pmExe)) "on again: exit $code"
+            Assert ($rec.source -eq (Join-Path $onPath 'PresentMon.exe') -and $rec.sha256 -eq (Get-FileHash $pmExe).Hash) "record: $($rec | ConvertTo-Json -Compress)"
+        } finally { $env:PATH = $oldPath }
+        'stayed off; on again from the copy on PATH (recorded as its source)'
     }
     Test-Step 'uninstall removes everything it installed' {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
@@ -352,6 +455,7 @@ try {
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'))) 'frame capture folder still exists'
+        Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'exit 0'
     }

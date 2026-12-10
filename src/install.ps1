@@ -186,8 +186,10 @@ try {
     if ($Interactive -or ($nothingChosen -and -not $NonInteractive -and (Test-TuiAvailable))) {
         $cur = @{}
         foreach ($k in $MyInvocation.MyCommand.Parameters.Keys) { $cur[$k] = Get-Variable -Name $k -ValueOnly -ErrorAction SilentlyContinue }
-        # Frame capture is preselected when PresentMon is already on this PC (nothing to download).
-        if (-not $PSBoundParameters.ContainsKey('FrameCapture') -and (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir))) { $cur.FrameCapture = [switch]$true }
+        # Frame capture: as recorded (turned off stays off); with nothing recorded, preselected when PresentMon is already on this PC.
+        if (-not $PSBoundParameters.ContainsKey('FrameCapture')) {
+            $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
+        }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
         if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
@@ -207,7 +209,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'FrameCapture', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -501,14 +503,23 @@ try {
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
     & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
-    # Exact frame capture: on with -FrameCapture, and when PresentMon's console app is already on this PC (unless
-    # -FrameCapture:$false). The dashboard's exact columns are there only with it.
-    $pmFound = Find-PresentMonConsole -InstallRoot $InstallRoot
-    $useCapture = if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { [bool]$FrameCapture -or [bool]$pmFound }   # upgrades: recorded
-    if ($useCapture -and $pmFound -and $pmFound.Source -eq 'existing') { Info "PresentMon found at $($pmFound.Path): used for exact benchmark frame capture (copied to an administrators-only folder)" }
+    # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
+    # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
+    $pmExisting = Find-PresentMonConsole -InstallRoot $InstallRoot -ExistingOnly
+    $pmInstalled = Test-Path -LiteralPath (Join-Path (Get-FrameCaptureDirectory -InstallRoot $InstallRoot) 'PresentMon.exe')
+    $useCapture = Get-FrameCaptureChoice -Requested $(if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { $null }) `
+        -Settings $(if ($manifest) { $manifest.settings }) -Found ($pmExisting -or $pmInstalled)
+    if ($useCapture -and $pmExisting) { Info "PresentMon found at $($pmExisting.Path): used for exact benchmark frame capture (copied to an administrators-only folder)" }
+    # The dashboard's exact columns: with frame capture, and kept once it has been set up on this install, so
+    # earlier exact results stay visible after it is turned off (set again below if setting it up fails).
+    $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
-    & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
-        -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$useCapture -Datasource $GrafanaDatasource
+    $newDashboard = {
+        param([bool]$Exact)
+        & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
+            -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$Exact -Datasource $GrafanaDatasource -HwinfoInterval $HwinfoInterval
+    }
+    & $newDashboard ($useCapture -or $wasCapture)
     $caseFile = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -ne 'None') {
         & (Join-Path $Scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $dashProfiles -OutFile $caseFile -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $GrafanaDatasource
@@ -528,9 +539,9 @@ try {
     if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
     if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
     Planned "copy binaries to $InstallDir and the config to $installedConf"
-    if ($useCapture -and -not ($pmFound -and $pmFound.Source -eq 'installed')) {
-        Planned "frame capture: $(if ($pmFound) { "copy $($pmFound.Path)" } else { "download Intel PresentMon $((Get-WtfDependency 'presentmon').version) (SHA-256 and signature verified)" }) to $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot)"
-    } elseif (-not $useCapture -and $pmFound -and $pmFound.Source -eq 'installed') { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
+    if ($useCapture) {
+        Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
+    } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
@@ -580,7 +591,7 @@ try {
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
             InstallRootExisted = (Test-Path -LiteralPath $InstallRoot); StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
-            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{} }
+            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null }
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
@@ -594,7 +605,8 @@ try {
         # Journal: if this process dies mid-way (power loss, killed), the next run finds it and says what to do.
         Write-RestrictedFile -Path $journalPath -Content (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
             startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
-            installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted }))
+            installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted
+            frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous" }))   # put back by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
@@ -619,19 +631,32 @@ try {
         foreach ($x in @($trust | Where-Object Scope -eq 'ancestor')) { Write-Warning "$($x.Path): $($x.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses; restrict that folder's permissions." }
         Ok "Installed to $InstallDir; config $installedConf; $(if ($trust.Count) { "$($trust.Count) permission warning(s)" } else { 'every file the service uses is admin-only' })"
 
-        # Frame capture: not needed for collecting, so a failure is a warning (benchmarks then have sampled FPS only).
-        $pmPath = $null; $pmDir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
-        if ($useCapture) {
+        # Frame capture: part of the transaction (the previous folder is kept until the commit and put back on a
+        # rollback). Not needed for collecting, so if it cannot be set up the install goes on without it: the
+        # previous state is restored, it is reported, and the dashboard and manifest say what is really there.
+        $pmRecord = $null
+        $prevRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture'] -and $manifest.settings.frameCapture -and $manifest.settings.frameCapture -isnot [string]) { $manifest.settings.frameCapture } else { $null }
+        try {
+            $transaction.FrameCapture = $null
+            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $useCapture -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl')
+            $transaction.FrameCapture = $step
+            $pmRecord = $step.Record
+            if ($step.Message) { Ok "Frame capture: $($step.Message)" }
+        } catch {
+            $err = $_.Exception.Message
+            $pmDir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
+            # Whatever the step did is undone at once; the step object is lost with the exception, so from the folders.
             try {
-                $src = if ($pmFound -and $pmFound.Source -eq 'existing') { $pmFound.Path } else { $null }
-                $pmi = if ($pmFound -and $pmFound.Source -eq 'installed') { [pscustomobject]@{ Path = $pmFound.Path; From = 'installed' } }
-                       else { Install-PresentMonConsole -InstallRoot $InstallRoot -SourcePath $src -DownloadDirectory (Join-Path $stage 'dl') }
-                $pmPath = $pmi.Path
-                Ok "Frame capture: $pmPath ($(switch ($pmi.From) { 'installed' { 'unchanged' } 'download' { "PresentMon $($pmi.Version), SHA-256 verified, signed by Intel" } default { "copied from $($pmi.From), signed by Intel" } }))"
-            } catch { Write-Warning "Frame capture was not set up: $($_.Exception.Message). Benchmarks will have sampled FPS only; run again to retry." }
-        } elseif (Test-Path -LiteralPath $pmDir) {
-            try { Remove-SafePath -Path $pmDir -Under @($InstallRoot); Ok "Frame capture removed ($pmDir)" } catch { Write-Warning "Could not remove ${pmDir}: $($_.Exception.Message)" }
+                if (Test-Path -LiteralPath "$pmDir.previous") {
+                    if (Test-Path -LiteralPath $pmDir) { Remove-SafePath -Path $pmDir -Under @($InstallRoot) }
+                    [IO.Directory]::Move("$pmDir.previous", $pmDir)
+                } elseif (-not $pmInstalled -and (Test-Path -LiteralPath $pmDir)) { Remove-SafePath -Path $pmDir -Under @($InstallRoot) }
+            } catch { Write-Warning "Could not restore ${pmDir}: $($_.Exception.Message)" }
+            $pmRecord = if ((Test-Path -LiteralPath (Join-Path $pmDir 'PresentMon.exe')) -and $prevRecord) { $prevRecord } else { $null }
+            Write-Warning "Frame capture was not $(if ($useCapture) { 'set up' } else { 'removed' }): $err. $(if ($pmRecord) { 'The previous copy stays in use.' } elseif ($useCapture) { 'Benchmarks will have sampled FPS only; run again to retry.' })"
         }
+        $exactColumns = [bool]$pmRecord -or $wasCapture
+        if ($exactColumns -ne ($useCapture -or $wasCapture)) { & $newDashboard $exactColumns; Info 'Dashboard generated again, without the exact benchmark columns (no frame capture)' }
 
         if ($Tray) {
             # Nothing privileged: public files only (users read, administrators change) and a task that
@@ -742,7 +767,9 @@ try {
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            frameCapture = $pmPath     # the PresentMon copy Start-Benchmark.ps1 captures with ($null: off)
+            frameCapture = $pmRecord   # the PresentMon copy benchmarks capture with: path, version, sha256, source ('download' or the copy on this PC); $null: none
+            frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
+            exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
@@ -768,6 +795,7 @@ try {
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
+        if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
             # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
@@ -800,6 +828,7 @@ try {
                     else { Info "Restored the '$ServiceName' service settings (binary, start mode, account, description, recovery actions)" }
                 }
             } catch { $rbErrors += "service: $_" }
+            try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
             try {
                 if ($transaction.Backup) {
                     foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {

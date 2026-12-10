@@ -1,7 +1,7 @@
 # Benchmark sessions: a named, timed run (usually a game benchmark or a fixed route) whose results
 # are stored locally and in InfluxDB, so runs before/after a change can be compared.
 #
-# Exact frame statistics need a PresentMon CSV capture of every frame (Start-Benchmark -PresentMonPath).
+# Exact frame statistics need a PresentMon CSV capture of every frame (frame capture: FrameCapture.psm1).
 # Without it, FPS values come from HWiNFO's sampled PresentMon sensor and are labelled "sampled".
 #
 # Definitions (frame times in ms, one per presented frame):
@@ -38,16 +38,21 @@ function Get-FrameTimeStats {
     the slowest 1% of frames), so values are comparable between sessions of this tool, not across tools.
     #>
     param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$FrameTimesMs, [double]$MaxFrameTimeMs = 10000)
-    $valid = @($FrameTimesMs | Where-Object { $_ -gt 0 })
-    $ft = @(if ($MaxFrameTimeMs -gt 0) { $valid | Where-Object { $_ -le $MaxFrameTimeMs } } else { $valid })
-    $excluded = @(if ($MaxFrameTimeMs -gt 0) { $valid | Where-Object { $_ -gt $MaxFrameTimeMs } })
-    if ($ft.Count -lt 2) { return $null }
-    $sorted = [double[]]($ft | Sort-Object)
-    $total = ($ft | Measure-Object -Sum).Sum
+    # Loops over arrays, not the pipeline: a long capture has millions of frames.
+    $keep = New-Object System.Collections.Generic.List[double]; $excluded = New-Object System.Collections.Generic.List[double]; $nValid = 0; $total = 0.0
+    foreach ($x in $FrameTimesMs) {
+        if (-not ($x -gt 0)) { continue }
+        $nValid++
+        if ($MaxFrameTimeMs -gt 0 -and $x -gt $MaxFrameTimeMs) { $excluded.Add($x) } else { $keep.Add($x); $total += $x }
+    }
+    if ($keep.Count -lt 2) { return $null }
+    $ft = $keep.ToArray()
+    $sorted = $keep.ToArray(); [Array]::Sort($sorted)
     $median = Get-Percentile $sorted 50
     $p99 = Get-Percentile $sorted 99
     $p999 = Get-Percentile $sorted 99.9
     $stutterLimit = [math]::Max(25, 2.5 * $median)
+    $stutters = 0; foreach ($x in $ft) { if ($x -gt $stutterLimit) { $stutters++ } }
     $r = [ordered]@{
         frames              = $ft.Count
         capture_duration_s  = [math]::Round($total / 1000, 2)      # time covered by the frames used (not the session length)
@@ -58,65 +63,117 @@ function Get-FrameTimeStats {
         frametime_p50_ms    = [math]::Round($median, 3)
         frametime_p99_ms    = [math]::Round($p99, 3)
         frametime_max_ms    = [math]::Round($sorted[-1], 3)
-        stutters            = @($ft | Where-Object { $_ -gt $stutterLimit }).Count
-        frames_invalid      = $FrameTimesMs.Count - $valid.Count
+        stutters            = $stutters
+        frames_invalid      = $FrameTimesMs.Count - $nValid
         frames_excluded     = $excluded.Count
     }
-    if ($excluded.Count) { $r['excluded_max_ms'] = [math]::Round(($excluded | Measure-Object -Maximum).Maximum, 1) }
+    if ($excluded.Count) { $r['excluded_max_ms'] = [math]::Round([System.Linq.Enumerable]::Max([double[]]$excluded.ToArray()), 1) }
     $r
 }
 
 function Test-BenchmarkCaptureProcess {
     <#
     Is $Process (or $null) the PresentMon this session started? Windows reuses process ids, so the
-    id alone is not proof: the executable path and start time must match what was recorded.
+    id alone is not proof: it must run the session's own copy (-ExpectedPath, from the session id:
+    Get-BenchmarkCapture, never a path from the session file) and have started at -StartUtc.
     Returns @{ Ours; Reason }.
     #>
-    param($Process, [Parameter(Mandatory)]$Recorded)
+    param($Process, [Parameter(Mandatory)][string]$ExpectedPath, $StartUtc)
     if (-not $Process) { return @{ Ours = $false; Reason = 'not running' } }
-    if (-not $Recorded.PSObject.Properties['startUtc'] -or -not $Recorded.startUtc) { return @{ Ours = $false; Reason = 'no start time recorded (session from an older version): not touching it' } }
+    if (-not $StartUtc) { return @{ Ours = $false; Reason = 'no start time recorded: not touching it' } }
     $path = try { $Process.Path } catch { $null }
-    if (-not $path -or [IO.Path]::GetFullPath($path) -ine [IO.Path]::GetFullPath($Recorded.path)) { return @{ Ours = $false; Reason = "pid $($Process.Id) is now '$path'" } }
+    if (-not $path -or [IO.Path]::GetFullPath($path) -ine [IO.Path]::GetFullPath($ExpectedPath)) { return @{ Ours = $false; Reason = "pid $($Process.Id) is '$path', not this session's PresentMon" } }
     $started = try { $Process.StartTime.ToUniversalTime() } catch { $null }
-    $want = [DateTimeOffset]::Parse("$($Recorded.startUtc)", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+    $want = if ($StartUtc -is [datetime]) { $StartUtc.ToUniversalTime() } else { [DateTimeOffset]::Parse("$StartUtc", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime }
     if (-not $started -or [math]::Abs(($started - $want).TotalSeconds) -gt 2) { return @{ Ours = $false; Reason = "pid $($Process.Id) started at $started, not $want (id reused)" } }
     @{ Ours = $true; Reason = '' }
 }
-function Get-PresentMonCsvApp {
+
+function Split-CsvLine([string]$Line) {
+    # One CSV line into fields; quotes only where PresentMon needs them (a name with a comma).
+    if ($Line.IndexOf('"') -lt 0) { return $Line.Split(',') }
+    $f = New-Object System.Collections.Generic.List[string]; $sb = New-Object Text.StringBuilder; $q = $false
+    for ($i = 0; $i -lt $Line.Length; $i++) {
+        $c = $Line[$i]
+        if ($q) {
+            if ($c -eq '"') { if ($i + 1 -lt $Line.Length -and $Line[$i + 1] -eq '"') { [void]$sb.Append('"'); $i++ } else { $q = $false } }
+            else { [void]$sb.Append($c) }
+        } elseif ($c -eq '"') { $q = $true }
+        elseif ($c -eq ',') { $f.Add($sb.ToString()); [void]$sb.Clear() }
+        else { [void]$sb.Append($c) }
+    }
+    $f.Add($sb.ToString())
+    $f.ToArray()
+}
+
+function Read-PresentMonCapture {
     <#
-    The application with the most frames in a PresentMon CSV, leaving out names matching
-    ^(-ExcludePattern)$ (desktop apps, browsers, launchers: Get-DefaultPresentMonExclude). For a capture
-    of every process, made when no game was named. $null if none is left.
+    One application's frame times from a PresentMon CSV, read once as a stream: a long capture of every
+    process has millions of rows, and only frame times (8 bytes each) are kept, per stream.
+    The application: -ProcessName, or else the one with the most frames, leaving out names matching
+    ^(-ExcludePattern)$ (desktop apps, browsers, launchers). Within it, the stream (process id and
+    swap chain) with the most frames: frames of different windows or processes are never mixed.
+    Supports PresentMon 2.x (MsBetweenPresents, or FrameTime) and 1.x (MsBetweenPresents).
+    Returns @{ App; FrameTimesMs; AppFrames; Streams; StreamFrames; RunnerUp; RunnerUpFrames; Rows;
+    RowsSkipped (incomplete lines: an interrupted capture's last line) }; App is $null when no
+    application is left.
     #>
-    param([Parameter(Mandatory)][string]$Path, [string]$ExcludePattern)
-    $rows = @(Import-Csv -LiteralPath $Path)
-    if (-not $rows.Count) { return $null }
-    $appCol = @('Application', 'ProcessName') | Where-Object { $_ -in $rows[0].PSObject.Properties.Name } | Select-Object -First 1
-    if (-not $appCol) { return $null }
-    $top = $rows | ForEach-Object { $_.$appCol -replace '\.exe$', '' } | Where-Object { $_ -and -not ($ExcludePattern -and $_ -match "^($ExcludePattern)$") } |
-        Group-Object | Sort-Object Count -Descending | Select-Object -First 1
-    if ($top) { $top.Name } else { $null }
+    param([Parameter(Mandatory)][string]$Path, [string]$ProcessName, [string]$ExcludePattern)
+    $out = [pscustomobject]@{ App = $null; FrameTimesMs = [double[]]@(); AppFrames = 0L; Streams = 0; StreamFrames = 0L; RunnerUp = $null; RunnerUpFrames = 0L; Rows = 0L; RowsSkipped = 0L }
+    # Hashtables and -as: method calls with [ref] arguments (TryGetValue, TryParse) are many times slower in PowerShell 7.
+    $streams = @{}; $appOf = @{}         # case-insensitive keys
+    $r = New-Object IO.StreamReader -ArgumentList $Path, (New-Object Text.UTF8Encoding $false), $true, 1048576
+    try {
+        $header = $r.ReadLine()
+        if (-not $header) { return $out }
+        $cols = [string[]]@(Split-CsvLine $header)
+        $find = { param([string[]]$names) foreach ($x in $names) { $i = [array]::IndexOf($cols, $x); if ($i -ge 0) { return $i } }; -1 }
+        $ftCol = & $find @('MsBetweenPresents', 'FrameTime', 'msBetweenPresents')
+        if ($ftCol -lt 0) { throw "$Path has no frame-time column (expected MsBetweenPresents or FrameTime)." }
+        $appCol = & $find @('Application', 'ProcessName'); $pidCol = & $find @('ProcessID'); $scCol = & $find @('SwapChainAddress')
+        $n = $cols.Count; $rows = 0L; $skipped = 0L
+        while ($null -ne ($line = $r.ReadLine())) {
+            if ($line.Length -eq 0) { continue }
+            $f = if ($line.IndexOf('"') -lt 0) { $line.Split(',') } else { Split-CsvLine $line }
+            if ($f.Count -lt $n) { $skipped++; continue }
+            $rows++
+            $k = $(if ($appCol -ge 0) { $f[$appCol] }) + '|' + $(if ($pidCol -ge 0) { $f[$pidCol] }) + '|' + $(if ($scCol -ge 0) { $f[$scCol] })
+            $list = $streams[$k]
+            if ($null -eq $list) {
+                $list = New-Object System.Collections.Generic.List[double]; $streams[$k] = $list
+                $a = if ($appCol -ge 0) { $f[$appCol] } else { '' }
+                if ($a.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { $a = $a.Substring(0, $a.Length - 4) }
+                $appOf[$k] = $a
+            }
+            $v = $f[$ftCol] -as [double]          # culture-invariant, like PresentMon's CSV
+            if ($null -ne $v) { $list.Add($v) }
+        }
+    } finally { $r.Dispose() }
+    $out.Rows = $rows; $out.RowsSkipped = $skipped
+    $apps = @{}
+    foreach ($k in $streams.Keys) { $a = $appOf[$k]; $apps[$a] = $streams[$k].Count + $(if ($apps.ContainsKey($a)) { $apps[$a] } else { 0 }) }
+    $rx = if ($ExcludePattern) { New-Object regex ("^($ExcludePattern)$", 'IgnoreCase') } else { $null }
+    if ($ProcessName) {
+        $want = $ProcessName -replace '\.exe$', ''
+        $out.App = @($apps.Keys | Where-Object { $_ -ieq $want })[0]
+    } else {
+        $ranked = @($apps.GetEnumerator() | Where-Object { -not $rx -or -not $rx.IsMatch($_.Key) } | Sort-Object { $_.Value } -Descending)
+        if ($ranked.Count) { $out.App = $ranked[0].Key }
+        if ($ranked.Count -gt 1) { $out.RunnerUp = $ranked[1].Key; $out.RunnerUpFrames = [long]$ranked[1].Value }
+    }
+    if ($null -eq $out.App) { return $out }
+    $mine = @($streams.Keys | Where-Object { $appOf[$_] -ieq $out.App } | Sort-Object { $streams[$_].Count } -Descending)
+    $out.AppFrames = [long]$apps[$out.App]; $out.Streams = $mine.Count; $out.StreamFrames = [long]$streams[$mine[0]].Count
+    $out.FrameTimesMs = $streams[$mine[0]].ToArray()
+    $out
 }
 function Read-PresentMonCsv {
     <#
-    Frame times (ms) from a PresentMon CSV. Supports PresentMon 1.x (MsBetweenPresents) and 2.x
-    (FrameTime, or MsBetweenPresents with --v1_metrics). -ProcessName keeps one application
-    (the CSV may contain several); default = the application with the most frames.
+    Frame times (ms) from a PresentMon CSV: -ProcessName's, or the application with the most frames
+    (one stream of it: see Read-PresentMonCapture).
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$ProcessName)
-    $rows = @(Import-Csv -LiteralPath $Path)
-    if (-not $rows.Count) { return @() }
-    $cols = $rows[0].PSObject.Properties.Name
-    $col = @('MsBetweenPresents', 'FrameTime', 'msBetweenPresents') | Where-Object { $_ -in $cols } | Select-Object -First 1
-    if (-not $col) { throw "$Path has no frame-time column (expected MsBetweenPresents or FrameTime)." }
-    $appCol = @('Application', 'ProcessName') | Where-Object { $_ -in $cols } | Select-Object -First 1
-    if ($appCol) {
-        $app = if ($ProcessName) { $ProcessName -replace '\.exe$', '' } else {
-            ($rows | Group-Object $appCol | Sort-Object Count -Descending | Select-Object -First 1).Name -replace '\.exe$', '' }
-        $rows = @($rows | Where-Object { ($_.$appCol -replace '\.exe$', '') -ieq $app })
-    }
-    $inv = [Globalization.CultureInfo]::InvariantCulture
-    [double[]]@($rows | ForEach-Object { $v = 0.0; if ([double]::TryParse($_.$col, [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { $v } })
+    (Read-PresentMonCapture -Path $Path -ProcessName $ProcessName).FrameTimesMs
 }
 
 function Get-BenchmarkSessionRoot { $script:SessionRoot }
@@ -152,12 +209,29 @@ function ConvertTo-BenchmarkSpanLine {
 
 function New-BenchmarkSessionId([string]$Name, [datetime]$Start) {
     $slug = ($Name -replace '[^A-Za-z0-9]+', '-').Trim('-').ToLower()
-    if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40) }
+    if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40).TrimEnd('-') }
     '{0:yyyyMMdd-HHmmss}-{1}' -f $Start, $(if ($slug) { $slug } else { 'run' })
+}
+
+function Find-BenchmarkSessionPathProblem {
+    <#
+    Why the session folder of $Id must not be used, or $null: the benchmark scripts run elevated and
+    read and write it, so a junction or link anywhere from the wintelefluxana folder in the profile
+    down to session.json (which could send an elevated write anywhere) is refused.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [string]$Root = $script:SessionRoot)
+    if (-not (Test-BenchmarkSessionId $Id)) { return "'$Id' is not a benchmark session id" }
+    $dir = Join-Path $Root $Id
+    foreach ($p in @((Split-Path -Parent $Root), $Root, $dir, (Join-Path $dir 'session.json'))) {
+        if (([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) -and ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint)) { return "$p is a link or junction" }
+    }
+    $null
 }
 
 function Save-BenchmarkSession {
     param([Parameter(Mandatory)]$Session, [string]$Root = $script:SessionRoot)
+    $why = Find-BenchmarkSessionPathProblem -Id "$($Session.id)" -Root $Root
+    if ($why) { throw "Not saving the session: $why." }
     $dir = Join-Path $Root $Session.id
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Write-Utf8File -Path (Join-Path $dir 'session.json') -Content ($Session | ConvertTo-Json -Depth 8)   # atomic: never a half-written session
@@ -168,9 +242,15 @@ function Get-BenchmarkSession {
     <# Sessions saved on this PC, newest first. -Id accepts an id, a unique id prefix, or 'latest'. #>
     param([string]$Id, [string]$Name, [string]$Root = $script:SessionRoot, [switch]$Active)
     if (-not (Test-Path -LiteralPath $Root)) { return @() }
+    # Only folders named by a valid id, reached through no link, whose session.json has that id.
     $all = @(Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name -Descending | ForEach-Object {
+        $why = Find-BenchmarkSessionPathProblem -Id $_.Name -Root $Root
         $f = Join-Path $_.FullName 'session.json'
-        if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json }
+        if ($why) { Write-Verbose "Skipping $($_.FullName): $why" }
+        elseif (Test-Path -LiteralPath $f) {
+            $s = try { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Write-Verbose "Skipping ${f}: $_"; $null }
+            if ($s -and $s.PSObject.Properties['id'] -and "$($s.id)" -ceq $_.Name) { $s } elseif ($s) { Write-Verbose "Skipping ${f}: its id is not its folder's name" }
+        }
     })
     if ($Active) { $all = @($all | Where-Object { $_.status -eq 'running' }) }
     if ($Name) { $all = @($all | Where-Object { $_.name -like $Name }) }
@@ -349,5 +429,5 @@ function Compare-BenchmarkResult {
 }
 
 Export-ModuleMember -Function ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
-    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Get-PresentMonCsvApp,
+    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess

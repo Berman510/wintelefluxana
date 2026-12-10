@@ -536,7 +536,7 @@ Other useful parameters:
 | `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
-| `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC, else downloaded and verified; adds the exact columns to the benchmark table. Off by default; recorded; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
+| `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send the dashboards to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). Neither credential is stored. |
@@ -633,8 +633,9 @@ and choose, or:
 
 Only what the manifest records is removed, and only if it still matches (a service is removed only
 if it still runs the recorded program). The Telegraf config with the credentials is always deleted.
-The frame-capture copy of PresentMon is removed; a PresentMon or HWiNFO you installed yourself is
-not (HWiNFO is never removed).
+The frame-capture copy of PresentMon and the raw benchmark captures
+(`C:\ProgramData\wintelefluxana\captures`) are removed; the benchmark results stay in the sessions.
+A PresentMon or HWiNFO you installed yourself is not (HWiNFO is never removed).
 Data in a remote InfluxDB and dashboards in a remote Grafana are never touched.
 
 HWiNFO is never uninstalled, even if the installer installed it: other programs (fan control,

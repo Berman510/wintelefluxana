@@ -134,6 +134,9 @@ Next (added 2026-12-09), in order:
 **Done for 1.8.0 (added 2026-12-09): accounts and an organization just for wintelefluxana.** The installation guide strongly recommends them, with the steps for a Grafana organization of its own (its datasource, a service account that is Admin there only, so the kiosk link's Admin role never covers anyone else's dashboards). The wizard says so where it asks for the InfluxDB and Grafana accounts; the connection check reports the organization, and the installer and wizard recommend one of its own when the dashboards would go to Grafana's first organization. The guide also lists what wintelefluxana changes in Grafana (its dashboards and the kiosk link, never users, datasources, organization settings or home dashboards). Checked on Grafana 13.3.2: a service account made in a second organization reports it, may share, and the check passes.
 
 **Done for 1.8.0 (added 2026-12-09): exact benchmark FPS from the installer.** The benchmark table's exact columns were always empty: they need a PresentMon capture of every frame, which only `Start-Benchmark.ps1 -PresentMonPath` made, with a PresentMon the user had to download, and never from the tray. Now `-FrameCapture` (a wizard option, off by default) sets up Intel's PresentMon console app: a copy already on the PC (WinGet, PATH; Intel-signed) is used, else the pinned 2.6.1 is downloaded (SHA-256 and signature verified); either way copied into an admin-only folder. Every benchmark then captures, from the tray too, with or without a game name. The dashboard's exact columns are generated only with it. Also: the table's dates in one format, column widths that fit, sampled columns first. Checked: a real 8 s capture with 2.6.1 on this PC (the game found among launcher, dwm and Discord frames); the lifecycle test installs, captures, keeps, removes and uninstalls it on the CI runner.
+Hardened after review (2026-12-09): the elevated benchmark never runs a program or reads a capture named in the user-writable session file (each session copies PresentMon into its own admin-only capture folder, found from the validated session id; links in the session folder are refused); one application for the exact and the sampled values, the busiest stream only, with notes for ambiguous attribution and incomplete captures; the CSV read as a stream (about 3 s per million rows), a capture time limit and a free-space check; setting up or removing it is part of the install transaction (rolled back with it, recovered after a killed run); the manifest records version, SHA-256 and source, and upgrades replace the copy only when its source changed; an unsupported version is refused; the choice is recorded (off stays off); the dashboard's exact columns follow what was really installed and stay once it was. The lifecycle test now measures real frames of a test window without a game name, plants a tampered session file and a junction, fails upgrades that turn it on and off, and keeps it off with PresentMon on PATH.
+
+**Done for 1.8.0 (added 2026-12-09): one game per FPS stat.** With several games in the range, the overview's Game FPS and 1% low stats showed one small value per game (and any other app HWiNFO's PresentMon sensor saw). Each now shows one value, for the game played longest in the range, named under it; a new **Games in this range** table lists every game, longest first, with time played, average FPS and 1% low. Checked in Grafana 13.3.2 with three games over three hours (plus excluded desktop apps).
 Later: **keep the pinned downloads current**: Dependabot reads only the Actions and Compose files, not `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, Gitleaks); a weekly workflow that compares each pin with its latest upstream release and opens an issue or PR (hash verified, CI decides) would close that gap. Also later: alert rules set up by the installer (`-GrafanaAlerts` for `-Local`: the rules file in Grafana's provisioning folder, an optional contact point such as a Home Assistant webhook, "HWiNFO data stopped" left out with HWiNFO Free; the rules exist today in `scripts\New-GrafanaAlerts.ps1` but are never installed); `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries as write access (their mask includes `Modify`, which contains the read bits: stricter than needed, not unsafe; `get.ps1` uses the exact write bits); R2-10 multi-host consistency; R2-11.3 screenshot packaging and a case display screenshot; a test of uninstalling next to another Telegraf service; P4: comparison dashboard, minidump metadata, more alerts, the R2-16 rebrand review.
 
 ### System tray app (planned)
@@ -187,6 +190,10 @@ prerequisite wintelefluxana cannot install or license for the user: a separate i
 unattended use beyond the free version's 12-hour shared-memory limit. 2.0 replaces it as the default sensor
 source. A major version because the measurements, the hardware profile and every dashboard query change.
 
+**Kept as they are:** Telegraf as the collector framework (its buffering, outage handling, inputs and
+outputs), InfluxDB as the history and Grafana for dashboards and alerts. They are why the data survives
+outages and can be read from anywhere; 2.0 changes where sensor readings come from, not that pipeline.
+
 **Scope (decided 2026-12-09):** wintelefluxana captures and keeps the PC's telemetry and events as history,
 for observability that leads to successful troubleshooting. Every 2.0 item is judged by that. Not planned:
 in-game overlays, desktop widgets, per-app internet tracking or other live-only views (an overlay maybe much
@@ -219,9 +226,17 @@ later, as its own decision).
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
-   alerts, benchmarks and the case display do not care which source runs. History before 2.0 stays readable:
-   either a one-time conversion in InfluxDB, or dashboards that read both for a transition period (decide in
-   phase 1 by data size).
+   alerts, benchmarks and the case display do not care which source runs.
+   **History from 1.x stays usable through the change**, which is the point of the project:
+   - the 1.x `hwinfo` measurement is never deleted or rewritten in place by an upgrade;
+   - a published mapping from each 1.x HWiNFO sensor and reading name to the new schema (per GPU, drive and
+     board), with the readings that have no equivalent listed;
+   - dashboards for a transition period read both (the new schema, and 1.x data through the mapping) so a
+     time range across the upgrade has no gap, then an optional, resumable conversion of old data into the
+     new schema (dry run first; decided in phase 1 by data size and InfluxDB version);
+   - benchmark sessions and their comparisons keep working across the change: results record which source
+     measured them, and a comparison across sources says so;
+   - tests: the same synthetic history queried through the 1.x and 2.0 dashboards gives the same values.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so

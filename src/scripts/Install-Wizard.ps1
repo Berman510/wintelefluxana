@@ -50,6 +50,7 @@ function Invoke-InstallWizard {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
+        $Current['FrameCapture'] = [switch](Get-FrameCaptureChoice -Settings $s -Found ($s -and $s.PSObject.Properties['frameCapture'] -and $s.frameCapture))
         $r.Upgrade = [switch]$true
         $mode = if ($Manifest.mode -eq 'local') { 'local' } else { 'remote' }
     }

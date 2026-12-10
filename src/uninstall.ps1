@@ -5,7 +5,8 @@ Removes what wintelefluxana installed on this PC, using the install manifest
 
 .DESCRIPTION
 Removed: the wintelefluxana Telegraf service, its program folder, its config (which holds the
-InfluxDB credentials), logs and backups; the frame-capture copy of PresentMon (-FrameCapture);
+InfluxDB credentials), logs and backups; the frame-capture copy of PresentMon (-FrameCapture) and the
+raw benchmark captures (%ProgramData%\wintelefluxana\captures; the results stay in the sessions);
 for a -Local install also the InfluxDB/Grafana scheduled tasks, their firewall rule and their
 program folders. A PresentMon installed separately is never removed, nor is HWiNFO.
 
@@ -137,7 +138,11 @@ try {
             Remove-Folder $m.paths.localGrafana @($installRoot) 'local Grafana program files'
             Remove-Folder $m.paths.trayDir @($installRoot) 'tray program files'
             # Frame capture: only the copy in our own folder; a PresentMon that was on the PC before stays where it was.
-            if ($installRoot) { Remove-Folder (Join-Path $installRoot 'presentmon') @($installRoot) 'frame capture (PresentMon copy)' }
+            if ($installRoot) {
+                Remove-Folder (Join-Path $installRoot 'presentmon') @($installRoot) 'frame capture (PresentMon copy)'
+                Remove-Folder (Join-Path $installRoot 'presentmon.previous') @($installRoot) 'frame capture kept by an unfinished upgrade'
+            }
+            if ($dataRoot) { Remove-Folder (Join-Path $dataRoot 'captures') @($dataRoot) 'raw benchmark frame captures' }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.

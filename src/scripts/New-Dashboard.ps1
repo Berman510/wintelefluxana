@@ -33,7 +33,8 @@ param(
     [switch]$PresentMon,     # keep the gaming panels even if no profile has PresentMon data
     [switch]$FrameCapture,   # benchmarks capture every frame (install.ps1 -FrameCapture): add the exact FPS and frame-time columns
     [string]$Datasource = 'PC Metrics',   # Grafana datasource selected by default in the InfluxDB dropdown
-    [ValidateRange(1, 3600)][int]$CollectionIntervalSeconds = 10    # Telegraf [agent] interval, for the telemetry-coverage stat
+    [ValidateRange(1, 3600)][int]$CollectionIntervalSeconds = 10,   # Telegraf [agent] interval, for the telemetry-coverage stat
+    [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s'  # HWiNFO polling interval (install.ps1 -HwinfoInterval): time played per game
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
@@ -113,12 +114,28 @@ TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature va
 ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
 
 # ======================================================================== 1. OVERVIEW
-StatP 101 'Game FPS (avg, sampled)' 'Average of HWiNFO''s PresentMon framerate samples per game over the selected range. Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
-    Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '$tag_sensorName' $PM
-) 'suffix: FPS' 'red:0,orange:30,green:60' 'mean' 'no game'
-StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, per game. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' @(
-    Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '$tag_sensorName' $PM
-) 'suffix: FPS' 'red:0,orange:30,green:60' 'mean' 'no game'
+# One game per stat, however many were played in the range: the one HWiNFO sampled most (played longest),
+# named under the value. Every game is in "Games in this range" (204) and the FPS graph.
+$GAMENAME = '^PresentMon \[(.+)\.exe\]$'
+function Set-TopGameStat([int]$Id) {
+    $p = (Get-DashboardPanels)["p$Id"]
+    if (-not $p) { return }
+    $p.transformations = @(
+        [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'samples'; desc = $true }) } }
+        [ordered]@{ id = 'limit'; options = [ordered]@{ limitField = 1 } }
+        [ordered]@{ id = 'rowsToFields'; options = [ordered]@{ mappings = @(
+            [ordered]@{ fieldName = 'sensorName'; handlerKey = 'field.name' }, [ordered]@{ fieldName = 'fps'; handlerKey = 'field.value' }, [ordered]@{ fieldName = 'samples'; handlerKey = '__ignore' }, [ordered]@{ fieldName = 'Time'; handlerKey = '__ignore' }) } }
+        [ordered]@{ id = 'renameByRegex'; options = [ordered]@{ regex = $GAMENAME; renamePattern = '$1' } })
+    $p.options.textMode = 'value_and_name'
+}
+StatP 101 'Game FPS (avg, sampled)' 'Average of HWiNFO''s PresentMon framerate samples over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
+    Q "SELECT mean(""other"") AS ""fps"", count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
+Set-TopGameStat 101
+StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' @(
+    Q "SELECT mean(""other"") AS ""fps"", count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
+) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
+Set-TopGameStat 102
 StatP 103 'GPU driver faults' ('GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which.' + $NOTE_COVERAGE) @(
     Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ /^(nvlddmkm|amdkmdag|Display)$/" 'GPU faults'
 ) 'none' 'green:0,red:1'
@@ -195,6 +212,19 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 ) 'amp' 'green:0,orange:8.5,red:9.2' 'lastNotNull' 'n/a'
 
 # ======================================================================== 2. GAMING
+$hwiv = if ($HwinfoInterval -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($HwinfoInterval -match '^(\d+)s$') { [double]$Matches[1] } else { 60 * [double]($HwinfoInterval -replace 'm$', '') }
+$fpsCol = { param($n) Ov 'byName' $n @{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } } }
+TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (from the number of samples, one every $HwinfoInterval), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
+    Q "SELECT count(""other"") * $hwiv / 60 AS ""Played (min)"", mean(""other"") AS ""FPS avg"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+    Q "SELECT mean(""other"") AS ""1% low FPS"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
+) @(
+    (Ov 'byName' 'sensorName' @{ 'displayName' = 'Game'; 'mappings' = @([ordered]@{ type = 'regex'; options = [ordered]@{ pattern = $GAMENAME; result = [ordered]@{ text = '$1'; index = 0 } } }) })
+    (Ov 'byName' 'Played (min)' @{ 'unit' = 'suffix: min'; 'decimals' = 0 })
+    (& $fpsCol 'FPS avg'), (& $fpsCol '1% low FPS')
+) @(
+    [ordered]@{ id = 'merge'; options = [ordered]@{} }
+    [ordered]@{ id = 'organize'; options = [ordered]@{ excludeByName = [ordered]@{ Time = $true }; indexByName = [ordered]@{ sensorName = 0; 'Played (min)' = 1; 'FPS avg' = 2; '1% low FPS' = 3 } } }
+    [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'Played (min)'; desc = $true }) } })
 $gameTs = TSCustom 'line' 10 'none' 15000 'auto'
 TS 201 'FPS (per game, sampled)' 'HWiNFO PresentMon framerate per game (each point is HWiNFO''s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO''s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^Framerate Presented \(avg\)$|^Framerate Presented \(1% low\)$|^Framerate Presented \(0\.1% low\)$|^Framerate Displayed \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
@@ -495,7 +525,7 @@ $layout = @(
     @{ Title = 'Collector & pipeline health - is this PC''s telemetry complete?'; Lines = @(
             @(@(1001, 8, 5), @(1002, 7, 5), @(1003, 3, 5), @(1004, 4, 5), @(1005, 2, 5)),
             @(@(1006, 8, 7), @(1007, 8, 7), @(1008, 8, 7))) }
-    @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
+    @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(, @(204, 24, 6)), @(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = 'GPU'; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(306, 12, 8)), @(@(307, 12, 7), @(308, 12, 7))) }
     @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 12, 8), @(362, 12, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 5), @(367, 8, 5))) }
     @{ Title = 'CPU'; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
