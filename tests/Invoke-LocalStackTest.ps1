@@ -28,6 +28,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\LocalStack.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
 
 $prefix = 'wtf-localtest'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-ls-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -130,6 +131,49 @@ try {
         $summary = Test-Stack -Anonymous
         Assert ($script:points -eq $before + 1) "history not kept across the second run ($before points before, $($script:points) after)"
         "$summary; programs kept ($($made.Count) files, not unpacked again)"
+    }
+    Test-Step '3c+. the install''s Grafana token; a kiosk link without sign-in; edits kept across a dashboard update' {
+        $tokenFile = Join-Path $work 'data\grafana\wintelefluxana-token.txt'
+        Assert (Test-Path $tokenFile) "no token in $tokenFile"
+        $before = Get-Content $tokenFile -Raw
+        $t = Install-Stack -Anonymous; Complete-LocalStack $t
+        Assert ((Get-Content $tokenFile -Raw) -eq $before) 'a working token was replaced on the next run'
+        $c = New-GrafanaConnection -Url $grafana -Root $grafana -Token (ConvertTo-SecureString $before.Trim() -AsPlainText -Force)
+        $check = Test-GrafanaConnection $c -Datasource 'PC Metrics'
+        Assert $check.Ok "token check: $($check.Problems -join ' ')"
+        # Kiosk link: the case display fixed to one PC, opened without any session as a kiosk browser does.
+        $case = Join-Path $work 'case-display.json'; $prof = Join-Path $repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+        & (Join-Path $repo 'src\scripts\New-CaseDisplayDashboard.ps1') -ProfilePath $prof -OutFile $case -Shape Wide 6>$null | Out-Null
+        $gpu = (Get-Content $prof -Raw | ConvertFrom-Json).Gpu.Sensor
+        $k = Publish-KioskDashboard $c -CaseDisplay $case -HostName 'LS-TEST-PC' -Gpu "$gpu" -DatasourceUid $check.DatasourceUid -Version '0.0.0'
+        $tok = ($k.Url -split '/')[-1]
+        $page = $null; try { $page = Invoke-WebRequest -UseBasicParsing -Uri $k.Url -TimeoutSec 15 } catch { $page = $null }
+        Assert ($page -and $page.StatusCode -eq 200) 'the kiosk page did not open without signing in'
+        $model = Invoke-RestMethod "$grafana/api/public/dashboards/$tok" -TimeoutSec 15
+        $p = @($model.dashboard.panels | Where-Object { $_.PSObject.Properties['targets'] -and $_.targets }) | Select-Object -First 1
+        $q = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$grafana/api/public/dashboards/$tok/panels/$($p.id)/query" -ContentType 'application/json' -Headers @{ Origin = $grafana } -TimeoutSec 30 `
+            -Body '{"intervalMs":10000,"maxDataPoints":100,"timeRange":{"from":"now-15m","to":"now","timezone":"browser"}}'
+        Assert ($q.StatusCode -eq 200 -and $q.Content -notmatch '"error"') "kiosk panel query: $($q.StatusCode) $($q.Content)"
+        Assert ((Publish-KioskDashboard $c -CaseDisplay $case -HostName 'LS-TEST-PC' -Gpu "$gpu" -DatasourceUid $check.DatasourceUid -Version '0.0.0').Url -eq $k.Url) 'the kiosk link changed on the next run'
+        # Provisioned from a file: an edit saved in Grafana survives a new file (Keep), and Replace takes the new one.
+        $target = Join-Path $work 'data\grafana\dashboards\wintelefluxana-case.json'
+        Copy-Item $case $target -Force
+        $uid = (Get-Content $case -Raw | ConvertFrom-Json).uid
+        $live = { $r = Invoke-GrafanaApi $c "api/dashboards/uid/$uid"; if ($r.Status -eq 200) { $r.Data.dashboard } }
+        $deadline = (Get-Date).AddSeconds(90); while (-not (& $live) -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
+        Assert ([bool](& $live)) 'Grafana did not load the provisioned file within 90 s'
+        $x = & $live; $x.panels[0].title = 'Mine'
+        $null = Invoke-GrafanaApi $c 'api/dashboards/db' -Method POST -Body @{ dashboard = $x; overwrite = $true; message = 'my edit' }
+        $newFile = Join-Path $work 'case-new.json'; $n = Get-Content $case -Raw | ConvertFrom-Json; $n.description = 'next version'
+        [IO.File]::WriteAllText($newFile, ($n | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
+        $a1 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Keep -Version '0.0.0'
+        Start-Sleep 40      # longer than the provisioner's 30 s
+        Assert ($a1 -eq 'Kept' -and (& $live).panels[0].title -eq 'Mine') "Keep: $a1, title '$((& $live).panels[0].title)'"
+        $a2 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Replace -Version '0.0.0'
+        $deadline = (Get-Date).AddSeconds(60); while ((& $live).description -ne 'next version' -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
+        Assert ($a2 -eq 'Replaced' -and (& $live).description -eq 'next version') "Replace: $a2, description '$((& $live).description)'"
+        Remove-Item $target, $newFile, $case -Force
+        "token kept across runs and accepted; kiosk link opens and queries without a session, same link on the next run; provisioned edit kept (Keep), replaced (Replace)"
     }
     Test-Step '3c. rollback of an upgrade restores the previous tasks (definition and state)' {
         # Before the "upgrade": the InfluxDB task has a definition of its own, the Grafana task is disabled and stopped.

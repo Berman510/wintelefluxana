@@ -72,6 +72,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
 - Optional separate compact case-display dashboard (see below).
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
+- Grafana checked before installing (address behind a proxy such as Home Assistant, token or password, permissions, datasource); a dashboard edited in Grafana is kept, added next to the new one, or replaced on request, on a remote server and locally.
 
 ![Overview dashboard](images/dashboard-overview.png)
 
@@ -236,7 +237,8 @@ See [Alerting](alerting.md) for evaluation windows, provisioning and notificatio
 - Hardware-aware tile selection; configurable tile selection/order and custom UID when generating variants.
 - Wide, Tall and Small layouts for bar displays, portrait screens, small case monitors and tablets; can disable generation with `-CaseDisplay None`.
 - Five-second dashboard refresh and short recent history; Grafana kiosk/autofit URL options for full-screen display.
-- Optional user-context logon task via `Register-CaseDisplay.ps1` to open Microsoft Edge kiosk mode on a selected Windows monitor; manual position override and unregister option.
+- Kiosk link made by the installer: the case display fixed to this PC, shared as a Grafana public dashboard, so a kiosk screen needs no sign-in and nothing else in Grafana is exposed; locally and on a Grafana server (Home Assistant included). Anonymous viewing documented as the fallback.
+- Optional user-context logon task via `Register-CaseDisplay.ps1` to open Microsoft Edge kiosk mode on a selected Windows monitor (the kiosk link by default); manual position override and unregister option.
 - Dashboard shortcut from the optional tray when a URL is configured.
 
 The kiosk dashboard works on displays Windows recognizes as normal monitors, not every proprietary USB case LCD. Physical second-monitor autostart validation is still outstanding. See [Case display](dashboard.md#case-display).

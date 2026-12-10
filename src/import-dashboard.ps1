@@ -63,7 +63,7 @@ if (-not $Connection) {
     if (-not $check.Ok) { throw "Nothing was sent to Grafana: $($check.Problems -join ' ') $manual" }
     Write-Host "Grafana $($check.Version): '$($check.Identity)' may create dashboards and use '$Datasource'" -ForegroundColor Green
 }
-if ($DashboardUpdate -eq 'Ask' -and -not (Test-TuiAvailable)) { $DashboardUpdate = 'Copy' }
+
 
 $version = Get-WtfVersion
 # Links only where Grafana is at the address given: behind a redirecting proxy (the Home Assistant add-on) the
@@ -75,15 +75,7 @@ foreach ($path in $DashboardPath) {
     $folder = if ($state.Exists) { $state.FolderUid } else { $FolderUid }
     $action = 'Replace'
     if ($state.Edited) {
-        $action = $DashboardUpdate
-        if ($action -eq 'Ask') {
-            $who = if ($state.LastBy) { " by $($state.LastBy)" } else { '' }
-            $i = Read-TuiMenu -Title "'$($state.Title)' was edited in Grafana$who (version $($state.Version)). The new one from wintelefluxana ${version}:" -Default 0 -Options @(
-                @{ Label = 'Add it as a separate dashboard'; Description = 'yours stays as it is; compare them, then delete one' },
-                @{ Label = 'Keep mine'; Description = 'the new dashboard is not sent (output folder has it)' },
-                @{ Label = 'Replace mine'; Description = "yours stays in Grafana's version history (version $($state.Version))" })
-            $action = @('Copy', 'Keep', 'Replace')[$(if ($null -eq $i) { 1 } else { $i })]
-        }
+        $action = Select-DashboardUpdate -Title $state.Title -EditedBy $state.LastBy -Version $state.Version -Choice $DashboardUpdate -NewVersion $version
     }
     switch ($action) {
         'Keep' {
@@ -91,10 +83,7 @@ foreach ($path in $DashboardPath) {
             [pscustomobject]@{ Uid = $dash.uid; Action = 'Kept'; Url = $null }
         }
         'Copy' {
-            $copy = $dash | ConvertTo-Json -Depth 100 | ConvertFrom-Json
-            $copy.uid = "$($dash.uid)-new"
-            $copy.title = "$($dash.title) (wintelefluxana $version)"
-            $null = Publish-GrafanaDashboard $Connection -Dashboard $copy -Version $version -FolderUid $folder -Overwrite
+            $copy = Publish-DashboardCopy $Connection -Dashboard $dash -FolderUid $folder -Version $version
             Write-Host "'$($state.Title)' was edited in Grafana, so it was left alone; the new one is '$($copy.title)'$(if (& $link $copy.uid) { ": $(& $link $copy.uid)" })" -ForegroundColor Yellow
             [pscustomobject]@{ Uid = $copy.uid; Action = 'Copied'; Url = (& $link $copy.uid) }
         }

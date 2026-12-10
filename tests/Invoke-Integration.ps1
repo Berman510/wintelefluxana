@@ -486,6 +486,31 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         Remove-Item -LiteralPath $file -Force
         "wrong token and Viewer refused before sending; time range alone not an edit; Keep, Copy (it-edits-new) and Replace (edit kept in history)"
     }
+    $null = Test-Step 'Grafana: kiosk link: the case display fixed to one PC opens and shows its data without a session' -If ([bool]$gImported) -Body {
+        Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
+        $c = New-GrafanaConnection -Url $gurl -Credential (New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force))
+        $check = Test-GrafanaConnection $c
+        Assert ($check.Ok -and $check.CanShare) "admin: ok $($check.Ok), may share $($check.CanShare)"
+        # A public dashboard shows its own time range (the case display: the last 5 minutes), so fresh points first.
+        Write-WtfPoint -Connection $conns['1'].Conn -Lines @(New-FixtureTelemetry -HardwareProfile $hwProfile -HostName $hostName -Minutes 6 -StepSeconds 10 -End (Get-Date))
+        $k = Publish-KioskDashboard $c -CaseDisplay $casePath -HostName $hostName -Gpu "$($hwProfile.Gpu.Sensor)" -DatasourceUid $check.DatasourceUid -Version '0.0.0'
+        $tok = ($k.Url -split '/')[-1]
+        $page = Invoke-WebRequest -UseBasicParsing -Uri $k.Url -TimeoutSec 15
+        Assert ($page.StatusCode -eq 200) "page: $($page.StatusCode)"
+        $model = Invoke-RestMethod "$gurl/api/public/dashboards/$tok" -TimeoutSec 15
+        $panels = @($model.dashboard.panels | Where-Object { $_.PSObject.Properties['targets'] -and $_.targets })
+        $withData = 0; $failed = @()
+        $range = @{ from = [string][long](([DateTimeOffset]$end.AddMinutes(-25)).ToUnixTimeMilliseconds()); to = [string][long](([DateTimeOffset]$end.AddMinutes(1)).ToUnixTimeMilliseconds()) }
+        foreach ($p in $panels) {
+            $body = @{ intervalMs = 10000; maxDataPoints = 200; timeRange = @{ from = $range.from; to = $range.to; timezone = 'browser' } } | ConvertTo-Json
+            $q = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$gurl/api/public/dashboards/$tok/panels/$($p.id)/query" -ContentType 'application/json' -Headers @{ Origin = $gurl } -Body $body -TimeoutSec 30
+            if ($q.Content -match '"error"') { $failed += "$($p.title): $($q.Content.Substring(0, [Math]::Min(160, $q.Content.Length)))" }
+            elseif ($q.Content -match '"values":\[\[') { $withData++ }
+        }
+        Assert (-not $failed.Count) "kiosk panels failed: $($failed -join ' | ')"
+        Assert ($withData -ge [Math]::Max(1, $panels.Count - 2)) "only $withData of $($panels.Count) kiosk panels show data"
+        "uid $($k.Uid); $withData of $($panels.Count) panels show this PC's data without signing in"
+    }
     $null = Test-Step 'Grafana: alert rules (API and provisioning file) evaluate, and fire only where they should' -If ([bool]$gImported) -Body {
         $cred = New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force)
         # A fresh GPU driver fault: the "GPU driver fault" rule must fire for this host.

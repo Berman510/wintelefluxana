@@ -73,25 +73,73 @@ The installer generates and provisions it next to the full dashboard (`-CaseDisp
 | `Small` | two rows | 800x480, 1024x600 and similar panels, tablets |
 | `None` | not generated (a provisioned copy is removed) | |
 
-Open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `kiosk` hides Grafana's menus
-and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
-`&var-host=<PC>` when several PCs report to the same Grafana. It opens without signing in when
-Grafana allows anonymous viewing (`install.ps1 -Local -GrafanaAnonymous`).
+Signed in, open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `kiosk` hides
+Grafana's menus and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
+`&var-host=<PC>` when several PCs report to the same Grafana. A screen that nobody signs in on uses
+the kiosk link below.
 
-To show it on a monitor at every logon:
+### Kiosk mode setup
 
-```powershell
-.\scripts\Register-CaseDisplay.ps1               # lists the screens
-.\scripts\Register-CaseDisplay.ps1 -Screen 2     # Edge full-screen on screen 2 at logon, and now
-.\scripts\Register-CaseDisplay.ps1 -Unregister
-```
+A kiosk screen (a monitor in the case, a wall tablet) shows the case display without anyone signing
+in. The installer sets this up by itself; the only manual step is choosing the screen.
 
-This registers a logon task for **your** account (normal rights, never SYSTEM) that opens Microsoft
-Edge in kiosk mode with a profile of its own. Close it with Alt+F4 on that screen. If it opens on
-the wrong screen (possible with different display scaling per screen), pass `-Position x,y`.
-Only screens Windows sees as a normal monitor work: vendor LCDs driven by their own software
-cannot show a browser. With HWiNFO's free version the tiles stop updating when its 12-hour
-shared-memory limit ends.
+1. **The kiosk link (automatic).** The installer saves a copy of the case display for this PC
+   ("*title* (kiosk, *PC name*)", uid `wintelefluxana-kiosk-<pc>`) with the PC, its GPU and the
+   datasource written in, and shares that copy as a Grafana **public dashboard**: a secret link that
+   opens it without an account. Nothing else in Grafana becomes visible, and the rest of Grafana
+   still needs a sign-in. It does this:
+   - **Local install:** with the install's own Grafana token (service account `wintelefluxana`,
+     kept in an admin-only file in `<DataRoot>\grafana`). An install made before 1.8.0 that asked
+     for a Grafana password gets the token after one run with `-GrafanaAdminPassword`.
+   - **Your Grafana server:** with the token or user name and password you give the installer to
+     send the dashboard (`-GrafanaToken` / `-GrafanaCredential`, or "Send it to my Grafana now").
+     Sharing a dashboard as a public link needs an organization **Admin** account (permission
+     `dashboards.public:write`); an Editor may send the dashboards but not share them. With an
+     Editor, the installer says so and the install goes on without a link.
+   The installer prints the link and records it: upgrades keep it, and the tray's
+   **Open case display** opens it. `-NoKioskLink` skips all this (recorded, kept by upgrades).
+2. **The screen (one command).** As the user who signs in on this PC:
+
+   ```powershell
+   .\scripts\Register-CaseDisplay.ps1               # lists the screens
+   .\scripts\Register-CaseDisplay.ps1 -Screen 2     # Edge full-screen on screen 2 at logon, and now
+   .\scripts\Register-CaseDisplay.ps1 -Screen 2 -Url <link>   # another address, as given
+   .\scripts\Register-CaseDisplay.ps1 -Unregister
+   ```
+
+   It opens the kiosk link (taken from the tray's settings; without the tray, pass `-Url` with the
+   link the installer printed). This registers a logon task for **your** account (normal rights,
+   never SYSTEM) that opens Microsoft Edge in kiosk mode with a profile of its own. Close it with
+   Alt+F4 on that screen. If it opens on the wrong screen (possible with different display scaling
+   per screen), pass `-Position x,y`. Only screens Windows sees as a normal monitor work: vendor
+   LCDs driven by their own software cannot show a browser. With HWiNFO's free version the tiles
+   stop updating when its 12-hour shared-memory limit ends.
+
+**What the link shows:** this PC's case display tiles (temperatures, loads, power, FPS), to anyone
+who has the link and can reach your Grafana. Treat it like a password for those readings. To take
+it back: in Grafana, **Dashboards > Shared dashboards** (or **Public dashboards**), revoke it;
+delete the kiosk copy too if you like. The next install or upgrade shares it again unless you
+pass `-NoKioskLink`.
+
+**Grafana in Home Assistant:** public dashboards are on in the Grafana add-on (checked with 13.3).
+The link uses the add-on's direct port (`https://<home-assistant-host>:3000/api/hassio_ingress/...`),
+which is fine for a kiosk browser: it never signs in. In a browser where you are signed in to
+Grafana on that port, Grafana refuses the page ("origin not allowed"); see
+[installation](installation.md#4-import-the-dashboard).
+
+**When public dashboards are turned off on your Grafana** (`[public_dashboards] enabled = false`,
+or a Grafana older than 10), the installer says so. Two ways remain:
+- **Turn them on** (Grafana server setting `[public_dashboards] enabled = true`, or the environment
+  variable `GF_PUBLIC_DASHBOARDS_ENABLED=true`; restart Grafana), then run the installer again.
+- **Anonymous viewing:** every dashboard of the organization becomes readable without signing in.
+  On your server: `[auth.anonymous] enabled = true` and `org_role = Viewer` in `grafana.ini` (or
+  `GF_AUTH_ANONYMOUS_ENABLED=true` and `GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer`; in the Home Assistant
+  add-on, under **Configuration > env_vars**), then restart Grafana. Locally: `install.ps1 -Local
+  -GrafanaAnonymous`. Then register the screen with
+  `Register-CaseDisplay.ps1 -Screen <n> -GrafanaUrl <Grafana> -HostName <PC>`. Anyone who can
+  reach Grafana can then read everything the collector records (process names, event messages,
+  hardware details) and send read queries to the datasource: see
+  [security](security.md#credentials).
 
 Other tiles or order: `scripts\New-CaseDisplayDashboard.ps1 -Tiles GpuTemp,Fps,GpuPower` writes a
 variant (`-Uid` for a separate one); import it like the main dashboard.

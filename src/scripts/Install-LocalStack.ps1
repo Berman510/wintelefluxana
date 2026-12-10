@@ -57,6 +57,7 @@ $ProgressPreference = 'SilentlyContinue'
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'LocalStack.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Grafana.psm1') -Force
 $tx = $null
 
 # ------------------------------------------------------------------ pinned versions (dependencies.json)
@@ -435,6 +436,38 @@ if ($firstGrafanaStart) {
 }
 if ($GrafanaAnonymous) { Ok 'Dashboards open without signing in (read-only viewer)' }
 
+# ---- A Grafana token for the install itself (service account "wintelefluxana", admin-only file): to see whether
+# the dashboards were edited in Grafana before an upgrade replaces them, and to share the case display as a
+# public link for a kiosk screen. Made with the admin password when one is at hand: at the first start, from the
+# generated password file, or -GrafanaAdminPassword (an install made before 1.8.0 that asked for a password).
+$tokenFile = Join-Path $grafanaData 'wintelefluxana-token.txt'
+$grafanaToken = $null
+if (-not $ConfigOnly) {
+    if (Test-Path -LiteralPath $tokenFile) {
+        $t = ConvertTo-StackSecureString ((Get-Content -LiteralPath $tokenFile -Raw).Trim())
+        try { if ((Test-GrafanaConnection (New-GrafanaConnection -Url $grafanaUrl -Root $grafanaUrl -Token $t) -Datasource 'PC Metrics').Ok) { $grafanaToken = $t } } catch { $grafanaToken = $null }
+        if (-not $grafanaToken) { Write-Warning "The Grafana token in $tokenFile no longer works; making a new one if the admin password is at hand." }
+    }
+    if (-not $grafanaToken) {
+        $adminPw = $GrafanaAdminPassword
+        if (-not $adminPw -and (Test-Path -LiteralPath $adminPasswordFile)) {
+            $m = [regex]::Match((Get-Content -LiteralPath $adminPasswordFile -Raw), '(?m)^password: (.+?)\r?$')
+            if ($m.Success) { $adminPw = ConvertTo-StackSecureString $m.Groups[1].Value }
+        }
+        if ($adminPw) {
+            try {
+                $adm = New-GrafanaConnection -Url $grafanaUrl -Root $grafanaUrl -Credential ([pscredential]::new('admin', $adminPw))
+                $grafanaToken = New-GrafanaServiceAccountToken $adm -Name 'wintelefluxana' -Role 'Admin'
+                Save-StackConfigBackup $tx $tokenFile
+                Write-RestrictedFile -Path $tokenFile -Content (Plain $grafanaToken)
+                Ok "Grafana token for wintelefluxana saved to $tokenFile (administrators only; service account 'wintelefluxana')"
+            } catch { Write-Warning "Could not make a Grafana token for wintelefluxana: $($_.Exception.Message)" }
+        } else {
+            Info 'No Grafana token for wintelefluxana (an install made before 1.8.0 that asked for a password): upgrades replace the dashboards without checking for edits, and the case display gets no kiosk link. Run once with -GrafanaAdminPassword to add it.'
+        }
+    }
+}
+
 $rule = $null
 if ($GrafanaLan) {
     $rule = "$TaskPrefix Grafana (TCP $GrafanaPort)"
@@ -447,4 +480,5 @@ if ($GrafanaLan) {
 [pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxTask = $influxTask; GrafanaTask = $grafanaTask
     FirewallRule = $rule; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot
     Anonymous = [bool]$GrafanaAnonymous; AdminPasswordFile = $(if (Test-Path -LiteralPath $adminPasswordFile) { $adminPasswordFile })
-    InfluxUser = $influxCred.telegraf.user; InfluxPassword = (ConvertTo-StackSecureString $influxCred.telegraf.password); InfluxCredentialFile = $influxCredFile }
+    InfluxUser = $influxCred.telegraf.user; InfluxPassword = (ConvertTo-StackSecureString $influxCred.telegraf.password); InfluxCredentialFile = $influxCredFile
+    GrafanaToken = $grafanaToken; GrafanaTokenFile = $(if ($grafanaToken) { $tokenFile }) }

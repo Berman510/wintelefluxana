@@ -27,7 +27,7 @@ BeforeAll {
     $script:Healthy = @{
         'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0'; database = 'ok' } }
         'GET /api/user' = @{ Status = 200; Body = @{ login = 'wintelefluxana' } }
-        'GET /api/access-control/user/permissions' = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*') } }
+        'GET /api/access-control/user/permissions' = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*'); 'dashboards.public:write' = @('dashboards:*') } }
         'GET /api/frontend/settings' = @{ Status = 200; Body = @{ datasources = @{ 'PC Metrics' = @{ type = 'influxdb'; uid = 'ds1' } } } }
     }
 }
@@ -58,7 +58,15 @@ Describe 'Test-GrafanaConnection' {
         $t.Version | Should -Be '13.3.0'
         $t.Identity | Should -Be 'wintelefluxana'
         $t.DatasourceUid | Should -Be 'ds1'
+        $t.CanShare | Should -BeTrue
         @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0 -Because 'the check changes nothing'
+    }
+    It 'an Editor may write dashboards but not share them as public links (Grafana 13.3)' {
+        $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*') } }
+        New-FakeGrafana $r
+        $t = Test-GrafanaConnection (New-TestConnection)
+        $t.Ok | Should -BeTrue
+        $t.CanShare | Should -BeFalse
     }
     It 'names a rejected credential and stops there' {
         $r = $script:Healthy.Clone(); $r['GET /api/user'] = @{ Status = 401; Body = @{ message = 'invalid API key' } }
@@ -205,5 +213,90 @@ Describe 'Set-GrafanaPublicDashboard' {
     It 'explains a refusal' {
         New-FakeGrafana @{ 'POST /api/dashboards/uid/u1/public-dashboards' = @{ Status = 403; Body = @{ message = 'Forbidden' } } }
         { Set-GrafanaPublicDashboard (New-TestConnection) -Uid 'u1' } | Should -Throw '*public dashboards may be turned off*'
+    }
+}
+
+Describe 'ConvertTo-ComparableDashboard' {
+    It 'ignores key order (the generator''s order against Grafana''s sorted keys), id, version, time and selections' {
+        $file = '{"uid":"u","title":"T","panels":[{"type":"stat","id":1,"gridPos":{"x":0,"y":0}}],"time":{"from":"now-6h"},"templating":{"list":[{"name":"host","current":{"value":"A"}}]}}' | ConvertFrom-Json
+        $live = '{"id":9,"panels":[{"gridPos":{"y":0,"x":0},"id":1,"type":"stat"}],"templating":{"list":[{"current":{"value":"B"},"name":"host"}]},"time":{"from":"now-24h"},"title":"T","uid":"u","version":4}' | ConvertFrom-Json
+        (ConvertTo-ComparableDashboard $file) | Should -Be (ConvertTo-ComparableDashboard $live)
+        $live.panels[0].type = 'timeseries'
+        (ConvertTo-ComparableDashboard $file) | Should -Not -Be (ConvertTo-ComparableDashboard $live)
+    }
+}
+
+Describe 'Select-DashboardUpdate' {
+    It 'returns a given choice, and Copy for Ask without a console' {
+        foreach ($c in 'Keep', 'Copy', 'Replace') { Select-DashboardUpdate -Title 'T' -Choice $c | Should -Be $c }
+        Mock -ModuleName Grafana Test-TuiAvailable { $false }
+        Select-DashboardUpdate -Title 'T' -Choice 'Ask' | Should -Be 'Copy'
+    }
+    It 'asks at a console, and Esc keeps the edited one' {
+        Mock -ModuleName Grafana Test-TuiAvailable { $true }
+        Mock -ModuleName Grafana Read-TuiMenu { 2 }
+        Select-DashboardUpdate -Title 'T' -Choice 'Ask' | Should -Be 'Replace'
+        Mock -ModuleName Grafana Read-TuiMenu { $null }
+        Select-DashboardUpdate -Title 'T' -Choice 'Ask' | Should -Be 'Keep'
+    }
+}
+
+Describe 'Publish-DashboardCopy' {
+    It 'sends the new dashboard as <uid>-new with the version in its title' {
+        New-FakeGrafana @{ 'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'u1-new'; version = 1 } } }
+        $c = Publish-DashboardCopy (New-TestConnection) -Dashboard ([pscustomobject]@{ uid = 'u1'; title = 'T' }) -Version '1.8.0' -FolderUid 'f'
+        $c.uid | Should -Be 'u1-new'
+        $sent = $script:Calls[-1].Body | ConvertFrom-Json
+        $sent.dashboard.title | Should -Be 'T (wintelefluxana 1.8.0)'
+        $sent.folderUid | Should -Be 'f'
+    }
+}
+
+Describe 'New-GrafanaServiceAccountToken' {
+    It 'creates the service account once, then only tokens' {
+        $script:SaExists = $false
+        New-FakeGrafana @{
+            'GET /api/serviceaccounts/search?query=wintelefluxana' = { if ($script:SaExists) { @{ Status = 200; Body = @{ serviceAccounts = @(@{ id = 7; name = 'wintelefluxana' }) } } } else { @{ Status = 200; Body = @{ serviceAccounts = @() } } } }
+            'POST /api/serviceaccounts' = { $script:SaExists = $true; @{ Status = 201; Body = @{ id = 7; name = 'wintelefluxana' } } }
+            'POST /api/serviceaccounts/7/tokens' = @{ Status = 200; Body = @{ key = 'glsa_abc' } }
+        }
+        $t = New-GrafanaServiceAccountToken (New-TestConnection 'password')
+        (ConvertFrom-SecureStringPlain $t) | Should -Be 'glsa_abc'
+        ($script:Calls | Where-Object { $_.Method -eq 'POST' -and $_.Path -eq '/api/serviceaccounts' }).Body | ConvertFrom-Json | ForEach-Object { $_.role } | Should -Be 'Admin'
+        $null = New-GrafanaServiceAccountToken (New-TestConnection 'password')
+        @($script:Calls | Where-Object { $_.Method -eq 'POST' -and $_.Path -eq '/api/serviceaccounts' }).Count | Should -Be 1
+        $names = @($script:Calls | Where-Object { $_.Path -eq '/api/serviceaccounts/7/tokens' } | ForEach-Object { ($_.Body | ConvertFrom-Json).name })
+        $names.Count | Should -Be 2
+        $names[0] | Should -Not -Be $names[1] -Because 'two tokens in one second need different names'
+    }
+}
+
+Describe 'Kiosk dashboard' {
+    It 'has one uid per PC, at most 40 characters' {
+        Get-KioskDashboardUid 'MY-GAMING-PC' | Should -Be 'wintelefluxana-kiosk-my-gaming-pc'
+        (Get-KioskDashboardUid 'a-very-long-dns-host-name-for-this-pc').Length | Should -BeLessOrEqual 40
+        Get-KioskDashboardUid 'PC_1.lan' | Should -Be 'wintelefluxana-kiosk-pc-1-lan'
+    }
+    It 'saves the case display fixed to the PC and shares it' {
+        New-FakeGrafana @{
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'x'; version = 1 } }
+            'POST /api/dashboards/uid/wintelefluxana-kiosk-pc-1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p'; accessToken = 'tok123'; isEnabled = $true } }
+        }
+        $case = [pscustomobject]@{ uid = 'wintelefluxana-case'; title = 'Case'
+            templating = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'host' }) }
+            panels = @([pscustomobject]@{ datasource = [pscustomobject]@{ uid = '${ds}' }; targets = @([pscustomobject]@{ query = 'WHERE "host" =~ /^$host$/ AND "sensorName" =~ /^${gpu:regex}: /' }) }) }
+        $k = Publish-KioskDashboard (New-TestConnection) -CaseDisplay $case -HostName 'PC-1' -Gpu 'dGPU [#0]: NVIDIA GeForce RTX 5090' -DatasourceUid 'ds1' -Version '1.8.0'
+        $k.Url | Should -Be 'https://graf.lan/grafana/public-dashboards/tok123'
+        $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
+        $sent.dashboard.uid | Should -Be 'wintelefluxana-kiosk-pc-1'
+        $sent.dashboard.title | Should -Be 'Case (kiosk, PC-1)'
+        $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "sensorName" =~ /^dGPU \[#0\]: /'
+        $sent.dashboard.panels[0].datasource.uid | Should -Be 'ds1'
+    }
+    It 'refuses a GPU value that is not a sensor name (such as a whole profile object)' {
+        New-FakeGrafana @{}
+        $case = [pscustomobject]@{ uid = 'c'; title = 'C'; panels = @() }
+        { Publish-KioskDashboard (New-TestConnection) -CaseDisplay $case -HostName 'PC-1' -Gpu '@{Sensor=dGPU [#0]: X}' -DatasourceUid 'ds1' } | Should -Throw '*Not a GPU sensor name*'
+        $script:Calls.Count | Should -Be 0
     }
 }

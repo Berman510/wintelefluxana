@@ -8,6 +8,7 @@ in memory. TLS is validated as usual.
 #>
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
 
 # The message every wintelefluxana save carries: an edit is a later version without it.
 $script:SaveMessagePattern = '^(Imported by )?wintelefluxana\b'
@@ -84,7 +85,9 @@ function Test-GrafanaConnection {
     Returns Ok, Version, Identity, DatasourceUid, and Problems (each naming what is missing).
     #>
     param([Parameter(Mandatory)]$Connection, [string]$Datasource = 'PC Metrics')
-    $res = [ordered]@{ Ok = $false; Version = $null; Identity = $null; Role = $null; CanWrite = $false; DatasourceUid = $null; Problems = New-Object System.Collections.Generic.List[string] }
+    # CanShare (not needed for Ok): may share a dashboard as a public link, for the case display's kiosk link
+    # (permission dashboards.public:write: an org Admin, not an Editor; checked with Grafana 13.3).
+    $res = [ordered]@{ Ok = $false; Version = $null; Identity = $null; Role = $null; CanWrite = $false; CanShare = $false; DatasourceUid = $null; Problems = New-Object System.Collections.Generic.List[string] }
     $h = Invoke-GrafanaApi $Connection 'api/health'
     if ($h.Status -eq 200 -and $h.Data) { $res.Version = "$($h.Data.version)" }
 
@@ -101,12 +104,14 @@ function Test-GrafanaConnection {
     if ($p.Status -eq 200 -and $p.Data) {
         $names = @($p.Data.PSObject.Properties.Name)
         $res.CanWrite = ($names -contains 'dashboards:create') -and ($names -contains 'dashboards:write')
+        $res.CanShare = $names -contains 'dashboards.public:write'
         if (-not $res.CanWrite) { $res.Problems.Add("'$($res.Identity)' may not create and change dashboards (needs the Editor role, or dashboards:create and dashboards:write).") }
     } else {
         $o = Invoke-GrafanaApi $Connection 'api/user/orgs'
         $org = if ($o.Status -eq 200) { @($o.Data) | Select-Object -First 1 } else { $null }
         $res.Role = if ($org) { "$($org.role)" } else { $null }
         $res.CanWrite = $res.Role -in 'Editor', 'Admin'
+        $res.CanShare = $res.Role -eq 'Admin'
         if (-not $res.CanWrite) { $res.Problems.Add("'$($res.Identity)' has the role '$($res.Role)'; creating dashboards needs Editor or Admin.") }
     }
 
@@ -123,16 +128,28 @@ function Test-GrafanaConnection {
     [pscustomobject]$res
 }
 
+function ConvertTo-SortedJsonObject($Value) {
+    # Keys in one order at every level: Grafana returns them sorted, the generator writes its own order.
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $n = [ordered]@{}
+        foreach ($p in ($Value.PSObject.Properties | Sort-Object Name -CaseSensitive)) { $n[$p.Name] = ConvertTo-SortedJsonObject $p.Value }
+        return [pscustomobject]$n
+    }
+    if ($Value -is [array]) { return , @(foreach ($x in $Value) { ConvertTo-SortedJsonObject $x }) }
+    $Value
+}
+
 function ConvertTo-ComparableDashboard {
     # The dashboard as JSON without what changes by merely viewing or re-saving it: id, version, the time
-    # range and refresh, and the variables' current selections.
+    # range and refresh, and the variables' current selections; keys sorted, so the generated file and
+    # Grafana's copy of it compare equal.
     param($Dashboard)
     $d = $Dashboard | ConvertTo-Json -Depth 100 | ConvertFrom-Json
     foreach ($p in 'id', 'version', 'time', 'refresh', 'iteration') { if ($d.PSObject.Properties[$p]) { $d.PSObject.Properties.Remove($p) } }
     if ($d.PSObject.Properties['templating'] -and $d.templating.PSObject.Properties['list']) {
         foreach ($v in @($d.templating.list)) { foreach ($p in 'current', 'options') { if ($v.PSObject.Properties[$p]) { $v.PSObject.Properties.Remove($p) } } }
     }
-    $d | ConvertTo-Json -Depth 100 -Compress
+    ConvertTo-SortedJsonObject $d | ConvertTo-Json -Depth 100 -Compress
 }
 
 function Get-GrafanaDashboardState {
@@ -251,4 +268,109 @@ function Set-GrafanaPublicDashboard {
     [pscustomobject]@{ AccessToken = "$($pd.accessToken)"; Url = "$($Connection.Root)/public-dashboards/$($pd.accessToken)" }
 }
 
-Export-ModuleMember -Function Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard
+function Select-DashboardUpdate {
+    <#
+    .SYNOPSIS
+    What to do with a dashboard edited in Grafana: Keep, Copy or Replace. -Choice other than Ask is returned
+    as is; Ask asks at a console and is Copy without one (nothing is lost silently).
+    #>
+    param([Parameter(Mandatory)][string]$Title, [string]$EditedBy, [int]$Version, [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$Choice = 'Ask', [string]$NewVersion = (Get-WtfVersion))
+    if ($Choice -ne 'Ask') { return $Choice }
+    if (-not (Test-TuiAvailable)) { return 'Copy' }
+    $who = if ($EditedBy) { " by $EditedBy" } else { '' }
+    $ver = if ($Version) { " (version $Version)" } else { '' }
+    $i = Read-TuiMenu -Title "'$Title' was edited in Grafana$who$ver. The new one from wintelefluxana ${NewVersion}:" -Default 0 -Options @(
+        @{ Label = 'Add it as a separate dashboard'; Description = 'yours stays as it is; compare them, then delete one' },
+        @{ Label = 'Keep mine'; Description = 'the new dashboard is not sent (the output folder has it)' },
+        @{ Label = 'Replace mine'; Description = "yours stays in Grafana's version history" })
+    @('Copy', 'Keep', 'Replace')[$(if ($null -eq $i) { 1 } else { $i })]
+}
+
+function Publish-DashboardCopy {
+    <# The new dashboard next to an edited one: uid "<uid>-new", title "<title> (wintelefluxana <version>)", replaced by the next copy. #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)]$Dashboard, [string]$FolderUid, [string]$Version = (Get-WtfVersion))
+    $copy = $Dashboard | ConvertTo-Json -Depth 100 | ConvertFrom-Json
+    $copy.uid = "$($Dashboard.uid)-new"
+    $copy.title = "$($Dashboard.title) (wintelefluxana $Version)"
+    $null = Publish-GrafanaDashboard $Connection -Dashboard $copy -Version $Version -FolderUid $FolderUid -Overwrite
+    $copy
+}
+
+function Update-ProvisionedDashboard {
+    <#
+    .SYNOPSIS
+    Puts a new dashboard file where Grafana provisions it from, without losing edits saved in Grafana: Grafana
+    reloads a changed file over them. Compares the dashboard in Grafana with the file it was loaded from; when
+    they differ, -Choice decides (Select-DashboardUpdate): Keep (file left alone), Copy (the new one sent as
+    "<uid>-new" through the API, so it can be deleted in Grafana), Replace. Without -Connection the file is
+    replaced as before. Returns the action taken: Created, Replaced, Kept, Copied.
+    #>
+    param($Connection, [Parameter(Mandatory)][string]$NewFile, [Parameter(Mandatory)][string]$TargetFile,
+        [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$Choice = 'Ask', [string]$Version = (Get-WtfVersion))
+    if (-not (Test-Path -LiteralPath $TargetFile)) { Copy-Item -LiteralPath $NewFile $TargetFile -Force; return 'Created' }
+    $action = 'Replace'
+    if ($Connection) {
+        $was = Get-Content -LiteralPath $TargetFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $live = Invoke-GrafanaApi $Connection "api/dashboards/uid/$($was.uid)"
+        if ($live.Status -eq 200 -and (ConvertTo-ComparableDashboard $live.Data.dashboard) -ne (ConvertTo-ComparableDashboard $was)) {
+            $action = Select-DashboardUpdate -Title "$($live.Data.dashboard.title)" -Version ([int]$live.Data.dashboard.version) -Choice $Choice -NewVersion $Version
+        }
+    }
+    switch ($action) {
+        'Keep' { 'Kept' }
+        'Copy' { $null = Publish-DashboardCopy $Connection -Dashboard (Get-Content -LiteralPath $NewFile -Raw -Encoding UTF8 | ConvertFrom-Json) -Version $Version; 'Copied' }
+        default { Copy-Item -LiteralPath $NewFile $TargetFile -Force; 'Replaced' }
+    }
+}
+
+function New-GrafanaServiceAccountToken {
+    <#
+    .SYNOPSIS
+    A new token for the service account -Name (created with -Role if missing), made through an admin
+    connection. For the local Grafana: the install keeps it (admin-only file) to check and send its
+    dashboards and share the case display. Returns the token as a SecureString.
+    #>
+    param([Parameter(Mandatory)]$Connection, [string]$Name = 'wintelefluxana', [ValidateSet('Viewer', 'Editor', 'Admin')][string]$Role = 'Admin')
+    $s = Invoke-GrafanaApi $Connection "api/serviceaccounts/search?query=$([uri]::EscapeDataString($Name))"
+    if ($s.Status -ne 200) { throw "Could not list Grafana's service accounts: $(Get-GrafanaErrorText $s)" }
+    $sa = @($s.Data.serviceAccounts) | Where-Object { $_ -and $_.name -eq $Name } | Select-Object -First 1
+    if (-not $sa) {
+        $c = Invoke-GrafanaApi $Connection 'api/serviceaccounts' -Method POST -Body @{ name = $Name; role = $Role }
+        if ($c.Status -notin 200, 201) { throw "Could not create the Grafana service account '$Name': $(Get-GrafanaErrorText $c)" }
+        $sa = $c.Data
+    }
+    $t = Invoke-GrafanaApi $Connection "api/serviceaccounts/$($sa.id)/tokens" -Method POST -Body @{ name = "$Name-" + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) }
+    if ($t.Status -ne 200 -or -not $t.Data.key) { throw "Could not create a token for '$Name': $(Get-GrafanaErrorText $t)" }
+    $s = New-Object Security.SecureString; foreach ($ch in "$($t.Data.key)".ToCharArray()) { $s.AppendChar($ch) }; $s.MakeReadOnly(); $s
+}
+
+function Get-KioskDashboardUid([Parameter(Mandatory)][string]$HostName) {
+    # One kiosk dashboard per PC (several PCs can share a Grafana); Grafana uids are at most 40 characters.
+    $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-')
+    'wintelefluxana-kiosk-' + $h.Substring(0, [Math]::Min(19, $h.Length))
+}
+
+function Publish-KioskDashboard {
+    <#
+    .SYNOPSIS
+    The case display fixed to one PC (host, GPU and datasource written in: public dashboards do not support
+    variables), saved as its own dashboard and shared as a public link: a kiosk screen opens it without
+    signing in, and nothing else in Grafana becomes visible. Returns Uid and Url.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)]$CaseDisplay, [Parameter(Mandatory)][string]$HostName,
+        [string]$Gpu, [Parameter(Mandatory)][string]$DatasourceUid, [string]$Version = (Get-WtfVersion))
+    $case = if ($CaseDisplay -is [string]) { Get-Content -LiteralPath $CaseDisplay -Raw -Encoding UTF8 | ConvertFrom-Json } else { $CaseDisplay }
+    $uid = Get-KioskDashboardUid $HostName
+    $values = @{ host = $HostName; ds = $DatasourceUid }
+    if ($Gpu) {
+        # The variable holds "dGPU [#0]"; the profile's GPU sensor is "dGPU [#0]: <model>".
+        if ($Gpu -notmatch '^((?:d|i)?GPU \[#\d+\])') { throw "Not a GPU sensor name: '$Gpu' (expected such as 'dGPU [#0]: <model>')." }
+        $values.gpu = $Matches[1]
+    }
+    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$($case.title) (kiosk, $HostName)"
+    $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -Overwrite
+    $p = Set-GrafanaPublicDashboard $Connection -Uid $uid
+    [pscustomobject]@{ Uid = $uid; Url = $p.Url }
+}
+
+Export-ModuleMember -Function Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

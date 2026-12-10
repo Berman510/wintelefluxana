@@ -107,6 +107,7 @@ param(
     [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): layout, or None
+    [switch]$NoKioskLink,                           # no public link for the case display (a kiosk screen then has to sign in: docs/dashboard.md#kiosk-mode-setup)
     [string]$GrafanaUrl,
     [string]$DashboardLink,                         # remote: what the tray's "Open dashboard" opens, used as given ('' removes it)
     [securestring]$GrafanaToken,                    # remote: send the dashboard with a service-account token (Editor), or
@@ -202,7 +203,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -450,6 +451,12 @@ try {
     }
 
     # ============================================================== hardware profile + generated files
+    # The kiosk link an earlier run made for the case display (public links live in Grafana until revoked): kept
+    # when this run cannot make one (a remote upgrade without a Grafana credential), for the same kind of install.
+    $prevKioskUrl = $null
+    if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl'] -and $manifest.settings.kioskUrl -and $CaseDisplay -ne 'None' -and -not $NoKioskLink -and
+        "$($manifest.mode)" -eq $(if ($Local) { 'local' } else { 'remote' })) { $prevKioskUrl = "$($manifest.settings.kioskUrl)" }
+
     # ============================================================== Grafana (remote): check before changing anything
     $grafanaConn = $null
     if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
@@ -618,6 +625,7 @@ try {
                 $dashLink = "$grafanaBase/d/$DashboardUid"
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
+            if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
@@ -716,6 +724,7 @@ try {
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
+        $settings.noKioskLink = [bool]$NoKioskLink; $settings.kioskUrl = $prevKioskUrl      # a new link is recorded after the commit
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
@@ -846,15 +855,48 @@ try {
     }
 
     $dashFile = Join-Path $OutputDir 'dashboard.json'
+    # Grafana as the install itself may use it: the local Grafana's own token, or the checked remote connection.
+    $installGrafana = if ($stack -and $stack.GrafanaToken) { New-GrafanaConnection -Url $stack.GrafanaUrl -Root $stack.GrafanaUrl -Token $stack.GrafanaToken } elseif ($grafanaConn) { $grafanaConn } else { $null }
     Invoke-PostCommit 'Dashboard provisioning' { if ($stack) {
-        Copy-Item $dashFile (Join-Path $stack.DashboardDir 'wintelefluxana.json') -Force
+        # Grafana reloads a provisioned file when it changes, replacing edits saved in Grafana. So first compare the
+        # dashboard in Grafana with the file it was loaded from (needs the install's token; without it, replaced as before).
+        $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
-        if (Test-Path -LiteralPath $caseFile) { Copy-Item $caseFile $caseTarget -Force } elseif (Test-Path -LiteralPath $caseTarget) { Remove-Item -LiteralPath $caseTarget -Force }
+        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir 'wintelefluxana.json')), @($caseFile, $caseTarget))) {
+            $new = $pair[0]; $target = $pair[1]
+            if (-not (Test-Path -LiteralPath $new)) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }; continue }
+            $title = (Get-Content -LiteralPath $new -Raw -Encoding UTF8 | ConvertFrom-Json).title
+            switch (Update-ProvisionedDashboard -Connection $installGrafana -NewFile $new -TargetFile $target -Choice $update) {
+                'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $new)" }
+                'Copied' { Info "'$title' was edited in Grafana, so it was left alone; the new one is '$title (wintelefluxana $(Get-WtfVersion))' in Grafana" }
+            }
+        }
+        if (-not $installGrafana) { Info 'Dashboards replaced without checking for edits made in Grafana (no Grafana token for wintelefluxana; edits stay in Grafana''s version history).' }
         Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
     } elseif ($grafanaConn) {
         Step "Sending the dashboard to Grafana at $(Protect-Url $GrafanaUrl)"
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardPath (@($dashFile, $caseFile) | Where-Object { Test-Path -LiteralPath $_ }) -DashboardUpdate $update
+    } }
+
+    $kioskUrl = $prevKioskUrl
+    Invoke-PostCommit 'Kiosk link for the case display' { if ($CaseDisplay -ne 'None' -and -not $NoKioskLink -and $installGrafana -and (Test-Path -LiteralPath $caseFile)) {
+        Step 'Kiosk link for the case display'
+        $check = Test-GrafanaConnection $installGrafana -Datasource $GrafanaDatasource
+        if (-not $check.DatasourceUid) { throw ($check.Problems -join ' ') }
+        if (-not $check.CanShare) { throw "'$($check.Identity)' may not share dashboards as public links (Grafana: an organization Admin, permission dashboards.public:write; an Editor may not). Give such an account, or see docs/dashboard.md#kiosk-mode-setup." }
+        $gpu = (Read-HardwareProfile -Path $profileFile).Gpu
+        $k = Publish-KioskDashboard $installGrafana -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+        $kioskUrl = $k.Url
+        $m.settings.kioskUrl = $kioskUrl
+        Write-WtfManifest -Manifest $m -Path $ManifestPath
+        if ($Tray) {
+            $tj = Join-Path $TrayDir 'tray.json'
+            $j = Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json; $j.caseDisplayUrl = $kioskUrl
+            Write-PublicReadFile -Path $tj -Content ($j | ConvertTo-Json)
+        }
+        Ok "The case display has a public link (no sign-in, this PC only): $kioskUrl"
+        Info "            for a screen in the case: .\scripts\Register-CaseDisplay.ps1 -Screen <n>$(if (-not $Tray) { " -Url '$kioskUrl'" }) (docs/dashboard.md#kiosk-mode-setup)"
     } }
 
     Step 'Done'
