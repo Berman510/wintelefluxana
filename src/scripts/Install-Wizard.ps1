@@ -46,7 +46,7 @@ function Invoke-InstallWizard {
     $changing = $mode -eq 'change'
     if ($changing) {
         $Current = $Current.Clone(); $s = $Manifest.settings
-        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl') {
+        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
@@ -144,15 +144,16 @@ function Invoke-InstallWizard {
     $r.CaseDisplay = $shapes[$cd]
 
     # ---- 4. Grafana (remote installs)
-    $grafanaPrompt = {
-        # Optional: only for the tray's dashboard links. Any page of it will do; a proxy sub-path is found by itself.
-        Read-TuiText -Prompt 'Grafana address for the tray''s dashboard links (Enter to skip)' -AllowEmpty -Default $(if ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { '' }) `
-            -Validate { param($v) if (-not $v) { return $null }; try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
+    $linkPrompt = {
+        # Optional, used as given: the address the user opens the dashboard at in a browser. "-" removes a recorded one.
+        Read-TuiText -Prompt 'Address you open the dashboard at, for the tray (Enter to skip, - for none)' -AllowEmpty -Default $(if ($Current.DashboardLink) { $Current.DashboardLink } else { '' }) `
+            -Help 'Copy it from your browser while the dashboard is open (for Grafana in Home Assistant: the panel address, such as https://<host>/a0d7b954_grafana).' `
+            -Validate { param($v) if (-not $v -or $v -eq '-') { return $null }; try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
     }
+    $askLink = { $l = & $linkPrompt; if ($l -eq '-') { $r.DashboardLink = '' } elseif ($l) { $r.DashboardLink = $l } }
     if ($mode -eq 'remote' -and $changing) {
         Write-Host ''; Write-Host ' Grafana' -ForegroundColor Cyan
-        $g = & $grafanaPrompt
-        if ($g) { $r.GrafanaUrl = $g }
+        & $askLink
     }
     if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
@@ -164,10 +165,8 @@ function Invoke-InstallWizard {
                 -Validate { param($v) try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
             $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure
             $r.GrafanaDatasource = Read-TuiText -Prompt 'Name of the InfluxDB datasource in Grafana' -Default $Current.GrafanaDatasource
-        } else {
-            $g = & $grafanaPrompt
-            if ($g) { $r.GrafanaUrl = $g }
         }
+        & $askLink
     }
 
     # ---- 5. summary

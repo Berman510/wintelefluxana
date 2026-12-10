@@ -152,7 +152,7 @@ $null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
-if (-not $miDash.Enabled) { $miDash.Text = 'Open dashboard (no address configured)' }
+if (-not $miDash.Enabled) { $miDash.Text = $(if ($script:settings -and $script:settings.Remote) { 'Dashboard: open it in your Grafana' } else { 'Open dashboard (no address configured)' }) }
 $miCase.Visible = [bool]($script:settings -and $script:settings.CaseDisplayUrl)
 
 $notify = New-Object Windows.Forms.NotifyIcon

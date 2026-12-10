@@ -118,7 +118,17 @@ Describe 'Tray settings, links and versions' {
         $s = Read-TraySettings -Path $p
         $s.Version | Should -Be '1.4.0'; $s.DashboardUrl | Should -Match '^http://127\.0\.0\.1:3000/'
         $s.CaseDisplayUrl | Should -BeNullOrEmpty; $s.SetupDir | Should -BeNullOrEmpty
+        $s.Remote | Should -BeFalse
         $s.ServiceName | Should -Be 'wintelefluxana-telegraf'; $s.StatusFile | Should -Match 'collector\.json$'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'a remote install without a link: no link (also from the {} that 1.7.0 wrote), and the tray knows it is remote' {
+        $d = New-TestDirectory 'wtf-tray'; $p = Join-Path $d 'tray.json'
+        [IO.File]::WriteAllText($p, '{ "version": "1.7.0", "dashboardUrl": { }, "caseDisplayUrl": { }, "remote": true, "intervalSeconds": 10 }')
+        $s = Read-TraySettings -Path $p
+        $s.DashboardUrl | Should -BeNullOrEmpty; $s.CaseDisplayUrl | Should -BeNullOrEmpty; $s.Remote | Should -BeTrue
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1'))
+        $src | Should -Match ([regex]::Escape("'Dashboard: open it in your Grafana'"))
         Remove-Item -LiteralPath $d -Recurse -Force
     }
     It 'opens only absolute http(s) links without credentials' {

@@ -515,11 +515,14 @@ Describe 'Dashboard links to a remote Grafana' {
         $w.Seen.Count | Should -Be 6 -Because 'at most 5 redirects are followed'
         { Resolve-GrafanaRoot -Url 'http://admin:pw@grafana.lan:3000' -Get (New-FakeWeb @{}).Get } | Should -Throw '*credentials*'
     }
-    It 'the installer links the tray and imports through the found root' {
+    It 'the installer imports through the found root, and never builds a remote link from it' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\install.ps1'))
-        $src | Should -Match 'elseif \(\$GrafanaUrl\) \{ Get-GrafanaLinkBase \$GrafanaUrl \}'
         $src | Should -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$gRoot "
         $src | Should -Not -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$GrafanaUrl"
+        # Remote links: only the one the user gave (a link built from the Grafana address broke the Home Assistant add-on).
+        $src | Should -Match ([regex]::Escape('$grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd(''/'') } else { $null }'))
+        $src | Should -Match ([regex]::Escape('} elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }'))
+        $src | Should -Not -Match 'dashboardUrl = \$\(if'      # with no output, Windows PowerShell 5.1 writes {} for $(if ...)
     }
 }
 

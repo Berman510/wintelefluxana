@@ -130,7 +130,7 @@ can run the installer yourself from an elevated PowerShell.
 | Instead of | Use |
 |---|---|
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
-| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana (the tray has the link once the install knows your Grafana's address: **Settings...** or `-GrafanaUrl`) |
+| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install), or your Grafana. A remote install links only to the address you give it (**Settings...** or `-DashboardLink`); without one the item reads **Dashboard: open it in your Grafana**, greyed out |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |

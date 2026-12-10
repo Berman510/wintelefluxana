@@ -108,6 +108,7 @@ param(
     [string]$DashboardUid = 'wintelefluxana-gaming',
     [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): layout, or None
     [string]$GrafanaUrl,
+    [string]$DashboardLink,                         # remote: what the tray's "Open dashboard" opens, used as given ('' removes it)
     [securestring]$GrafanaToken,
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
@@ -158,12 +159,14 @@ function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
 $script:grafanaLinkBase = $null
 function Get-GrafanaLinkBase([string]$Url) {
-    # Where the dashboard links start: Grafana's real root, which a proxy may have moved (Resolve-GrafanaRoot).
+    # Where Grafana's API starts: its real root, which a proxy may have moved (Resolve-GrafanaRoot). For the import only:
+    # links for people are not built from it (behind the Home Assistant add-on's direct port, a browser that signs in
+    # there gets "origin not allowed", and its cookie breaks the add-on in Home Assistant's sidebar too).
     $given = $Url.TrimEnd('/')
     if ($script:grafanaLinkBase -and $script:grafanaLinkBase.Given -eq $given) { return $script:grafanaLinkBase.Base }
     $found = Resolve-GrafanaRoot -Url $given
     $script:grafanaLinkBase = @{ Given = $given; Base = $(if ($found) { $found } else { $given }) }
-    if (-not $found) { Write-Warning "No Grafana answered at $given; the tray's dashboard links use that address as given."; return $given }
+    if (-not $found) { Write-Warning "No Grafana answered at $given; importing there as given."; return $given }
     if ($found -ne $given) { Info "Grafana's links start at $found (found from $given)" }
     $found
 }
@@ -204,7 +207,7 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl'; DashboardLink = 'dashboardLink' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
@@ -595,10 +598,17 @@ try {
                 $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }
             }
             foreach ($f in $trayScripts) { Write-PublicReadFile -Path (Join-Path $TrayDir $f) -Content ([IO.File]::ReadAllText((Join-Path $Scripts $f))) }
-            $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } elseif ($GrafanaUrl) { Get-GrafanaLinkBase $GrafanaUrl } else { $null }
+            # Local: links to the Grafana installed here. Remote: only the link the user gave, as given; one built from the
+            # Grafana address can fail in a browser (a proxy, a sign-in that is refused), so none is guessed.
+            $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } else { $null }
+            $dashLink = $null; $caseLink = $null
+            if ($grafanaBase) {
+                $dashLink = "$grafanaBase/d/$DashboardUid"
+                if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
+            } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
-            $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $(if ($grafanaBase) { "$grafanaBase/d/$DashboardUid" })
-                caseDisplayUrl = $(if ($grafanaBase -and $CaseDisplay -ne 'None') { "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" })
+            # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
+            $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
                 statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $PSScriptRoot; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
@@ -693,6 +703,7 @@ try {
         $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
+        $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
@@ -847,7 +858,7 @@ try {
         if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
     } elseif (-not ($GrafanaUrl -and $GrafanaToken)) {
         Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1"
-        if (-not $GrafanaUrl) { Info "            the tray links to it once it knows your Grafana: tray > Settings..., or -GrafanaUrl" }
+        if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
