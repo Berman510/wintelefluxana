@@ -191,6 +191,9 @@ installer options, use `& ([scriptblock]::Create((irm <same URL>))) -Local -Graf
 - `-DownloadOnly` downloads, checks and extracts, and runs nothing;
 - `-Version 1.1.2` gets a specific release.
 
+Every other option goes to `install.ps1`. A mistyped one stops before anything runs, with its name
+and the closest real option (`Unknown option '--Usernaame' ... Did you mean -Username?`).
+
 The setup folder stays afterwards, for `-Upgrade`, the scripts and the uninstaller. See
 [security](security.md#the-one-line-installer-irm-getps1--iex) for what it checks.
 
@@ -540,7 +543,7 @@ Other useful parameters:
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send the dashboards to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). Neither credential is stored. |
-| `-Tray` [`-TrayUser <account>`] | The optional [tray icon](tray.md) for the account signed in at the console (or the one given); `-Tray:$false` removes it. |
+| `-Tray` [`-TrayUser <account>`] | The [tray icon](tray.md) for the account signed in at the console (or the one given). On by default for a new install when someone is signed in; `-Tray:$false` leaves it out or removes it. Upgrades keep the choice. |
 | `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
@@ -568,8 +571,11 @@ restored automatically and the exit code is `4`. Exit code `5` means the restore
 message lists the backup folder to restore from by hand.
 
 Run an upgrade from the installed setup folder (`C:\Program Files\wintelefluxana\setup`), or
-through the release's `get.ps1`, which refreshes that folder first. An upgrade run from a copy
-somewhere else records that copy as the tray's setup folder (see the [roadmap](roadmap.md)).
+through the release's `get.ps1`, which refreshes that folder first. An install or upgrade run from a
+copy somewhere else (a download, a repository checkout) copies itself into that folder (only
+administrators can change it): the tray's Settings, Pause and benchmarks always run the installed
+version from there, never from a folder your account can change. A failed upgrade puts the previous
+folder back.
 
 ## Moving a local install to your server
 

@@ -39,8 +39,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $wi = $WhatIfPreference; $WhatIfPreference = $false     # module loading would otherwise print -WhatIf noise
+Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force      # first: it corrects the module path (started from PowerShell 7)
 Import-Module CimCmdlets -ErrorAction SilentlyContinue
-Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
 $WhatIfPreference = $wi
 
@@ -137,6 +137,12 @@ try {
             Remove-Folder $m.paths.localInfluxDb @($installRoot) 'local InfluxDB program files'
             Remove-Folder $m.paths.localGrafana @($installRoot) 'local Grafana program files'
             Remove-Folder $m.paths.trayDir @($installRoot) 'tray program files'
+            # The installer copy the tray runs (Settings); get.ps1 -Uninstall deletes it itself when this runs from it.
+            $setupDir = Join-Path $installRoot 'setup'
+            if ([IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -ne $setupDir) { Remove-Folder $setupDir @($installRoot) 'installer copy for the tray' }
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{8}$' })) {
+                Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
+            }
             # Frame capture: only the copy in our own folder; a PresentMon that was on the PC before stays where it was.
             if ($installRoot) {
                 Remove-Folder (Join-Path $installRoot 'presentmon') @($installRoot) 'frame capture (PresentMon copy)'

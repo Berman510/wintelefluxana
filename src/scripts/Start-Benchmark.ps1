@@ -16,7 +16,8 @@ then compare the sessions with Compare-Benchmark.ps1.
   runs benchmarks elevated).
 - The program runs from, and the capture is written to, an admin-only folder of this session:
   %ProgramData%\wintelefluxana\captures\<session id> (the newest 10 are kept). Capture stops after
-  -DurationSeconds, or after -MaxCaptureMinutes (default 120); it needs 1 GB plus 25 MB a minute free.
+  -DurationSeconds, or after -MaxCaptureMinutes (default 120); it needs 1 GB plus 25 MB a minute free, and
+  ends early when its CSV passes -MaxCaptureMB (default 4096) or free space drops below 1 GB.
 - With -DurationSeconds the session stops by itself; otherwise run Stop-Benchmark.ps1.
 
 Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to InfluxDB
@@ -35,6 +36,7 @@ param(
     [string]$PresentMonPath,                # default: the copy installed with -FrameCapture, if any
     [switch]$NoCapture,                     # no frame capture even if one is installed
     [ValidateRange(1, 720)][int]$MaxCaptureMinutes = 120,   # frame capture of a session without -DurationSeconds stops after this
+    [ValidateRange(10, 102400)][int]$MaxCaptureMB = 4096,   # ... or when its CSV passes this size, or free space drops below 1 GB
     [ValidateRange(5, 7200)][int]$DurationSeconds,
     [ValidateRange(0, 600)][int]$DelaySeconds = 0,   # time to switch to the game before the session starts
     [ValidateRange(-1, 15)][int]$Gpu = -1,             # GPU index for the telemetry summary (default: the busiest, flagged if ambiguous)
@@ -118,8 +120,13 @@ if ($PresentMonPath) {
         $p = Start-Process -FilePath $cap.Exe -ArgumentList ((@($pmArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
         # The process id and start time identify it later (Stop-Benchmark never kills a reused id); where the
         # program and capture are follows from the session id, so nothing here is a path.
-        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); game = $session.game; maxSeconds = $captureSeconds; version = $info.Version }
+        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
         Save-BenchmarkCaptureRecord -Capture $cap -Record $rec       # the authority for Stop-Benchmark.ps1, in the admin-only folder
+        # The watcher ends the capture before it fills the disk (size budget, free space); it exits with PresentMon.
+        $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+        $wArgs = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Watch-BenchmarkCapture.ps1'), '-Id', $id, '-MaxCaptureMB', "$MaxCaptureMB")
+        try { $null = Start-Process -FilePath $winPs -ArgumentList ((@($wArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -WindowStyle Hidden -PassThru }
+        catch { Write-Warning "The capture watcher did not start ($($_.Exception.Message)): only the time limit bounds this capture." }
         $session.capture = $rec                                         # a copy for reading only
         $null = Save-BenchmarkSession -Session $session
     } catch { Write-Warning "Frame capture did not start: $($_.Exception.Message). FPS will be sampled only." }

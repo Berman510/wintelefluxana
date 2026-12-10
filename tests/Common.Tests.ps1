@@ -573,3 +573,64 @@ Describe 'Faster upgrades: ZIP unpacking and unchanged local programs' {
         Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # executable gone
     }
 }
+
+Describe 'Windows PowerShell module path when started from PowerShell 7' {
+    It 'drops PowerShell 7 folders, keeps Windows PowerShell and the rest, and adds its own once (case-insensitive)' {
+        $p = 'C:\Users\u\Documents\PowerShell\Modules;C:\Program Files\PowerShell\Modules;c:\program files\windowsapps\microsoft.powershell_7.7.0.0_x64__8wekyb3d8bbwe\Modules;' +
+             'C:\Program Files\PowerShell\7\Modules;C:\Users\u\Documents\WindowsPowerShell\Modules;C:\Program Files\WindowsPowerShell\Modules;C:\Tools\Modules;C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules'
+        Get-WindowsPowerShellModulePath -Path $p -PowerShellHome 'C:\Windows\System32\WindowsPowerShell\v1.0' |
+            Should -Be 'C:\Users\u\Documents\WindowsPowerShell\Modules;C:\Program Files\WindowsPowerShell\Modules;C:\Tools\Modules;C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules'
+        Get-WindowsPowerShellModulePath -Path '' -PowerShellHome 'C:\Windows\System32\WindowsPowerShell\v1.0' | Should -Be 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
+    }
+}
+
+Describe 'Setup folder for the tray' {
+    BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    BeforeEach {
+        $script:root = Join-Path (New-TestDirectory 'wtf-setup') 'wintelefluxana'
+        [void][IO.Directory]::CreateDirectory($root)
+        $script:src = New-TestDirectory 'wtf-src'
+        foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText((Join-Path $src $f), 'new') }
+        [void][IO.Directory]::CreateDirectory((Join-Path $src 'scripts')); [IO.File]::WriteAllText((Join-Path $src 'scripts\a.psm1'), 'new')
+        [void][IO.Directory]::CreateDirectory((Join-Path $src 'output')); [IO.File]::WriteAllText((Join-Path $src 'output\telegraf.conf'), 'secret')
+        [void][IO.Directory]::CreateDirectory((Join-Path $src '.git'))
+    }
+    AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $root), $src -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'run from the setup folder itself: nothing changes' {
+        $d = Join-Path $root 'setup'; [void][IO.Directory]::CreateDirectory($d)
+        $s = Update-SetupFolder -Source $d -InstallRoot $root
+        $s.Changed | Should -BeFalse; $s.Directory | Should -Be $d
+    }
+    It 'run from elsewhere: copies the package without output or hidden folders, admin-only; undo puts the old one back (needs admin)' -Skip:(-not $isAdminD) {
+        $d = Join-Path $root 'setup'; [void][IO.Directory]::CreateDirectory($d)
+        foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText((Join-Path $d $f), 'old') }
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        $s.Changed | Should -BeTrue
+        [IO.File]::ReadAllText((Join-Path $d 'install.ps1')) | Should -Be 'new'
+        Test-Path (Join-Path $d 'scripts\a.psm1') | Should -BeTrue
+        Test-Path (Join-Path $d 'output') | Should -BeFalse
+        Test-Path (Join-Path $d '.git') | Should -BeFalse
+        Test-AdminOnlyAcl -Path $d -Explain | Should -BeNullOrEmpty
+        Undo-SetupFolderUpdate -Step $s -InstallRoot $root
+        [IO.File]::ReadAllText((Join-Path $d 'install.ps1')) | Should -Be 'old'
+        @(Get-ChildItem $root -Directory | Where-Object Name -Match '^setup\.').Count | Should -Be 0
+    }
+    It 'completing deletes the old one; a folder that is not ours is never replaced (needs admin)' -Skip:(-not $isAdminD) {
+        $d = Join-Path $root 'setup'; [void][IO.Directory]::CreateDirectory($d); foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText((Join-Path $d $f), 'old') }
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        Complete-SetupFolderUpdate -Step $s -InstallRoot $root
+        @(Get-ChildItem $root -Directory | Where-Object Name -Match '^setup\.').Count | Should -Be 0
+        Remove-Item $d -Recurse -Force; [void][IO.Directory]::CreateDirectory($d); [IO.File]::WriteAllText((Join-Path $d 'mine.txt'), 'keep')
+        { Update-SetupFolder -Source $src -InstallRoot $root } | Should -Throw '*not an earlier wintelefluxana setup folder*'
+        [IO.File]::ReadAllText((Join-Path $d 'mine.txt')) | Should -Be 'keep'
+        @(Get-ChildItem $root -Directory | Where-Object Name -Match '^setup\.').Count | Should -Be 0
+    }
+    It 'after a killed run: a folder moved aside with none in its place is put back, leftovers removed (needs admin)' -Skip:(-not $isAdminD) {
+        $old = Join-Path $root 'setup.old-0123abcd'; [void][IO.Directory]::CreateDirectory($old); foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText((Join-Path $old $f), 'old') }
+        [void][IO.Directory]::CreateDirectory((Join-Path $root 'setup.new-89abcdef'))
+        $s = Update-SetupFolder -Source (Join-Path $root 'setup') -InstallRoot $root
+        $s.Changed | Should -BeFalse
+        [IO.File]::ReadAllText((Join-Path $root 'setup\install.ps1')) | Should -Be 'old'
+        @(Get-ChildItem $root -Directory | Where-Object Name -Match '^setup\.').Count | Should -Be 0
+    }
+}

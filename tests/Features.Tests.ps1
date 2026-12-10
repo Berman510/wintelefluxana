@@ -756,3 +756,51 @@ Describe 'Frame capture folder after a killed install' {
         [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
     }
 }
+Describe 'Frame capture storage budget' {
+    BeforeAll {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Wtf.Common.psm1') -Force
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\FrameCapture.psm1') -Force
+    }
+    It 'stops a capture past its size budget or below the free-space floor, and not otherwise' {
+        Get-CaptureStopReason -CsvBytes 5MB -MaxBytes 4MB -FreeBytes 50GB | Should -Match 'size budget \(4 MB\)'
+        Get-CaptureStopReason -CsvBytes 1MB -MaxBytes 4MB -FreeBytes 500MB | Should -Match 'free space dropped below 1 GB \(500 MB left\)'
+        Get-CaptureStopReason -CsvBytes 1MB -MaxBytes 4MB -FreeBytes 50GB | Should -BeNullOrEmpty
+    }
+    It 'keeps the newest captures within the count and the total size (the newest always)' {
+        $root = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("wtf-caps-" + [guid]::NewGuid().ToString('N'))) | ForEach-Object FullName
+        try {
+            foreach ($i in 1..5) {
+                $d = New-Item -ItemType Directory -Path (Join-Path $root ("2026120$i-100000-run")) | ForEach-Object FullName
+                [IO.File]::WriteAllBytes((Join-Path $d 'presentmon.csv'), (New-Object byte[] (3MB)))
+            }
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'not-a-session')
+            Remove-OldBenchmarkCapture -Root $root -Keep 4 -MaxTotalBytes 7MB
+            @(Get-ChildItem $root -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('20261204-100000-run', '20261205-100000-run', 'not-a-session')
+            Remove-OldBenchmarkCapture -Root $root -Keep 4 -MaxTotalBytes 1MB          # the newest stays, whatever its size
+            @(Get-ChildItem $root -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('20261205-100000-run', 'not-a-session')
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+    It 'the watcher ends only the recorded process, saves why, and says nothing when it ends by itself' {
+        $dir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("wtf-watch-" + [guid]::NewGuid().ToString('N'))) | ForEach-Object FullName
+        try {
+            # A stand-in for the capture's PresentMon: a copy of ping.exe at the capture's program path.
+            $cap = [pscustomobject]@{ Directory = $dir; Exe = (Join-Path $dir 'PresentMon.exe'); Csv = (Join-Path $dir 'presentmon.csv'); SessionName = 'wtf_test' }
+            Copy-Item (Join-Path $env:WINDIR 'System32\PING.EXE') $cap.Exe
+            $p = Start-Process $cap.Exe -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+            $rec = [pscustomobject]@{ pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); maxSeconds = 60 }
+            [IO.File]::WriteAllBytes($cap.Csv, (New-Object byte[] (2MB)))
+            $r = Invoke-BenchmarkCaptureWatch -Capture $cap -Record $rec -MaxBytes 1MB -IntervalSeconds 1 -FreeBytes 50GB 3>$null
+            $r | Should -Match 'size budget'
+            $p.WaitForExit(5000) | Should -BeTrue
+            (Read-BenchmarkCaptureStop -Capture $cap).reason | Should -Be $r
+            # A process that is not the recorded one (another start time) is left alone; nothing to watch then.
+            $q = Start-Process $cap.Exe -ArgumentList '-n', '30', '127.0.0.1' -PassThru -WindowStyle Hidden
+            Remove-Item (Join-Path $dir 'stopped.json')
+            $other = [pscustomobject]@{ pid = $q.Id; startUtc = $q.StartTime.AddMinutes(-5).ToUniversalTime().ToString('o'); maxSeconds = 60 }
+            Invoke-BenchmarkCaptureWatch -Capture $cap -Record $other -MaxBytes 1MB -IntervalSeconds 1 -FreeBytes 50GB | Should -BeNullOrEmpty
+            $q.HasExited | Should -BeFalse
+            Read-BenchmarkCaptureStop -Capture $cap | Should -BeNullOrEmpty
+            Stop-Process -Id $q.Id -Force
+        } finally { Get-Process -Name PresentMon -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force; Start-Sleep -Milliseconds 300; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}

@@ -105,13 +105,17 @@ game). `Stop-Benchmark.ps1` finds all three from the session id alone and trusts
 never the session file in your profile. Before it reads anything there, the folder, everything in it
 and every folder above it must be changeable by administrators only, with no links; otherwise
 there are no exact values (fails closed). It stops only that copy, and only a process that runs from
-that folder and started when the record says. The newest 10 capture folders are kept; uninstalling
+that folder and started when the record says. The newest 10 capture folders are kept, and older ones
+also go while all of them together take more than 10 GB (the newest is always kept); uninstalling
 removes them. Their results stay in the sessions.
 
 **Limits.** A capture stops by itself after the session length (`-DurationSeconds`), or after
 `-MaxCaptureMinutes` (default 120) for a session you stop yourself. Before it starts, there must be
 1 GB plus 25 MB per minute free on the system drive; if not, the run has sampled values only, with
-a warning. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
+a warning. While it runs, a watcher started with it checks every 5 seconds: when the CSV passes
+`-MaxCaptureMB` (default 4096, about 3 hours of a fast game) or free space drops below 1 GB, it ends
+the capture. The results then say why (`capture_stopped`, a note) and the capture counts as
+incomplete; the exact values cover the frames up to that point. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
 Windows PowerShell), so long captures do not fill memory.
 
 **Which game, for every FPS value.** One application is measured, for the exact and the sampled

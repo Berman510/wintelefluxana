@@ -116,7 +116,7 @@ param(
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
     [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
-    [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
+    [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$GenerateOnly,
@@ -190,6 +190,8 @@ try {
         if (-not $PSBoundParameters.ContainsKey('FrameCapture')) {
             $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
         }
+        # The tray: preselected for a new install (an existing one shows what it has).
+        if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray')) { $cur.Tray = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
         if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
@@ -220,6 +222,12 @@ try {
             if (Test-Path -LiteralPath $installedProfile) { $ProfilePath = $installedProfile }
         }
         Info "Using the settings recorded in $ManifestPath"
+    }
+    # The tray is on by default for a new install, for whoever is signed in at the console (or -TrayUser); an upgrade
+    # keeps what was chosen. With nobody signed in (a remote or scripted install) it is left out, saying how to add it.
+    if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) {
+        if ($TrayUser -or "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)") { $Tray = [switch]$true }
+        else { Info 'Tray icon: not added, nobody is signed in at the console. Add it later: .\install.ps1 -Upgrade -Tray -TrayUser <account>' }
     }
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
@@ -679,10 +687,14 @@ try {
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
+            # The tray runs the installer elevated from its setup folder: always the admin-only <InstallRoot>\setup,
+            # refreshed with this package when it runs from elsewhere (a download, a repository checkout).
+            $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot
+            if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $($transaction.SetupFolder.Directory) (copied from $PSScriptRoot)" }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
-                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $PSScriptRoot; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $transaction.SetupFolder.Directory; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
@@ -796,6 +808,7 @@ try {
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
+        if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
@@ -829,6 +842,7 @@ try {
                     else { Info "Restored the '$ServiceName' service settings (binary, start mode, account, description, recovery actions)" }
                 }
             } catch { $rbErrors += "service: $_" }
+            try { if ($transaction.SetupFolder) { Undo-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot; Info 'Restored the setup folder' } } catch { $rbErrors += "setup folder: $_" }
             try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
             try {
                 if ($transaction.Backup) {

@@ -8,31 +8,11 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-10 (1.8.0 released).
+Last updated: 2026-12-10 (1.8.1).
 
 ## Next up
 
-1. **Small fixes from real installs** (1.8.1). Each one was seen on a real PC:
-   - **`get.ps1` and unknown arguments:** a mistyped option (`--Usernaame name`) was taken
-     as the version to download and failed with "-Version is not MAJOR.MINOR.PATCH". Name the
-     unknown argument instead, and accept no positional arguments.
-   - **Upgrade run from another folder:** `install.ps1 -Upgrade` records its own folder as the
-     tray's setup folder. Run from a downloaded copy in a user-writable folder, the tray then
-     refuses every elevated action (Settings, Pause, benchmarks), and the installed `setup` folder
-     stays at the old version. Keep the installed `setup` folder as the tray's and refresh it from
-     the verified release (as `get.ps1` does), or refuse and print the `get.ps1` command.
-   - **Started from PowerShell 7:** `install.ps1` failed its preflight when Windows PowerShell
-     was started from PowerShell 7 (it inherits PowerShell 7's module path, so
-     `Get-AuthenticodeSignature` cannot load). Reset `PSModulePath` to Windows PowerShell's own.
-   - **Legacy migration, first real run (2026-12-10):** the second PC moved from a pre-1.0 install
-     (service `telegraf`) with `-MigrateLegacy`; its data arrives. Record it in
-     [operations](operations.md#what-has-been-verified-and-how), and add the migration to the
-     lifecycle test (no test covers it today).
-2. **A storage budget for frame captures** (1.8.1 or 1.9.0). A capture is limited by time and by
-   free space checked when it starts, not by the bytes it writes. A watcher that ends PresentMon
-   when the CSV passes a size budget or free space drops below a floor (with a note in the
-   results), and a budget for the 10 kept capture folders. From the second review of PR #29.
-3. **Export diagnostics from the tray** (1.9.0, its own release). A tray submenu that saves the
+1. **Export diagnostics from the tray** (1.9.0, its own release). A tray submenu that saves the
    metrics of a time window as a ZIP to analyse elsewhere or share with vendors:
    - **Windows:** the last 30 minutes; a recent incident's window (the crash events behind the red
      markers, newest first, for 24 hours); or a custom range with natural-language times
@@ -42,29 +22,29 @@ Last updated: 2026-12-10 (1.8.0 released).
    - **How:** reading InfluxDB needs the collector's credentials, so it runs through UAC like
      pause; the tray passes only a validated request. A small built-in time parser, tested against
      a fixed list of phrases.
-4. **Choose what the uninstaller removes** (1.10.0). A list of the components this install added
+2. **Choose what the uninstaller removes** (1.10.0). A list of the components this install added
    (collector, tray, frame capture, local InfluxDB and Grafana, their data, HWiNFO if the installer
    installed it), each kept or removed, with flags for the same. Anything that was on the PC
    before (HWiNFO, PresentMon, an InfluxDB or Grafana) is never offered: the installer records
    what it added.
-5. **A local install next to an existing InfluxDB or Grafana** (1.10.0). Find an InfluxDB or
+3. **A local install next to an existing InfluxDB or Grafana** (1.10.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
-   it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 4 never
+   it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 2 never
    offers to remove it.
-6. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
+4. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
    `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, PresentMon, Gitleaks).
    A weekly workflow that compares each pin with its latest upstream release and opens a pull
    request (hash verified; CI decides).
-7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+5. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+6. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
    rights, fail-closed impersonation) before any database action goes through it. It would also
    remove the UAC prompt for pausing.
-9. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+7. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -98,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.8.1 | 2026-12-10 | Fixes from real installs: `get.ps1` names a mistyped option; the tray always runs an admin-only installer copy (an upgrade from a download or checkout no longer breaks Settings, Pause and benchmarks); Windows PowerShell started from PowerShell 7 can check signatures; a storage budget for frame captures (size, free space, kept captures); legacy migration verified on a real PC and in the lifecycle test |
 | 1.8.0 | 2026-12-10 | Exact benchmark FPS from the installer (`-FrameCapture`, hardened after two reviews); one game per FPS stat and a Games table; connect-first remote Grafana with dedicated accounts; dashboard edits kept across upgrades; kiosk links for the case display |
 | 1.7.2 | 2026-12-10 | Regions drawn on Grafana 13; Start, End and Duration in the benchmark table |
 | 1.7.1 | 2026-12-10 | Tray links to a remote Grafana only as given |
@@ -351,4 +332,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app (planned)
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 8 of [Next up](#next-up).
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 6 of [Next up](#next-up).
