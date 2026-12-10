@@ -384,14 +384,16 @@ Describe 'Game FPS with several games in the range' {
             foreach ($id in 101, 102) {
                 $p = @($all | Where-Object id -eq $id)[0]
                 $p.targets[0].resultFormat | Should -Be 'table'
-                $p.targets[0].query | Should -Match 'count\("other"\) AS "samples"'
-                @($p.transformations.id) | Should -Be @('sortBy', 'limit', 'rowsToFields', 'renameByRegex')
-                $p.transformations[0].options.sort[0].field | Should -Be 'samples'
-                $p.transformations[1].options.limitField | Should -Be 1
+                # Both choose by the samples of the average reading: they cannot name different games.
+                $p.targets[0].query | Should -Match 'count\("other"\) AS "samples" FROM "hwinfo" WHERE .*"readingName" = ''Framerate Presented \(avg\)'''
+                @($p.transformations.id) | Should -Be @('merge', 'sortBy', 'limit', 'rowsToFields', 'renameByRegex')
+                $p.transformations[1].options.sort[0].field | Should -Be 'samples'
+                $p.transformations[2].options.limitField | Should -Be 1
             }
+            @($all | Where-Object id -eq 102)[0].targets[1].query | Should -Match '1% low\)'' GROUP BY'
             $t = @($all | Where-Object id -eq 204)[0]
             $t.title | Should -Be 'Games in this range'
-            $t.targets[0].query | Should -Match 'count\("other"\) \* 2 / 60 AS "Played \(min\)"'
+            $t.targets[0].query | Should -Match 'count\("other"\) \* 2 / 60 AS "Played \(est\. min\)"'
             @($t.transformations.id) | Should -Be @('merge', 'organize', 'sortBy')
         } finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
     }
@@ -677,5 +679,80 @@ Describe 'Event log backfill (events logged while Telegraf was not running)' {
         $ours = @(Get-WinEvent -FilterXml $q | ForEach-Object { & $round (ConvertTo-EventLogLine -Source $_.ProviderName -EventId $_.Id -Level $_.Level -Channel $_.LogName -TimeCreated $_.TimeCreated -Message $_.Message) } | Sort-Object)
         $theirs.Count | Should -BeGreaterThan 0
         (Compare-Object $theirs $ours | Select-Object -First 3 | Out-String) | Should -BeNullOrEmpty
+    }
+}
+Describe 'Benchmark comparisons flag what makes them not comparable' {
+    BeforeAll { Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Benchmark.psm1') -Force }
+    It 'puts a different application first, then ambiguous and incomplete captures' {
+        $b = [pscustomobject]@{ id = 'b'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = 'GameA'; capture_complete = $true } }
+        $c = [pscustomobject]@{ id = 'c'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = 'GameB'; app_ambiguous = $true; capture_complete = $false; notes = 'x' } }
+        $w = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
+        $w[0] | Should -Match '^DIFFERENT APPLICATIONS: b measured GameA\.exe, c measured GameB\.exe'
+        ($w -match 'Session c: the application was ambiguous').Count | Should -Be 1
+        ($w -match 'Session c: the frame capture is incomplete').Count | Should -Be 1
+        ($w -match 'Session b').Count | Should -Be 0
+    }
+    It 'says nothing for two comparable sessions, and notes a session that records no application' {
+        $r = { param($a) [pscustomobject]@{ id = 'x'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = $a; capture_complete = $true } } }
+        @(Get-BenchmarkComparisonWarning -Baseline (& $r 'G') -Candidate (& $r 'G')).Count | Should -Be 0
+        $old = [pscustomobject]@{ id = 'o'; name = 'Run'; results = [pscustomobject]@{ exact = $true } }
+        @(Get-BenchmarkComparisonWarning -Baseline $old -Candidate (& $r 'G')) | Should -Match 'Only one session records which application'
+    }
+}
+
+Describe 'Frame coverage counts every excluded frame' {
+    BeforeAll { Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Benchmark.psm1') -Force }
+    It 'reports the total time of excluded frames, not only the longest' {
+        $s = Get-FrameTimeStats -FrameTimesMs (@(10.0) * 100 + @(1500.0, 1500.0, 2000.0)) -MaxFrameTimeMs 1000
+        $s['excluded_max_ms'] | Should -Be 2000
+        $s['excluded_total_ms'] | Should -Be 5000
+    }
+}
+
+Describe 'Frame capture folder after a killed install' {
+    BeforeAll {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Wtf.Common.psm1') -Force
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\FrameCapture.psm1') -Force
+        function New-Copy([string]$Dir, [string]$Text) { $null = New-Item -ItemType Directory -Force -Path $Dir; [IO.File]::WriteAllText((Join-Path $Dir 'PresentMon.exe'), $Text) }
+        function Get-Sha([string]$Text) { $h = [Security.Cryptography.SHA256]::Create(); -join ($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | ForEach-Object { $_.ToString('X2') }) }
+    }
+    BeforeEach {
+        $root = Join-Path ([IO.Path]::GetTempPath()) ("wtf-fcr-" + [guid]::NewGuid().ToString('N') + '\wintelefluxana')
+        $null = New-Item -ItemType Directory -Force -Path $root
+        $dir = Get-FrameCaptureDirectory -InstallRoot $root
+        $old = [pscustomobject]@{ sha256 = (Get-Sha 'old copy') }
+    }
+    AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $root) -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'killed after moving the committed copy aside and placing a new one: the committed copy is put back' {
+        New-Copy "$dir.previous" 'old copy'; New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -Match 'put back'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
+        Test-Path "$dir.previous" | Should -BeFalse
+    }
+    It 'killed after moving the committed copy aside, before placing a new one: put back' {
+        New-Copy "$dir.previous" 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -Match 'put back'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
+    }
+    It 'killed after the manifest committed the new copy (before the rollback folder was deleted): the new copy stays' {
+        New-Copy "$dir.previous" 'old copy'; New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed ([pscustomobject]@{ sha256 = (Get-Sha 'new copy') }) | Should -Match 'recorded copy is in place'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'new copy'
+        Test-Path "$dir.previous" | Should -BeFalse
+    }
+    It 'killed while setting it up for the first time (the manifest records none): both are removed' {
+        New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $null | Should -Match 'records none'
+        Test-Path $dir | Should -BeFalse
+    }
+    It 'killed after a committed removal (the manifest records none): the rollback folder is deleted' {
+        New-Copy "$dir.previous" 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $null | Should -Match 'records none'
+        Test-Path "$dir.previous" | Should -BeFalse; Test-Path $dir | Should -BeFalse
+    }
+    It 'nothing left over: nothing done' {
+        New-Copy $dir 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
     }
 }

@@ -31,7 +31,8 @@ function Get-FrameTimeStats {
     Exact statistics from per-frame times (ms). Pure function.
     Policy (documented in docs/benchmarks.md): frame times <= 0 are invalid and dropped; frames
     longer than -MaxFrameTimeMs (default 10 s: loading screens, alt-tab, a paused game) are left out
-    of the FPS statistics but counted in frames_excluded and their longest in excluded_max_ms, so a
+    of the FPS statistics but counted in frames_excluded, their longest in excluded_max_ms and their
+    total time in excluded_total_ms (for capture coverage), so a
     hang is visible instead of silently disappearing. Pass -MaxFrameTimeMs 0 to keep every frame.
     Percentiles: linear interpolation between closest ranks (Get-Percentile); "1% low" =
     1000 / 99th-percentile frame time. Other tools define 1% lows differently (e.g. the average of
@@ -67,7 +68,10 @@ function Get-FrameTimeStats {
         frames_invalid      = $FrameTimesMs.Count - $nValid
         frames_excluded     = $excluded.Count
     }
-    if ($excluded.Count) { $r['excluded_max_ms'] = [math]::Round([System.Linq.Enumerable]::Max([double[]]$excluded.ToArray()), 1) }
+    if ($excluded.Count) {
+        $r['excluded_max_ms'] = [math]::Round([System.Linq.Enumerable]::Max([double[]]$excluded.ToArray()), 1)
+        $r['excluded_total_ms'] = [math]::Round([System.Linq.Enumerable]::Sum([double[]]$excluded.ToArray()), 1)   # time they covered, for capture coverage
+    }
     $r
 }
 
@@ -403,6 +407,27 @@ function Get-BenchmarkTelemetry {
     if ($failed.Count) { $out['telemetry_failed'] = ($failed -join ',') }
     $out
 }
+function Get-BenchmarkComparisonWarning {
+    <#
+    Why two sessions may not be comparable, worst first: a different application measured, exact vs
+    sampled FPS, an ambiguous application, an incomplete capture, a different benchmark, low telemetry
+    coverage. Compare-Benchmark.ps1 shows them before the numbers.
+    #>
+    param([Parameter(Mandatory)]$Baseline, [Parameter(Mandatory)]$Candidate)
+    $r = { param($s, [string]$k) if ($s.results -is [System.Collections.IDictionary]) { if ($s.results.Contains($k)) { $s.results[$k] } } elseif ($s.results -and $s.results.PSObject.Properties[$k]) { $s.results.$k } }
+    $ba = "$(& $r $Baseline 'app')"; $ca = "$(& $r $Candidate 'app')"
+    if ($ba -and $ca -and $ba -ne $ca) { "DIFFERENT APPLICATIONS: $($Baseline.id) measured $ba.exe, $($Candidate.id) measured $ca.exe. The FPS values are not comparable." }
+    elseif (-not $ba -or -not $ca) { if ($ba -or $ca) { 'Only one session records which application it measured: check both were the same game.' } }
+    if ([bool](& $r $Baseline 'exact') -ne [bool](& $r $Candidate 'exact')) { 'One session has exact (PresentMon) FPS and the other only sampled (HWiNFO) FPS: compare like with like.' }
+    foreach ($s in $Baseline, $Candidate) {
+        if (& $r $s 'app_ambiguous') { "Session $($s.id): the application was ambiguous (another one had nearly as many frames): $(& $r $s 'notes')" }
+        $cc = & $r $s 'capture_complete'
+        if ($null -ne $cc -and -not $cc) { "Session $($s.id): the frame capture is incomplete (frames cover less of the session than it lasted)." }
+    }
+    if ($Baseline.name -ne $Candidate.name) { "Different benchmarks: '$($Baseline.name)' vs '$($Candidate.name)'." }
+    foreach ($s in $Baseline, $Candidate) { $cov = & $r $s 'coverage_pct'; if ($null -ne $cov -and $cov -lt 90) { "Session $($s.id) has only $cov% telemetry coverage." } }
+}
+
 function Compare-BenchmarkResult {
     <#
     Metric-by-metric comparison of two sessions' results. Direction: +1 = higher is better,
@@ -429,5 +454,5 @@ function Compare-BenchmarkResult {
 }
 
 Export-ModuleMember -Function ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
-    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem,
+    Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess

@@ -81,11 +81,22 @@ $exact = $false
 $app = if ($s.PSObject.Properties['game'] -and $s.game) { "$($s.game)" } else { $null }
 $appSource = if ($app) { 'named' } else { $null }
 $sessionSeconds = ($end - $start).TotalSeconds
-if ($s.PSObject.Properties['capture'] -and $s.capture) {
-    if (-not (Test-WtfElevated)) { throw "Session $($s.id) captured frames: stop it from an elevated PowerShell (the tray does), or its capture cannot be read." }
-    $cap = Get-BenchmarkCapture -Id $s.id
-    $pm = Get-Process -Id ([int]$s.capture.pid) -ErrorAction SilentlyContinue
-    $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $cap.Exe -StartUtc $s.capture.startUtc
+# Whether there is a capture, and its process and game, come from the record in the admin-only capture folder,
+# never from the session file (it only says one was made, to explain a missing one).
+$cap = Get-BenchmarkCapture -Id $s.id
+$capRec = $null; $capWhy = $null
+$saysCapture = $s.PSObject.Properties['capture'] -and $s.capture
+if (($saysCapture -or (Test-Path -LiteralPath $cap.Directory)) -and -not (Test-WtfElevated)) {
+    throw "Session $($s.id) captured frames: stop it from an elevated PowerShell (the tray does), or its capture cannot be read."
+}
+if (Test-Path -LiteralPath $cap.Directory) {
+    $capRec = Read-BenchmarkCaptureRecord -Capture $cap -Problem ([ref]$capWhy)
+    if ($capRec -and "$($capRec.id)" -cne $s.id) { $capWhy = 'the capture record is for another session'; $capRec = $null }
+}
+if ($capRec) {
+    if ($capRec.game) { $app = "$($capRec.game)"; $appSource = 'named' }
+    $pm = Get-Process -Id ([int]$capRec.pid) -ErrorAction SilentlyContinue
+    $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $cap.Exe -StartUtc $capRec.startUtc
     $stillRunning = $check.Ours -and -not $pm.HasExited
     if ($stillRunning) {
         $why = Get-TrustedPresentMonProblem -Path $cap.Exe
@@ -93,11 +104,9 @@ if ($s.PSObject.Properties['capture'] -and $s.capture) {
             try { $null = Invoke-Native $cap.Exe @('--terminate_existing_session', '--session_name', $cap.SessionName) 'PresentMon stop request' -Quiet } catch { Write-Verbose "PresentMon stop request failed: $_" }
         } else { Write-Warning "Not running the stop request ($why): stopping the process instead." }
         if (-not $pm.WaitForExit(10000)) { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue }
-    } elseif ($pm) { Write-Verbose "Not stopping process $($s.capture.pid): $($check.Reason)." }
+    } elseif ($pm) { Write-Verbose "Not stopping process $($capRec.pid): $($check.Reason)." }
     $why = if (-not (Test-Path -LiteralPath $cap.Csv -PathType Leaf)) { "no capture at $($cap.Csv)" }
-        elseif (Find-ReparsePointInPath -Path $cap.Csv) { "$(Find-ReparsePointInPath -Path $cap.Csv) is a link or junction" }
-        elseif (@(Find-ServiceTrustProblem -Path $cap.Directory | Where-Object Scope -eq 'tree').Count) { "$($cap.Directory) can be changed by non-administrators" }
-        else { $null }
+        else { Get-ProtectedFolderProblem -Path $cap.Directory }          # checked again after PresentMon stopped: the CSV is read elevated
     if ($why) { Write-Warning "Exact values unavailable: $why."; $notes.Add("no frame capture: $why") }
     else {
         $c = Read-PresentMonCapture -Path $cap.Csv -ProcessName $app -ExcludePattern (@(Get-DefaultPresentMonExclude) -join '|')
@@ -117,14 +126,17 @@ if ($s.PSObject.Properties['capture'] -and $s.capture) {
             foreach ($k in $stats.Keys) { $results[$k] = $stats[$k] }; $exact = $true
             if ($stats['frames_excluded']) { $notes.Add("$($stats['frames_excluded']) frame(s) longer than $MaxFrameTimeMs ms excluded (longest $($stats['excluded_max_ms']) ms)") }
             # Incomplete: frames for clearly less of the session than it lasted (the game started late, the capture limit, or PresentMon stopped).
-            $covered = [double]$stats['capture_duration_s'] + $(if ($stats['frames_excluded']) { [double]$stats['excluded_max_ms'] / 1000 } else { 0 })
+            $covered = [double]$stats['capture_duration_s'] + $(if ($stats['frames_excluded']) { [double]$stats['excluded_total_ms'] / 1000 } else { 0 })   # every excluded frame's time too
             $results['capture_complete'] = -not ($sessionSeconds -gt 30 -and $covered -lt 0.9 * $sessionSeconds - 5)
             if (-not $results['capture_complete']) {
-                $limit = if ($s.capture.PSObject.Properties['maxSeconds'] -and $sessionSeconds -gt [double]$s.capture.maxSeconds) { " (capture limit $([math]::Round([double]$s.capture.maxSeconds / 60)) min)" } else { '' }
+                $limit = if ($capRec.PSObject.Properties['maxSeconds'] -and $sessionSeconds -gt [double]$capRec.maxSeconds) { " (capture limit $([math]::Round([double]$capRec.maxSeconds / 60)) min)" } else { '' }
                 $notes.Add("frames cover $([math]::Round($covered)) s of the $([math]::Round($sessionSeconds)) s session$limit")
             }
         } else { Write-Warning 'The capture has fewer than 2 frames of a game: was the game running and in focus?'; $notes.Add('the capture has no frames of a game') }
     }
+} elseif ($capWhy -or $saysCapture) {
+    $why = if ($capWhy) { $capWhy } else { 'no capture folder' }
+    Write-Warning "Exact values unavailable: $why."; $notes.Add("no frame capture: $why")
 } elseif ($s.PSObject.Properties['presentMon'] -and $s.presentMon) {
     # Made by an earlier version, which recorded a program path in the session file: never run or read from there.
     Write-Warning 'This session''s frame capture was started by an earlier version and is not used (exact values unavailable). If PresentMon is still running, end it in Task Manager.'

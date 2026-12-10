@@ -117,10 +117,12 @@ TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature va
 # One game per stat, however many were played in the range: the one HWiNFO sampled most (played longest),
 # named under the value. Every game is in "Games in this range" (204) and the FPS graph.
 $GAMENAME = '^PresentMon \[(.+)\.exe\]$'
+# Both stats choose by the same count (samples of the average reading), so they always name the same game.
 function Set-TopGameStat([int]$Id) {
     $p = (Get-DashboardPanels)["p$Id"]
     if (-not $p) { return }
     $p.transformations = @(
+        [ordered]@{ id = 'merge'; options = [ordered]@{} }
         [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'samples'; desc = $true }) } }
         [ordered]@{ id = 'limit'; options = [ordered]@{ limitField = 1 } }
         [ordered]@{ id = 'rowsToFields'; options = [ordered]@{ mappings = @(
@@ -133,7 +135,8 @@ StatP 101 'Game FPS (avg, sampled)' 'Average of HWiNFO''s PresentMon framerate s
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
 StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' @(
-    Q "SELECT mean(""other"") AS ""fps"", count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
+    Q "SELECT count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+    Q "SELECT mean(""other"") AS ""fps"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 102
 StatP 103 'GPU driver faults' ('GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which.' + $NOTE_COVERAGE) @(
@@ -214,17 +217,17 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 # ======================================================================== 2. GAMING
 $hwiv = if ($HwinfoInterval -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($HwinfoInterval -match '^(\d+)s$') { [double]$Matches[1] } else { 60 * [double]($HwinfoInterval -replace 'm$', '') }
 $fpsCol = { param($n) Ov 'byName' $n @{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } } }
-TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (from the number of samples, one every $HwinfoInterval), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
-    Q "SELECT count(""other"") * $hwiv / 60 AS ""Played (min)"", mean(""other"") AS ""FPS avg"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (an estimate: the number of samples times the interval, $HwinfoInterval; gaps in HWiNFO's data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
+    Q "SELECT count(""other"") * $hwiv / 60 AS ""Played (est. min)"", mean(""other"") AS ""FPS avg"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
     Q "SELECT mean(""other"") AS ""1% low FPS"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
 ) @(
     (Ov 'byName' 'sensorName' @{ 'displayName' = 'Game'; 'mappings' = @([ordered]@{ type = 'regex'; options = [ordered]@{ pattern = $GAMENAME; result = [ordered]@{ text = '$1'; index = 0 } } }) })
-    (Ov 'byName' 'Played (min)' @{ 'unit' = 'suffix: min'; 'decimals' = 0 })
+    (Ov 'byName' 'Played (est. min)' @{ 'unit' = 'suffix: min'; 'decimals' = 0 })
     (& $fpsCol 'FPS avg'), (& $fpsCol '1% low FPS')
 ) @(
     [ordered]@{ id = 'merge'; options = [ordered]@{} }
-    [ordered]@{ id = 'organize'; options = [ordered]@{ excludeByName = [ordered]@{ Time = $true }; indexByName = [ordered]@{ sensorName = 0; 'Played (min)' = 1; 'FPS avg' = 2; '1% low FPS' = 3 } } }
-    [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'Played (min)'; desc = $true }) } })
+    [ordered]@{ id = 'organize'; options = [ordered]@{ excludeByName = [ordered]@{ Time = $true }; indexByName = [ordered]@{ sensorName = 0; 'Played (est. min)' = 1; 'FPS avg' = 2; '1% low FPS' = 3 } } }
+    [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'Played (est. min)'; desc = $true }) } })
 $gameTs = TSCustom 'line' 10 'none' 15000 'auto'
 TS 201 'FPS (per game, sampled)' 'HWiNFO PresentMon framerate per game (each point is HWiNFO''s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO''s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^Framerate Presented \(avg\)$|^Framerate Presented \(1% low\)$|^Framerate Presented \(0\.1% low\)$|^Framerate Displayed \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM

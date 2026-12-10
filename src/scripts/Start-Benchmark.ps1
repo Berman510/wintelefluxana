@@ -118,7 +118,9 @@ if ($PresentMonPath) {
         $p = Start-Process -FilePath $cap.Exe -ArgumentList ((@($pmArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
         # The process id and start time identify it later (Stop-Benchmark never kills a reused id); where the
         # program and capture are follows from the session id, so nothing here is a path.
-        $session.capture = [ordered]@{ pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); maxSeconds = $captureSeconds; version = $info.Version }
+        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); game = $session.game; maxSeconds = $captureSeconds; version = $info.Version }
+        Save-BenchmarkCaptureRecord -Capture $cap -Record $rec       # the authority for Stop-Benchmark.ps1, in the admin-only folder
+        $session.capture = $rec                                         # a copy for reading only
         $null = Save-BenchmarkSession -Session $session
     } catch { Write-Warning "Frame capture did not start: $($_.Exception.Message). FPS will be sampled only." }
 }

@@ -31,10 +31,7 @@ function Get-One([string]$id) {
 $b = Get-One $Baseline; $c = Get-One $Candidate
 $rows = @(Compare-BenchmarkResult -Baseline $b.results -Candidate $c.results -NoisePct $NoisePct)
 $cfg = @(Compare-ConfigSnapshot -Old $b.config -New $c.config)
-$warnings = @()
-if ([bool]$b.results.exact -ne [bool]$c.results.exact) { $warnings += 'One session has exact (PresentMon) FPS and the other only sampled (HWiNFO) FPS: compare like with like.' }
-if ($b.name -ne $c.name) { $warnings += "Different benchmarks: '$($b.name)' vs '$($c.name)'." }
-foreach ($s in $b, $c) { if ($s.results.PSObject.Properties['coverage_pct'] -and $s.results.coverage_pct -lt 90) { $warnings += "Session $($s.id) has only $($s.results.coverage_pct)% telemetry coverage." } }
+$warnings = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
 
 if ($OutFile) {
     $full = [IO.Path]::GetFullPath($OutFile)
@@ -56,8 +53,9 @@ if ($OutFile) {
     Write-Host "Comparison written to $full"
     return
 }
-Write-Host ''; Write-Host "Baseline : $($b.id)  $($b.name)$(if ($b.notes) { "  ($($b.notes))" })" -ForegroundColor Cyan
-Write-Host "Candidate: $($c.id)  $($c.name)$(if ($c.notes) { "  ($($c.notes))" })" -ForegroundColor Cyan
+$appOf = { param($s) $a = if ($s.results.PSObject.Properties['app']) { "$($s.results.app).exe" } else { 'application not recorded' }; "$a, $(if ($s.results.exact) { 'exact' } else { 'sampled' })" }
+Write-Host ''; Write-Host "Baseline : $($b.id)  $($b.name)$(if ($b.notes) { "  ($($b.notes))" })  [$(& $appOf $b)]" -ForegroundColor Cyan
+Write-Host "Candidate: $($c.id)  $($c.name)$(if ($c.notes) { "  ($($c.notes))" })  [$(& $appOf $c)]" -ForegroundColor Cyan
 foreach ($w in $warnings) { Write-Warning $w }
 $rows | Format-Table -AutoSize | Out-Host
 if ($cfg.Count) { Write-Host 'Configuration differences:' -ForegroundColor Cyan; $cfg | Format-Table Label, Old, New -AutoSize | Out-Host }

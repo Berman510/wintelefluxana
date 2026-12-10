@@ -100,10 +100,13 @@ for one run, and `-PresentMonPath` uses another copy:
 or reads a capture, anywhere a non-administrator could change it. Each session gets its own
 admin-only folder, `C:\ProgramData\wintelefluxana\captures\<session id>`, with a copy of PresentMon
 that is checked there (Intel's signature, permissions, version) before it runs, and the capture
-CSV. `Stop-Benchmark.ps1` finds both from the session id alone, never from the session file in
-your profile. It stops only that copy, and only a process that runs from that folder and started
-when the session recorded. The newest 10 capture folders are kept; uninstalling removes them. Their
-results stay in the sessions.
+CSV, and the capture's own record (`capture.json`: PresentMon's process id and start time, the
+game). `Stop-Benchmark.ps1` finds all three from the session id alone and trusts only that record,
+never the session file in your profile. Before it reads anything there, the folder, everything in it
+and every folder above it must be changeable by administrators only, with no links; otherwise
+there are no exact values (fails closed). It stops only that copy, and only a process that runs from
+that folder and started when the record says. The newest 10 capture folders are kept; uninstalling
+removes them. Their results stay in the sessions.
 
 **Limits.** A capture stops by itself after the session length (`-DurationSeconds`), or after
 `-MaxCaptureMinutes` (default 120) for a session you stop yourself. Before it starts, there must be
@@ -212,9 +215,14 @@ Run-to-run variation of game benchmarks is usually 1-3%, so the noise threshold 
 difference. Keep everything else the same: resolution, settings, background apps, and a similar
 room temperature.
 
-The comparison warns when:
+The comparison shows which application each session measured next to its id, and warns, before
+the numbers, when:
 
+- the sessions measured **different applications** (first and in capitals: the FPS values are
+  not comparable), or only one of them records which;
 - one session is exact and the other sampled;
+- a session's application was ambiguous (another one had nearly as many frames);
+- a session's frame capture is incomplete;
 - the benchmarks have different names;
 - a session has incomplete telemetry.
 

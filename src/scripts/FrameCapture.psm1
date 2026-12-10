@@ -42,16 +42,30 @@ function Test-PresentMonConsole {
 function Get-TrustedPresentMonProblem {
     <#
     Why the elevated benchmark must not run $Path, or $null: it must be Intel's signed console app
-    (Test-PresentMonConsole), reached through no junction or link, and the file and its folder must be
-    changeable by administrators only. Checked every time, right before it runs.
+    (Test-PresentMonConsole), in a folder that passes Get-ProtectedFolderProblem. Checked every time,
+    right before it runs.
     #>
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "$Path is missing" }
+    $why = Get-ProtectedFolderProblem -Path (Split-Path -Parent $Path)
+    if ($why) { return $why }
+    if (-not (Test-PresentMonConsole -Path $Path)) { return "$Path is not Intel's signed PresentMon console app" }
+    $null
+}
+
+function Get-ProtectedFolderProblem {
+    <#
+    Why the elevated benchmark must not trust $Path (a folder) and what is in it, or $null: it must be
+    reached through no junction or link, and it, everything in it, and every folder above it must be
+    changeable only by administrators (above it: only the rights that allow replacing what is below,
+    as Find-ServiceTrustProblem -Ancestors checks). Fails closed: any problem refuses it.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return "$Path is missing" }
     $link = Find-ReparsePointInPath -Path $Path
     if ($link) { return "$link is a link or junction" }
-    $bad = @(Find-ServiceTrustProblem -Path (Split-Path -Parent $Path) | Where-Object Scope -eq 'tree')
+    $bad = @(Find-ServiceTrustProblem -Path $Path -Ancestors)
     if ($bad.Count) { return "$($bad[0].Path) can be changed by non-administrators ($($bad[0].Problem))" }
-    if (-not (Test-PresentMonConsole -Path $Path)) { return "$Path is not Intel's signed PresentMon console app" }
     $null
 }
 
@@ -148,6 +162,38 @@ function Get-FrameCaptureChoice {
 
 function Get-FileSha256([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash } }
 
+function Repair-FrameCaptureFolder {
+    <#
+    After an install that was killed (power loss, closed window) while it changed the presentmon folder:
+    decides from the committed install manifest (-Committed: its settings.frameCapture record, with the
+    SHA-256 of the copy it records; $null when it records none), never from which folders exist:
+     - the folder holds the recorded copy: what was kept for a rollback is deleted;
+     - presentmon.previous holds it: the unfinished run's folder is removed and the recorded one put back;
+     - the manifest records no copy: both are removed (the unfinished run's copy was never committed);
+     - neither matches: what was kept for a rollback is deleted, and the folder is checked again (and
+       replaced, or removed) by the step that follows.
+    Returns what it did, or $null when nothing was left over.
+    #>
+    param([Parameter(Mandatory)][string]$InstallRoot, $Committed)
+    $dir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot; $prev = "$dir.previous"
+    $want = if ($Committed -and $Committed -isnot [string] -and $Committed.PSObject.Properties['sha256']) { "$($Committed.sha256)" } else { $null }
+    $hasPrev = Test-Path -LiteralPath $prev
+    if (-not $hasPrev -and ($Committed -or -not (Test-Path -LiteralPath $dir))) { return $null }
+    $cur = Get-FileSha256 (Join-Path $dir 'PresentMon.exe'); $old = if ($hasPrev) { Get-FileSha256 (Join-Path $prev 'PresentMon.exe') } else { $null }
+    if (-not $Committed) {
+        foreach ($p in $prev, $dir) { if (Test-Path -LiteralPath $p) { Remove-SafePath -Path $p -Under @($InstallRoot) } }
+        return 'removed the frame capture an unfinished install left (the install records none)'
+    }
+    if ($want -and $cur -ne $want -and $old -eq $want) {
+        if (Test-Path -LiteralPath $dir) { Remove-SafePath -Path $dir -Under @($InstallRoot) }
+        [IO.Directory]::Move($prev, $dir)
+        return 'put back the frame capture copy the install records (an unfinished install had replaced it)'
+    }
+    Remove-SafePath -Path $prev -Under @($InstallRoot)
+    if ($want -and $cur -eq $want) { 'deleted the folder an unfinished install kept for a rollback (the recorded copy is in place)' }
+    else { 'deleted the folder an unfinished install kept for a rollback; the copy in place is checked again' }
+}
+
 function Update-FrameCaptureCopy {
     <#
     Brings <install root>\presentmon to what is wanted, as one step of the install transaction:
@@ -162,17 +208,16 @@ function Update-FrameCaptureCopy {
     Returns the step: Record (manifest settings.frameCapture: path, version, sha256, source; $null when
     off), Changed, Message, and what the undo needs.
     #>
-    param([Parameter(Mandatory)][string]$InstallRoot, [Parameter(Mandatory)][bool]$Enable, $Existing, [string]$DownloadDirectory)
+    param([Parameter(Mandatory)][string]$InstallRoot, [Parameter(Mandatory)][bool]$Enable, $Existing, [string]$DownloadDirectory, $Committed)
     $dir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
     $prev = "$dir.previous"; $own = Join-Path $dir 'PresentMon.exe'
-    if (Test-Path -LiteralPath $prev) {
-        if (Test-Path -LiteralPath $dir) { Remove-SafePath -Path $prev -Under @($InstallRoot) } else { [IO.Directory]::Move($prev, $dir) }
-    }
-    $tx = [pscustomobject]@{ Directory = $dir; PreviousDirectory = $prev; Moved = $false; DirExisted = [bool](Test-Path -LiteralPath $dir); Record = $null; Changed = $false; Message = '' }
+    $repaired = Repair-FrameCaptureFolder -InstallRoot $InstallRoot -Committed $Committed     # what a killed run left, by the manifest
+    $tx = [pscustomobject]@{ Directory = $dir; PreviousDirectory = $prev; Moved = $false; DirExisted = [bool](Test-Path -LiteralPath $dir); Record = $null; Changed = $false
+        Message = $(if ($repaired) { "$repaired; " } else { '' }) }
     $ownOk = (Test-Path -LiteralPath $own) -and -not (Get-TrustedPresentMonProblem -Path $own)
     $moveAside = { if ($tx.DirExisted -and -not $tx.Moved) { [IO.Directory]::Move($dir, $prev); $tx.Moved = $true } }
     if (-not $Enable) {
-        if ($tx.DirExisted) { & $moveAside; $tx.Changed = $true; $tx.Message = "removed ($dir)" }
+        if ($tx.DirExisted) { & $moveAside; $tx.Changed = $true; $tx.Message += "removed ($dir)" }
         return $tx
     }
     $place = {
@@ -238,7 +283,27 @@ function Get-BenchmarkCapture {
     param([Parameter(Mandatory)][string]$Id, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
     if (-not (Test-BenchmarkSessionId $Id)) { throw "'$Id' is not a benchmark session id." }
     $dir = Join-Path (Join-Path $DataRoot 'captures') $Id
-    [pscustomobject]@{ Directory = $dir; Exe = (Join-Path $dir 'PresentMon.exe'); Csv = (Join-Path $dir 'presentmon.csv'); SessionName = "wtf_$($Id -replace '-', '_')" }
+    [pscustomobject]@{ Directory = $dir; Exe = (Join-Path $dir 'PresentMon.exe'); Csv = (Join-Path $dir 'presentmon.csv'); Record = (Join-Path $dir 'capture.json')
+        SessionName = "wtf_$($Id -replace '-', '_')" }
+}
+
+function Save-BenchmarkCaptureRecord {
+    <#
+    The capture's own record, in its admin-only folder: the process id and start time of PresentMon,
+    the game it captured, its version and limit. Stop-Benchmark.ps1 trusts this record, not the session
+    file in the user's profile (which the user's account, or anything running as it, can change).
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)][System.Collections.IDictionary]$Record)
+    Write-Utf8File -Path $Capture.Record -Content ($Record | ConvertTo-Json)
+}
+
+function Read-BenchmarkCaptureRecord {
+    <# The capture record, or $null with a reason in -Problem ([ref]): only from a folder that passes Get-ProtectedFolderProblem. #>
+    param([Parameter(Mandatory)]$Capture, [ref]$Problem)
+    $why = if (-not (Test-Path -LiteralPath $Capture.Directory)) { 'no capture folder' } else { Get-ProtectedFolderProblem -Path $Capture.Directory }
+    if (-not $why -and -not (Test-Path -LiteralPath $Capture.Record -PathType Leaf)) { $why = 'no capture record' }
+    if ($why) { if ($Problem) { $Problem.Value = $why }; return $null }
+    Get-Content -LiteralPath $Capture.Record -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 function New-BenchmarkCapture {
@@ -280,5 +345,5 @@ function Get-CaptureFreeSpaceProblem {
 }
 
 Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
-    Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
-    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem
+    Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
+    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

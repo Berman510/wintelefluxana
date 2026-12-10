@@ -638,7 +638,8 @@ try {
         $prevRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture'] -and $manifest.settings.frameCapture -and $manifest.settings.frameCapture -isnot [string]) { $manifest.settings.frameCapture } else { $null }
         try {
             $transaction.FrameCapture = $null
-            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $useCapture -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl')
+            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $useCapture -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl') `
+                -Committed $(if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture']) { $manifest.settings.frameCapture })
             $transaction.FrameCapture = $step
             $pmRecord = $step.Record
             if ($step.Message) { Ok "Frame capture: $($step.Message)" }
