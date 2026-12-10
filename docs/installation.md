@@ -274,7 +274,7 @@ their own, and changing your own password does not break collection. Do not use 
 |---|---|---|
 | **Telegraf** writes the metrics | InfluxDB: WRITE on `pcmetrics` (1.x user, or 2.x/3.x write token) | `telegraf.conf`, readable only by administrators and the service |
 | **Grafana datasource** reads them | InfluxDB: READ on `pcmetrics` | in Grafana's datasource |
-| **Dashboard import** (optional) | Grafana: the **Editor** role, and use of the InfluxDB datasource. A **service account** and its token is best; a Grafana user and password works too (https only) | nowhere: asked each time |
+| **Dashboard import** (optional) | Grafana: the **Editor** role, and use of the InfluxDB datasource; the **Admin** role to also share the case display as a [kiosk link](dashboard.md#kiosk-mode-setup). A **service account** and its token is best; a Grafana user and password works too (https only) | nowhere: asked each time |
 
 `setup-influxdb.ps1` (above) creates the first two for you. For the third, in Grafana open
 **Administration > Users and access > Service accounts > Add service account**, name it
@@ -307,7 +307,7 @@ the suggested value):
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart` (unticked) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
-| **Grafana dashboard**: import it now (URL, service-account token, datasource name) or later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken`, `-GrafanaDatasource`, `-DashboardLink` |
+| **Grafana dashboard**: send it now (URL, a token or a user name and password, datasource name; checked on the spot) or import it later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken` or `-GrafanaCredential`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
 
 HWiNFO's own questions (install it, which settings to change, start it) come after the wizard,
@@ -373,9 +373,14 @@ does not count; changing panels does. For an edited dashboard, `-DashboardUpdate
 | `Keep` | stays as it is | not sent; it is in `output\` |
 | `Replace` | replaced; your version stays in Grafana's history (**Dashboard settings > Versions** > Restore) | sent |
 
-An unedited dashboard is replaced without asking. A local install's dashboard is reloaded from its
-file (edits saved in Grafana are replaced by an upgrade); the same choice for local installs is
-next on the [roadmap](roadmap.md).
+An unedited dashboard is replaced without asking. **Local installs** work the same way: Grafana
+loads the dashboards from files and would reload a changed file over your edits, so the installer
+first compares the dashboard in Grafana with the file it came from, using the install's own
+Grafana token (service account `wintelefluxana`, in an admin-only file in `<DataRoot>\grafana`).
+`Keep` leaves the file alone; `Copy` sends the new one through Grafana's API, so you can delete it
+there. An install made before 1.8.0 that asked for a Grafana password has no token yet: run it once
+with `-GrafanaAdminPassword`; until then, upgrades replace the dashboards as before (your edits stay
+in Grafana's version history).
 
 **After an upgrade:** the token or password is not kept, so an upgrade cannot send the dashboard
 by itself. When the new version changed it, the upgrade says so; send it with
@@ -496,6 +501,8 @@ Other useful parameters:
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
+| `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
+| `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send the dashboards to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). Neither credential is stored. |
 | `-Tray` [`-TrayUser <account>`] | The optional [tray icon](tray.md) for the account signed in at the console (or the one given); `-Tray:$false` removes it. |
 | `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |

@@ -420,11 +420,25 @@ TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.p
     Q "SELECT ""title"" AS ""Change"", ""text"" AS ""Details"", ""kind"" AS ""Kind"", ""category"" AS ""Category"" FROM ""wtf_annotation"" WHERE $TF ORDER BY time DESC LIMIT 200" '' $true 'table'
 )
 
-TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1, newest first: compare before/after a change. "exact" values come from a PresentMon capture of every frame; "sampled" from HWiNFO (approximate); do not mix them. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.' @(
-    Q "SELECT ""start_ms"" AS ""Start"", ""session_duration_s"" AS ""Duration"", ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
-) @((Ov 'byName' 'Start' @{ 'custom.width' = 160; 'unit' = 'dateTimeAsLocal' }), (Ov 'byName' 'End' @{ 'custom.width' = 160 }),
-    (Ov 'byName' 'Duration' @{ 'custom.width' = 90; 'unit' = 's'; 'decimals' = 0 })) `
-  @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = [ordered]@{ Start = 0; Time = 1; Duration = 2 } } })
+# Benchmark sessions: sampled FPS (every run) before the exact columns, which only a PresentMon capture of every frame
+# fills (Start-Benchmark.ps1 -PresentMonPath; never from the tray): those say "no capture" rather than stay blank.
+# Every column has a width that fits its values (Grafana does not size table columns to their content), and long
+# headers wrap. Start and End in the same format.
+$bmCols = [ordered]@{
+    'Start' = 155; 'End' = 155; 'Duration' = 80; 'Benchmark' = 190; 'Session' = 235
+    'FPS avg (sampled)' = 90; '1% low (sampled)' = 90; 'FPS avg (exact)' = 95; '1% low (exact)' = 95; 'Frame time p99 ms' = 95; 'Stutters' = 95
+    'GPU max C' = 75; 'GPU W avg' = 75; 'CPU max C' = 75; 'Coverage %' = 85 }
+$bmOv = @((Ov 'byRegexp' '.*' @{ 'custom.wrapHeaderText' = $true })) + @(foreach ($c in $bmCols.Keys) {
+    $p = @{ 'custom.width' = $bmCols[$c] }
+    if ($c -in 'Start', 'End') { $p.unit = 'dateTimeAsIso'; $p['custom.align'] = 'left' }
+    if ($c -eq 'Duration') { $p.unit = 's'; $p.decimals = 0 }
+    if ($c -in 'FPS avg (exact)', '1% low (exact)', 'Frame time p99 ms', 'Stutters') { $p.noValue = 'no capture' }
+    Ov 'byName' $c $p
+})
+$bmIndex = [ordered]@{}; $i = 0; foreach ($c in $bmCols.Keys) { $bmIndex[$(if ($c -eq 'End') { 'Time' } else { $c })] = $i++ }
+TableP 803 'Benchmark sessions' 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO (one per second, every run); "exact" values and the frame-time columns only from a PresentMon capture of every frame (Start-Benchmark.ps1 -PresentMonPath), otherwise "no capture". Do not compare a sampled run with an exact one. Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.' @(
+    Q "SELECT ""start_ms"" AS ""Start"", ""session_duration_s"" AS ""Duration"", ""benchmark"" AS ""Benchmark"", ""session"" AS ""Session"", ""sampled_fps_avg"" AS ""FPS avg (sampled)"", ""sampled_fps_1pct_low"" AS ""1% low (sampled)"", ""fps_avg"" AS ""FPS avg (exact)"", ""fps_1pct_low"" AS ""1% low (exact)"", ""frametime_p99_ms"" AS ""Frame time p99 ms"", ""stutters"" AS ""Stutters"", ""gpu_temp_max_c"" AS ""GPU max C"", ""gpu_power_avg_w"" AS ""GPU W avg"", ""cpu_temp_max_c"" AS ""CPU max C"", ""coverage_pct"" AS ""Coverage %"" FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
+) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 # Legend and help: a collapsed row at the top (one line until opened).

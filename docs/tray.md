@@ -32,7 +32,7 @@ A grey pause badge means collection is paused on purpose (below). The blue arrow
 yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
-The menu also has **Open dashboard**, **Open case display** (when generated), **Pause collection** /
+The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
 **Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 

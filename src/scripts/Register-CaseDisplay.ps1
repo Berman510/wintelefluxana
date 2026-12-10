@@ -9,9 +9,13 @@ Edge in kiosk mode on the given screen with the case display dashboard
 (<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels). Edge uses its own profile folder for this, so
 it never mixes with your normal browser windows. Run it without -Screen to list the screens.
 
+What it opens: -Url as given; otherwise the case display's public (kiosk) link that install.ps1 made
+(no sign-in, this PC only; recorded in the tray's settings), local or on your Grafana server; otherwise
+<GrafanaUrl>/d/wintelefluxana-case, which opens without signing in only when Grafana allows anonymous
+viewing (install.ps1 -Local -GrafanaAnonymous). See docs/dashboard.md#kiosk-mode-setup.
+
 Works for screens Windows sees as a normal monitor. Vendor LCDs that are driven only by their own
-software cannot show a browser. The dashboard opens without signing in only when Grafana allows
-anonymous viewing (install.ps1 -Local -GrafanaAnonymous); otherwise sign in once in that window.
+software cannot show a browser.
 
 If it opens on the wrong screen (possible with different display scaling per screen), give Edge's
 window position yourself with -Position x,y: a point inside the case screen, in the coordinates
@@ -20,12 +24,14 @@ Edge uses there.
 .EXAMPLE
 .\Register-CaseDisplay.ps1                      # lists the screens
 .\Register-CaseDisplay.ps1 -Screen 2            # case display on screen 2 at every logon (and now)
+.\Register-CaseDisplay.ps1 -Screen 2 -Url https://grafana.lan/public-dashboards/<link>
 .\Register-CaseDisplay.ps1 -Screen 2 -GrafanaUrl http://nas.local:3000 -HostName MY-GAMING-PC
 .\Register-CaseDisplay.ps1 -Unregister
 #>
 [CmdletBinding(DefaultParameterSetName = 'List')]
 param(
     [Parameter(ParameterSetName = 'Register', Mandatory)][ValidateRange(1, 16)][int]$Screen,
+    [Parameter(ParameterSetName = 'Register')][string]$Url,              # the address to open, as given (such as the kiosk link)
     [Parameter(ParameterSetName = 'Register')][string]$GrafanaUrl = 'http://127.0.0.1:3000',
     [Parameter(ParameterSetName = 'Register')][string]$HostName,       # when several PCs report to the same Grafana
     [Parameter(ParameterSetName = 'Register')][switch]$NoStart,         # register only; do not open it now
@@ -61,7 +67,18 @@ if ($uri.Scheme -notin 'http', 'https') { throw '-GrafanaUrl must be an http(s) 
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge was not found.' }
-$url = $GrafanaUrl.TrimEnd('/') + '/d/wintelefluxana-case?kiosk&autofitpanels' + $(if ($HostName) { '&var-host=' + [uri]::EscapeDataString($HostName) })
+if (-not $Url -and -not $PSBoundParameters.ContainsKey('GrafanaUrl') -and -not $HostName) {
+    # The kiosk link the install made (tray.json is readable by every user).
+    $tj = Join-Path $env:ProgramFiles 'wintelefluxana\tray\tray.json'
+    if (Test-Path -LiteralPath $tj) { try { $k = "$((Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json).caseDisplayUrl)"; if ($k -match '/public-dashboards/') { $Url = $k } } catch { $Url = $null } }
+}
+if ($Url) {
+    $u2 = [uri]$Url
+    if ($u2.Scheme -notin 'http', 'https' -or $u2.UserInfo) { throw '-Url must be an http(s) address without a user name or password.' }
+    $url = $Url
+} else {
+    $url = $GrafanaUrl.TrimEnd('/') + '/d/wintelefluxana-case?kiosk&autofitpanels' + $(if ($HostName) { '&var-host=' + [uri]::EscapeDataString($HostName) })
+}
 $b = $screens[$Screen - 1].Bounds
 $arguments = "--kiosk `"$url`" --edge-kiosk-type=fullscreen --no-first-run --user-data-dir=`"$profileDir`" --window-position=$(if ($Position) { $Position } else { "$($b.X),$($b.Y)" })"
 
