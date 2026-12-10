@@ -64,7 +64,7 @@ Last updated: 2026-12-10 (1.8.0 released).
    ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
    rights, fail-closed impersonation) before any database action goes through it. It would also
    remove the UAC prompt for pausing.
-9. **2.0: no HWiNFO64 prerequisite.** Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+9. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -185,6 +185,21 @@ later, as its own decision).
    PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM; installation and security guides;
    fixtures from LHM dumps of several machines; integration and lifecycle tests with the new collector.
 
+8. **Linux (2.x, after the Windows release; added 2026-12-10).** The source-neutral data model
+   (phase 2) is what makes Linux possible: the same schema, dashboards, alerts and benchmarks, fed by
+   Linux sources. Research and sources are in [Linux support](#linux-support). Two ways to read sensors,
+   compared in phase 1's prototype on a Linux machine as well:
+   - **LHM on Linux:** not a stated platform today (its README lists Windows drivers and Windows
+     Forms), but its library targets .NET 10, Storage was enabled for Linux (merged 2026-08), and the
+     HAWK driver it integrated on 2026-12-09 is described as portable to Linux (with DKMS modules).
+     Check which readings it gives on Linux without root, and how that changes upstream.
+   - **The kernel directly:** hwmon (`/sys/class/hwmon`) through Telegraf's `sensors` input,
+     `amdgpu` sysfs and `nvidia_smi` for GPUs, `smart` for drives, AER counters for PCIe, the systemd
+     journal for events, MangoHud logs for FPS.
+   Decide by coverage, root needs and the install on immutable systems (SteamOS, Bazzite). If one
+   collector of our own can host LHM on both, Windows and Linux share it; if not, Linux uses the kernel
+   sources with the same schema.
+
 ### Improvements to consider for 2.0 or after
 
 Ideas from looking at how other Windows PC monitors present their data (none copied; each needs its own
@@ -286,7 +301,7 @@ show an always-on view of the PC. Proposed (2026-12-08):
 
 ### Linux support
 
-Status: idea, not researched. Linux gaming PCs (regular distros) and immutable ones such as
+Status: planned for 2.x ([2.0 plan](#phases), phase 8); not researched yet. Linux gaming PCs (regular distros) and immutable ones such as
 SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
 
 What likely replaces HWiNFO (to verify per vendor):
