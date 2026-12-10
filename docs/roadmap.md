@@ -15,7 +15,7 @@ Last updated: 2026-12-10 (1.8.1).
 1. **Dashboards that follow the hardware of every PC** (1.9.0). Today one shared dashboard keeps
    only the queries for the hardware it was built from, so an install that sends it to Grafana
    from one PC can drop panels another PC needs (another GPU brand, a WireView), and a hardware
-   change needs a reinstall to show up. Proposed (design to settle before building):
+   change needs a reinstall to show up. Decided 2026-12-10: a dashboard per PC.
    - **A dashboard per PC**, built from that PC's own hardware profile, with its own uid from the
      computer name (as the case display's kiosk copy is), all in a `wintelefluxana` folder in
      Grafana. No host dropdown, no empty panels for hardware that PC lacks. A small **All PCs**
@@ -25,9 +25,8 @@ Last updated: 2026-12-10 (1.8.1).
      it, without the rest of an upgrade. Sending needs a Grafana token kept admin-only on the PC.
    - **Moving existing installs:** the shared dashboard is kept (not deleted) and its title says
      it is replaced; edits made in Grafana are never overwritten without asking (as today).
-   - **To decide:** per-PC dashboards versus one dashboard built from every PC sending to the
-     InfluxDB, with rows hidden for hardware the selected PC lacks (Grafana has no built-in way
-     to hide an empty panel, so this needs a working prototype first).
+   - **Why not one shared dashboard** that hides rows for hardware the selected PC lacks: Grafana
+     has no built-in way to hide an empty panel, and the workarounds depend on Grafana versions.
 2. **Export diagnostics from the tray** (1.10.0, its own release). A tray submenu that saves the
    metrics of a time window as a ZIP to analyse elsewhere or share with vendors:
    - **Windows:** the last 30 minutes; a recent incident's window (the crash events behind the red
