@@ -349,6 +349,25 @@ try {
             $s = Get-BenchmarkSession -Id latest; $ids += $s.id
             $r = $s.results
             Assert ($s.status -eq 'completed' -and $s.capture -and $s.capture.version -eq $pin.version) "session: $($s.status), capture $($s.capture | ConvertTo-Json -Compress)`n$out"
+            if (-not $r.exact) {
+                # What this machine presents at all: its session, dwm, WPF's rendering tier, and a direct capture of every process
+                # (PresentMon's own output), with a browser window animating as a second source.
+                $diag = New-Object System.Collections.Generic.List[string]
+                $diag.Add("session id $([Diagnostics.Process]::GetCurrentProcess().SessionId); dwm running: $([bool](Get-Process dwm -ErrorAction SilentlyContinue)); window still open: $(-not $win.HasExited)")
+                try { Add-Type -AssemblyName PresentationCore; $diag.Add("WPF render tier: $([System.Windows.Media.RenderCapability]::Tier -shr 16)") } catch { $diag.Add("WPF tier unknown: $_") }
+                $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                $ep = if ($edge) { Start-Process $edge -ArgumentList @("--user-data-dir=$(Join-Path $work 'edge')", '--no-first-run', '--app=data:text/html,<style>@keyframes s{to{transform:rotate(360deg)}}div{width:80px;height:80px;background:teal;animation:s 1s linear infinite}</style><div></div>') -PassThru }
+                Start-Sleep -Seconds 3
+                $dcsv = Join-Path $work 'diag.csv'
+                $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon\PresentMon.exe'), "--output_file `"$dcsv`" --session_name wtf_diag --stop_existing_session --timed 6 --terminate_after_timed"
+                $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+                $pp = [Diagnostics.Process]::Start($psi); $e = $pp.StandardError.ReadToEndAsync(); $o = $pp.StandardOutput.ReadToEnd(); $null = $pp.WaitForExit(30000)
+                $diag.Add("PresentMon exit $($pp.ExitCode); stdout: $(($o -split "`n" | Select-Object -Last 12) -join ' | '); stderr: $($e.Result)")
+                $diag.Add("apps presenting: $(if (Test-Path $dcsv) { (Import-Csv $dcsv | Group-Object Application | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', ' } else { 'no CSV' })")
+                if ($ep -and -not $ep.HasExited) { Stop-Process -Id $ep.Id -Force -ErrorAction SilentlyContinue }
+                Write-Host ($diag -join "`n")
+                throw "no exact values ($($r.notes)). Diagnosis: $($diag -join ' || ')"
+            }
             Assert ($r.exact -and $r.app -eq 'wtf-frames' -and $r.app_source -eq 'capture') "exact $($r.exact), app '$($r.app)' ($($r.app_source)); notes: $($r.notes)`n$out"
             Assert ([int]$r.frames -ge 50 -and [double]$r.fps_avg -gt 5 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), complete $($r.capture_complete)"
             $cap = Join-Path $env:ProgramData "wintelefluxana\captures\$($s.id)"
@@ -398,7 +417,8 @@ try {
             New-Item -ItemType Directory -Force $target | Out-Null
             Set-Content -LiteralPath (Join-Path $target 'session.json') -Encoding UTF8 -Value "{`"id`":`"$link`",`"status`":`"running`",`"start`":`"2020-01-01T00:00:01Z`"}"
             New-Item -ItemType Junction -Path (Join-Path $root $link) -Target $target | Out-Null
-            $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $link -NoInflux *>&1 | Out-String
+            # Its refusal is an error from the child process: collected, not thrown here.
+            $out = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $link -NoInflux 2>&1 } | Out-String
             Assert ($out -match "No session '$link'") "a session through a junction was used: $out"
             Assert ((Get-Content -LiteralPath (Join-Path $target 'session.json') -Raw) -match 'running') 'the file behind the junction was changed'
         } finally {
