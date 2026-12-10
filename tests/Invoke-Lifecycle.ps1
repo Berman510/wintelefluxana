@@ -323,7 +323,7 @@ try {
         $s = @(Get-BenchmarkSession -Active)[0]
         try {
             Assert ($s -and $s.presentMon -and $s.presentMon.path -eq $pmExe) "session capture: $(if ($s) { $s.presentMon | ConvertTo-Json -Compress } else { 'no session' })"
-            Assert (Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue) 'PresentMon is not running'
+            Assert ([bool](Get-Process -Id $s.presentMon.pid -ErrorAction SilentlyContinue)) 'PresentMon is not running'
         } finally {
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Status aborted -NoInflux *>&1
             if ($s) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($s.id)") -Recurse -Force -ErrorAction SilentlyContinue }
