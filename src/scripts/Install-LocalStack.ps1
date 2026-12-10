@@ -143,7 +143,11 @@ foreach ($p in @($InfluxPort, ($InfluxPort + 2), $GrafanaPort)) {
         if ($owner -notin @($influxExe, $grafanaExe)) { throw "Port $p is already in use by $owner. Stop that program or choose another port (-InfluxPort / -GrafanaPort)." }
     }
 }
-$haveInflux = Test-Path $influxExe; $haveGrafana = Test-Path $grafanaExe
+$influxSha = (Get-WtfDependency 'influxdb').sha256; $grafanaSha = (Get-WtfDependency 'grafana').sha256
+# Installed and unchanged: the pinned version is already there (stamp written at install), so an
+# upgrade keeps it. -Force (install.ps1 -Repair) reinstalls anyway.
+$influxCurrent = Test-StackProgramCurrent -ProgramHome $influxHome -Executable $influxExe -Version $InfluxVersion -Sha256 $influxSha
+$grafanaCurrent = Test-StackProgramCurrent -ProgramHome $grafanaHome -Executable $grafanaExe -Version $GrafanaVersion -Sha256 $grafanaSha
 
 # ---- InfluxDB accounts. Authentication is on, so what Grafana can do is limited by its own account:
 # READ only. Without it, anyone able to query in Grafana (an anonymous viewer too) could send
@@ -189,16 +193,16 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('wintelefluxana-local-' + [guid]::N
 [void][IO.Directory]::CreateDirectory($tmp)
 $influxPrev = $null; $grafanaPrev = $null; $influxSrc = $null; $grafanaSrc = $null
 try {
-    if (-not $haveInflux -or $Force) {
+    if (-not $influxCurrent -or $Force) {
         Step "Downloading InfluxDB $InfluxVersion"
         $d = Save-WtfDependency -Name 'influxdb' -Directory $tmp
         $influxSrc = Split-Path -Parent $d.Executable
-    } else { Ok "InfluxDB already installed in $influxHome (use -Force to reinstall)" }
-    if (-not $haveGrafana -or $Force) {
+    } else { Ok "InfluxDB $InfluxVersion already installed in $influxHome (unchanged; -Repair reinstalls it)" }
+    if (-not $grafanaCurrent -or $Force) {
         Step "Downloading Grafana $GrafanaVersion (about 500 MB)"
         $d = Save-WtfDependency -Name 'grafana' -Directory $tmp
         $grafanaSrc = Split-Path -Parent (Split-Path -Parent $d.Executable)     # ...\grafana-x.y.z\bin\grafana.exe
-    } else { Ok "Grafana already installed in $grafanaHome (use -Force to reinstall)" }
+    } else { Ok "Grafana $GrafanaVersion already installed in $grafanaHome (unchanged; -Repair reinstalls it)" }
     if (-not $ConfigOnly) {
         if ($influxSrc) { $influxPrev = Install-Program 'InfluxDB' $InfluxVersion $influxSrc $influxHome $influxTask @($influxHome) }
         if ($grafanaSrc) { $grafanaPrev = Install-Program 'Grafana' $GrafanaVersion $grafanaSrc $grafanaHome $grafanaTask @($grafanaHome, $grafanaData) }
@@ -206,6 +210,8 @@ try {
         if ($influxSrc) { [void][IO.Directory]::CreateDirectory($influxHome); Copy-Item (Join-Path $influxSrc '*') $influxHome -Recurse -Force }
         if ($grafanaSrc) { [void][IO.Directory]::CreateDirectory($grafanaHome); Copy-Item (Join-Path $grafanaSrc '*') $grafanaHome -Recurse -Force }
     }
+    if ($influxSrc) { Set-StackProgramStamp -ProgramHome $influxHome -Version $InfluxVersion -Sha256 $influxSha }
+    if ($grafanaSrc) { Set-StackProgramStamp -ProgramHome $grafanaHome -Version $GrafanaVersion -Sha256 $grafanaSha }
 } finally {
     Remove-SafePath -Path $tmp
 }

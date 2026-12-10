@@ -648,7 +648,7 @@ filtering and Grafana wording, and retains script signing as future work. The ex
 verification mechanism is intentionally not finalized. Record implementation deviations and their
 rationale here rather than silently weakening a requirement.
 
-**2026-12-09, pause and resume in phase 1 (owner's decision).** Pausing and resuming collection was
+**2026-12-09, pause and resume in phase 1.** Pausing and resuming collection was
 added before the broker, as an elevated launch through UAC, the same way as Settings: the tray starts
 `Set-Collection.ps1` from its admin-only folder only after `Find-TrayPathProblem`, and passes only
 the action (`Pause`/`Resume`); the script takes every path from
@@ -658,7 +658,7 @@ without changing the menu. Whether a pause outlasts a restart is an install sett
 The paused span is written by Telegraf itself (`Get-CollectionEvent.ps1`, `inputs.exec`), so the
 elevated script never handles InfluxDB credentials.
 
-**2026-12-09, Settings is one item; "stay paused" is an install setting (owner's decision).** The
+**2026-12-09, Settings is one item; "stay paused" is an install setting.** The
 tray's **Settings...** opens the installer (`install.ps1 -ChangeSettings`, elevated through UAC after
 the same path check) at "change the settings of this install", pre-filled from the manifest and
 applied as an upgrade. "Stay paused after a restart" moved there from a tray-only preference: it
@@ -666,7 +666,7 @@ is recorded in the install manifest (`resumeAfterRestart`, default false, so a p
 Resume), which `Set-Collection.ps1` reads elevated. The tray no longer passes a restart flag, so
 the elevated script's only input from the user session remains the action.
 
-**2026-12-09, benchmarks from the tray ahead of the broker (owner's decision).** Starting and
+**2026-12-09, benchmarks from the tray ahead of the broker.** Starting and
 stopping benchmark sessions, planned for phase 3 through the broker, was added the same way as
 pause: an elevated launch through UAC, no background service and no IPC. The tray starts
 `Invoke-TrayBenchmark.ps1` from its admin-only folder after `Find-TrayPathProblem`. Its only input

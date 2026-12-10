@@ -326,7 +326,7 @@ try {
             $InfluxUrl = 'http://127.0.0.1:8086'
             Planned "install/upgrade local InfluxDB $((Get-WtfDependency influxdb).version) and Grafana $((Get-WtfDependency grafana).version) (scripts\Install-LocalStack.ps1)"
         } else {
-            $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Upgrade -or $Repair)
+            $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Repair)
                 InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
