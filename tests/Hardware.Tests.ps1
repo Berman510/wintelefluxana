@@ -144,8 +144,16 @@ Describe 'Dashboard markers (annotations)' {
             $a.query | Should -Match ([regex]::Escape('"host" =~ /^$host$/')) -Because "$($a.name): with several PCs on one server, a dashboard shows only the selected PC's markers"
         }
         # Spans are drawn as regions: Grafana needs the end column.
+        # Grafana 13's InfluxDB plugin names each column "<measurement>.<field>" and matches the title and end columns
+        # exactly: a bare "time_end" drew every region as a line.
         foreach ($n in 'Benchmark sessions', 'PC off or asleep', 'Collection paused') {
-            ($list | Where-Object name -eq $n).target.timeEndColumn | Should -Be 'time_end' -Because $n
+            $a = $list | Where-Object name -eq $n
+            $m = [regex]::Match($a.query, 'FROM "([^"]+)"').Groups[1].Value
+            $a.target.timeEndColumn | Should -BeExactly "$m.time_end" -Because $n
+            $a.target.titleColumn | Should -BeExactly "$m.title" -Because $n
+        }
+        foreach ($a in $list) {
+            ([regex]::Matches($a.query, [regex]::Escape('"host" =~ /^$host$/'))).Count | Should -Be 1 -Because "$($a.name): one host filter"
         }
         ($list | Where-Object name -eq 'Benchmark start and stop').enable | Should -BeFalse -Because 'the span replaces the start and end lines; the old ones stay available'
     }
