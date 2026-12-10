@@ -155,14 +155,22 @@ function Get-GrafanaDashboardState {
     $last = $list | Select-Object -First 1
     $isOurs = { param($x) [int]$x.version -eq 1 -or "$($x.message)" -match $script:SaveMessagePattern }
     $ours = $list | Where-Object { & $isOurs $_ } | Select-Object -First 1
-    $edited = $false
+    $edited = $false; $difference = $null
     if ($last -and -not (& $isOurs $last)) {
-        $edited = $true
+        $edited = $true; $difference = "version $($last.version) was saved in Grafana ('$($last.message)'), and the version wintelefluxana sent could not be read"
         if ($ours) {
-            $data = if ($ours.PSObject.Properties['data'] -and $ours.data) { $ours.data } else {
+            $data = if ($ours.PSObject.Properties['data'] -and $ours.data -and $ours.data.PSObject.Properties['panels']) { $ours.data } else {
                 $g = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid/versions/$($ours.version)"
-                if ($g.Status -eq 200 -and $g.Data.PSObject.Properties['data']) { $g.Data.data } else { $null } }
-            if ($data) { $edited = (ConvertTo-ComparableDashboard $data) -ne (ConvertTo-ComparableDashboard $d.Data.dashboard) }
+                if ($g.Status -eq 200 -and $g.Data.PSObject.Properties['data'] -and [int]$g.Data.version -eq [int]$ours.version) { $g.Data.data } else { $null } }
+            if ($data) {
+                $a = ConvertTo-ComparableDashboard $data; $b = ConvertTo-ComparableDashboard $d.Data.dashboard
+                $edited = $a -ne $b
+                $difference = if ($edited) {
+                    $k = 0; while ($k -lt [Math]::Min($a.Length, $b.Length) -and $a[$k] -eq $b[$k]) { $k++ }
+                    $s = [Math]::Max(0, $k - 60)
+                    "sent: ...$($a.Substring($s, [Math]::Min(140, $a.Length - $s)))... now: ...$($b.Substring($s, [Math]::Min(140, $b.Length - $s)))..."
+                } else { $null }
+            }
         }
     }
     [pscustomobject]@{
@@ -172,6 +180,7 @@ function Get-GrafanaDashboardState {
         OursVersion = $(if ($ours) { [int]$ours.version } else { 0 })
         Provisioned = [bool]($meta.PSObject.Properties['provisioned'] -and $meta.provisioned)
         Edited = [bool]$edited
+        Difference = $difference          # where the live dashboard first differs from what wintelefluxana sent
     }
 }
 

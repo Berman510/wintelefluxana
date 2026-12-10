@@ -469,7 +469,8 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         Assert ((& $run 'Copy').Action -eq 'Replaced') 'an unedited dashboard is replaced'
         # Saving only another time range in Grafana is not an edit.
         $x = & $live; $x.time = @{ from = 'now-24h'; to = 'now' }; & $post $x 'time range'
-        Assert (-not (Get-GrafanaDashboardState $c -Uid 'it-edits').Edited) 'a saved time range counted as an edit'
+        $st = Get-GrafanaDashboardState $c -Uid 'it-edits'
+        Assert (-not $st.Edited) "a saved time range counted as an edit: $($st.Difference)"
         # A panel renamed in Grafana is.
         $x = & $live; $x.panels[0].title = 'Mine'; & $post $x 'my panel'
         Assert (Get-GrafanaDashboardState $c -Uid 'it-edits').Edited 'a renamed panel was not seen as an edit'
