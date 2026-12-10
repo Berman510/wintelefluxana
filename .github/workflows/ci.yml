@@ -346,7 +346,9 @@ jobs:
           set -euo pipefail
           docker compose up -d --wait --wait-timeout 180
           pw=$(grep '^GRAFANA_ADMIN_PASSWORD=' .env | cut -d= -f2-)
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/api/health && break; sleep 2; done
+          # Quiet while Grafana starts; the last check reports and fails if it never came up.
+          for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:3000/api/health && break; sleep 2; done
+          curl -fsS http://127.0.0.1:3000/api/health
           curl -fsS -u "admin:$pw" http://127.0.0.1:3000/api/datasources/uid/wintelefluxana-pc-metrics/health | tee health.json
           grep -q '"status":"OK"' health.json
           tpw=$(grep '^TELEGRAF_PASSWORD=' .env | cut -d= -f2-)

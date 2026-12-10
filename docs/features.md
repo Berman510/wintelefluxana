@@ -196,6 +196,7 @@ See [Customization](customization.md#thermal-grizzly-wireview-pro-ii), [Dashboar
 - Read-only `Get-HwinfoStatus.ps1` distinguishes missing installation, stopped process, waiting for login, shared memory disabled/unavailable/possibly expired/stale, healthy readings and PresentMon availability.
 - An optional credential-free local status stream supports tray health even when InfluxDB cannot be reached.
 - Collection paused from the tray is drawn on the dashboard as a grey **Collection paused** region, so an intentional gap is not mistaken for an outage.
+- The time the PC was off or asleep is drawn as a **PC off or asleep** region (shutdown, crash or sleep to the next start), and each benchmark session as a purple region from start to end.
 
 ![Collector health during a staged outage](images/collector-health.png)
 

@@ -78,7 +78,7 @@ the prompt (the sessions are saved in your profile); another administrator accou
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
 itself. When it ends, a notification shows the result line (FPS, GPU temperature, length), unless a
-game is full screen. Results appear on the dashboard as purple markers, and in
+game is full screen. The session appears on the dashboard as a purple region, and its results in
 `Get-Benchmark.ps1` / `Compare-Benchmark.ps1`.
 
 **Restarts and crashes:** the session is a file in `%LOCALAPPDATA%\wintelefluxana\benchmarks`

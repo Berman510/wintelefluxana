@@ -269,6 +269,72 @@ Describe 'Pausing collection' {
     }
 }
 
+Describe 'Spans on the graphs: benchmark sessions and downtime' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Benchmark.psm1') -Force
+        $exe = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+        $file = Join-Path $PSScriptRoot '..\src\scripts\Get-DowntimeEvent.ps1'
+        # As Telegraf runs it: a child process whose standard output is the line protocol. Events go in as JSON.
+        $script:Downtime = {
+            param($StatePath, [datetime]$Boot, [datetime]$Now, $Events = @())
+            $ev = Join-Path $TestDrive 'events.json'
+            ConvertTo-Json -InputObject @($Events) -Depth 5 | Set-Content -LiteralPath $ev -Encoding UTF8
+            $cmd = "`$e = @(Get-Content -LiteralPath '$ev' -Raw | ConvertFrom-Json | ForEach-Object { `$_ | Where-Object { `$_ } } | ForEach-Object { [pscustomobject]@{ Id = [int]`$_.Id; ProviderName = `$_.ProviderName; TimeCreated = [datetime]::Parse(`$_.TimeCreated, `$null, 'RoundtripKind'); Properties = @(`$_.Props | ForEach-Object { [pscustomobject]@{ Value = [datetime]::Parse(`$_, `$null, 'RoundtripKind') } }) } }); " +
+                   "& '$file' -StatePath '$StatePath' -BootTime ([datetime]::Parse('$($Boot.ToString('o'))', `$null, 'RoundtripKind')) -Now ([datetime]::Parse('$($Now.ToString('o'))', `$null, 'RoundtripKind')) -Events `$e"
+            & $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $cmd
+        }
+        $script:Ev = { param([int]$Id, [string]$Provider, [datetime]$At, [datetime[]]$Props = @()) [pscustomobject]@{ Id = $Id; ProviderName = $Provider; TimeCreated = $At.ToString('o'); Props = @($Props | ForEach-Object { $_.ToString('o') }) } }
+        $script:U = { param([string]$s) [datetime]::Parse($s, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal') }
+    }
+    It 'turns a finished benchmark session into one span, ending at the restart that cut it short' {
+        $s = [pscustomobject]@{ host = 'PC1'; name = 'Cyberpunk, RT'; id = 'cyberpunk-1'; status = 'completed'; start = '2026-12-09T20:00:00Z'; end = '2026-12-09T20:02:30Z' }
+        ConvertTo-BenchmarkSpanLine -Session $s | Should -Be 'wtf_benchmark_span,benchmark=Cyberpunk\,\ RT,host=PC1,session=cyberpunk-1,status=completed text="Cyberpunk, RT (completed, 2.5 min)",time_end=1796846550000i,title="Benchmark: Cyberpunk, RT" 1796846400000000000'
+        $s.status = 'interrupted'; $s.end = '2026-12-10T07:00:00Z'
+        $s | Add-Member -NotePropertyName restartedAt -NotePropertyValue '2026-12-09T20:45:00Z'
+        ConvertTo-BenchmarkSpanLine -Session $s | Should -Match 'status=interrupted text="Cyberpunk, RT \(interrupted, 45 min\)",time_end=1796849100000i,'
+    }
+    It 'sends the span with the result, also from -Resync' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Stop-Benchmark.ps1'))
+        $src | Should -Match 'Write-WtfPoint -Connection \$Conn -Lines @\(\$line, \(ConvertTo-BenchmarkSpanLine -Session \$Session\)\)'
+        $src | Should -Match 'restartedAt'
+    }
+    It 'records a baseline first, then writes one span per sleep and per shutdown, once' {
+        $sp = Join-Path $TestDrive 'downtime.json'
+        $boot1 = & $U '2026-12-09T08:00:00Z'
+        @(& $Downtime $sp $boot1 (& $U '2026-12-09T09:00:00Z')).Count | Should -Be 0 -Because 'the first run is a baseline'
+        # Asleep 10:00 to 11:30 (Power-Troubleshooter 1: sleep and wake times).
+        $sleep = & $Ev 1 'Microsoft-Windows-Power-Troubleshooter' (& $U '2026-12-09T11:30:02Z') @((& $U '2026-12-09T10:00:00Z'), (& $U '2026-12-09T11:30:00Z'))
+        $l = @(& $Downtime $sp $boot1 (& $U '2026-12-09T11:31:00Z') @($sleep))
+        $l.Count | Should -Be 1
+        $l[0] | Should -Be 'wtf_downtime,kind=sleep title="Asleep",text="Asleep or hibernated for 90 min (no data is collected meanwhile).",time_end=1796815800000i 1796810400000000000'
+        @(& $Downtime $sp $boot1 (& $U '2026-12-09T11:32:00Z') @($sleep)).Count | Should -Be 0 -Because 'each sleep once'
+        # Shut down cleanly at 23:00 (last run 22:59), started again at 07:00.
+        $null = & $Downtime $sp $boot1 (& $U '2026-12-09T22:59:00Z') @($sleep)
+        $off = @((& $Ev 13 'Microsoft-Windows-Kernel-General' (& $U '2026-12-09T23:00:10Z')), (& $Ev 6006 'EventLog' (& $U '2026-12-09T23:00:09Z')), $sleep)
+        $l = @(& $Downtime $sp (& $U '2026-12-10T07:00:00Z') (& $U '2026-12-10T07:01:00Z') $off)
+        $l.Count | Should -Be 1
+        $l[0] | Should -Be 'wtf_downtime,kind=shutdown title="Off",text="Shut down for 8 h until Windows started again.",time_end=1796886000000i 1796857210000000000'
+        @(& $Downtime $sp (& $U '2026-12-10T07:00:00Z') (& $U '2026-12-10T07:02:00Z') $off).Count | Should -Be 0 -Because 'each boot once'
+    }
+    It 'starts a crash span when the collector last ran, and an unexplained one too' {
+        $sp = Join-Path $TestDrive 'downtime-crash.json'
+        $null = & $Downtime $sp (& $U '2026-12-09T08:00:00Z') (& $U '2026-12-09T12:00:00Z')
+        # Power lost after the 12:00 run; Windows started at 12:30 and logged Kernel-Power 41.
+        $crash = & $Ev 41 'Microsoft-Windows-Kernel-Power' (& $U '2026-12-09T12:30:20Z')
+        $l = @(& $Downtime $sp (& $U '2026-12-09T12:30:00Z') (& $U '2026-12-09T12:31:00Z') @($crash))
+        $l[0] | Should -Match '^wtf_downtime,kind=crash title="Off \(unexpected shutdown\)",text="Shut down unexpectedly \(crash, power loss or forced off\); off for about 30 min .*",time_end=1796819400000i 1796817600000000000$'
+        # A new boot with nothing logged: "off" from the last run.
+        $l = @(& $Downtime $sp (& $U '2026-12-09T14:00:00Z') (& $U '2026-12-09T14:01:00Z'))
+        $l[0] | Should -Match '^wtf_downtime,kind=off title="Off",text="Off for about 89 min .*",time_end=1796824800000i 1796819460000000000$'
+    }
+    It 'is installed next to Telegraf and run every minute' {
+        $dir = Join-Path $TestDrive 'tconf'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath (Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx4080-intel.json') -OutFile (Join-Path $dir 'telegraf.conf') -InfluxUrl 'http://127.0.0.1:8086' -InstallDir 'C:\wtf\bin' -DataDir 'C:\wtf\data' 6>$null | Out-Null
+        $conf = Get-Content -LiteralPath (Join-Path $dir 'telegraf.conf') -Raw
+        $conf | Should -Match ([regex]::Escape("alias = ""downtime""`r`n  commands = [[""powershell.exe"", ""-NoProfile"", ""-NonInteractive"", ""-ExecutionPolicy"", ""Bypass"", ""-File"", ""C:\\wtf\\bin\\Get-DowntimeEvent.ps1"", ""-StatePath"", ""C:\\wtf\\data\\downtime-state.json""]]`r`n  interval = ""1m"""))
+    }
+}
+
 Describe 'Benchmarks from the tray' {
     It 'validates a start request and round-trips it through the base64 the elevated script receives' {
         $b64 = ConvertTo-TrayBenchmarkRequest -Request @{ name = '  Cyberpunk built-in, RT  '; game = 'Cyberpunk2077.exe'; durationSeconds = 70; delaySeconds = 10; notes = "after driver 621.47 'quoted' `"double`" & | ;" }

@@ -19,9 +19,19 @@ Variables at the top: **InfluxDB** (the Grafana datasource), **Host** (the PC) a
 with more than one).
 
 Markers on every graph: **red** = crash-relevant Windows events (GPU driver faults, TDRs, WHEA,
-Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes,
-**purple** = benchmark sessions, **grey region** = collection paused on purpose from the
-[tray](tray.md) (so the gap is not an outage). Each kind has a toggle at the top of the dashboard.
+Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes.
+Shaded regions run from start to end: **purple** = a benchmark session, **slate** = the PC was off
+or asleep (from the shutdown, crash or sleep to the next start), **grey** = collection paused on
+purpose from the [tray](tray.md). So a gap in the data has its reason on the graph. Each kind has a
+toggle at the top of the dashboard, and shows only the PC chosen in **Host**. **Benchmark start and
+stop** (off by default) shows the older start and end lines, with the results; sessions recorded
+before 1.7.0 have only those.
+
+How the off-or-asleep regions are found: the collector checks once a minute. A sleep or hibernation
+(including a Fast Startup shutdown) comes from the times Windows logs. A shutdown starts at the
+shutdown Windows logged; after a crash or power loss nothing is logged, so the region starts when
+the collector last ran, up to a minute early. The first region appears after the first restart or
+sleep following the install or upgrade.
 
 The first row, **Legend & help** (collapsed: click it to open), explains these markers on the
 dashboard itself, with a short how-to and links to these guides.

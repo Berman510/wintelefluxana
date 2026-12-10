@@ -20,6 +20,9 @@ TLS certificate validation is never disabled.
 .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -AllHosts -OutDir .\output\profiles
 .\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
 #>
+# Both are used, inside the functions below (Invoke-Q and the profile loop), which the analyzer does not follow.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Database', Justification = 'Used in Invoke-Q')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Redact', Justification = 'Used in a nested function')]
 [CmdletBinding(DefaultParameterSetName = 'One')]
 param(
     [Parameter(Mandatory)][string]$InfluxUrl,

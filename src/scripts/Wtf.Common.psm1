@@ -464,8 +464,8 @@ function Remove-TreeNoFollow {
 
 # Names wintelefluxana creates in its folders. Anything else there is not ours to delete.
 $script:OwnedNames = @{
-    InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|Sync-EventLog\.ps1|EventLog\.psm1|Get-CollectionEvent\.ps1|\..+\.tmp)$'
-    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|logs|backups|buffer|\..+\.tmp)$'
+    InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|Sync-EventLog\.ps1|EventLog\.psm1|Get-CollectionEvent\.ps1|Get-DowntimeEvent\.ps1|\..+\.tmp)$'
+    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|downtime-state\.json|logs|backups|buffer|\..+\.tmp)$'
 }
 
 function Get-UnownedEntry {

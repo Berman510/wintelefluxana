@@ -60,7 +60,7 @@ function Test-Stack([switch]$Anonymous) {
     $cred = Get-Content (Join-Path $work 'data\influxdb\credentials.json') -Raw | ConvertFrom-Json
     $th = New-InfluxHeaders -Major 1 -Username $cred.telegraf.user -Password $cred.telegraf.password
     $gh = New-InfluxHeaders -Major 1 -Username $cred.grafana.user -Password $cred.grafana.password
-    $anon = $null; try { $anon = Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SHOW MEASUREMENTS' } catch { }
+    $anon = $null; try { $anon = Invoke-InfluxQL -Url $influx -Database 'pcmetrics' -Query 'SHOW MEASUREMENTS' } catch { Write-Verbose "Refused, as expected: $($_.Exception.Message)" }
     Assert ($null -eq $anon) 'InfluxDB answered a query without signing in'
     $rp = Invoke-InfluxQL -Url $influx -Query 'SHOW RETENTION POLICIES ON "pcmetrics"' -Headers $th
     $dur = @($rp.series[0].values | Where-Object { $_[0] -eq 'autogen' } | ForEach-Object { $_[1] })
@@ -117,12 +117,19 @@ try {
     }
     Test-Step '3a. fresh install without sign-in, committed' { $t = Install-Stack -Anonymous; Complete-LocalStack $t; Test-Stack -Anonymous }
     Test-Step '3b. second run over it (database exists, programs kept)' {
+        # Unchanged programs are kept, not downloaded and unpacked again (1.6.2): the same files, created once.
+        $exes = { @(Get-ChildItem (Join-Path $work 'program') -Recurse -Include 'influxd.exe', 'grafana-server.exe', 'grafana.exe' -ErrorAction SilentlyContinue) }
+        $made = @{}; foreach ($f in & $exes) { $made[$f.FullName] = $f.CreationTimeUtc }
+        Assert ($made.Count -ge 2) "test setup: found $($made.Count) program files"
         $t = Install-Stack -Anonymous; Complete-LocalStack $t
+        $redone = @(& $exes | Where-Object { -not $made.ContainsKey($_.FullName) -or $made[$_.FullName] -ne $_.CreationTimeUtc } | ForEach-Object Name)
+        Assert (-not $redone.Count) "reinstalled although unchanged: $($redone -join ', ')"
         $prev = @(Get-ChildItem (Join-Path $work 'program'), (Join-Path $work 'data') -Recurse -Filter '*.previous' -ErrorAction SilentlyContinue)
         Assert (-not $prev.Count) "kept-aside copies left: $($prev.FullName -join ', ')"
         $before = $script:points
-        Test-Stack -Anonymous
+        $summary = Test-Stack -Anonymous
         Assert ($script:points -eq $before + 1) "history not kept across the second run ($before points before, $($script:points) after)"
+        "$summary; programs kept ($($made.Count) files, not unpacked again)"
     }
     Test-Step '3c. rollback of an upgrade restores the previous tasks (definition and state)' {
         # Before the "upgrade": the InfluxDB task has a definition of its own, the Grafana task is disabled and stopped.

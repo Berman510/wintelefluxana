@@ -377,6 +377,7 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         $m.Success | Should -BeTrue
         $names = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
         $names | Should -Contain 'Get-CollectionEvent.ps1'
+        $names | Should -Contain 'Get-DowntimeEvent.ps1'
         $i = Join-Path $TestDrive 'bin-svc'; New-Item -ItemType Directory -Path $i | Out-Null
         foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0

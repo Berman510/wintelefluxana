@@ -311,6 +311,16 @@ if (-not $NoConfigWatch) {
     W '  timeout = "2m"'
     W '  data_format = "influx"'
 }
+$cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Get-DowntimeEvent.ps1'),
+    '-StatePath', (Join-Path $DataDir 'downtime-state.json'))
+W ''
+W '# Downtime spans: the time this PC was off or asleep, drawn as a region on the dashboards (wtf_downtime).'
+W '[[inputs.exec]]'
+W '  alias = "downtime"'
+W "  commands = [[$(($cmd | ForEach-Object { TomlStr $_ }) -join ', ')]]"
+W '  interval = "1m"'
+W '  timeout = "30s"'
+W '  data_format = "influx"'
 W ''
 W '[[inputs.execd]]'
 W '  alias = "hwinfo"          # names it in internal_gather (the "HWiNFO data stopped" alert)'

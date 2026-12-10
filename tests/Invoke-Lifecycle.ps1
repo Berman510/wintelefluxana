@@ -77,15 +77,17 @@ function Write-CiError([string]$Title, [string]$Text) {
     if ($enc.Length -gt 3500) { $enc = $enc.Substring($enc.Length - 3500) }
     Write-Host "::error title=$($Title.Replace(',', ' ').Replace(':', ' '))::$enc"
 }
-function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword) {
+function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0) {
     # A child process, like a user running the script; the password reaches -Password as a SecureString through a
     # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
     if ($WithPassword) { $env:WTF_LC_PASSWORD = $telegrafPw }
     try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper @Arguments *> $log; $code = $LASTEXITCODE }
     finally { Remove-Item Env:\WTF_LC_PASSWORD -ErrorAction SilentlyContinue }
-    Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code"
-    if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "      $_" } }
+    Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
+    # A deliberate failure's output is labelled, so the only unlabelled ERROR lines in a passing run's log are real ones.
+    $prefix = if ($ExpectExit -and $code -eq $ExpectExit) { '      expected | ' } else { '      ' }
+    if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "$prefix$_" } }
     $code
 }
 
@@ -136,7 +138,7 @@ try {
         New-Item -ItemType Directory -Force -Path $foreign | Out-Null
         Set-Content -LiteralPath (Join-Path $foreign 'not-ours.txt') -Value 'keep me'
         try {
-            $code = Invoke-Installer ($base + @('-InstallDir', $foreign, '-SkipVerify')) -WithPassword
+            $code = Invoke-Installer ($base + @('-InstallDir', $foreign, '-SkipVerify')) -WithPassword -ExpectExit 2
             Assert ($code -eq 2) "exit $code, expected 2"
             Assert ((Get-Content -LiteralPath (Join-Path $foreign 'not-ours.txt')) -eq 'keep me') 'foreign file touched'
             Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service created anyway'
@@ -145,7 +147,7 @@ try {
         'exit 2, nothing changed'
     }
     Test-Step 'failed verification rolls a fresh install back completely' {
-        $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30')) -WithPassword
+        $code = Invoke-Installer ($base + @('-VerifyTimeoutSec', '30')) -WithPassword -ExpectExit 4
         Assert ($code -eq 4) "exit $code, expected 4"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service left behind'
         Assert (-not (Test-Path (Join-Path $installDir 'telegraf.exe'))) 'telegraf.exe left behind'
@@ -210,7 +212,7 @@ try {
         & sc.exe failure $svc reset= 1234 actions= restart/7000/restart/8000 | Out-Null
         $svcBefore = Get-ServiceInfo $svc
         Assert ((@($svcBefore.FailureActions) -join ' ') -eq 'restart/7000 restart/8000') "test setup: recovery actions are '$($svcBefore.FailureActions -join ' ')'"
-        $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', '30', '-Interval', '15s', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out3'))
+        $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', '30', '-Interval', '15s', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out3')) -ExpectExit 4
         Assert ($code -eq 4) "exit $code, expected 4"
         Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
         Assert ((Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash -eq $before) 'config not restored'

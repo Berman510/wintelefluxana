@@ -62,7 +62,13 @@ After changing a generator, regenerate the examples and review the diff:
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **test**: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
-  Telegraf downloaded and verified like the installer does.
+  Telegraf downloaded and verified like the installer does. Every PSScriptAnalyzer finding fails
+  the job, warnings included; suppress a false positive where it occurs, with the reason
+  (`[Diagnostics.CodeAnalysis.SuppressMessageAttribute]`).
+
+A passing run's log has nothing to explain: no lint warnings, no retry noise, and the output of a
+step that tests a failure on purpose is labelled `expected |`. Only the deliberate skips remain (a
+test that cannot run elevated, an input Telegraf itself drops), and the run's summary lists them.
 - **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
   `dependencies.json`.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.

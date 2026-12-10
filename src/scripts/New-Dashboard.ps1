@@ -432,16 +432,18 @@ $verFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'
 $docVer = if (Test-Path -LiteralPath $verFile) { "$(Get-Content -LiteralPath $verFile -TotalCount 1)".Trim() } else { '' }
 $docRef = if ($docVer -match '^\d+\.\d+\.\d+$') { "v$docVer" } else { 'master' }
 $docs = "https://github.com/Berman510/wintelefluxana/blob/$docRef/docs"
-# Marker colours as symbols (this file stays ASCII): red, blue, purple circles and a grey square.
-$red, $blue, $purple, $grey = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C | ForEach-Object { [char]::ConvertFromUtf32($_) }
+# Marker colours as symbols (this file stays ASCII): red, blue, purple circles, a grey square and a slate square.
+$red, $blue, $purple, $grey, $slate = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C, 0x2B1B | ForEach-Object { [char]::ConvertFromUtf32($_) }
 TextP 1201 'Markers on the graphs' @"
-Vertical markers come from the toggles at the top of the dashboard; hover one for details.
+Markers and shaded regions come from the toggles at the top of the dashboard; hover one for details.
 
 | Marker | Meaning |
 |---|---|
 | $red **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |
 | $blue **Configuration changes** | Driver, BIOS, Windows and hardware changes found automatically, and notes you add with ``Add-Annotation.ps1`` |
-| $purple **Benchmark sessions** | Start and end of each benchmark run, with its results |
+| $purple **Benchmark sessions** | A purple region from the start to the end of each benchmark run (to a Windows restart, if one cut it short) |
+| $purple **Benchmark start and stop** | Off by default: the older start and end lines of each run, with its results (runs before 1.7.0 have only these) |
+| $slate **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |
 | $grey **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |
 
 Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours), the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector & pipeline health** row helps distinguish these possibilities.
@@ -486,16 +488,22 @@ $panels = New-DashboardLayout -Layout $layout
 $ds = Get-DsRef
 $annotations = @(
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
-        query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
+        query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""host"" =~ /^`$host$/ AND ""Source"" =~ $CRASHSRC"
         textColumn = 'Message'; tagsColumn = 'Source,EventID' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'blue'; name = 'Configuration changes'
-        query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF"
+        query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF AND ""host"" =~ /^`$host$/"
         titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'category' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
-        query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
+        query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TF AND ""host"" =~ /^`$host$/"
+        titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'benchmark,status'; timeEndColumn = 'time_end' }
+    [ordered]@{ datasource = $ds; enable = $false; hide = $false; iconColor = 'purple'; name = 'Benchmark start and stop'
+        query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF AND ""host"" =~ /^`$host$/"
         textColumn = 'text'; tagsColumn = 'benchmark,status' }
+    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#5c6b7a'; name = 'PC off or asleep'
+        query = "SELECT ""title"", ""text"", ""time_end"", ""kind"" FROM ""wtf_downtime"" WHERE $TF AND ""host"" =~ /^`$host$/"
+        titleColumn = 'title'; textColumn = 'text'; tagsColumn = 'kind'; timeEndColumn = 'time_end' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#8e8e8e'; name = 'Collection paused'
-        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF"
+        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF AND ""host"" =~ /^`$host$/"
         titleColumn = 'title'; textColumn = 'text'; timeEndColumn = 'time_end' }
 )
 # Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
