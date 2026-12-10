@@ -511,7 +511,12 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # The menu and the overview's list find the dashboards by tag: the overview and both PCs.
         $tagged = 0
         for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
-        Assert ($tagged -eq 3) "$tagged dashboards with the tag after 10 s"
+        if ($tagged -ne 3) {
+            $found = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh | ForEach-Object uid)
+            $saved = @(foreach ($u in $want) { "$u [$(((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).dashboard.tags) -join ',')]" })
+            $all = @(Invoke-RestMethod "$gurl/api/search?type=dash-db&limit=500" -Headers $gh | ForEach-Object { "$($_.uid) [$($_.tags -join ',')]" })
+            throw "$tagged dashboards with the tag after 10 s: found $($found -join ', '); saved tags: $($saved -join '; '); search sees: $($all -join '; ')"
+        }
         # Each PC's dashboard shows only that PC: the host is fixed, as saved in Grafana.
         $mine = (Invoke-RestMethod "$gurl/api/dashboards/uid/$(Get-PcDashboardUid $otherHost)" -Headers $gh).dashboard
         $hv = $mine.templating.list | Where-Object name -eq 'host'
