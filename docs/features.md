@@ -99,7 +99,7 @@ When HWiNFO publishes PresentMon readings:
 - Named timed or open-ended sessions, optional start delay, game selection and notes.
 - Start/end times and configuration snapshots to record the hardware/software conditions of each run.
 - Default sampled statistics from HWiNFO PresentMon, plus session-window telemetry from InfluxDB (GPU temperature/hotspot, power, clock, load; CPU temperature/power and peak memory use as available).
-- Optional exact frame-time analysis from an externally supplied Intel PresentMon 2.x console executable (`-PresentMonPath`); raw frame CSV retained. PresentMon is not bundled or automatically downloaded.
+- Optional exact frame-time analysis with Intel's PresentMon console app: set up by the installer (`-FrameCapture`, off by default; a copy already on the PC is found and used, otherwise the pinned, SHA-256- and signature-verified version is downloaded) into an admin-only folder, and then used by every benchmark, from the CLI or the tray; or Intel's signed copy with `-PresentMonPath` (each session runs its own checked copy from an admin-only folder). Without a game name every process is captured and the game picked by frame count. Raw frame CSV retained. The dashboard's exact columns are generated only with frame capture.
 - Average FPS from frame count/total frame time, percentile-based 1% and 0.1% lows, frame-time percentiles and stutter counts in exact mode. These definitions are documented and may differ from other benchmark tools.
 - Configurable long-frame exclusion, reporting excluded and invalid frames; separate capture duration and wall-clock session duration.
 - Explicit GPU selection or selection of the busiest GPU with ambiguity flagged; one application selected for sampled FPS, rather than averaging unrelated applications together.
@@ -109,7 +109,7 @@ When HWiNFO publishes PresentMon readings:
 - List sessions, inspect detailed results/configuration, and export CSV/JSON.
 - Compare baseline and candidate sessions with absolute/relative metric changes, better/worse/within-noise classification, configurable noise threshold, configuration differences and comparability warnings. Export comparison as Markdown, CSV or JSON.
 
-Sampled FPS statistics are **not** exact whole-session frame percentiles. Raw PresentMon analysis is implemented and tested with fixtures, but physical exact-capture validation is still listed separately in [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (sampled FPS; exact capture stays a CLI option).
+Sampled FPS statistics are **not** exact whole-session frame percentiles. Exact capture is tested with fixtures and real captures (on a real PC, and real frames on the CI runner): see [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (exact values too, with frame capture set up).
 
 See [Benchmarks](benchmarks.md) for commands, statistical definitions and interpretation.
 

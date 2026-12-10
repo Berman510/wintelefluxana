@@ -43,9 +43,9 @@ dashboard itself, with a short how-to and links to these guides.
 | Row | What's in it |
 |---|---|
 | **Legend & help** (collapsed) | What each marker means, how to use the dashboard, links to the docs and the project. |
-| **Overview** | Game FPS / 1% low (sampled); counts of GPU driver faults, WHEA hardware errors, app crashes / power loss; suspected PCIe recoveries under load; best PCIe link per GPU; peak power with the GPU power limit. Peak-temperature and "% of time limited or throttling" bars. Gauges for peak VRAM, commit charge, RAM, CPU limit use, peak WireView pin current. |
+| **Overview** | Game FPS / 1% low (sampled), both for the game played longest in the range (named under the value; every game is in **Games in this range**); counts of GPU driver faults, WHEA hardware errors, app crashes / power loss; suspected PCIe recoveries under load; best PCIe link per GPU; peak power with the GPU power limit. Peak-temperature and "% of time limited or throttling" bars. Gauges for peak VRAM, commit charge, RAM, CPU limit use, peak WireView pin current. |
 | **Collector & pipeline health** | See [below](#collector-health-can-i-trust-what-i-see). |
-| **Gaming** | FPS and frame time **per game**, and **CPU-bound vs GPU-bound** from PresentMon busy/wait times. |
+| **Gaming** | **Games in this range**: every game played, longest first, with time played (estimated from the number of HWiNFO samples), average FPS and 1% low; FPS and frame time **per game**; **CPU-bound vs GPU-bound** from PresentMon busy/wait times. |
 | **GPU** | Temperatures with the driver's slowdown threshold, power with the enforced power limit, clocks and core voltage, utilization, VRAM against the card's total, VRAM module temps, a **limit-reason timeline**, and **PCIe link health**. |
 | **GPU power connector (WireView)** | Only with a Thermal Grizzly WireView Pro II: per-pin current, pin imbalance, total power and current against the cable's advertised rating, all temperature sensors, pin voltages, fault flags and fan duty. Informational only: it does not replace the WireView's own protection. |
 | **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, a throttling timeline. |
@@ -95,7 +95,10 @@ in. The installer sets this up by itself; the only manual step is choosing the s
      send the dashboard (`-GrafanaToken` / `-GrafanaCredential`, or "Send it to my Grafana now").
      Sharing a dashboard as a public link needs an organization **Admin** account (permission
      `dashboards.public:write`); an Editor may send the dashboards but not share them. With an
-     Editor, the installer says so and the install goes on without a link.
+     Editor, the installer says so and the install goes on without a link. So that this Admin
+     role does not cover your own dashboards, give wintelefluxana
+     [an organization of its own](installation.md#accounts-wintelefluxana-uses-on-your-servers)
+     and a service account that is Admin there only.
    The installer prints the link and records it: upgrades keep it, and the tray's
    **Open case display** opens it. `-NoKioskLink` skips all this (recorded, kept by upgrades).
 2. **The screen (one command).** As the user who signs in on this PC:

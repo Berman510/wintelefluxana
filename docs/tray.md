@@ -90,8 +90,9 @@ applies: a plain **Shut down** keeps Windows' boot time, so that session looks s
 it normally.
 
 You cannot start a benchmark while collection is paused, or pause collection while a benchmark
-runs: the session would have no data. PresentMon frame capture (exact FPS) is not offered from the
-tray; use `Start-Benchmark.ps1 -PresentMonPath` for that.
+runs: the session would have no data. With [frame capture](benchmarks.md#setting-up-frame-capture)
+set up (`-FrameCapture`), sessions from the tray capture every frame too (the tray runs them
+elevated); name the game process for the most reliable result.
 
 ## Where the numbers come from
 

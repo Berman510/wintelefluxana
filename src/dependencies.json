@@ -26,6 +26,19 @@
       "homepage": "https://github.com/zachstence/hwinfo-telegraf-plugin",
       "usedBy": ["install.ps1"]
     },
+    "presentmon": {
+      "version": "2.6.1",
+      "url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
+      "sha256": "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A",
+      "archive": "none",
+      "executable": "PresentMon-2.6.1-x64.exe",
+      "signature": { "required": true, "publisher": "Intel Corporation" },
+      "license": "MIT",
+      "architecture": "windows-amd64",
+      "homepage": "https://github.com/GameTechDev/PresentMon",
+      "usedBy": ["scripts/FrameCapture.psm1"],
+      "_note": "Optional: only with install.ps1 -FrameCapture (exact benchmark frame statistics). The console app, not the PresentMon GUI application."
+    },
     "influxdb": {
       "version": "1.13.2",
       "url": "https://dl.influxdata.com/influxdb/releases/v1.13.2/influxdb-1.13.2-windows_amd64.zip",

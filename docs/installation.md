@@ -266,9 +266,15 @@ This creates the `pcmetrics` database and two named tokens, `wintelefluxana-tele
 
 ### Accounts wintelefluxana uses on your servers
 
-A remote install needs up to three accounts. Use ones you already have if they have the right
-access, or create accounts just for wintelefluxana: they can be found, limited and revoked on
-their own, and changing your own password does not break collection. Do not use an admin account.
+A remote install needs up to three accounts. **Create them just for wintelefluxana**, and on a
+Grafana that other people or other projects use, **an organization just for wintelefluxana**
+too. Then:
+
+- nothing wintelefluxana writes lands among your existing dashboards and settings;
+- its accounts can be limited to its own data, and found and revoked on their own;
+- changing your own password does not break collection.
+
+Do not give it your own or an admin account.
 
 | What | Needs | Where it is kept |
 |---|---|---|
@@ -276,13 +282,43 @@ their own, and changing your own password does not break collection. Do not use 
 | **Grafana datasource** reads them | InfluxDB: READ on `pcmetrics` | in Grafana's datasource |
 | **Dashboard import** (optional) | Grafana: the **Editor** role, and use of the InfluxDB datasource; the **Admin** role to also share the case display as a [kiosk link](dashboard.md#kiosk-mode-setup). A **service account** and its token is best; a Grafana user and password works too (https only) | nowhere: asked each time |
 
-`setup-influxdb.ps1` (above) creates the first two for you. For the third, in Grafana open
-**Administration > Users and access > Service accounts > Add service account**, name it
-`wintelefluxana`, give it the **Editor** role, then **Add service account token**, and copy the
-token. It is shown once. Revoke the token when you no longer need it; to send an updated
-dashboard after an upgrade, create a new one. Or create a Grafana user just for wintelefluxana
-with the Editor role: the installer and `import-dashboard.ps1` take a user name and password too,
-but send them only over https (or to Grafana on this PC).
+**InfluxDB:** `setup-influxdb.ps1` (above) creates the first two: a database of its own
+(`pcmetrics`), a user that may only write to it and one that may only read it. On 2.x use a bucket
+of its own and tokens scoped to that bucket, not an all-access or operator token.
+
+**Grafana: an organization of its own (recommended).** A Grafana organization has its own
+dashboards, datasources, service accounts and settings. The kiosk link needs the organization
+**Admin** role, and this way that role covers wintelefluxana's organization only, not yours. As a
+Grafana server administrator:
+
+1. **Administration > General > Organizations > New org**, named `wintelefluxana`.
+2. Switch to it (the organization switcher at the top, or your profile menu).
+3. **Connections > Data sources > Add new data source > InfluxDB**, named `PC Metrics`, with the
+   read-only InfluxDB account. Datasources belong to one organization, so this one is separate
+   from any you already have.
+4. **Administration > Users and access > Service accounts > Add service account**, named
+   `wintelefluxana`, role **Admin** (**Editor** if you do not want the kiosk link). Then **Add
+   service account token** and copy the token: it is shown once.
+5. To open the dashboards yourself, add your user to the organization (**Administration > General >
+   Organizations > wintelefluxana**, role Viewer or Editor) and switch to it. A kiosk screen needs
+   none of this: its link opens without signing in.
+
+Give the installer that token. The connection check says which organization the dashboards go to,
+and recommends one of its own when they would go to Grafana's first organization (usually everyone's
+**Main Org.**). On Grafana in Home Assistant, the add-on signs you in through Home Assistant; switch
+organizations from the profile menu if it offers that, or keep wintelefluxana in the main
+organization with an **Editor** service account (no kiosk link).
+
+**Without a separate organization**, use a service account of its own with the **Editor** role
+(**Admin** only if you want the kiosk link, which then has Admin in your organization). Revoke
+its token when you no longer need it; to send an updated dashboard after an upgrade, create a new
+one. A Grafana user just for wintelefluxana works too: the installer and `import-dashboard.ps1`
+take a user name and password, but send them only over https (or to Grafana on this PC).
+
+**What wintelefluxana changes in Grafana:** it adds its dashboards (the main one, the case
+display and the kiosk copy of it, uids starting with `wintelefluxana`) and, for the kiosk
+copy, a public link. It never changes users, datasources, organization settings or anyone's
+home dashboard. On a local install it has a Grafana of its own, whose home page is its dashboard.
 
 ## 3. Install
 
@@ -305,7 +341,7 @@ the suggested value):
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
-| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart` (unticked) |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default), exact benchmark FPS (frame capture; off by default, ticked when PresentMon is already on the PC) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart`, `-FrameCapture` (unticked) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
 | **Grafana dashboard**: send it now (URL, a token or a user name and password, datasource name; checked on the spot) or import it later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken` or `-GrafanaCredential`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
@@ -500,6 +536,7 @@ Other useful parameters:
 | `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
+| `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send the dashboards to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). Neither credential is stored. |
@@ -596,6 +633,9 @@ and choose, or:
 
 Only what the manifest records is removed, and only if it still matches (a service is removed only
 if it still runs the recorded program). The Telegraf config with the credentials is always deleted.
+The frame-capture copy of PresentMon and the raw benchmark captures
+(`C:\ProgramData\wintelefluxana\captures`) are removed; the benchmark results stay in the sessions.
+A PresentMon or HWiNFO you installed yourself is not (HWiNFO is never removed).
 Data in a remote InfluxDB and dashboards in a remote Grafana are never touched.
 
 HWiNFO is never uninstalled, even if the installer installed it: other programs (fan control,

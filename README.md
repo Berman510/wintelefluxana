@@ -197,6 +197,7 @@ The name: **Win**dows + **Tele**graf + In**flux**DB + Graf**ana**.
 
 - [Telegraf](https://github.com/influxdata/telegraf) by InfluxData (MIT)
 - [hwinfo-telegraf-plugin](https://github.com/zachstence/hwinfo-telegraf-plugin) by zachstence (MIT)
+- [PresentMon](https://github.com/GameTechDev/PresentMon) by Intel (MIT), optional, for exact benchmark frame capture
 - [HWiNFO](https://www.hwinfo.com/) by Martin Malík (REALiX): proprietary, separately licensed, not included
 - [InfluxDB](https://github.com/influxdata/influxdb) (MIT / Apache-2.0) and [Grafana](https://github.com/grafana/grafana) (AGPL-3.0) for the local stack
 

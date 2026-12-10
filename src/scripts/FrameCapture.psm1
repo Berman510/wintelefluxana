@@ -1,0 +1,349 @@
+# Exact frame capture for benchmarks: Intel PresentMon's console app (MIT, signed by Intel).
+#
+# Optional (install.ps1 -FrameCapture, or the wizard; off by default). Two admin-only places hold it:
+#  - <install root>\presentmon\PresentMon.exe: the installed copy. A copy already on this PC (WinGet's
+#    Intel.PresentMon.Console, or one on PATH) is used instead of downloading, but only with Intel's
+#    valid signature and a supported version; otherwise the pinned download (dependencies.json).
+#  - <data root>\captures\<session id>\: each benchmark's own copy of the program and its CSV. The
+#    benchmark runs elevated, so it never runs a program, or writes or reads a capture, anywhere a
+#    non-administrator can change: Stop-Benchmark.ps1 finds both from the session id alone, never
+#    from the session file in the user's profile.
+
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+
+$script:Publisher = 'Intel Corporation'
+# The console app's file names: PresentMon-<version>-x64.exe on GitHub, presentmon.exe as WinGet's command.
+$script:NamePattern = '^PresentMon(-\d+(\.\d+)*-x64)?\.exe$'
+# What Start-/Stop-Benchmark.ps1 pass; PresentMon 2.x has all of them (checked with 2.6.1).
+$script:RequiredOptions = @('--process_name', '--exclude', '--output_file', '--session_name', '--stop_existing_session',
+    '--terminate_existing_session', '--no_console_stats', '--timed', '--terminate_after_timed')
+$script:SupportedMajor = 2
+$script:KeepCaptures = 10
+
+function Get-FrameCaptureDirectory {
+    <# The admin-only folder of the installed copy, next to the Telegraf folder. #>
+    param([Parameter(Mandatory)][string]$InstallRoot)
+    Join-Path $InstallRoot 'presentmon'
+}
+
+function Test-PresentMonConsole {
+    <#
+    True for Intel's PresentMon console app: its file name, at most 16 MB (the GUI application is a
+    different, much larger install), and a valid Authenticode signature by Intel. Never runs the file.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $f = Get-Item -LiteralPath $Path
+    if ($f.Name -notmatch $script:NamePattern -or $f.Length -gt 16MB) { return $false }
+    $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+    [bool]($sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Subject -match [regex]::Escape($script:Publisher))
+}
+
+function Get-TrustedPresentMonProblem {
+    <#
+    Why the elevated benchmark must not run $Path, or $null: it must be Intel's signed console app
+    (Test-PresentMonConsole), in a folder that passes Get-ProtectedFolderProblem. Checked every time,
+    right before it runs.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "$Path is missing" }
+    $why = Get-ProtectedFolderProblem -Path (Split-Path -Parent $Path)
+    if ($why) { return $why }
+    if (-not (Test-PresentMonConsole -Path $Path)) { return "$Path is not Intel's signed PresentMon console app" }
+    $null
+}
+
+function Get-ProtectedFolderProblem {
+    <#
+    Why the elevated benchmark must not trust $Path (a folder) and what is in it, or $null: it must be
+    reached through no junction or link, and it, everything in it, and every folder above it must be
+    changeable only by administrators (above it: only the rights that allow replacing what is below,
+    as Find-ServiceTrustProblem -Ancestors checks). Fails closed: any problem refuses it.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return "$Path is missing" }
+    $link = Find-ReparsePointInPath -Path $Path
+    if ($link) { return "$link is a link or junction" }
+    $bad = @(Find-ServiceTrustProblem -Path $Path -Ancestors)
+    if ($bad.Count) { return "$($bad[0].Path) can be changed by non-administrators ($($bad[0].Problem))" }
+    $null
+}
+
+function ConvertFrom-PresentMonHelp {
+    <#
+    Version and compatibility from the text PresentMon prints for --help (first line "PresentMon 2.6.1").
+    Supported: major version 2 with every option the benchmark scripts pass. Returns @{ Version; Supported; Problem }.
+    #>
+    param([AllowEmptyString()][AllowNull()][string]$Text)
+    # Not anchored to line starts: PresentMon prints this to stderr, which Windows PowerShell wraps as error records.
+    $ver = if ($Text -match '(?<![\w.-])PresentMon\s+(\d+\.\d+(\.\d+)*)') { $Matches[1] } else { $null }
+    $problem = if (-not $ver) { 'it did not report a version' }
+        elseif ([int]($ver -split '\.')[0] -ne $script:SupportedMajor) { "version $ver is not supported (PresentMon $($script:SupportedMajor).x is)" }
+        else {
+            $missing = @($script:RequiredOptions | Where-Object { $Text -notmatch "(?<![\w-])$([regex]::Escape($_))(?![\w-])" })
+            if ($missing.Count) { "version $ver lacks $($missing -join ', ')" } else { $null }
+        }
+    [pscustomobject]@{ Version = $ver; Supported = -not $problem; Problem = $problem }
+}
+
+function Get-PresentMonInfo {
+    <#
+    Runs $Path --help (it prints to stderr and exits 1), read straight from the process: PowerShell would
+    reformat stderr lines. Only for a copy in an admin-only folder: see Get-TrustedPresentMonProblem.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $text = try {
+        $psi = New-Object Diagnostics.ProcessStartInfo $Path, '--help'
+        $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $err = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEnd()
+        if (-not $p.WaitForExit(15000)) { $p.Kill() }
+        $o + $err.Result
+    } catch { "$_" }
+    ConvertFrom-PresentMonHelp -Text $text
+}
+
+function Get-PresentMonExcludeArgument {
+    <# --exclude for each desktop app, browser and launcher (names from Get-DefaultPresentMonExclude, regex-escaped), for a capture of every process. #>
+    param([string[]]$Name = @())
+    @(foreach ($n in $Name) { if ($n) { '--exclude'; ($n -replace '\\(.)', '$1') + '.exe' } })
+}
+
+function Find-PresentMonConsole {
+    <#
+    The PresentMon console app already on this PC: the installed copy first (unless -ExistingOnly),
+    then WinGet's package (machine and user installs), then PATH. Returns the first that passes
+    Test-PresentMonConsole as @{ Path; Source = 'installed' | 'existing' }, or $null.
+    -Candidate replaces the places searched for an existing copy (tests).
+    #>
+    param([Parameter(Mandatory)][string]$InstallRoot, [string[]]$Candidate, [switch]$ExistingOnly)
+    $ownDir = [IO.Path]::GetFullPath((Get-FrameCaptureDirectory -InstallRoot $InstallRoot)).TrimEnd('\')
+    $own = Join-Path $ownDir 'PresentMon.exe'
+    if (-not $ExistingOnly -and (Test-PresentMonConsole -Path $own)) { return [pscustomobject]@{ Path = $own; Source = 'installed' } }
+    $paths = if ($PSBoundParameters.ContainsKey('Candidate')) { $Candidate } else {
+        $pkgRoots = @((Join-Path $env:ProgramFiles 'WinGet\Packages'), (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'))
+        @(foreach ($r in $pkgRoots) {
+            if (Test-Path -LiteralPath $r) {
+                Get-ChildItem -LiteralPath $r -Directory -Filter 'Intel.PresentMon.Console_*' -ErrorAction SilentlyContinue |
+                    ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter 'PresentMon*.exe' -ErrorAction SilentlyContinue } |
+                    Sort-Object LastWriteTime -Descending | ForEach-Object FullName
+            }
+        }) + @(Get-Command -Name 'presentmon*.exe' -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source)
+    }
+    foreach ($p in $paths) {
+        if (-not $p) { continue }
+        # WinGet's command is a link: check and copy the file it points to.
+        $item = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType -and $item.Target) {
+            $t = @($item.Target)[0]
+            $p = if ([IO.Path]::IsPathRooted($t)) { $t } else { Join-Path (Split-Path -Parent $item.FullName) $t }
+        }
+        $full = [IO.Path]::GetFullPath($p)
+        if ((Split-Path -Parent $full).TrimEnd('\') -ieq $ownDir) { continue }
+        if (Test-PresentMonConsole -Path $full) { return [pscustomobject]@{ Path = $full; Source = 'existing' } }
+    }
+    $null
+}
+
+function Get-FrameCaptureChoice {
+    <#
+    Whether frame capture is on: -Requested (the command line or the wizard) wins; then the choice the
+    install recorded (frameCaptureChoice 'on' / 'off': turned off stays off, even with PresentMon on
+    this PC); with no recorded choice (a first install), on when PresentMon's console app is already
+    on this PC (-Found).
+    #>
+    param([Nullable[bool]]$Requested, $Settings, $Found)
+    if ($null -ne $Requested) { return [bool]$Requested }
+    $c = if ($Settings -and $Settings.PSObject.Properties['frameCaptureChoice']) { "$($Settings.frameCaptureChoice)" } else { '' }
+    if ($c -eq 'on') { return $true }
+    if ($c -eq 'off') { return $false }
+    [bool]$Found
+}
+
+function Get-FileSha256([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash } }
+
+function Repair-FrameCaptureFolder {
+    <#
+    After an install that was killed (power loss, closed window) while it changed the presentmon folder:
+    decides from the committed install manifest (-Committed: its settings.frameCapture record, with the
+    SHA-256 of the copy it records; $null when it records none), never from which folders exist:
+     - the folder holds the recorded copy: what was kept for a rollback is deleted;
+     - presentmon.previous holds it: the unfinished run's folder is removed and the recorded one put back;
+     - the manifest records no copy: both are removed (the unfinished run's copy was never committed);
+     - neither matches: what was kept for a rollback is deleted, and the folder is checked again (and
+       replaced, or removed) by the step that follows.
+    Returns what it did, or $null when nothing was left over.
+    #>
+    param([Parameter(Mandatory)][string]$InstallRoot, $Committed)
+    $dir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot; $prev = "$dir.previous"
+    $want = if ($Committed -and $Committed -isnot [string] -and $Committed.PSObject.Properties['sha256']) { "$($Committed.sha256)" } else { $null }
+    $hasPrev = Test-Path -LiteralPath $prev
+    if (-not $hasPrev -and ($Committed -or -not (Test-Path -LiteralPath $dir))) { return $null }
+    $cur = Get-FileSha256 (Join-Path $dir 'PresentMon.exe'); $old = if ($hasPrev) { Get-FileSha256 (Join-Path $prev 'PresentMon.exe') } else { $null }
+    if (-not $Committed) {
+        foreach ($p in $prev, $dir) { if (Test-Path -LiteralPath $p) { Remove-SafePath -Path $p -Under @($InstallRoot) } }
+        return 'removed the frame capture an unfinished install left (the install records none)'
+    }
+    if ($want -and $cur -ne $want -and $old -eq $want) {
+        if (Test-Path -LiteralPath $dir) { Remove-SafePath -Path $dir -Under @($InstallRoot) }
+        [IO.Directory]::Move($prev, $dir)
+        return 'put back the frame capture copy the install records (an unfinished install had replaced it)'
+    }
+    Remove-SafePath -Path $prev -Under @($InstallRoot)
+    if ($want -and $cur -eq $want) { 'deleted the folder an unfinished install kept for a rollback (the recorded copy is in place)' }
+    else { 'deleted the folder an unfinished install kept for a rollback; the copy in place is checked again' }
+}
+
+function Update-FrameCaptureCopy {
+    <#
+    Brings <install root>\presentmon to what is wanted, as one step of the install transaction:
+     -Enable: a supported, Intel-signed copy. Its source: a copy already on this PC (-Existing, from
+       Find-PresentMonConsole -ExistingOnly), else the pinned download. An installed copy identical to
+       its source (SHA-256) is kept: an upgrade replaces it only when the pin, or the copy on this PC,
+       changed. A copy on this PC of an unsupported version falls back to the pinned download.
+     -Enable:$false: no copy.
+    The folder is moved aside to presentmon.previous before anything changes, so Undo-FrameCaptureUpdate
+    restores it exactly and Complete-FrameCaptureUpdate deletes it after the commit. One left by a run
+    that was killed is put back (or dropped, if that run's new copy is there) first.
+    Returns the step: Record (manifest settings.frameCapture: path, version, sha256, source; $null when
+    off), Changed, Message, and what the undo needs.
+    #>
+    param([Parameter(Mandatory)][string]$InstallRoot, [Parameter(Mandatory)][bool]$Enable, $Existing, [string]$DownloadDirectory, $Committed)
+    $dir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
+    $prev = "$dir.previous"; $own = Join-Path $dir 'PresentMon.exe'
+    $repaired = Repair-FrameCaptureFolder -InstallRoot $InstallRoot -Committed $Committed     # what a killed run left, by the manifest
+    $tx = [pscustomobject]@{ Directory = $dir; PreviousDirectory = $prev; Moved = $false; DirExisted = [bool](Test-Path -LiteralPath $dir); Record = $null; Changed = $false
+        Message = $(if ($repaired) { "$repaired; " } else { '' }) }
+    $ownOk = (Test-Path -LiteralPath $own) -and -not (Get-TrustedPresentMonProblem -Path $own)
+    $moveAside = { if ($tx.DirExisted -and -not $tx.Moved) { [IO.Directory]::Move($dir, $prev); $tx.Moved = $true } }
+    if (-not $Enable) {
+        if ($tx.DirExisted) { & $moveAside; $tx.Changed = $true; $tx.Message += "removed ($dir)" }
+        return $tx
+    }
+    $place = {
+        param([string]$From, [string]$Source)
+        & $moveAside
+        if (Test-Path -LiteralPath $dir) { Remove-SafePath -Path $dir -Under @($InstallRoot) }
+        $why = New-ProtectedInstallDirectory -Path $dir
+        if ($why) { throw "Cannot prepare ${dir}: $why" }
+        Copy-Item -LiteralPath $From -Destination $own -Force
+        Protect-ServiceFile -Path $own
+        $bad = Get-TrustedPresentMonProblem -Path $own
+        if ($bad) { throw "The copy failed its check: $bad." }
+        $tx.Changed = $true
+        [pscustomobject]@{ Info = (Get-PresentMonInfo -Path $own); Source = $Source }
+    }
+    $dl = $DownloadDirectory
+    $download = {
+        if (-not $dl) { throw 'No download folder.' }
+        $d = Save-WtfDependency -Name 'presentmon' -Directory $dl     # SHA-256 and Intel's signature verified
+        & $place $d.Executable 'download'
+    }
+    $pin = Get-WtfDependency 'presentmon'
+    if ($Existing) {
+        if (-not (Test-PresentMonConsole -Path $Existing.Path)) { throw "$($Existing.Path) is not Intel's signed PresentMon console app." }
+        $result = if ($ownOk -and (Get-FileSha256 $own) -eq (Get-FileSha256 $Existing.Path)) { [pscustomobject]@{ Info = (Get-PresentMonInfo -Path $own); Source = $Existing.Path } }
+                  else { & $place $Existing.Path $Existing.Path }
+        if (-not $result.Info.Supported) {
+            $tx.Message = "the copy at $($Existing.Path) is not usable ($($result.Info.Problem)), so the pinned PresentMon $($pin.version) is used: "
+            $result = & $download
+        }
+    } elseif ($ownOk -and (Get-FileSha256 $own) -eq "$($pin.sha256)".ToUpperInvariant()) {
+        $result = [pscustomobject]@{ Info = (Get-PresentMonInfo -Path $own); Source = 'download' }
+    } else { $result = & $download }
+    if (-not $result.Info.Supported) { throw "PresentMon at $own is not usable: $($result.Info.Problem)." }
+    $tx.Record = [ordered]@{ path = $own; version = $result.Info.Version; sha256 = (Get-FileSha256 $own); source = $result.Source; verifiedUtc = [DateTime]::UtcNow.ToString('o') }
+    $how = if (-not $tx.Changed) { 'unchanged' } elseif ($result.Source -eq 'download') { 'downloaded, SHA-256 verified' } else { "copied from $($result.Source)" }
+    $tx.Message += "$own (PresentMon $($result.Info.Version), signed by Intel; $how)"
+    $tx
+}
+
+function Undo-FrameCaptureUpdate {
+    <# Puts the presentmon folder back as it was before Update-FrameCaptureCopy. #>
+    param([Parameter(Mandatory)]$Step, [Parameter(Mandatory)][string]$InstallRoot)
+    if ($Step.Moved) {
+        if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($InstallRoot) }
+        [IO.Directory]::Move($Step.PreviousDirectory, $Step.Directory); $Step.Moved = $false
+    } elseif (-not $Step.DirExisted -and (Test-Path -LiteralPath $Step.Directory)) { Remove-SafePath -Path $Step.Directory -Under @($InstallRoot) }
+}
+
+function Complete-FrameCaptureUpdate {
+    <# After the commit: deletes the previous folder kept for a rollback. #>
+    param([Parameter(Mandatory)]$Step, [Parameter(Mandatory)][string]$InstallRoot)
+    if ($Step.Moved -and (Test-Path -LiteralPath $Step.PreviousDirectory)) { Remove-SafePath -Path $Step.PreviousDirectory -Under @($InstallRoot) }
+    $Step.Moved = $false
+}
+
+# ------------------------------------------------------------------ one benchmark's capture
+function Get-BenchmarkCapture {
+    <#
+    Where a session's capture is, from its id alone: <data root>\captures\<id>, with the program
+    (PresentMon.exe), the CSV and the ETW session name. Throws for an id that is not one.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    if (-not (Test-BenchmarkSessionId $Id)) { throw "'$Id' is not a benchmark session id." }
+    $dir = Join-Path (Join-Path $DataRoot 'captures') $Id
+    [pscustomobject]@{ Directory = $dir; Exe = (Join-Path $dir 'PresentMon.exe'); Csv = (Join-Path $dir 'presentmon.csv'); Record = (Join-Path $dir 'capture.json')
+        SessionName = "wtf_$($Id -replace '-', '_')" }
+}
+
+function Save-BenchmarkCaptureRecord {
+    <#
+    The capture's own record, in its admin-only folder: the process id and start time of PresentMon,
+    the game it captured, its version and limit. Stop-Benchmark.ps1 trusts this record, not the session
+    file in the user's profile (which the user's account, or anything running as it, can change).
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)][System.Collections.IDictionary]$Record)
+    Write-Utf8File -Path $Capture.Record -Content ($Record | ConvertTo-Json)
+}
+
+function Read-BenchmarkCaptureRecord {
+    <# The capture record, or $null with a reason in -Problem ([ref]): only from a folder that passes Get-ProtectedFolderProblem. #>
+    param([Parameter(Mandatory)]$Capture, [ref]$Problem)
+    $why = if (-not (Test-Path -LiteralPath $Capture.Directory)) { 'no capture folder' } else { Get-ProtectedFolderProblem -Path $Capture.Directory }
+    if (-not $why -and -not (Test-Path -LiteralPath $Capture.Record -PathType Leaf)) { $why = 'no capture record' }
+    if ($why) { if ($Problem) { $Problem.Value = $why }; return $null }
+    Get-Content -LiteralPath $Capture.Record -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function New-BenchmarkCapture {
+    <#
+    A new admin-only capture folder for session $Id with its own copy of the program ($SourcePath:
+    Intel's signed console app), checked there, where nobody else can change it, before it runs.
+    Capture folders beyond the newest 10 are deleted. Returns Get-BenchmarkCapture's object.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SourcePath, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    $c = Get-BenchmarkCapture -Id $Id -DataRoot $DataRoot
+    if (-not (Test-PresentMonConsole -Path $SourcePath)) { throw "$SourcePath is not Intel's signed PresentMon console app." }
+    $root = Split-Path -Parent $c.Directory
+    $why = New-ProtectedInstallDirectory -Path $root
+    if ($why) { throw "Cannot prepare ${root}: $why" }
+    if (Test-Path -LiteralPath $c.Directory) { throw "$($c.Directory) already exists." }
+    $why = New-ProtectedInstallDirectory -Path $c.Directory
+    if ($why) { throw "Cannot prepare $($c.Directory): $why" }
+    Copy-Item -LiteralPath $SourcePath -Destination $c.Exe
+    Protect-ServiceFile -Path $c.Exe
+    $bad = Get-TrustedPresentMonProblem -Path $c.Exe
+    if ($bad) { throw "The capture copy failed its check: $bad." }
+    $old = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { Test-BenchmarkSessionId $_.Name } | Sort-Object Name -Descending | Select-Object -Skip $script:KeepCaptures)
+    foreach ($o in $old) { try { Remove-SafePath -Path $o.FullName -Under @($root) } catch { Write-Verbose "Could not delete the old capture $($o.FullName): $_" } }
+    $c
+}
+
+function Get-CaptureFreeSpaceProblem {
+    <#
+    Why a capture of $Seconds might not fit, or $null: it needs 1 GB plus 25 MB a minute free where it
+    is written (a CSV row is about 350 bytes; a fast game and a few other windows write about 1,000 rows
+    a second). -FreeBytes replaces the drive's free space (tests).
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][int]$Seconds, [Nullable[long]]$FreeBytes)
+    $need = 1GB + [long][math]::Ceiling($Seconds / 60) * 25MB
+    $drive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))
+    if ($null -eq $FreeBytes) { $FreeBytes = (New-Object IO.DriveInfo $drive).AvailableFreeSpace }
+    if ($FreeBytes -lt $need) { return "only $([math]::Round($FreeBytes / 1GB, 1)) GB free on $drive; $([math]::Round($need / 1GB, 1)) GB needed for $([math]::Ceiling($Seconds / 60)) minute(s)" }
+    $null
+}
+
+Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
+    Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
+    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

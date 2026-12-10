@@ -230,42 +230,194 @@ Describe 'Benchmark GPU and application selection' {
 
 Describe 'PresentMon process identity (no killing a reused PID)' {
     BeforeAll {
-        $script:rec = [pscustomobject]@{ pid = 4242; path = 'C:\Tools\PresentMon.exe'; startUtc = '2026-12-08T20:00:00.0000000Z' }
+        $script:Exe = 'C:\ProgramData\wintelefluxana\captures\20261208-200000-run\PresentMon.exe'
+        $script:StartUtc = '2026-12-08T20:00:00.0000000Z'
         function New-Proc([string]$Path, [datetime]$Start) { [pscustomobject]@{ Id = 4242; Path = $Path; StartTime = $Start } }
     }
-    It 'accepts the same executable started at the recorded time' {
-        (Test-BenchmarkCaptureProcess -Process (New-Proc 'C:\Tools\PresentMon.exe' ([datetime]'2026-12-08T20:00:01Z')) -Recorded $rec).Ours | Should -BeTrue
+    It 'accepts the session''s own copy started at the recorded time' {
+        (Test-BenchmarkCaptureProcess -Process (New-Proc $script:Exe ([datetime]'2026-12-08T20:00:01Z')) -ExpectedPath $script:Exe -StartUtc $script:StartUtc).Ours | Should -BeTrue
     }
     It 'refuses <Case>' -ForEach @(
         @{ Case = 'a different program with the same id'; P = 'C:\Games\game.exe'; S = '2026-12-08T20:00:00Z' }
-        @{ Case = 'PresentMon started later (id reused after a reboot)'; P = 'C:\Tools\PresentMon.exe'; S = '2026-12-09T08:00:00Z' }
-    ) { (Test-BenchmarkCaptureProcess -Process (New-Proc $P ([datetime]$S)) -Recorded $rec).Ours | Should -BeFalse }
-    It 'refuses a session recorded without a start time, and reports a missing process' {
-        $old = [pscustomobject]@{ pid = 4242; path = 'C:\Tools\PresentMon.exe' }
-        (Test-BenchmarkCaptureProcess -Process (New-Proc 'C:\Tools\PresentMon.exe' (Get-Date)) -Recorded $old).Ours | Should -BeFalse
-        (Test-BenchmarkCaptureProcess -Process $null -Recorded $rec).Reason | Should -Be 'not running'
+        @{ Case = 'another copy of PresentMon (a path from the session file is never trusted)'; P = 'C:\Users\x\Downloads\PresentMon.exe'; S = '2026-12-08T20:00:00Z' }
+        @{ Case = 'PresentMon started later (id reused after a reboot)'; P = 'C:\ProgramData\wintelefluxana\captures\20261208-200000-run\PresentMon.exe'; S = '2026-12-09T08:00:00Z' }
+    ) { (Test-BenchmarkCaptureProcess -Process (New-Proc $P ([datetime]$S)) -ExpectedPath $script:Exe -StartUtc $script:StartUtc).Ours | Should -BeFalse }
+    It 'refuses without a start time, and reports a missing process' {
+        (Test-BenchmarkCaptureProcess -Process (New-Proc $script:Exe (Get-Date)) -ExpectedPath $script:Exe -StartUtc $null).Ours | Should -BeFalse
+        (Test-BenchmarkCaptureProcess -Process $null -ExpectedPath $script:Exe -StartUtc $script:StartUtc).Reason | Should -Be 'not running'
     }
 }
 
 Describe 'PresentMon CSV' {
-    BeforeAll { $script:Dir = New-TestDirectory }
+    BeforeAll {
+        $script:Dir = New-TestDirectory
+        $script:Ex = @(Get-DefaultPresentMonExclude) -join '|'
+        function Write-Csv([string]$Name, [string[]]$Lines) { $p = Join-Path $script:Dir $Name; [IO.File]::WriteAllLines($p, $Lines); $p }
+    }
     It 'reads PresentMon 2.x FrameTime and keeps the busiest application' {
-        $p = Join-Path $script:Dir 'pm2.csv'
-        $rows = @('Application,ProcessID,FrameTime') + (1..50 | ForEach-Object { 'game.exe,1,16.5' }) + (1..5 | ForEach-Object { 'other.exe,2,5' })
-        [IO.File]::WriteAllLines($p, $rows)
+        $p = Write-Csv 'pm2.csv' (@('Application,ProcessID,FrameTime') + (1..50 | ForEach-Object { 'game.exe,1,16.5' }) + (1..5 | ForEach-Object { 'other.exe,2,5' }))
         $ft = Read-PresentMonCsv -Path $p
         $ft.Count | Should -Be 50
         $ft[0] | Should -Be 16.5
     }
     It 'reads PresentMon 1.x MsBetweenPresents for a named process' {
-        $p = Join-Path $script:Dir 'pm1.csv'
-        [IO.File]::WriteAllLines($p, @('Application,MsBetweenPresents', 'a.exe,10', 'b.exe,20', 'b.exe,30'))
+        $p = Write-Csv 'pm1.csv' @('Application,MsBetweenPresents', 'a.exe,10', 'b.exe,20', 'b.exe,30')
         (Read-PresentMonCsv -Path $p -ProcessName 'b').Count | Should -Be 2
     }
     It 'rejects a CSV without a frame-time column' {
-        $p = Join-Path $script:Dir 'bad.csv'
-        [IO.File]::WriteAllLines($p, @('Application,Foo', 'a.exe,1'))
+        $p = Write-Csv 'bad.csv' @('Application,Foo', 'a.exe,1')
         { Read-PresentMonCsv -Path $p } | Should -Throw '*frame-time column*'
+    }
+    It 'finds the game in a capture of every process, leaving out desktop apps and launchers' {
+        # As captured on a real PC without a game name: a launcher helper and dwm had more frames than the game.
+        $p = Write-Csv 'all.csv' (@('Application,ProcessID,SwapChainAddress,MsBetweenPresents') + (1..40 | ForEach-Object { 'SocialClubHelper.exe,1,0x1,8' }) +
+            (1..30 | ForEach-Object { 'dwm.exe,2,0x2,8' }) + (1..20 | ForEach-Object { 'RDR2.exe,3,0x3,11.6' }) + (1..5 | ForEach-Object { 'Discord.exe,4,0x4,16' }))
+        $c = Read-PresentMonCapture -Path $p -ExcludePattern $script:Ex
+        $c.App | Should -Be 'RDR2'; $c.FrameTimesMs.Count | Should -Be 20; $c.Rows | Should -Be 95
+        $c.RunnerUp | Should -BeNullOrEmpty
+        (Read-PresentMonCapture -Path $p).App | Should -Be 'SocialClubHelper'
+        (Read-PresentMonCapture -Path (Write-Csv 'dwm.csv' @('Application,FrameTime', 'dwm.exe,8')) -ExcludePattern $script:Ex).App | Should -BeNullOrEmpty
+    }
+    It 'never mixes frames of two windows or processes of one game: the busiest stream counts' {
+        $p = Write-Csv 'streams.csv' (@('Application,ProcessID,SwapChainAddress,MsBetweenPresents') + (1..30 | ForEach-Object { 'game.exe,10,0xA,10' }) +
+            (1..12 | ForEach-Object { 'game.exe,10,0xB,40' }) + (1..8 | ForEach-Object { 'game.exe,11,0xA,5' }))
+        $c = Read-PresentMonCapture -Path $p -ProcessName 'game.exe'
+        $c.Streams | Should -Be 3; $c.AppFrames | Should -Be 50; $c.StreamFrames | Should -Be 30
+        @($c.FrameTimesMs | Select-Object -Unique) | Should -Be @(10)
+    }
+    It 'reports the runner-up when two applications presented frames, for an ambiguity note' {
+        $p = Write-Csv 'two.csv' (@('Application,ProcessID,MsBetweenPresents') + (1..60 | ForEach-Object { 'gameA.exe,1,10' }) + (1..40 | ForEach-Object { 'gameB.exe,2,10' }))
+        $c = Read-PresentMonCapture -Path $p -ExcludePattern $script:Ex
+        $c.App | Should -Be 'gameA'; $c.RunnerUp | Should -Be 'gameB'; $c.RunnerUpFrames | Should -Be 40
+    }
+    It 'skips an incomplete last line (a capture cut short) and reads quoted names' {
+        $p = Write-Csv 'cut.csv' @('Application,ProcessID,MsBetweenPresents', '"My, Game.exe",1,10', '"My, Game.exe",1,12', '"My, Game.exe",1')
+        $c = Read-PresentMonCapture -Path $p
+        $c.App | Should -Be 'My, Game'; $c.FrameTimesMs | Should -Be @(10, 12); $c.RowsSkipped | Should -Be 1
+    }
+    It 'computes the same statistics for a long capture without the pipeline' {
+        $ft = [double[]](1..200000 | ForEach-Object { if ($_ % 100 -eq 0) { 40.0 } else { 10.0 } })
+        $s = Get-FrameTimeStats -FrameTimesMs $ft
+        $s.frames | Should -Be 200000; $s.stutters | Should -Be 2000; $s.frametime_p50_ms | Should -Be 10
+        $s.fps_avg | Should -Be ([math]::Round(200000 / ((198000 * 10 + 2000 * 40) / 1000), 2))
+    }
+}
+
+Describe 'Frame capture (PresentMon console app)' {
+    BeforeAll {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\FrameCapture.psm1') -Force
+        $script:Dir = New-TestDirectory
+        $script:Fake = Join-Path $script:Dir 'PresentMon-2.6.1-x64.exe'
+        [IO.File]::WriteAllBytes($script:Fake, [byte[]](0x4D, 0x5A, 0, 0))
+        $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--process_name name', '--exclude name', '--output_file path', '--session_name name', '--stop_existing_session',
+            '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed') | ForEach-Object { "  $_    text" }) -join "`r`n")
+    }
+    It 'accepts only a file named like the console app and signed by Intel' {
+        Test-PresentMonConsole -Path $script:Fake | Should -BeFalse     # right name, not signed
+        Test-PresentMonConsole -Path (Join-Path $script:Dir 'missing.exe') | Should -BeFalse
+        $other = Join-Path $script:Dir 'PresentMonApp.exe'; Copy-Item $script:Fake $other
+        Test-PresentMonConsole -Path $other | Should -BeFalse
+    }
+    It 'never runs a copy a non-administrator can change, or an unsigned one' {
+        Get-TrustedPresentMonProblem -Path $script:Fake | Should -Not -BeNullOrEmpty         # a user's temp folder
+        Get-TrustedPresentMonProblem -Path (Join-Path $script:Dir 'missing.exe') | Should -BeLike '*missing'
+    }
+    It 'finds nothing when no copy passes, and never copies an unsigned one for a benchmark' {
+        Find-PresentMonConsole -InstallRoot (Join-Path $script:Dir 'root') -Candidate @($script:Fake) | Should -BeNullOrEmpty
+        { New-BenchmarkCapture -Id '20261208-200000-run' -SourcePath $script:Fake -DataRoot (Join-Path $script:Dir 'data') } | Should -Throw '*not Intel*'
+        Test-Path (Join-Path $script:Dir 'data\captures') | Should -BeFalse
+    }
+    It 'reads the version and checks every option the benchmarks pass' {
+        $i = ConvertFrom-PresentMonHelp -Text $script:Help
+        $i.Version | Should -Be '2.6.1'; $i.Supported | Should -BeTrue
+        (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '2\.6\.1', '1.10.0')).Problem | Should -BeLike '*1.10.0 is not supported*'
+        (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '  --exclude name', '')).Problem | Should -BeLike '*lacks --exclude*'
+        (ConvertFrom-PresentMonHelp -Text 'error: something').Supported | Should -BeFalse
+        # As Windows PowerShell shows stderr lines: wrapped in error records, options no longer at line starts.
+        $wrapped = ($script:Help -split "`r`n" | ForEach-Object { "PresentMon.exe : $_" }) -join "`r`n"
+        (ConvertFrom-PresentMonHelp -Text $wrapped).Version | Should -Be '2.6.1'
+        (ConvertFrom-PresentMonHelp -Text $wrapped).Supported | Should -BeTrue
+    }
+    It 'turned off stays off: <Case>' -ForEach @(
+        @{ Case = 'asked for wins'; Req = $false; Choice = 'on'; Found = $true; Want = $false }
+        @{ Case = 'recorded off, PresentMon on this PC'; Req = $null; Choice = 'off'; Found = $true; Want = $false }
+        @{ Case = 'recorded on'; Req = $null; Choice = 'on'; Found = $false; Want = $true }
+        @{ Case = 'nothing recorded, PresentMon on this PC'; Req = $null; Choice = $null; Found = $true; Want = $true }
+        @{ Case = 'nothing recorded, no PresentMon'; Req = $null; Choice = $null; Found = $false; Want = $false }
+    ) {
+        $s = if ($Choice) { [pscustomobject]@{ frameCaptureChoice = $Choice } } else { [pscustomobject]@{} }
+        Get-FrameCaptureChoice -Requested $Req -Settings $s -Found $Found | Should -Be $Want
+    }
+    It 'finds a session''s capture from its id alone, and refuses anything else' {
+        $c = Get-BenchmarkCapture -Id '20261208-200000-run' -DataRoot 'C:\ProgramData\wintelefluxana'
+        $c.Exe | Should -Be 'C:\ProgramData\wintelefluxana\captures\20261208-200000-run\PresentMon.exe'
+        $c.Csv | Should -Be 'C:\ProgramData\wintelefluxana\captures\20261208-200000-run\presentmon.csv'
+        $c.SessionName | Should -Be 'wtf_20261208_200000_run'
+        foreach ($bad in '..\..\Windows', '20261208-200000-run\..\x', 'C:\x', '20261208-200000-Run') { { Get-BenchmarkCapture -Id $bad } | Should -Throw '*not a benchmark session id*' }
+    }
+    It 'excludes desktop apps by name when capturing every process' {
+        $a = Get-PresentMonExcludeArgument -Name @('dwm', 'Battle\.net', 'NVIDIA App')
+        $a | Should -Be @('--exclude', 'dwm.exe', '--exclude', 'Battle.net.exe', '--exclude', 'NVIDIA App.exe')
+    }
+    It 'needs 1 GB plus 25 MB a minute free' {
+        Get-CaptureFreeSpaceProblem -Path 'C:\ProgramData' -Seconds 7200 -FreeBytes 5GB | Should -BeNullOrEmpty
+        Get-CaptureFreeSpaceProblem -Path 'C:\ProgramData' -Seconds 7200 -FreeBytes 2GB | Should -BeLike '*3.9 GB needed for 120 minute(s)*'
+    }
+    It 'keeps its copy in a presentmon folder of the install root' {
+        Get-FrameCaptureDirectory -InstallRoot 'C:\Program Files\wintelefluxana' | Should -Be 'C:\Program Files\wintelefluxana\presentmon'
+    }
+    It 'is pinned: HTTPS, SHA-256, Intel signature required, optional in the SBOM' {
+        $d = (Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\dependencies.json') -Raw | ConvertFrom-Json).dependencies.presentmon
+        $d.signature.required | Should -BeTrue
+        $d.signature.publisher | Should -Be 'Intel Corporation'
+        @($d.usedBy) | Should -Not -Contain 'install.ps1'
+    }
+}
+Describe 'Game FPS with several games in the range' {
+    It 'shows one game per stat (played longest, named), and every game in a table' {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $out = Join-Path ([IO.Path]::GetTempPath()) ("wtf-dash-games-" + [guid]::NewGuid().ToString('N') + '.json')
+        try {
+            & (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $repo 'tests\fixtures\profiles\v1-rtx5090-amd.json') -OutFile $out -PresentMon -HwinfoInterval '2s' 6>$null | Out-Null
+            $d = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
+            $all = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }))
+            foreach ($id in 101, 102) {
+                $p = @($all | Where-Object id -eq $id)[0]
+                $p.targets[0].resultFormat | Should -Be 'table'
+                # Both choose by the samples of the average reading: they cannot name different games.
+                $p.targets[0].query | Should -Match 'count\("other"\) AS "samples" FROM "hwinfo" WHERE .*"readingName" = ''Framerate Presented \(avg\)'''
+                @($p.transformations.id) | Should -Be @('merge', 'sortBy', 'limit', 'rowsToFields', 'renameByRegex')
+                $p.transformations[1].options.sort[0].field | Should -Be 'samples'
+                $p.transformations[2].options.limitField | Should -Be 1
+            }
+            @($all | Where-Object id -eq 102)[0].targets[1].query | Should -Match '1% low\)'' GROUP BY'
+            $t = @($all | Where-Object id -eq 204)[0]
+            $t.title | Should -Be 'Games in this range'
+            $t.targets[0].query | Should -Match 'count\("other"\) \* 2 / 60 AS "Played \(est\. min\)"'
+            @($t.transformations.id) | Should -Be @('merge', 'organize', 'sortBy')
+        } finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'Benchmark table columns follow frame capture' {
+    It 'has the exact columns only with -FrameCapture' {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $prof = Join-Path $repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+        foreach ($fc in $false, $true) {
+            $out = Join-Path ([IO.Path]::GetTempPath()) ("wtf-dash-fc-" + [guid]::NewGuid().ToString('N') + '.json')
+            try {
+                & (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $prof -OutFile $out -FrameCapture:$fc 6>$null | Out-Null
+                $d = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
+                $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
+                $q = $p.targets[0].query
+                $q | Should -Match '"sampled_fps_avg"'
+                if ($fc) { $q | Should -Match '"fps_avg" AS "FPS avg \(exact\)"'; $q | Should -Match '"stutters"' }
+                else { $q | Should -Not -Match '"fps_avg"|"stutters"|"frametime_p99_ms"' }
+                $names = @($p.transformations[0].options.indexByName.PSObject.Properties.Name)
+                $over = @($p.fieldConfig.overrides | Where-Object { $_.matcher.id -eq 'byName' } | ForEach-Object { $_.matcher.options })
+                @($names | Where-Object { $_ -ne 'Time' }) + 'End' | Sort-Object | Should -Be ($over | Sort-Object)
+            } finally { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -284,6 +436,27 @@ Describe 'Benchmark sessions' {
         (Get-BenchmarkSession -Root $script:Root -Active).id | Should -Be '20261202-100000-b'
         (Get-BenchmarkSession -Root $script:Root -Name 'A*').id | Should -Be '20261201-100000-a'
         (ConvertTo-LocalTime (Get-BenchmarkSession -Root $script:Root -Id latest).start).ToUniversalTime().Day | Should -Be 2
+    }
+    It 'makes ids that are never paths, even from a long name' {
+        Test-BenchmarkSessionId (New-BenchmarkSessionId -Name ('a' * 39 + ' b') -Start (Get-Date)) | Should -BeTrue
+        Test-BenchmarkSessionId (New-BenchmarkSessionId -Name '!!!' -Start (Get-Date)) | Should -BeTrue
+        foreach ($bad in '..', '..\x', '20261201-100000-a\..\b', '20261201-100000-', 'x', '20261201-100000-A') { Test-BenchmarkSessionId $bad | Should -BeFalse }
+    }
+    It 'ignores session files whose folder is not a valid id, not their id, or a link; never saves through a link' {
+        $root = Join-Path (New-TestDirectory) 'benchmarks'; New-Item -ItemType Directory -Path $root | Out-Null
+        $null = Save-BenchmarkSession -Session ([ordered]@{ id = '20261201-100000-good'; name = 'ok'; status = 'running' }) -Root $root
+        foreach ($d in 'not-an-id', '20261201-100000-other') { New-Item -ItemType Directory -Path (Join-Path $root $d) | Out-Null }
+        [IO.File]::WriteAllText((Join-Path $root 'not-an-id\session.json'), '{"id":"not-an-id","status":"running"}')
+        [IO.File]::WriteAllText((Join-Path $root '20261201-100000-other\session.json'), '{"id":"..\\..\\x","status":"running"}')
+        $target = New-TestDirectory
+        [IO.File]::WriteAllText((Join-Path $target 'session.json'), '{"id":"20261201-100000-link","status":"running"}')
+        New-Item -ItemType Junction -Path (Join-Path $root '20261201-100000-link') -Target $target | Out-Null
+        @(Get-BenchmarkSession -Root $root -Active).id | Should -Be @('20261201-100000-good')
+        Find-BenchmarkSessionPathProblem -Id '20261201-100000-link' -Root $root | Should -BeLike '*is a link or junction'
+        { Save-BenchmarkSession -Session ([ordered]@{ id = '20261201-100000-link'; status = 'done' }) -Root $root } | Should -Throw '*link or junction*'
+        { Save-BenchmarkSession -Session ([ordered]@{ id = '..\escape'; status = 'done' }) -Root $root } | Should -Throw '*not a benchmark session id*'
+        (Get-Content (Join-Path $target 'session.json') -Raw) | Should -Match 'running'
+        [IO.Directory]::Delete((Join-Path $root '20261201-100000-link'))
     }
     It 'compares results with direction and noise threshold' {
         $r = @(Compare-BenchmarkResult -Baseline @{ fps_avg = 100.0; frametime_p99_ms = 20.0; gpu_temp_max_c = 80.0; samples = 60; exact = $true } `
@@ -506,5 +679,80 @@ Describe 'Event log backfill (events logged while Telegraf was not running)' {
         $ours = @(Get-WinEvent -FilterXml $q | ForEach-Object { & $round (ConvertTo-EventLogLine -Source $_.ProviderName -EventId $_.Id -Level $_.Level -Channel $_.LogName -TimeCreated $_.TimeCreated -Message $_.Message) } | Sort-Object)
         $theirs.Count | Should -BeGreaterThan 0
         (Compare-Object $theirs $ours | Select-Object -First 3 | Out-String) | Should -BeNullOrEmpty
+    }
+}
+Describe 'Benchmark comparisons flag what makes them not comparable' {
+    BeforeAll { Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Benchmark.psm1') -Force }
+    It 'puts a different application first, then ambiguous and incomplete captures' {
+        $b = [pscustomobject]@{ id = 'b'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = 'GameA'; capture_complete = $true } }
+        $c = [pscustomobject]@{ id = 'c'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = 'GameB'; app_ambiguous = $true; capture_complete = $false; notes = 'x' } }
+        $w = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
+        $w[0] | Should -Match '^DIFFERENT APPLICATIONS: b measured GameA\.exe, c measured GameB\.exe'
+        ($w -match 'Session c: the application was ambiguous').Count | Should -Be 1
+        ($w -match 'Session c: the frame capture is incomplete').Count | Should -Be 1
+        ($w -match 'Session b').Count | Should -Be 0
+    }
+    It 'says nothing for two comparable sessions, and notes a session that records no application' {
+        $r = { param($a) [pscustomobject]@{ id = 'x'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = $a; capture_complete = $true } } }
+        @(Get-BenchmarkComparisonWarning -Baseline (& $r 'G') -Candidate (& $r 'G')).Count | Should -Be 0
+        $old = [pscustomobject]@{ id = 'o'; name = 'Run'; results = [pscustomobject]@{ exact = $true } }
+        @(Get-BenchmarkComparisonWarning -Baseline $old -Candidate (& $r 'G')) | Should -Match 'Only one session records which application'
+    }
+}
+
+Describe 'Frame coverage counts every excluded frame' {
+    BeforeAll { Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Benchmark.psm1') -Force }
+    It 'reports the total time of excluded frames, not only the longest' {
+        $s = Get-FrameTimeStats -FrameTimesMs (@(10.0) * 100 + @(1500.0, 1500.0, 2000.0)) -MaxFrameTimeMs 1000
+        $s['excluded_max_ms'] | Should -Be 2000
+        $s['excluded_total_ms'] | Should -Be 5000
+    }
+}
+
+Describe 'Frame capture folder after a killed install' {
+    BeforeAll {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Wtf.Common.psm1') -Force
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\FrameCapture.psm1') -Force
+        function New-Copy([string]$Dir, [string]$Text) { $null = New-Item -ItemType Directory -Force -Path $Dir; [IO.File]::WriteAllText((Join-Path $Dir 'PresentMon.exe'), $Text) }
+        function Get-Sha([string]$Text) { $h = [Security.Cryptography.SHA256]::Create(); -join ($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) | ForEach-Object { $_.ToString('X2') }) }
+    }
+    BeforeEach {
+        $root = Join-Path ([IO.Path]::GetTempPath()) ("wtf-fcr-" + [guid]::NewGuid().ToString('N') + '\wintelefluxana')
+        $null = New-Item -ItemType Directory -Force -Path $root
+        $dir = Get-FrameCaptureDirectory -InstallRoot $root
+        $old = [pscustomobject]@{ sha256 = (Get-Sha 'old copy') }
+    }
+    AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $root) -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'killed after moving the committed copy aside and placing a new one: the committed copy is put back' {
+        New-Copy "$dir.previous" 'old copy'; New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -Match 'put back'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
+        Test-Path "$dir.previous" | Should -BeFalse
+    }
+    It 'killed after moving the committed copy aside, before placing a new one: put back' {
+        New-Copy "$dir.previous" 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -Match 'put back'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
+    }
+    It 'killed after the manifest committed the new copy (before the rollback folder was deleted): the new copy stays' {
+        New-Copy "$dir.previous" 'old copy'; New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed ([pscustomobject]@{ sha256 = (Get-Sha 'new copy') }) | Should -Match 'recorded copy is in place'
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'new copy'
+        Test-Path "$dir.previous" | Should -BeFalse
+    }
+    It 'killed while setting it up for the first time (the manifest records none): both are removed' {
+        New-Copy $dir 'new copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $null | Should -Match 'records none'
+        Test-Path $dir | Should -BeFalse
+    }
+    It 'killed after a committed removal (the manifest records none): the rollback folder is deleted' {
+        New-Copy "$dir.previous" 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $null | Should -Match 'records none'
+        Test-Path "$dir.previous" | Should -BeFalse; Test-Path $dir | Should -BeFalse
+    }
+    It 'nothing left over: nothing done' {
+        New-Copy $dir 'old copy'
+        Repair-FrameCaptureFolder -InstallRoot $root -Committed $old | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText((Join-Path $dir 'PresentMon.exe')) | Should -Be 'old copy'
     }
 }
