@@ -78,7 +78,7 @@ foreach ($path in $DashboardPath) {
         $action = $DashboardUpdate
         if ($action -eq 'Ask') {
             $who = if ($state.LastBy) { " by $($state.LastBy)" } else { '' }
-            $i = Read-TuiMenu -Title "'$($state.Title)' was edited in Grafana$who (version $($state.Version)). The new one from wintelefluxana $version:" -Default 0 -Options @(
+            $i = Read-TuiMenu -Title "'$($state.Title)' was edited in Grafana$who (version $($state.Version)). The new one from wintelefluxana ${version}:" -Default 0 -Options @(
                 @{ Label = 'Add it as a separate dashboard'; Description = 'yours stays as it is; compare them, then delete one' },
                 @{ Label = 'Keep mine'; Description = 'the new dashboard is not sent (output folder has it)' },
                 @{ Label = 'Replace mine'; Description = "yours stays in Grafana's version history (version $($state.Version))" })

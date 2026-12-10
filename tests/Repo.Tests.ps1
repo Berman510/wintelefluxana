@@ -6,6 +6,8 @@ BeforeDiscovery {
     $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
     $script:Profiles = @(Get-ChildItem (Join-Path $repo 'tests\fixtures\profiles') -Filter *.json | ForEach-Object { @{ Path = $_.FullName; Name = $_.Name } })
+    $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+        ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
 }
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
@@ -23,6 +25,15 @@ BeforeAll {
             $s = Get-Slug $Matches[1]
             if ($seen.ContainsKey($s)) { $seen[$s]++; "$s-$($seen[$s])" } else { $seen[$s] = 0; $s }
         }
+    }
+}
+
+Describe 'PowerShell files parse' {
+    # A script that does not parse fails only when it runs (as "$version:" in a string did once), so check them all.
+    It '<Name> has no parse errors' -ForEach $script:PsFiles {
+        $errors = $null
+        $null = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
+        @($errors | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) | Should -BeNullOrEmpty
     }
 }
 
