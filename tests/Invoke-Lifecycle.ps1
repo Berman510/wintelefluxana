@@ -349,7 +349,8 @@ try {
             $crec = Read-BenchmarkCaptureRecord -Capture $cap
             $pmp = if ($crec) { Get-Process -Id $crec.pid -ErrorAction SilentlyContinue }
             Assert ($crec -and $crec.id -eq $s.id -and $pmp -and $pmp.Path -eq $cap.Exe) "capture record $($crec | ConvertTo-Json -Compress); PresentMon from $($pmp.Path), expected $($cap.Exe)"
-            $null = & $cap.Exe --terminate_existing_session --session_name $cap.SessionName 2>&1
+            # PresentMon warns on stderr that other options are ignored (the session name is not): collected, not thrown.
+            $null = & { $ErrorActionPreference = 'Continue'; & $cap.Exe --terminate_existing_session --session_name $cap.SessionName 2>&1 }
             if (-not $pmp.WaitForExit(15000)) { Stop-Process -Id $pmp.Id -Force }
             $rows = New-Object System.Collections.Generic.List[string]
             $rows.Add('Application,ProcessID,SwapChainAddress,Runtime,MsBetweenPresents')
