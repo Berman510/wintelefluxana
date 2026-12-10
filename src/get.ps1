@@ -35,7 +35,8 @@ Download, verify and extract; run nothing. Needs no administrator rights when -D
 Another release than this get.ps1's own, for example 1.1.2. It is checked against that release's published .sha256.
 #>
 & {
-    [CmdletBinding()]
+    # No positional binding: a mistyped option (--Usernaame) must not become -Version or -Destination.
+    [CmdletBinding(PositionalBinding = $false)]
     param(
         [switch]$Uninstall,
         [switch]$DownloadOnly,
@@ -195,6 +196,32 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
             $why = & $aclProblem $p $writeRights
             if ($why) { throw "Not running the installer: $why." }
             if ([IO.Directory]::Exists($p)) { foreach ($c in [IO.Directory]::GetFileSystemEntries($p)) { $todo.Push($c) } }
+        }
+
+        # Every option name must be one of the script's own parameters (or a unique start of one, as
+        # PowerShell allows), checked before it runs: a typo stops here with its name and the closest
+        # match, instead of failing inside the installer or being taken as a value.
+        $entryName = $(if ($Uninstall) { 'uninstall.ps1' } else { 'install.ps1' })
+        $known = @([Management.Automation.Language.Parser]::ParseFile((Join-Path $Destination $entryName), [ref]$null, [ref]$null).ParamBlock.Parameters |
+            ForEach-Object { $_.Name.VariablePath.UserPath })
+        $known += 'Verbose', 'Debug', 'ErrorAction', 'WarningAction', 'InformationAction', 'ErrorVariable', 'WarningVariable', 'InformationVariable', 'OutVariable', 'OutBuffer', 'PipelineVariable', 'WhatIf', 'Confirm'
+        $distance = { param([string]$a, [string]$b)
+            $a = $a.ToLowerInvariant(); $b = $b.ToLowerInvariant()
+            $prev = 0..$b.Length
+            for ($i = 1; $i -le $a.Length; $i++) {
+                $cur = @($i) + @(0) * $b.Length
+                for ($j = 1; $j -le $b.Length; $j++) { $cur[$j] = [math]::Min([math]::Min($cur[$j - 1] + 1, $prev[$j] + 1), $prev[$j - 1] + [int]($a[$i - 1] -ne $b[$j - 1])) }
+                $prev = $cur
+            }
+            $prev[$b.Length]
+        }
+        foreach ($a in $InstallerArguments) {
+            if ($a -notmatch '^-{1,}([A-Za-z][A-Za-z0-9]*):?$') { continue }
+            $n = $Matches[1]; $dashes = $a -match '^--'
+            if (-not $dashes -and @($known | Where-Object { $_ -like "$n*" }).Count) { continue }
+            $best = $known | Sort-Object { & $distance $n $_ } | Select-Object -First 1
+            $hint = if ((& $distance $n $best) -le [math]::Max(2, [math]::Floor($n.Length / 3))) { " Did you mean -${best}?" } else { '' }
+            throw "Unknown option '$a' for $entryName$(if ($dashes) { ' (options start with one dash)' }).$hint Nothing was installed. Its options: Get-Help '$(Join-Path $Destination $entryName)' -Detailed"
         }
 
         # Rebuild the options as PowerShell source: names as given, every value single-quoted, and

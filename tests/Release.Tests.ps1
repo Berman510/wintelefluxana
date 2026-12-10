@@ -384,6 +384,24 @@ exit 7
             $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
         } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
     }
+    It 'names a mistyped option with the closest one, runs nothing, and never takes it as -Version (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        $prot = New-AdminOnlyDirectory
+        try {
+            # The typo from a real install: two dashes and a misspelling. Before, it was bound to -Version.
+            { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -InfluxUrl 'http://x:8086' --Databse pcmetrics 3>$null 6>$null } |
+                Should -Throw "*Unknown option '--Databse' for install.ps1 (options start with one dash). Did you mean -Database?*"
+            { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -Retention 30 -Locl 3>$null 6>$null } |
+                Should -Throw "*Unknown option '-Locl'*Did you mean -Local?*"
+            Test-Path "$prot\setup\args.json" | Should -BeFalse          # the installer never ran
+            # A unique start of a name is fine, as in PowerShell itself.
+            & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -Retention 14 3>$null 6>$null
+            (Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json).RetentionDays | Should -Be 14
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'binds nothing by position' {
+        $getSrc | Should -Match 'CmdletBinding\(PositionalBinding = \$false\)'
+    }
     It 'will not run the installer from a folder a standard user can change (needs admin)' -Skip:(-not $isAdminDiscovery) {
         $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake    # under TEMP: the user can write there
         { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$fake\setup" 3>$null 6>$null } | Should -Throw '*changeable only by administrators*'

@@ -10,6 +10,7 @@
 #    from the session file in the user's profile.
 
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1')      # Test-BenchmarkCaptureProcess
 
 $script:Publisher = 'Intel Corporation'
 # The console app's file names: PresentMon-<version>-x64.exe on GitHub, presentmon.exe as WinGet's command.
@@ -19,6 +20,8 @@ $script:RequiredOptions = @('--process_name', '--exclude', '--output_file', '--s
     '--terminate_existing_session', '--no_console_stats', '--timed', '--terminate_after_timed')
 $script:SupportedMajor = 2
 $script:KeepCaptures = 10
+$script:MaxCaptureStoreBytes = 10GB     # all kept capture folders together; the oldest go first (the newest is always kept)
+$script:MinFreeBytes = 1GB              # a running capture is ended when free space drops below this
 
 function Get-FrameCaptureDirectory {
     <# The admin-only folder of the installed copy, next to the Telegraf folder. #>
@@ -325,9 +328,87 @@ function New-BenchmarkCapture {
     Protect-ServiceFile -Path $c.Exe
     $bad = Get-TrustedPresentMonProblem -Path $c.Exe
     if ($bad) { throw "The capture copy failed its check: $bad." }
-    $old = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { Test-BenchmarkSessionId $_.Name } | Sort-Object Name -Descending | Select-Object -Skip $script:KeepCaptures)
-    foreach ($o in $old) { try { Remove-SafePath -Path $o.FullName -Under @($root) } catch { Write-Verbose "Could not delete the old capture $($o.FullName): $_" } }
+    Remove-OldBenchmarkCapture -Root $root -Keep $script:KeepCaptures -MaxTotalBytes $script:MaxCaptureStoreBytes
     $c
+}
+
+function Remove-OldBenchmarkCapture {
+    <#
+    Keeps the newest -Keep capture folders under -Root, and deletes older ones while all of them together
+    take more than -MaxTotalBytes (the newest is always kept). Their results stay in the sessions.
+    #>
+    param([Parameter(Mandatory)][string]$Root, [int]$Keep = 10, [long]$MaxTotalBytes = 10GB)
+    $all = @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object { Test-BenchmarkSessionId $_.Name } | Sort-Object Name -Descending)
+    $total = 0L; $i = 0
+    foreach ($d in $all) {
+        $size = 0L; foreach ($f in Get-ChildItem -LiteralPath $d.FullName -File -Recurse -Force -ErrorAction SilentlyContinue) { $size += $f.Length }
+        $total += $size
+        if ($i -ge $Keep -or ($i -gt 0 -and $total -gt $MaxTotalBytes)) {
+            try { Remove-SafePath -Path $d.FullName -Under @($Root); $total -= $size } catch { Write-Verbose "Could not delete the old capture $($d.FullName): $_" }
+        }
+        $i++
+    }
+}
+
+function Get-CaptureStopReason {
+    <# Why a running capture must end now, or $null: its CSV passed -MaxBytes, or free space dropped below -MinFreeBytes. #>
+    param([long]$CsvBytes, [long]$MaxBytes, [long]$FreeBytes, [long]$MinFreeBytes = $script:MinFreeBytes)
+    if ($MaxBytes -gt 0 -and $CsvBytes -gt $MaxBytes) { return "the capture reached its size budget ($([math]::Round($MaxBytes / 1MB)) MB)" }
+    if ($FreeBytes -lt $MinFreeBytes) { return "free space dropped below $([math]::Round($MinFreeBytes / 1GB, 1)) GB ($([math]::Round($FreeBytes / 1MB)) MB left)" }
+    $null
+}
+
+function Stop-BenchmarkCaptureProcess {
+    <#
+    Ends the PresentMon of a capture (Stop-Benchmark.ps1, the watcher): only a process running the capture's
+    own copy that started when its record says (Test-BenchmarkCaptureProcess). It is asked to stop its ETW
+    session (the copy is checked again first), else ended. Returns $true when it was running and is ended.
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record)
+    $pm = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
+    $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $Capture.Exe -StartUtc $Record.startUtc
+    if (-not ($check.Ours -and -not $pm.HasExited)) { if ($pm) { Write-Verbose "Not stopping process $($Record.pid): $($check.Reason)." }; return $false }
+    $why = Get-TrustedPresentMonProblem -Path $Capture.Exe
+    if (-not $why) {
+        try { $null = Invoke-Native $Capture.Exe @('--terminate_existing_session', '--session_name', $Capture.SessionName) 'PresentMon stop request' -Quiet } catch { Write-Verbose "PresentMon stop request: $_" }
+    } else { Write-Warning "Not running the stop request ($why): stopping the process instead." }
+    if (-not $pm.WaitForExit(10000)) { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue }
+    $true
+}
+
+function Invoke-BenchmarkCaptureWatch {
+    <#
+    Watches a running capture (Watch-BenchmarkCapture.ps1, started with it): every -IntervalSeconds, the CSV's
+    size and the free space where it is written. When Get-CaptureStopReason gives a reason, PresentMon is
+    ended and the reason saved in the capture folder (stopped.json, read by Stop-Benchmark.ps1). Returns the
+    reason, or $null when PresentMon ended by itself. -FreeBytes replaces the drive's free space (tests).
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record, [long]$MaxBytes, [long]$MinFreeBytes = $script:MinFreeBytes,
+        [ValidateRange(1, 300)][int]$IntervalSeconds = 5, [Nullable[long]]$FreeBytes)
+    $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Capture.Directory))
+    $until = [DateTime]::UtcNow.AddSeconds([double]$Record.maxSeconds + 120)
+    while ([DateTime]::UtcNow -lt $until) {
+        $pm = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
+        if (-not (Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $Capture.Exe -StartUtc $Record.startUtc).Ours -or $pm.HasExited) { return $null }
+        $csv = if (Test-Path -LiteralPath $Capture.Csv -PathType Leaf) { (Get-Item -LiteralPath $Capture.Csv).Length } else { 0L }
+        $free = if ($null -ne $FreeBytes) { [long]$FreeBytes } else { $drive.AvailableFreeSpace }
+        $reason = Get-CaptureStopReason -CsvBytes $csv -MaxBytes $MaxBytes -FreeBytes $free -MinFreeBytes $MinFreeBytes
+        if ($reason) {
+            $null = Stop-BenchmarkCaptureProcess -Capture $Capture -Record $Record
+            Write-Utf8File -Path (Join-Path $Capture.Directory 'stopped.json') -Content ([ordered]@{ reason = $reason; csvBytes = $csv; freeBytes = $free; utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+            return $reason
+        }
+        Start-Sleep -Seconds $IntervalSeconds
+    }
+    $null
+}
+
+function Read-BenchmarkCaptureStop {
+    <# Why the watcher ended this capture early (its stopped.json), or $null. Only for a folder Stop-Benchmark.ps1 has checked (Get-ProtectedFolderProblem). #>
+    param([Parameter(Mandatory)]$Capture)
+    $f = Join-Path $Capture.Directory 'stopped.json'
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $null }
+    try { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { [pscustomobject]@{ reason = 'ended early (its note could not be read)' } }
 }
 
 function Get-CaptureFreeSpaceProblem {
@@ -346,4 +427,5 @@ function Get-CaptureFreeSpaceProblem {
 
 Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
     Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
-    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord
+    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Remove-OldBenchmarkCapture, Get-CaptureStopReason, Stop-BenchmarkCaptureProcess,
+    Invoke-BenchmarkCaptureWatch, Read-BenchmarkCaptureStop, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

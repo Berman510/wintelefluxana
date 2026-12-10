@@ -13,7 +13,8 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 3. -Upgrade -SkipVerify: backup made, service running; -Tray: public status and tray files, a limited task;
 4. -Upgrade with verification (fails again): rolled back to the previous, still running install;
    the tray kept through a rolled-back upgrade, removed with -Tray false, added again;
-5. uninstall: service, program folder, tray and manifest gone.
+5. uninstall: service, program folder, tray and manifest gone;
+6. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -244,25 +245,30 @@ try {
         Test-TrayInstalled
         'removed, then added again'
     }
-    Test-Step 'benchmark from the tray: refused from an unprotected setup folder; a timed session runs, stops itself, is saved and marked' {
+    Test-Step 'benchmark from the tray: the tray runs an admin-only copy of the installer (not the checkout it ran from); refused from an unprotected folder; a timed session runs, stops itself, is saved and marked' {
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
         $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
         # A refusal is reported on stderr too: judged by the exit code and the outcome file, not as an error here.
         $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
         $name = "lifecycle tray benchmark $(Get-Random)"
         $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
-        # The installer ran from this checkout, which the runner's user can change: refused.
-        $code = & $run @('-Action', 'Start', '-Request', $req)
-        Assert ($code -eq 1) "unprotected setup folder: exit $code"
-        $o = Get-Content $outcome -Raw | ConvertFrom-Json
-        Assert (-not $o.ok -and $o.message -like '*not protected*') "unprotected setup folder: $($o.message)"
-        # The same scripts from an admin-only copy (as the release's setup folder is): it runs.
-        $setupCopy = Join-Path $env:ProgramFiles "wtf-lc-setup-$(Get-Random)"
+        # The installer ran from this checkout, which the runner's user can change: the tray records the admin-only copy
+        # it made in <InstallRoot>\setup instead (a download or a checkout must never become what the tray runs elevated).
         $trayJson = Join-Path $trayDir 'tray.json'; $saved = [IO.File]::ReadAllText($trayJson)
+        $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
+        Assert (($saved | ConvertFrom-Json).setupDir -eq $setupDir) "tray setup folder: $(($saved | ConvertFrom-Json).setupDir), expected $setupDir"
+        Assert ((Test-Path (Join-Path $setupDir 'install.ps1')) -and -not (Find-TrayPathProblem -Path $setupDir)) "$setupDir missing or not admin-only"
+        Assert (-not (Test-Path (Join-Path $setupDir 'output'))) 'generated output was copied into the setup folder'
         try {
-            Copy-Item (Join-Path $repo 'src') $setupCopy -Recurse
-            $j = $saved | ConvertFrom-Json; $j.setupDir = $setupCopy
+            # Pointed at the checkout: refused.
+            $j = $saved | ConvertFrom-Json; $j.setupDir = (Join-Path $repo 'src')
             [IO.File]::WriteAllText($trayJson, ($j | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+            $code = & $run @('-Action', 'Start', '-Request', $req)
+            Assert ($code -eq 1) "unprotected setup folder: exit $code"
+            $o = Get-Content $outcome -Raw | ConvertFrom-Json
+            Assert (-not $o.ok -and $o.message -like '*not protected*') "unprotected setup folder: $($o.message)"
+            # From the setup folder the installer recorded: it runs.
+            [IO.File]::WriteAllText($trayJson, $saved, (New-Object Text.UTF8Encoding $false))
             $code = & $run @('-Action', 'Start', '-Request', $req)
             $o = Get-Content $outcome -Raw | ConvertFrom-Json
             Assert ($code -eq 0 -and $o.ok) "timed session: exit $code, $($o.message)"
@@ -277,10 +283,9 @@ try {
             Remove-Item (Split-Path -Parent $rec) -Recurse -Force
         } finally {
             [IO.File]::WriteAllText($trayJson, $saved, (New-Object Text.UTF8Encoding $false))
-            Remove-Item $setupCopy -Recurse -Force -ErrorAction SilentlyContinue
         }
         Assert (-not (Find-TrayPathProblem -Path $trayDir)) 'tray folder changed'
-        'refused unprotected; 5 s session completed, saved, 2 markers'
+        'the tray runs the admin-only setup copy, not the checkout; refused from the checkout; 5 s session completed, saved, 2 markers'
     }
     Test-Step 'pause and resume from the tray: stopped, kept after a restart if asked, back as before, marked on the dashboard' {
         $sc = Join-Path $trayDir 'Set-Collection.ps1'
@@ -366,6 +371,24 @@ try {
             Assert ([int]$r.frames -eq 1000 -and [double]$r.fps_avg -eq 100 -and [double]$r.frametime_p99_ms -eq 10 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), p99 $($r.frametime_p99_ms), complete $($r.capture_complete)"
             Assert ("$($r.notes)" -match 'busiest \(1000 of 1200 frames\)') "no note about the second stream: $($r.notes)"
             $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS'
+
+            # The storage budget: a capture whose CSV passes -MaxCaptureMB is ended by its watcher, and the results say so.
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle budget $(Get-Random)" -MaxCaptureMB 10 -NoInflux *>&1
+            $s = @(Get-BenchmarkSession -Active)[0]; if ($s) { $ids += $s.id }
+            $cap = Get-BenchmarkCapture -Id $s.id
+            $crec = Read-BenchmarkCaptureRecord -Capture $cap
+            Assert ($crec -and $crec.maxMB -eq 10) "capture record: $($crec | ConvertTo-Json -Compress)"
+            $pmp = Get-Process -Id $crec.pid -ErrorAction SilentlyContinue
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.AppendLine('Application,ProcessID,SwapChainAddress,Runtime,MsBetweenPresents')
+            foreach ($x in 1..240000) { [void]$sb.AppendLine('wtf-frames.exe,4242,0x0000000000001000,DXGI,10.000') }   # about 12 MB
+            [IO.File]::WriteAllText($cap.Csv, $sb.ToString())
+            Assert ($pmp -and $pmp.WaitForExit(30000)) 'the watcher did not end the capture past its size budget'
+            Assert (Test-Path (Join-Path $cap.Directory 'stopped.json')) 'no note of why the capture ended'
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $s.id -NoInflux *>&1
+            $r = (Get-BenchmarkSession -Id $s.id).results
+            Assert ($r.exact -and "$($r.capture_stopped)" -match 'size budget \(10 MB\)' -and -not $r.capture_complete -and "$($r.notes)" -match 'ended early') "budget: stopped '$($r.capture_stopped)', complete $($r.capture_complete), notes $($r.notes)"
+            $frames += '; a capture past its 10 MB budget ended by its watcher and reported'
             # A session stopped by Stop-Benchmark: it stops its own PresentMon.
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle stop $(Get-Random)" -NoInflux *>&1
             $s = @(Get-BenchmarkSession -Active)[0]; if ($s) { $ids += $s.id }
@@ -465,9 +488,53 @@ try {
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'))) 'frame capture folder still exists'
+        Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\setup'))) 'the installer copy for the tray still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'exit 0'
+    }
+    Test-Step 'legacy migration: an install from before 1.0 (service "telegraf") is replaced with -MigrateLegacy, its password reused, then uninstalled' {
+        # What releases before 2026-12 left: telegraf.exe and a generated config in C:\Program Files\Telegraf, run as the service "telegraf".
+        $legacyDir = Join-Path $env:ProgramFiles 'Telegraf'
+        Assert (-not (Test-Path $legacyDir) -and -not (Get-Service telegraf -ErrorAction SilentlyContinue)) 'test setup: a Telegraf install is already here'
+        try {
+            New-Item -ItemType Directory -Force -Path $legacyDir | Out-Null
+            $tgExe = (Save-WtfDependency -Name telegraf -Directory (Join-Path $work 'dl-legacy')).Executable
+            Copy-Item -LiteralPath $tgExe -Destination (Join-Path $legacyDir 'telegraf.exe')
+            $lconf = Join-Path $legacyDir 'telegraf.conf'
+            [IO.File]::WriteAllText($lconf, (@(
+                "# telegraf.conf generated by wintelefluxana for $env:COMPUTERNAME on 2026-12-07T10:00:00"
+                '[agent]', '  interval = "10s"', '  omit_hostname = false'
+                '[[outputs.influxdb]]', "  urls = [""$url""]", '  database = "pcmetrics"', '  username = "telegraf"', "  password = ""$telegrafPw"""
+                '[[inputs.cpu]]', '  percpu = false') -join "`n") + "`n")
+            $null = & (Join-Path $legacyDir 'telegraf.exe') --service install --service-name telegraf --config $lconf 2>&1
+            Start-Service telegraf
+            Assert ((Get-Service telegraf).Status -eq 'Running') 'test setup: the legacy service did not start'
+            # No -Password: the migration reuses the one in the legacy config.
+            $code = Invoke-Installer @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-Username', 'telegraf', '-ProfilePath', $profilePath,
+                '-OutputDir', (Join-Path $work 'out-legacy'), '-NonInteractive', '-MigrateLegacy', '-SkipVerify')
+            Assert ($code -in 0, 10) "migration: exit $code"
+            Assert ((Get-Service $svc).Status -eq 'Running') "$svc not running after the migration"
+            Assert (-not (Get-Service telegraf -ErrorAction SilentlyContinue)) 'the legacy service is still registered'
+            Assert (-not (Test-Path $legacyDir)) "$legacyDir still exists (it held only Telegraf files)"
+            $sec = Get-TelegrafSecret -ConfigPath (Join-Path $dataDir 'telegraf.conf')
+            Assert ($sec.Kind -eq 'password' -and $sec.Value -eq $telegrafPw) 'the legacy password was not reused'
+            Assert (@(Get-ChildItem (Join-Path $dataDir 'backups') -Directory -Filter 'legacy-*' | Where-Object { Test-Path (Join-Path $_.FullName 'telegraf.conf') }).Count -eq 1) 'no backup of the legacy config'
+            # The new collector writes with the reused password.
+            $deadline = (Get-Date).AddSeconds(60); $n = 0
+            while ((Get-Date) -lt $deadline -and -not $n) {
+                Start-Sleep -Seconds 5
+                $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query 'SELECT count(*) FROM "internal_agent" WHERE time > now() - 1m'
+                $n = if ($r.series) { 1 } else { 0 }
+            }
+            Assert $n 'no data from the migrated collector'
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall-legacy.log')
+            Assert ($LASTEXITCODE -eq 0 -and -not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $manifest)) "uninstall after the migration: exit $LASTEXITCODE"
+        } finally {
+            if (Get-Service telegraf -ErrorAction SilentlyContinue) { Stop-Service telegraf -Force -ErrorAction SilentlyContinue; & sc.exe delete telegraf | Out-Null }
+            Remove-Item $legacyDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        'legacy service replaced, its password reused, its folder removed and its config backed up; data arriving; uninstalled'
     }
 } finally {
     if ($influx -and -not $influx.HasExited) { Stop-Process -Id $influx.Id -Force }

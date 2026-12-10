@@ -10,6 +10,25 @@ $script:AdminSids = @('S-1-5-18', 'S-1-5-32-544')     # LocalSystem, BUILTIN\Adm
 # (Grafana: 3 min instead of 4 s to download, 2 min instead of 27 s to extract).
 $ProgressPreference = 'SilentlyContinue'
 
+function Get-WindowsPowerShellModulePath {
+    <#
+    $Path without PowerShell 7's module folders (and with Windows PowerShell's own). Windows PowerShell started
+    through another process (cmd, a terminal, a shortcut) from PowerShell 7 inherits PowerShell 7's module path,
+    and then cannot load its own Microsoft.PowerShell.Security: Get-AuthenticodeSignature fails and every
+    signature check with it. PowerShell 7 corrects this only when it starts powershell.exe itself.
+    #>
+    param([string]$Path, [string]$PowerShellHome = $PSHOME)
+    $keep = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in @("$Path" -split ';') + (Join-Path $PowerShellHome 'Modules')) {
+        if (-not $p.Trim()) { continue }
+        if (($p -match '\\PowerShell\\' -and $p -notmatch '\\WindowsPowerShell\\') -or $p -match '\\microsoft\.powershell_') { continue }
+        if ($seen.Add($p.TrimEnd('\\'))) { $keep.Add($p) }
+    }
+    $keep -join ';'
+}
+if ($PSVersionTable.PSEdition -ne 'Core') { $env:PSModulePath = Get-WindowsPowerShellModulePath -Path $env:PSModulePath }
+
 # ------------------------------------------------------------------ version
 function Get-WtfVersion {
     <# The release version (VERSION file written by the release build), else "dev". #>
@@ -437,6 +456,74 @@ function New-ProtectedInstallDirectory {
     Test-AdminOnlyAcl -Path $full -Explain
 }
 
+# ------------------------------------------------------------------ the installed setup folder (the tray's installer)
+function Update-SetupFolder {
+    <#
+    The tray runs the installer elevated (Settings, Pause, benchmarks), so it records a setup folder only
+    administrators can change: <InstallRoot>\setup, where get.ps1 extracts a release. An install or upgrade
+    run from another folder (a download, a repository checkout) copies the package it runs from there, so
+    the tray never points at a folder its user can change, and never at an older installer.
+    Part of the install transaction: the folder it replaces is moved aside and put back by
+    Undo-SetupFolderUpdate, deleted by Complete-SetupFolderUpdate. Recovers what a killed run left first.
+    Returns a step object (Directory, Old, Changed); throws when the folder cannot be prepared.
+    #>
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$InstallRoot)
+    $dest = Join-Path ([IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')) 'setup'
+    $src = [IO.Path]::GetFullPath($Source).TrimEnd('\')
+    $parent = Split-Path -Parent $dest
+    # A killed run: put a folder that was moved aside back when none took its place, then clear what is left.
+    $left = @(Get-ChildItem -LiteralPath $parent -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{8}$' })
+    if (-not (Test-Path -LiteralPath $dest)) {
+        $back = $left | Where-Object { $_.Name -like 'setup.old-*' } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($back) { [IO.Directory]::Move($back.FullName, $dest); $left = @($left | Where-Object { $_.FullName -ne $back.FullName }) }
+    }
+    foreach ($l in $left) { Remove-SafePath -Path $l.FullName -Under @($InstallRoot) }
+    $step = [pscustomobject]@{ Directory = $dest; Old = $null; Changed = $false }
+    if ($src -eq $dest) { return $step }
+    foreach ($e in Get-ChildItem -LiteralPath $src -Recurse -Force) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot copy the installer to ${dest}: $($e.FullName) is a link or junction." }
+    }
+    $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $new = Join-Path $parent "setup.new-$id"
+    $why = New-ProtectedInstallDirectory -Path $new
+    if ($why) { throw "Cannot prepare ${new}: $why" }
+    try {
+        # The package as it runs, without what it generated (output) or hidden folders (.git).
+        foreach ($e in Get-ChildItem -LiteralPath $src -Force | Where-Object { $_.Name -ne 'output' -and $_.Name -notlike '.*' }) {
+            Copy-Item -LiteralPath $e.FullName -Destination $new -Recurse -Force
+        }
+        $why = New-ProtectedInstallDirectory -Path $new -Repair        # copies get the admin-only ACL, owned by Administrators
+        if ($why) { throw "Cannot protect ${new}: $why" }
+        if (Test-Path -LiteralPath $dest) {
+            if (Find-ReparsePointInPath -Path $dest) { throw "$dest is a link or junction." }
+            if (-not ((Test-Path -LiteralPath (Join-Path $dest 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $dest 'VERSION')))) { throw "$dest is not an earlier wintelefluxana setup folder: not replaced." }
+            $step.Old = Join-Path $parent "setup.old-$id"
+            [IO.Directory]::Move($dest, $step.Old)
+        }
+        [IO.Directory]::Move($new, $dest)
+    } catch {
+        if (Test-Path -LiteralPath $new) { Remove-SafePath -Path $new -Under @($InstallRoot) }
+        if ($step.Old -and -not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $step.Old)) { [IO.Directory]::Move($step.Old, $dest) }
+        throw
+    }
+    $step.Changed = $true
+    $step
+}
+
+function Undo-SetupFolderUpdate {
+    <# Puts the setup folder Update-SetupFolder replaced back (or removes the one it created). #>
+    param([Parameter(Mandatory)]$Step, [Parameter(Mandatory)][string]$InstallRoot)
+    if (-not $Step.Changed) { return }
+    if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($InstallRoot) }
+    if ($Step.Old -and (Test-Path -LiteralPath $Step.Old)) { [IO.Directory]::Move($Step.Old, $Step.Directory) }
+}
+
+function Complete-SetupFolderUpdate {
+    <# After the commit: deletes the setup folder that was moved aside. #>
+    param([Parameter(Mandatory)]$Step, [Parameter(Mandatory)][string]$InstallRoot)
+    if ($Step.Old -and (Test-Path -LiteralPath $Step.Old)) { Remove-SafePath -Path $Step.Old -Under @($InstallRoot) }
+}
+
 # ------------------------------------------------------------------ path safety
 function Test-SafeRemovalPath {
     <#
@@ -855,7 +942,7 @@ function Test-WintelefluxanaConfig {
     [bool]($head | Where-Object { $_ -match '^# telegraf\.conf generated by wintelefluxana' })
 }
 
-Export-ModuleMember -Function Get-WtfVersion, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
+Export-ModuleMember -Function Get-WtfVersion, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,

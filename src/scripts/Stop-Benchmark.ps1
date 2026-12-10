@@ -95,16 +95,7 @@ if (Test-Path -LiteralPath $cap.Directory) {
 }
 if ($capRec) {
     if ($capRec.game) { $app = "$($capRec.game)"; $appSource = 'named' }
-    $pm = Get-Process -Id ([int]$capRec.pid) -ErrorAction SilentlyContinue
-    $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $cap.Exe -StartUtc $capRec.startUtc
-    $stillRunning = $check.Ours -and -not $pm.HasExited
-    if ($stillRunning) {
-        $why = Get-TrustedPresentMonProblem -Path $cap.Exe
-        if (-not $why) {
-            try { $null = Invoke-Native $cap.Exe @('--terminate_existing_session', '--session_name', $cap.SessionName) 'PresentMon stop request' -Quiet } catch { Write-Verbose "PresentMon stop request failed: $_" }
-        } else { Write-Warning "Not running the stop request ($why): stopping the process instead." }
-        if (-not $pm.WaitForExit(10000)) { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue }
-    } elseif ($pm) { Write-Verbose "Not stopping process $($capRec.pid): $($check.Reason)." }
+    $null = Stop-BenchmarkCaptureProcess -Capture $cap -Record $capRec      # only its own PresentMon, started when recorded
     $why = if (-not (Test-Path -LiteralPath $cap.Csv -PathType Leaf)) { "no capture at $($cap.Csv)" }
         else { Get-ProtectedFolderProblem -Path $cap.Directory }          # checked again after PresentMon stopped: the CSV is read elevated
     if ($why) { Write-Warning "Exact values unavailable: $why."; $notes.Add("no frame capture: $why") }
@@ -120,6 +111,8 @@ if ($capRec) {
             }
         }
         if ($c.Streams -gt 1) { $notes.Add("$($c.App).exe presented in $($c.Streams) windows or processes: the exact values are from the busiest ($($c.StreamFrames) of $($c.AppFrames) frames)") }
+        $early = Read-BenchmarkCaptureStop -Capture $cap
+        if ($early) { $results['capture_stopped'] = "$($early.reason)"; $notes.Add("frame capture ended early: $($early.reason)") }
         if ($c.RowsSkipped) { $notes.Add("$($c.RowsSkipped) incomplete line(s) in the capture skipped (capture cut short)") }
         $stats = if ($c.App) { Get-FrameTimeStats -FrameTimesMs $c.FrameTimesMs -MaxFrameTimeMs $MaxFrameTimeMs } else { $null }
         if ($stats) {
@@ -127,7 +120,7 @@ if ($capRec) {
             if ($stats['frames_excluded']) { $notes.Add("$($stats['frames_excluded']) frame(s) longer than $MaxFrameTimeMs ms excluded (longest $($stats['excluded_max_ms']) ms)") }
             # Incomplete: frames for clearly less of the session than it lasted (the game started late, the capture limit, or PresentMon stopped).
             $covered = [double]$stats['capture_duration_s'] + $(if ($stats['frames_excluded']) { [double]$stats['excluded_total_ms'] / 1000 } else { 0 })   # every excluded frame's time too
-            $results['capture_complete'] = -not ($sessionSeconds -gt 30 -and $covered -lt 0.9 * $sessionSeconds - 5)
+            $results['capture_complete'] = -not ($early -or ($sessionSeconds -gt 30 -and $covered -lt 0.9 * $sessionSeconds - 5))
             if (-not $results['capture_complete']) {
                 $limit = if ($capRec.PSObject.Properties['maxSeconds'] -and $sessionSeconds -gt [double]$capRec.maxSeconds) { " (capture limit $([math]::Round([double]$capRec.maxSeconds / 60)) min)" } else { '' }
                 $notes.Add("frames cover $([math]::Round($covered)) s of the $([math]::Round($sessionSeconds)) s session$limit")

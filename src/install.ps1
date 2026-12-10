@@ -679,10 +679,14 @@ try {
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
+            # The tray runs the installer elevated from its setup folder: always the admin-only <InstallRoot>\setup,
+            # refreshed with this package when it runs from elsewhere (a download, a repository checkout).
+            $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot
+            if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $($transaction.SetupFolder.Directory) (copied from $PSScriptRoot)" }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
-                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $PSScriptRoot; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $transaction.SetupFolder.Directory; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
@@ -796,6 +800,7 @@ try {
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
+        if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
@@ -829,6 +834,7 @@ try {
                     else { Info "Restored the '$ServiceName' service settings (binary, start mode, account, description, recovery actions)" }
                 }
             } catch { $rbErrors += "service: $_" }
+            try { if ($transaction.SetupFolder) { Undo-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot; Info 'Restored the setup folder' } } catch { $rbErrors += "setup folder: $_" }
             try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
             try {
                 if ($transaction.Backup) {

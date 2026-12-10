@@ -121,6 +121,7 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 | Case display shown full-screen at logon | **no** second screen available: screen listing only | |
 | Tray icon: health, dashboard links, update notices | running at sign-in and after upgrades on the real PC, as a standard user with no console window | health from the real Telegraf status file; install, rollback, removal, pause/resume (stopped, start mode restored, one dashboard marker) and a timed benchmark through the elevated script (refused from an unprotected setup folder; saved, two markers) in the lifecycle test; request validation and session state in unit tests. Pausing a `-Local` install: real PC, not CI |
 | One-line installer | every published release (quick start test) | package smoke test; tampered download refused; arguments passed through |
+| Moving an install from before 1.0 (`-MigrateLegacy`) | the second PC, 2026-12-10: its `telegraf` service from a pre-1.0 checkout replaced, the password reused, data arriving | lifecycle: a legacy service replaced, its password reused, its folder removed and config backed up, then uninstalled |
 | HWiNFO setup by the installer | WinGet install, settings, Auto Start and a reboot on the real PC | settings, autostart checks and INI write safety in unit tests |
 | WireView Pro II panels | **no** (no device available) | names from documentation; queries match loosely |
 | Intel CPUs | history of a real Core i9-12900K + RTX 4080 PC (Z690), rebuilt into a sanitized fixture: it showed that Intel reports thermal throttling per core, which the dashboard now counts | hardware tests on that fixture: detection, throttling, E-core clocks, buffer sizing, every tile |
@@ -133,7 +134,6 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 - **HWiNFO free version:** shared memory switches off after 12 hours; collection stops (shown as stale HWiNFO data).
 - **Localized Windows:** `inputs.win_perf_counters` uses English counter names; on non-English Windows those panels may be empty. Not tested on a non-English Windows.
 - **Sampled PresentMon statistics:** FPS lows are HWiNFO's short-window values, not session-wide percentiles ([details](dashboard.md#sampled-statistics)).
-- **Frame capture size:** a capture is limited by time (`-MaxCaptureMinutes`) and by free space checked when it starts, not by the bytes it writes while it runs (a size budget is planned).
 - **PCIe classification** is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
 - **Sensor renames** in HWiNFO can hide sensors from the dashboard ([details](customization.md#find-sensor-and-reading-names)).
 - **InfluxDB 3 Core** tokens are always admin tokens.
