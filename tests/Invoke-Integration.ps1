@@ -105,6 +105,7 @@ function New-ItFixture {
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $otherHost; kind = 'sleep' }) -Fields ([ordered]@{ title = 'Asleep'; text = 'other PC'; time_end = [long]$tEnd }) -Timestamp $t
     # This PC's spans: a benchmark (as Stop-Benchmark.ps1 sends it) and a downtime.
     $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $hostName; name = 'IT bench'; id = 'it-1'; status = 'completed'; start = $script:end.AddMinutes(-7).ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-5).ToUniversalTime().ToString('o') })
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_collection_pause' -Tags ([ordered]@{ host = $hostName; scope = 'remote' }) -Fields ([ordered]@{ title = 'Collection paused'; text = 'Paused from the tray for 2 min (Telegraf stopped).'; time_end = [long]$tEnd }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $hostName; kind = 'shutdown' }) -Fields ([ordered]@{ title = 'Off'; text = 'Shut down for 2 min until Windows started again.'; time_end = [long]$tEnd }) -Timestamp $t
     Write-Host "Fixture: $($script:lines.Count) points for $hostName (and one of each marker for $otherHost)"
 }
@@ -317,7 +318,7 @@ foreach ($v in $Versions) {
             $n = if ($mine.PSObject.Properties['series'] -and $mine.series) { @($mine.series[0].values).Count } else { 0 }
             $m = if ($theirs.PSObject.Properties['series'] -and $theirs.series) { @($theirs.series[0].values).Count } else { 0 }
             Assert ($m -eq 1) "'$($a.name)' for $otherHost returned $m rows (1 planted)"
-            Assert ($a.name -notin 'Configuration changes', 'Benchmark sessions', 'Benchmark start and stop', 'PC off or asleep' -or $n -ge 1) "'$($a.name)' found no marker for $hostName (one was planted)"
+            Assert ($a.name -notin 'Configuration changes', 'Benchmark sessions', 'Benchmark start and stop', 'PC off or asleep', 'Collection paused' -or $n -ge 1) "'$($a.name)' found no marker for $hostName (one was planted)"
             if ($a.target.timeEndColumn -and $n) {
                 $cols = @($mine.series[0].columns)
                 $endCol = ($a.target.timeEndColumn -split '\.')[-1]     # InfluxDB returns the bare field name; Grafana prefixes the measurement
@@ -420,7 +421,10 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             $req = @{ from = $from; to = $to; queries = @(@{ refId = 'metricFindQuery'; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = $q; rawQuery = $true }) }
             $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 6)))
             $frames = @($r.results.metricFindQuery.frames)
-            if (-not $frames.Count -or -not $frames[0].data.values[0].Count) { "$($a.name) 0"; continue }
+            if (-not $frames.Count -or -not $frames[0].data.values[0].Count) {
+                Assert (-not $a.target.timeEndColumn) "'$($a.name)': no rows, so its region is not checked (the fixture plants one for $hostName)"
+                "$($a.name) 0"; continue
+            }
             $names = @($frames | ForEach-Object { $_.schema.name })
             $cols = @('Time') + $names
             $timeEnd = 0; $title = 0; $text = 0
