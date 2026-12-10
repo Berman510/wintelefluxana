@@ -209,3 +209,26 @@ Describe 'Install options survive upgrade and repair' {
         @($missing) | Should -BeNullOrEmpty
     }
 }
+Describe 'Downloads and archives run without a progress bar' {
+    It 'every module that downloads or unpacks turns the progress bar off for its own functions' {
+        # A module's functions do not see the calling script's $ProgressPreference. In Windows
+        # PowerShell 5.1 a progress bar makes Invoke-WebRequest and Expand-Archive many times slower.
+        $missing = foreach ($f in Get-ChildItem (Join-Path $script:Repo 'src\scripts') -Filter *.psm1) {
+            $t = Get-Content $f.FullName -Raw
+            if ($t -match '(?m)^\s*[^#\r\n]*\b(Invoke-WebRequest|Invoke-RestMethod|Expand-Archive|Compress-Archive)\b' -and
+                $t -notmatch "(?m)^\`$ProgressPreference = 'SilentlyContinue'") { $f.Name }
+        }
+        @($missing) | Should -BeNullOrEmpty
+    }
+    It 'holds when the caller is started the way get.ps1 starts install.ps1 (& from a command)' {
+        $p = Join-Path $TestDrive 'caller.ps1'
+        Set-Content -LiteralPath $p -Value @(
+            '$ProgressPreference = ''SilentlyContinue'''
+            "Import-Module '$(Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1')' -Force"
+            "Import-Module '$(Join-Path $script:Repo 'src\scripts\Influx.psm1')' -Force"
+            '& (Get-Module Wtf.Common) { $ProgressPreference }; & (Get-Module Influx) { $ProgressPreference }')
+        $exe = if ($PSVersionTable.PSEdition -eq 'Core') { (Get-Process -Id $PID).Path } else { 'powershell.exe' }
+        $out = & $exe -NoProfile -ExecutionPolicy Bypass -Command "`$ProgressPreference = 'Continue'; & '$p'"
+        @($out) | Should -Be @('SilentlyContinue', 'SilentlyContinue')
+    }
+}

@@ -430,7 +430,7 @@ Then it installs:
 | `-Local` | Install InfluxDB + Grafana on this PC too. |
 | `-KeepLocalStack` | Moving a `-Local` install to your server: keep the local InfluxDB and Grafana running instead of removing them ([moving](#moving-a-local-install-to-your-server)). |
 | `-Upgrade` | Re-install with the settings recorded in the manifest (new release, new hardware). Credentials are re-used from the installed config. |
-| `-Repair` | Like `-Upgrade`, also re-using the installed hardware profile. |
+| `-Repair` | Like `-Upgrade`, also re-using the installed hardware profile, and reinstalling a local InfluxDB and Grafana (an upgrade keeps them when their pinned version is unchanged). |
 | `-GenerateOnly` | Only write the files to `output\`. No admin, no service, no write to InfluxDB; offline with `-InfluxVersion`. |
 | `-Validate` | Check InfluxDB connectivity and credentials, then stop. |
 | `-WhatIf` | Discover, generate and print every action an install would take. |

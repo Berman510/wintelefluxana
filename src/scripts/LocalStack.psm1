@@ -130,6 +130,23 @@ function Complete-LocalStack {
     foreach ($p in @($t.ConfigPrevious.Values)) { if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) } }
 }
 
+function Test-StackProgramCurrent {
+    <#
+    True when a program folder holds the pinned release already: its executable is there and its
+    stamp (written when it was installed) names this version and the SHA-256 of the download it came
+    from. An upgrade then leaves it alone instead of downloading and reinstalling it (Grafana: 500 MB);
+    a folder without a stamp (installed before 1.6.2) is reinstalled once.
+    #>
+    param([Parameter(Mandatory)][string]$ProgramHome, [Parameter(Mandatory)][string]$Executable, [Parameter(Mandatory)][string]$Version, [string]$Sha256)
+    $stamp = Join-Path $ProgramHome 'wintelefluxana-version.txt'
+    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf) -or -not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $false }
+    (Get-Content -LiteralPath $stamp -Raw).Trim() -ceq "$Version $Sha256".Trim()
+}
+function Set-StackProgramStamp {
+    param([Parameter(Mandatory)][string]$ProgramHome, [Parameter(Mandatory)][string]$Version, [string]$Sha256)
+    [IO.File]::WriteAllText((Join-Path $ProgramHome 'wintelefluxana-version.txt'), "$Version $Sha256".Trim(), (New-Object Text.UTF8Encoding $false))
+}
+
 function Remove-LocalStack {
     <#
     Removes a local InfluxDB and Grafana that are no longer used (an install moved to a remote
@@ -156,4 +173,4 @@ function Remove-LocalStack {
     if ($left.Count) { throw "Still there: $($left -join ', ')." }
 }
 
-Export-ModuleMember -Function Stop-StackTask, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack
+Export-ModuleMember -Function Stop-StackTask, New-LocalStackTransaction, Save-StackConfigBackup, Undo-LocalStack, Complete-LocalStack, Remove-LocalStack, Test-StackProgramCurrent, Set-StackProgramStamp

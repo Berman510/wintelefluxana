@@ -479,3 +479,49 @@ Describe 'Hardware profiles' {
         ($a -replace '"GeneratedAt":\s*"[^"]*"') | Should -BeExactly ($b -replace '"GeneratedAt":\s*"[^"]*"')
     }
 }
+
+Describe 'Faster upgrades: ZIP unpacking and unchanged local programs' {
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        function New-TestZip([string]$Path, [string[]]$Names) {
+            $fs = [IO.File]::Open($Path, 'Create')
+            $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+            foreach ($n in $Names) { $w = New-Object IO.StreamWriter($z.CreateEntry($n).Open()); $w.Write("content of $n"); $w.Dispose() }
+            $z.Dispose(); $fs.Dispose()
+        }
+    }
+    It 'unpacks a ZIP with folders' {
+        $zip = Join-Path $TestDrive 'ok.zip'; New-TestZip $zip @('app/bin/app.exe', 'app/conf/defaults.ini', 'readme.txt')
+        $x = Join-Path $TestDrive 'ok-x'
+        Expand-WtfZip -Path $zip -Destination $x
+        Get-Content (Join-Path $x 'app\bin\app.exe') -Raw | Should -Be 'content of app/bin/app.exe'
+        (Get-ChildItem $x -Recurse -File).Count | Should -Be 3
+    }
+    It 'replaces what an earlier unpack left in the destination' {
+        $zip = Join-Path $TestDrive 'again.zip'; New-TestZip $zip @('a.txt')
+        $x = Join-Path $TestDrive 'again-x'; New-Item -ItemType Directory $x | Out-Null; Set-Content (Join-Path $x 'a.txt') 'old'
+        Expand-WtfZip -Path $zip -Destination $x
+        Get-Content (Join-Path $x 'a.txt') -Raw | Should -Be 'content of a.txt'
+    }
+    It 'refuses an entry that would land outside the destination, before writing anything' {
+        $zip = Join-Path $TestDrive 'slip.zip'; New-TestZip $zip @('fine.txt', '../outside.txt')
+        $x = Join-Path $TestDrive 'slip-x'
+        { Expand-WtfZip -Path $zip -Destination $x } | Should -Throw '*outside*'
+        Join-Path $TestDrive 'outside.txt' | Should -Not -Exist
+        Join-Path $x 'fine.txt' | Should -Not -Exist
+    }
+    It 'treats a local program as current only with its executable and a stamp for this exact version and download' {
+        $h = Join-Path $TestDrive 'grafana'; $exe = Join-Path $h 'bin\grafana.exe'
+        New-Item -ItemType Directory (Split-Path $exe) -Force | Out-Null
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # nothing installed
+        Set-Content $exe 'x'
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # installed before stamps: reinstall once
+        Set-StackProgramStamp -ProgramHome $h -Version '13.3.2' -Sha256 'abc'
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeTrue
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.4.0' -Sha256 'abc' | Should -BeFalse    # new pinned version
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'def' | Should -BeFalse    # re-pinned download
+        Remove-Item $exe
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # executable gone
+    }
+}

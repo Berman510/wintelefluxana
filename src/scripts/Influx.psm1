@@ -8,6 +8,7 @@
 
 # Connect-WtfInflux uses the manifest/secret helpers and the console check.
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+$ProgressPreference = 'SilentlyContinue'   # module functions do not see the caller's setting (see Wtf.Common.psm1)
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
 
 function Get-InfluxVersion {
