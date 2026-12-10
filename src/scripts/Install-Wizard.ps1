@@ -157,14 +157,36 @@ function Invoke-InstallWizard {
     }
     if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
-            @{ Label = 'Import it into my Grafana now'; Description = 'needs a Grafana service-account token (Editor)' },
+            @{ Label = 'Send it to my Grafana now'; Description = 'a service-account token or a user with the Editor role; checked before anything is installed' },
             @{ Label = 'I will import output\dashboard.json myself'; Description = 'Dashboards > New > Import' })
         if ($null -eq $gi) { return $null }
-        if ($gi -eq 0) {
-            $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'http://' }) `
+        while ($gi -eq 0) {
+            $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($r.GrafanaUrl) { $r.GrafanaUrl } elseif ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'https://' }) `
                 -Validate { param($v) try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
-            $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure
-            $r.GrafanaDatasource = Read-TuiText -Prompt 'Name of the InfluxDB datasource in Grafana' -Default $Current.GrafanaDatasource
+            $how = Read-TuiMenu -Title 'Sign in to Grafana with' -Options @(
+                @{ Label = 'A service-account token'; Description = 'recommended: Administration > Users and access > Service accounts, Editor role' },
+                @{ Label = 'A user name and password'; Description = 'a Grafana user with the Editor role; https only' })
+            if ($null -eq $how) { return $null }
+            $r.Remove('GrafanaToken'); $r.Remove('GrafanaCredential')
+            if ($how -eq 0) { $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure }
+            else {
+                $gu = Read-TuiText -Prompt 'Grafana user name'
+                $r.GrafanaCredential = [pscredential]::new($gu, (Read-TuiText -Prompt "Password for $gu" -Secure))
+            }
+            $r.GrafanaDatasource = Read-TuiText -Prompt 'Name of the InfluxDB datasource in Grafana' -Default $(if ($r.GrafanaDatasource) { $r.GrafanaDatasource } else { $Current.GrafanaDatasource })
+            # Connect first: nothing is installed yet, so a wrong address or account is fixed here.
+            $problems = @()
+            try {
+                $c = if ($r.GrafanaToken) { New-GrafanaConnection -Url $r.GrafanaUrl -Token $r.GrafanaToken } else { New-GrafanaConnection -Url $r.GrafanaUrl -Credential $r.GrafanaCredential }
+                $t = Test-GrafanaConnection $c -Datasource $r.GrafanaDatasource; $problems = @($t.Problems)
+            } catch { $problems = @($_.Exception.Message) }
+            if (-not $problems.Count) { Write-Host "  Grafana $($t.Version): '$($t.Identity)' may create dashboards and use '$($r.GrafanaDatasource)'" -ForegroundColor Green; break }
+            foreach ($p in $problems) { Write-Host "  $p" -ForegroundColor Yellow }
+            $again = Read-TuiMenu -Title 'Grafana check failed' -Options @(
+                @{ Label = 'Try again'; Description = 'change the address, the account or the datasource name' },
+                @{ Label = 'I will import output\dashboard.json myself'; Description = 'the install goes on; the end of it says how' })
+            if ($null -eq $again) { return $null }
+            if ($again -eq 1) { $r.Remove('GrafanaToken'); $r.Remove('GrafanaCredential'); $r.Remove('GrafanaUrl'); $gi = 1 }
         }
         & $askLink
     }

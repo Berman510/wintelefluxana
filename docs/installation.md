@@ -274,15 +274,15 @@ their own, and changing your own password does not break collection. Do not use 
 |---|---|---|
 | **Telegraf** writes the metrics | InfluxDB: WRITE on `pcmetrics` (1.x user, or 2.x/3.x write token) | `telegraf.conf`, readable only by administrators and the service |
 | **Grafana datasource** reads them | InfluxDB: READ on `pcmetrics` | in Grafana's datasource |
-| **Dashboard import** (optional) | Grafana: may create and overwrite dashboards; a **service account with the Editor role** and a token is best | nowhere: asked each time |
+| **Dashboard import** (optional) | Grafana: the **Editor** role, and use of the InfluxDB datasource. A **service account** and its token is best; a Grafana user and password works too (https only) | nowhere: asked each time |
 
 `setup-influxdb.ps1` (above) creates the first two for you. For the third, in Grafana open
 **Administration > Users and access > Service accounts > Add service account**, name it
 `wintelefluxana`, give it the **Editor** role, then **Add service account token**, and copy the
 token. It is shown once. Revoke the token when you no longer need it; to send an updated
-dashboard after an upgrade, create a new one. A dedicated Grafana user with the Editor role works
-for importing in the Grafana UI. The installer and `import-dashboard.ps1` take only a token for
-now ([roadmap](roadmap.md)).
+dashboard after an upgrade, create a new one. Or create a Grafana user just for wintelefluxana
+with the Editor role: the installer and `import-dashboard.ps1` take a user name and password too,
+but send them only over https (or to Grafana on this PC).
 
 ## 3. Install
 
@@ -344,14 +344,42 @@ Preview first, without changing anything:
 Pick one:
 
 - **Grafana UI:** Dashboards > New > Import > upload `output\dashboard.json`.
-- **API** (service-account token with the Editor role):
+- **API** (a service-account token or a user with the Editor role):
 
   ```powershell
-  .\import-dashboard.ps1 -GrafanaUrl http://grafana.local:3000 -Token (Read-Host -AsSecureString)
+  .\import-dashboard.ps1 -GrafanaUrl https://grafana.local -Token (Read-Host -AsSecureString 'Token')
+  .\import-dashboard.ps1 -GrafanaUrl https://grafana.local -Credential (Get-Credential)
   ```
 
-  Or pass `-GrafanaUrl` and `-GrafanaToken` to `install.ps1` (or answer "Import it now" in the
-  questions) so it imports in the same step.
+  Or pass `-GrafanaUrl` and `-GrafanaToken` (or `-GrafanaCredential`) to `install.ps1`, or answer
+  "Send it to my Grafana now" in the questions, so it is sent in the same run.
+
+**Checked first.** Before anything is installed, the installer checks that Grafana answers, that
+it accepts the token or password, that the account may create and change dashboards, and that it
+may use the InfluxDB datasource the dashboard opens on (`PC Metrics`, or `-GrafanaDatasource`).
+In the questions, a failed check says what is missing and lets you try again or import by hand.
+With flags, a failed check is a warning: the install goes on, and its last lines say where the
+dashboard is and how to import it. A failed import never fails an otherwise good install.
+
+**A dashboard edited in Grafana is not overwritten without asking.** wintelefluxana compares the
+dashboard in Grafana with the version it last sent. Saving another time range or a selected PC
+does not count; changing panels does. For an edited dashboard, `-DashboardUpdate` (installer and
+`import-dashboard.ps1`) decides:
+
+| `-DashboardUpdate` | The edited dashboard | The new one |
+|---|---|---|
+| `Ask` (default at a console) | you choose one of the three below | |
+| `Copy` (default without a console, such as `-NonInteractive`) | stays as it is | sent as a separate dashboard, "*title* (wintelefluxana *version*)", uid `<uid>-new` (replaced by the next copy) |
+| `Keep` | stays as it is | not sent; it is in `output\` |
+| `Replace` | replaced; your version stays in Grafana's history (**Dashboard settings > Versions** > Restore) | sent |
+
+An unedited dashboard is replaced without asking. A local install's dashboard is reloaded from its
+file (edits saved in Grafana are replaced by an upgrade); the same choice for local installs is
+next on the [roadmap](roadmap.md).
+
+**After an upgrade:** the token or password is not kept, so an upgrade cannot send the dashboard
+by itself. When the new version changed it, the upgrade says so; send it with
+`import-dashboard.ps1` as above (edits are kept as described).
 
 **The tray's Open dashboard** on a remote install opens only the address you give it, as you give
 it: `-DashboardLink`, the question after the Grafana dashboard step, or later the tray's
@@ -374,9 +402,8 @@ API, open the add-on's **Configuration > Network**, enter a host port for `80/tc
 `3000`), save and restart the add-on. If the add-on has `ssl: true`, that port is HTTPS with your
 Home Assistant certificate: use the host name the certificate is for. The port redirects to
 Grafana's ingress path (`https://<home-assistant-host>:3000/api/hassio_ingress/<long id>`). The
-installer finds that path by itself for the import, so
-`https://<home-assistant-host>:3000` is enough. `import-dashboard.ps1` on its own needs the full
-ingress address.
+installer and `import-dashboard.ps1` find that path by themselves, so
+`https://<home-assistant-host>:3000` is enough.
 Your Home Assistant login does not sign you in there: create the service account in Grafana
 itself (open Grafana from the Home Assistant sidebar, then Administration), as above.
 

@@ -517,8 +517,10 @@ Describe 'Dashboard links to a remote Grafana' {
     }
     It 'the installer imports through the found root, and never builds a remote link from it' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\install.ps1'))
-        $src | Should -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$gRoot "
-        $src | Should -Not -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$GrafanaUrl"
+        # The import goes through the checked connection (New-GrafanaConnection finds the root), never the address as given.
+        $src | Should -Match "import-dashboard\.ps1'\) -Connection \`$grafanaConn "
+        $src | Should -Not -Match "import-dashboard\.ps1'\) -GrafanaUrl "
+        $src | Should -Match 'New-GrafanaConnection -Url \$GrafanaUrl -Token \$GrafanaToken'
         # Remote links: only the one the user gave (a link built from the Grafana address broke the Home Assistant add-on).
         $src | Should -Match ([regex]::Escape('$grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd(''/'') } else { $null }'))
         $src | Should -Match ([regex]::Escape('} elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }'))

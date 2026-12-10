@@ -109,7 +109,9 @@ param(
     [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): layout, or None
     [string]$GrafanaUrl,
     [string]$DashboardLink,                         # remote: what the tray's "Open dashboard" opens, used as given ('' removes it)
-    [securestring]$GrafanaToken,
+    [securestring]$GrafanaToken,                    # remote: send the dashboard with a service-account token (Editor), or
+    [pscredential]$GrafanaCredential,               # with a Grafana user (Editor; https only). Neither is stored.
+    [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',   # a dashboard edited in Grafana (import-dashboard.ps1)
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
     [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
@@ -142,6 +144,7 @@ Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
 Import-Module (Join-Path $Scripts 'HWiNFO.Setup.psm1') -Force
+Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -157,19 +160,6 @@ $script:Actions = New-Object Collections.Generic.List[string]
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
-$script:grafanaLinkBase = $null
-function Get-GrafanaLinkBase([string]$Url) {
-    # Where Grafana's API starts: its real root, which a proxy may have moved (Resolve-GrafanaRoot). For the import only:
-    # links for people are not built from it (behind the Home Assistant add-on's direct port, a browser that signs in
-    # there gets "origin not allowed", and its cookie breaks the add-on in Home Assistant's sidebar too).
-    $given = $Url.TrimEnd('/')
-    if ($script:grafanaLinkBase -and $script:grafanaLinkBase.Given -eq $given) { return $script:grafanaLinkBase.Base }
-    $found = Resolve-GrafanaRoot -Url $given
-    $script:grafanaLinkBase = @{ Given = $given; Base = $(if ($found) { $found } else { $given }) }
-    if (-not $found) { Write-Warning "No Grafana answered at $given; importing there as given."; return $given }
-    if ($found -ne $given) { Info "Grafana's links start at $found (found from $given)" }
-    $found
-}
 function Fail([int]$code, [string]$m) { $e = New-Object Exception $m; $e.Data['ExitCode'] = $code; throw $e }
 function Planned([string]$m) { $script:Actions.Add($m); if ($Plan) { Info "would: $m" } }
 
@@ -460,6 +450,26 @@ try {
     }
 
     # ============================================================== hardware profile + generated files
+    # ============================================================== Grafana (remote): check before changing anything
+    $grafanaConn = $null
+    if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
+        Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
+        $problems = @()
+        try {
+            $grafanaConn = if ($GrafanaToken) { New-GrafanaConnection -Url $GrafanaUrl -Token $GrafanaToken } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $GrafanaCredential }
+            $gCheck = Test-GrafanaConnection $grafanaConn -Datasource $GrafanaDatasource
+            $problems = @($gCheck.Problems)
+        } catch { $problems = @($_.Exception.Message) }
+        if ($problems.Count) {
+            $grafanaConn = $null
+            foreach ($p in $problems) { Write-Warning $p }
+            Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
+        } else {
+            if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
+            Ok "Grafana $($gCheck.Version): '$($gCheck.Identity)' may create dashboards and use '$GrafanaDatasource'"
+        }
+    }
+
     Step 'Hardware profile'
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
@@ -470,6 +480,8 @@ try {
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
 
     Step 'Generating Telegraf config and Grafana dashboard'
+    $dashBefore = $null      # to say when an upgrade changed the dashboard someone imported by hand
+    if (Test-Path -LiteralPath (Join-Path $OutputDir 'dashboard.json')) { try { $dashBefore = (Get-Content -LiteralPath (Join-Path $OutputDir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $dashBefore = $null } }
     $genConf = Join-Path $OutputDir 'telegraf.conf'
     $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
@@ -839,11 +851,10 @@ try {
         $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
         if (Test-Path -LiteralPath $caseFile) { Copy-Item $caseFile $caseTarget -Force } elseif (Test-Path -LiteralPath $caseTarget) { Remove-Item -LiteralPath $caseTarget -Force }
         Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
-    } elseif ($GrafanaUrl -and $GrafanaToken) {
-        Step "Importing dashboard into Grafana at $GrafanaUrl"
-        $gRoot = Get-GrafanaLinkBase $GrafanaUrl      # behind a proxy that redirects (Home Assistant), the API is under the found root
-        & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $gRoot -Token $GrafanaToken -DashboardPath $dashFile
-        if (Test-Path -LiteralPath $caseFile) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $gRoot -Token $GrafanaToken -DashboardPath $caseFile }
+    } elseif ($grafanaConn) {
+        Step "Sending the dashboard to Grafana at $(Protect-Url $GrafanaUrl)"
+        $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardPath (@($dashFile, $caseFile) | Where-Object { Test-Path -LiteralPath $_ }) -DashboardUpdate $update
     } }
 
     Step 'Done'
@@ -856,8 +867,11 @@ try {
         Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  ($signIn; task '$($stack.GrafanaTask)')"
         if ($CaseDisplay -ne 'None') { Info "            case display: $($stack.GrafanaUrl)/d/wintelefluxana-case?kiosk&autofitpanels  (docs/dashboard.md#case-display)" }
         if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
-    } elseif (-not ($GrafanaUrl -and $GrafanaToken)) {
-        Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1"
+    } elseif (-not $grafanaConn) {
+        if ($dashBefore -and (ConvertTo-ComparableDashboard $dashBefore) -ne (ConvertTo-ComparableDashboard (Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json))) {
+            Info 'Dashboard:  this version changed it: import it again (an edited copy in Grafana is not replaced without asking by import-dashboard.ps1)'
+        }
+        Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>"
         if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
