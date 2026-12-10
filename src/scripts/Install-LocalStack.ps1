@@ -445,8 +445,16 @@ $grafanaToken = $null
 if (-not $ConfigOnly) {
     if (Test-Path -LiteralPath $tokenFile) {
         $t = ConvertTo-StackSecureString ((Get-Content -LiteralPath $tokenFile -Raw).Trim())
-        try { if ((Test-GrafanaConnection (New-GrafanaConnection -Url $grafanaUrl -Root $grafanaUrl -Token $t) -Datasource 'PC Metrics').Ok) { $grafanaToken = $t } } catch { $grafanaToken = $null }
-        if (-not $grafanaToken) { Write-Warning "The Grafana token in $tokenFile no longer works; making a new one if the admin password is at hand." }
+        # Replaced only when Grafana refuses it: anything else (Grafana still starting, the datasource not
+        # provisioned yet) says nothing about the token.
+        $why = $null
+        try {
+            $chk = Test-GrafanaConnection (New-GrafanaConnection -Url $grafanaUrl -Root $grafanaUrl -Token $t) -Datasource 'PC Metrics'
+            if ($chk.Identity) { $grafanaToken = $t; if (-not $chk.Ok) { Write-Verbose "Grafana token check: $($chk.Problems -join ' ')" } }
+            else { $why = $chk.Problems -join ' ' }
+        } catch { $why = $_.Exception.Message }
+        if (-not $grafanaToken -and $why -notmatch 'did not accept') { $grafanaToken = $t; Write-Warning "Could not check the Grafana token in $tokenFile ($why); keeping it." }
+        elseif (-not $grafanaToken) { Write-Warning "The Grafana token in $tokenFile no longer works ($why); making a new one if the admin password is at hand." }
     }
     if (-not $grafanaToken) {
         $adminPw = $GrafanaAdminPassword
