@@ -156,6 +156,17 @@ $script:Actions = New-Object Collections.Generic.List[string]
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m)   { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
+$script:grafanaLinkBase = $null
+function Get-GrafanaLinkBase([string]$Url) {
+    # Where the dashboard links start: Grafana's real root, which a proxy may have moved (Resolve-GrafanaRoot).
+    $given = $Url.TrimEnd('/')
+    if ($script:grafanaLinkBase -and $script:grafanaLinkBase.Given -eq $given) { return $script:grafanaLinkBase.Base }
+    $found = Resolve-GrafanaRoot -Url $given
+    $script:grafanaLinkBase = @{ Given = $given; Base = $(if ($found) { $found } else { $given }) }
+    if (-not $found) { Write-Warning "No Grafana answered at $given; the tray's dashboard links use that address as given."; return $given }
+    if ($found -ne $given) { Info "Grafana's links start at $found (found from $given)" }
+    $found
+}
 function Fail([int]$code, [string]$m) { $e = New-Object Exception $m; $e.Data['ExitCode'] = $code; throw $e }
 function Planned([string]$m) { $script:Actions.Add($m); if ($Plan) { Info "would: $m" } }
 
@@ -584,7 +595,7 @@ try {
                 $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }
             }
             foreach ($f in $trayScripts) { Write-PublicReadFile -Path (Join-Path $TrayDir $f) -Content ([IO.File]::ReadAllText((Join-Path $Scripts $f))) }
-            $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } elseif ($GrafanaUrl) { $GrafanaUrl.TrimEnd('/') } else { $null }
+            $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } elseif ($GrafanaUrl) { Get-GrafanaLinkBase $GrafanaUrl } else { $null }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $(if ($grafanaBase) { "$grafanaBase/d/$DashboardUid" })
                 caseDisplayUrl = $(if ($grafanaBase -and $CaseDisplay -ne 'None') { "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" })
@@ -819,8 +830,9 @@ try {
         Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
     } elseif ($GrafanaUrl -and $GrafanaToken) {
         Step "Importing dashboard into Grafana at $GrafanaUrl"
-        & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $dashFile
-        if (Test-Path -LiteralPath $caseFile) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $GrafanaUrl -Token $GrafanaToken -DashboardPath $caseFile }
+        $gRoot = Get-GrafanaLinkBase $GrafanaUrl      # behind a proxy that redirects (Home Assistant), the API is under the found root
+        & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $gRoot -Token $GrafanaToken -DashboardPath $dashFile
+        if (Test-Path -LiteralPath $caseFile) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -GrafanaUrl $gRoot -Token $GrafanaToken -DashboardPath $caseFile }
     } }
 
     Step 'Done'
@@ -833,7 +845,10 @@ try {
         Info "Grafana:    $($stack.GrafanaUrl)/d/$DashboardUid  ($signIn; task '$($stack.GrafanaTask)')"
         if ($CaseDisplay -ne 'None') { Info "            case display: $($stack.GrafanaUrl)/d/wintelefluxana-case?kiosk&autofitpanels  (docs/dashboard.md#case-display)" }
         if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$DashboardUid" }
-    } elseif (-not ($GrafanaUrl -and $GrafanaToken)) { Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1" }
+    } elseif (-not ($GrafanaUrl -and $GrafanaToken)) {
+        Info "Dashboard:  import $dashFile in Grafana (Dashboards > New > Import), or run import-dashboard.ps1"
+        if (-not $GrafanaUrl) { Info "            the tray links to it once it knows your Grafana: tray > Settings..., or -GrafanaUrl" }
+    }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
     $installError = $_

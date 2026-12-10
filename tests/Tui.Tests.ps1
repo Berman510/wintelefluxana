@@ -58,8 +58,8 @@ Describe 'Install wizard (numbered fallback)' {
     }
     It 'remote InfluxDB 1.x: keeps defaults on Enter and returns typed values' {
         $pw = ConvertTo-SecureString 'pw$1' -AsPlainText -Force
-        #          action URL                       db   user  password option case  grafana ready
-        Set-Answers @('1', 'http://influx.lan:8086', '', '', $pw, '1,3', '3', '2', '1')
+        #          action URL                       db   user  password option case  grafana  address for the tray links  ready
+        Set-Answers @('1', 'http://influx.lan:8086', '', '', $pw, '1,3', '3', '2', 'https://grafana.lan:3000', '1')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx.lan:8086'
         $r.InfluxVersion | Should -Be '1'
@@ -70,12 +70,14 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.WireView | Should -BeFalse
         [bool]$r.DiskBuffer | Should -BeTrue
         $r.CaseDisplay | Should -Be 'Small'
+        $r.GrafanaUrl | Should -Be 'https://grafana.lan:3000' -Because 'the tray links to the dashboard even when it is imported by hand'
+        $r.ContainsKey('GrafanaToken') | Should -BeFalse
         [bool]$r.Local | Should -BeFalse
         $r.ContainsKey('WhatIfPlan') | Should -BeFalse
     }
     It 'pre-fills from flags: Enter everywhere keeps them' {
         $p = Get-BaseParams; $p.InfluxUrl = 'https://influx.lan:8086'; $p.WireView = $true
-        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '', '')
+        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '', '', '')
         $r = Invoke-InstallWizard -Current $p -Manifest $null
         $r.InfluxUrl | Should -Be 'https://influx.lan:8086'
         [bool]$r.WireView | Should -BeTrue
@@ -83,9 +85,10 @@ Describe 'Install wizard (numbered fallback)' {
         $r.ContainsKey('Password') | Should -BeFalse
     }
     It 're-asks for an invalid URL' {
-        Set-Answers @('1', 'http://user:pw@influx:8086', 'not a url', 'http://influx:8086', '', '', $(New-Object Security.SecureString), '', '', '', '')
+        Set-Answers @('1', 'http://user:pw@influx:8086', 'not a url', 'http://influx:8086', '', '', $(New-Object Security.SecureString), '', '', '', '', '')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx:8086'
+        $r.ContainsKey('GrafanaUrl') | Should -BeFalse -Because 'the Grafana address was skipped'
     }
     It 'local stack: asks retention, LAN and sign-in (default: no sign-in; with LAN only after consent), can stop at the plan' {
         Set-Answers @('2', '90', '1', '', '1', '-', '', '2')
@@ -139,13 +142,22 @@ Describe 'Install wizard (numbered fallback)' {
     It 'change settings: unticking "Stay paused after a restart" records -ResumeAfterRestart' {
         $m = [pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ tray = $true; caseDisplay = 'None' } }
         $p = Get-BaseParams; $p.ChangeSettings = $true
-        #          action options (1 gaming, 2 WireView, 3 disk, 4 tray, 5 stay paused)  case  ready
-        Set-Answers @('', '4', '', '1')
+        #          action options (1 gaming, 2 WireView, 3 disk, 4 tray, 5 stay paused)  case  grafana address  ready
+        Set-Answers @('', '4', '', '', '1')
         $r = Invoke-InstallWizard -Current $p -Manifest $m
         [bool]$r.Upgrade | Should -BeTrue
         [bool]$r.Tray | Should -BeTrue
         [bool]$r.ResumeAfterRestart | Should -BeTrue
         $r.CaseDisplay | Should -Be 'None'
+    }
+    It 'change settings on a remote install: asks for the Grafana address, pre-filled from the install' {
+        $m = [pscustomobject]@{ mode = 'remote'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ tray = $true; caseDisplay = 'None' } }
+        $p = Get-BaseParams; $p.ChangeSettings = $true
+        Set-Answers @('', '', '', 'http://user:pw@grafana.lan:3000', 'https://ha.lan:3000/d/wintelefluxana-gaming', '1')     # a URL with a password is refused
+        (Invoke-InstallWizard -Current $p -Manifest $m).GrafanaUrl | Should -Be 'https://ha.lan:3000/d/wintelefluxana-gaming'
+        $m.settings | Add-Member -NotePropertyName grafanaUrl -NotePropertyValue 'https://ha.lan:3000'
+        Set-Answers @('', '', '', '', '1')
+        (Invoke-InstallWizard -Current $p -Manifest $m).GrafanaUrl | Should -Be 'https://ha.lan:3000' -Because 'Enter keeps the recorded address'
     }
     It 'defaults to upgrade when an install exists and nothing else was asked for' {
         Set-Answers @('', '1')
