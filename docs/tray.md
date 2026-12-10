@@ -1,12 +1,17 @@
 # Tray icon
 
-An optional icon in the Windows notification area: whether collection is working, links to the
-dashboards, and a notice when a new release is out. It is a convenience: everything it shows or
+An icon in the Windows notification area: whether collection is working, links to the dashboards,
+pause and resume, benchmarks, settings, and a notice when a new release is out. A new install adds it
+by default (since 1.8.1) for whoever is signed in at the console. It is a convenience: everything it shows or
 does has a way without it (below), and closing it changes nothing about collection.
 
 Design, security reasoning and the phases after this one: [tray-design.md](tray-design.md).
 
 ## Turning it on and off
+
+A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
+in at the console (a remote or scripted install), it is left out and the installer says how to add
+it. To add it to an existing install, or remove it, from an elevated PowerShell:
 
 ```powershell
 .\install.ps1 -Upgrade -Tray                      # for whoever is signed in at the console
@@ -14,7 +19,10 @@ Design, security reasoning and the phases after this one: [tray-design.md](tray-
 .\install.ps1 -Upgrade -Tray:$false               # remove it
 ```
 
-The wizard (`.\install.ps1 -Interactive`) has it under **Options**. Upgrades keep the choice.
+Run these in `C:\Program Files\wintelefluxana\setup`, or the same through the one-line installer:
+`& ([scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))) -Upgrade -Tray`.
+The wizard (`.\install.ps1 -ChangeSettings`) has it under **Options**. Upgrades keep the choice:
+an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
 

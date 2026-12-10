@@ -140,7 +140,7 @@ try {
     $adminH = New-InfluxHeaders -Major 1 -Username admin -Password $adminPw
     foreach ($q in 'CREATE DATABASE pcmetrics', "CREATE USER telegraf WITH PASSWORD '$telegrafPw'", 'GRANT ALL ON pcmetrics TO telegraf') { $null = Invoke-InfluxQL -Url $url -Query $q -Headers $adminH -Post }
     $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
-    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf')
+    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf', '-Tray', 'false')     # the tray is on by default; its own steps add it
 
     Test-Step 'refuses an install folder that holds files it did not create' {
         $foreign = Join-Path $env:SystemDrive ('wtf-lc-foreign-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '\telegraf')
@@ -515,6 +515,9 @@ try {
             $code = Invoke-Installer @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-Username', 'telegraf', '-ProfilePath', $profilePath,
                 '-OutputDir', (Join-Path $work 'out-legacy'), '-NonInteractive', '-MigrateLegacy', '-SkipVerify')
             Assert ($code -in 0, 10) "migration: exit $code"
+            # No -Tray given: on by default for a new install when someone is signed in at the console.
+            $console = "$((Get-CimInstance Win32_ComputerSystem).UserName)"
+            Assert ([bool](Read-WtfManifest -Path $manifest).settings.tray -eq [bool]$console) "tray by default: $((Read-WtfManifest -Path $manifest).settings.tray), console user '$console'"
             Assert ((Get-Service $svc).Status -eq 'Running') "$svc not running after the migration"
             Assert (-not (Get-Service telegraf -ErrorAction SilentlyContinue)) 'the legacy service is still registered'
             Assert (-not (Test-Path $legacyDir)) "$legacyDir still exists (it held only Telegraf files)"

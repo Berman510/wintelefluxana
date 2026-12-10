@@ -90,7 +90,7 @@ With options, which are the same as `install.ps1`'s:
 $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
 & $get -InfluxUrl http://192.168.1.10:8086 -Username telegraf   # your InfluxDB server (recommended)
 & $get -Local                                                   # or: InfluxDB + Grafana on this PC
-& $get -Local -Tray                                             # the same, plus the tray icon
+& $get -Upgrade -Tray                                           # add the tray icon (new installs have it)
 & $get -Upgrade                                                 # newest version, same settings
 & $get -Uninstall                                               # remove it again
 ```
@@ -155,7 +155,7 @@ flowchart LR
         TG["Telegraf service<br/>PCIe classifier<br/>self-monitoring"]
         SCR["Scripts: annotations,<br/>benchmarks, incident reports"]
         TG -.-> ST["Health status file<br/>(no credentials)"]
-        ST -.-> TRAY["Tray icon (optional)<br/>runs as you"]
+        ST -.-> TRAY["Tray icon (default)<br/>runs as you"]
     end
     subgraph SRV["Server (recommended) or this PC (-Local)"]
         direction TB
@@ -176,7 +176,7 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Full feature list](docs/features.md) | Detailed capabilities and supported telemetry |
 | [Installation](docs/installation.md) | Prerequisites, remote vs local, InfluxDB versions, install modes and exit codes, upgrade/repair/rollback, migration, credential rotation, backup, uninstall |
 | [Dashboard guide](docs/dashboard.md) | Every row, collector health, investigating a crash, PCIe recoveries, multiple PCs and GPUs, data reference |
-| [Tray icon](docs/tray.md) | Optional notification-area app: health, pause/resume, its limits |
+| [Tray icon](docs/tray.md) | Notification-area app (on by default): health, pause/resume, benchmarks, its limits |
 | [Incident reports](docs/incidents.md) | One report for a time window: evidence, inference, redaction |
 | [Benchmarks](docs/benchmarks.md) | Repeatable sessions, exact FPS statistics, before/after comparisons |
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |

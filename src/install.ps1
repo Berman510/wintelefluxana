@@ -116,7 +116,7 @@ param(
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
     [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
     [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
-    [switch]$Tray,                                  # optional tray icon for one Windows user: health, dashboard links, update notices (nothing privileged; docs/tray.md)
+    [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$GenerateOnly,
@@ -190,6 +190,8 @@ try {
         if (-not $PSBoundParameters.ContainsKey('FrameCapture')) {
             $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
         }
+        # The tray: preselected for a new install (an existing one shows what it has).
+        if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray')) { $cur.Tray = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
         if ($null -eq $answers) { Write-Host ''; Write-Host 'Cancelled: nothing was changed.'; exit 0 }
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
@@ -220,6 +222,12 @@ try {
             if (Test-Path -LiteralPath $installedProfile) { $ProfilePath = $installedProfile }
         }
         Info "Using the settings recorded in $ManifestPath"
+    }
+    # The tray is on by default for a new install, for whoever is signed in at the console (or -TrayUser); an upgrade
+    # keeps what was chosen. With nobody signed in (a remote or scripted install) it is left out, saying how to add it.
+    if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) {
+        if ($TrayUser -or "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)") { $Tray = [switch]$true }
+        else { Info 'Tray icon: not added, nobody is signed in at the console. Add it later: .\install.ps1 -Upgrade -Tray -TrayUser <account>' }
     }
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
