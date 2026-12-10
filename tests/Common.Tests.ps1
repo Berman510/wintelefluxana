@@ -377,6 +377,7 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         $m.Success | Should -BeTrue
         $names = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
         $names | Should -Contain 'Get-CollectionEvent.ps1'
+        $names | Should -Contain 'Get-DowntimeEvent.ps1'
         $i = Join-Path $TestDrive 'bin-svc'; New-Item -ItemType Directory -Path $i | Out-Null
         foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
@@ -477,6 +478,48 @@ Describe 'Hardware profiles' {
         $a = ConvertTo-HardwareProfile -Readings $r -ComputerName X -SystemDrive C: -NvidiaSmiAvailable:$false | ConvertTo-Json -Depth 10
         $b = ConvertTo-HardwareProfile -Readings $r -ComputerName X -SystemDrive C: -NvidiaSmiAvailable:$false | ConvertTo-Json -Depth 10
         ($a -replace '"GeneratedAt":\s*"[^"]*"') | Should -BeExactly ($b -replace '"GeneratedAt":\s*"[^"]*"')
+    }
+}
+
+Describe 'Dashboard links to a remote Grafana' {
+    BeforeAll {
+        # A fake web: path -> response, as Resolve-GrafanaRoot's -Get returns them.
+        function New-FakeWeb([hashtable]$Map) {
+            $seen = New-Object System.Collections.Generic.List[string]
+            $get = { param($u) $seen.Add($u); if ($Map.ContainsKey($u)) { $Map[$u] } else { @{ Status = 404; Location = $null; Body = '' } } }.GetNewClosure()
+            @{ Get = $get; Seen = $seen }
+        }
+        $script:Health = @{ Status = 200; Location = $null; Body = '{"database":"ok","version":"13.3.0"}' }
+    }
+    It 'finds the sub-path a proxy moved Grafana to (Home Assistant add-on: every path redirects to the ingress root)' {
+        $ing = 'https://ha.lan:3000/api/hassio_ingress/abc123/'
+        $w = New-FakeWeb @{ 'https://ha.lan:3000/api/health' = @{ Status = 302; Location = $ing; Body = '' }; "$($ing)api/health" = $script:Health }
+        Resolve-GrafanaRoot -Url 'https://ha.lan:3000' -Get $w.Get | Should -Be 'https://ha.lan:3000/api/hassio_ingress/abc123'
+        # A pasted dashboard link works too; so does a relative redirect.
+        $w = New-FakeWeb @{ 'https://ha.lan:3000/api/health' = @{ Status = 302; Location = '/api/hassio_ingress/abc123/'; Body = '' }; "$($ing)api/health" = $script:Health }
+        Resolve-GrafanaRoot -Url 'https://ha.lan:3000/d/wintelefluxana-gaming?orgId=1&from=now-6h' -Get $w.Get | Should -Be 'https://ha.lan:3000/api/hassio_ingress/abc123'
+        $w.Seen[0] | Should -Be 'https://ha.lan:3000/api/health'
+    }
+    It 'keeps a plain Grafana address, and one under a sub-path, as they are' {
+        $w = New-FakeWeb @{ 'http://grafana.lan:3000/api/health' = $script:Health }
+        Resolve-GrafanaRoot -Url 'http://grafana.lan:3000/' -Get $w.Get | Should -Be 'http://grafana.lan:3000'
+        $w = New-FakeWeb @{ 'https://nas.lan/grafana/api/health' = $script:Health }
+        Resolve-GrafanaRoot -Url 'https://nas.lan/grafana/d/abc/name' -Get $w.Get | Should -Be 'https://nas.lan/grafana'
+    }
+    It 'returns nothing when no Grafana answers, redirects loop, or the address has a password in it' {
+        (Resolve-GrafanaRoot -Url 'http://grafana.lan:3000' -Get (New-FakeWeb @{}).Get) | Should -BeNullOrEmpty
+        $w = New-FakeWeb @{ 'http://grafana.lan:3000/api/health' = @{ Status = 200; Location = $null; Body = '<html>a router page</html>' } }
+        (Resolve-GrafanaRoot -Url 'http://grafana.lan:3000' -Get $w.Get) | Should -BeNullOrEmpty
+        $w = New-FakeWeb @{ 'http://a.lan/api/health' = @{ Status = 302; Location = 'http://a.lan/x/'; Body = '' }; 'http://a.lan/x/api/health' = @{ Status = 302; Location = 'http://a.lan/'; Body = '' } }
+        (Resolve-GrafanaRoot -Url 'http://a.lan' -Get $w.Get) | Should -BeNullOrEmpty
+        $w.Seen.Count | Should -Be 6 -Because 'at most 5 redirects are followed'
+        { Resolve-GrafanaRoot -Url 'http://admin:pw@grafana.lan:3000' -Get (New-FakeWeb @{}).Get } | Should -Throw '*credentials*'
+    }
+    It 'the installer links the tray and imports through the found root' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\install.ps1'))
+        $src | Should -Match 'elseif \(\$GrafanaUrl\) \{ Get-GrafanaLinkBase \$GrafanaUrl \}'
+        $src | Should -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$gRoot "
+        $src | Should -Not -Match "import-dashboard\.ps1'\) -GrafanaUrl \`$GrafanaUrl"
     }
 }
 

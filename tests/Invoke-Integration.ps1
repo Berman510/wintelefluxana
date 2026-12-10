@@ -86,6 +86,7 @@ function Quote([string]$a) { if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"'
 $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
 $hwProfile = Read-HardwareProfile -Path $profilePath
 $hostName = 'IT-TEST-PC'
+$otherHost = 'IT-OTHER-PC'
 # Fixture data ends "now" for each server: panels like "Pipeline status (last 3 min)" need fresh points,
 # and a slow runner can take minutes between servers.
 function New-ItFixture {
@@ -94,7 +95,18 @@ function New-ItFixture {
     $script:lines += ConvertTo-LineProtocol -Measurement 'gpu_pcie_health' -Tags ([ordered]@{ host = $hostName; gpu = '0' }) -Fields ([ordered]@{ recoveries = [long]2; recoveries_under_load = [long]1; recoveries_link_transition = [long]1; recoveries_low_load = [long]0; recoveries_unclassified = [long]0; recoveries_other = [long]1 }) -Timestamp $script:end.AddMinutes(-8)
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $hostName; category = 'gpu-driver'; kind = 'detected' }) -Fields ([ordered]@{ title = 'GPU 0 driver changed'; text = '591.44 -> 596.02' }) -Timestamp $script:end.AddMinutes(-15)
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $hostName; benchmark = 'IT bench'; session = 'it-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'Benchmark completed: IT bench'; fps_avg = 120.5; fps_1pct_low = 88.1; gpu_temp_max_c = 70.0; exact = $true }) -Timestamp $script:end.AddMinutes(-5)
-    Write-Host "Fixture: $($script:lines.Count) points for $hostName"
+    # One of each marker for another PC on the same server: a dashboard shows only the selected PC's.
+    $o = [ordered]@{ host = $otherHost }; $t = $script:end.AddMinutes(-8); $tEnd = [DateTimeOffset]::new($script:end.AddMinutes(-6).ToUniversalTime()).ToUnixTimeMilliseconds()
+    $script:lines += ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $otherHost; Source = 'nvlddmkm'; EventID = '153'; Level = '2' }) -Fields ([ordered]@{ Message = 'other PC'; Data_1 = ''; Data_2 = '' }) -Timestamp $t
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $otherHost; category = 'fix'; kind = 'manual' }) -Fields ([ordered]@{ title = 'other PC'; text = 'other PC' }) -Timestamp $t
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $otherHost; benchmark = 'other'; session = 'o-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'other PC' }) -Timestamp $t
+    $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $otherHost; name = 'other'; id = 'o-1'; status = 'completed'; start = $t.ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-6).ToUniversalTime().ToString('o') })
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_collection_pause' -Tags ([ordered]@{ host = $otherHost; scope = 'remote' }) -Fields ([ordered]@{ title = 'Collection paused'; text = 'other PC'; time_end = [long]$tEnd }) -Timestamp $t
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $otherHost; kind = 'sleep' }) -Fields ([ordered]@{ title = 'Asleep'; text = 'other PC'; time_end = [long]$tEnd }) -Timestamp $t
+    # This PC's spans: a benchmark (as Stop-Benchmark.ps1 sends it) and a downtime.
+    $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $hostName; name = 'IT bench'; id = 'it-1'; status = 'completed'; start = $script:end.AddMinutes(-7).ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-5).ToUniversalTime().ToString('o') })
+    $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $hostName; kind = 'shutdown' }) -Fields ([ordered]@{ title = 'Off'; text = 'Shut down for 2 min until Windows started again.'; time_end = [long]$tEnd }) -Timestamp $t
+    Write-Host "Fixture: $($script:lines.Count) points for $hostName (and one of each marker for $otherHost)"
 }
 New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
@@ -295,6 +307,24 @@ foreach ($v in $Versions) {
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
         $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
         Assert ($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" })) 'annotation not found'
+    }
+    $null = Test-Step "InfluxDB $v.x: every marker query runs and shows only the selected PC's markers" {
+        $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 60000; $fromMs = $toMs - 60 * 60000
+        $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
+        $res = foreach ($a in @($dash.annotations.list | Where-Object { $_.datasource.type -eq 'influxdb' })) {
+            $mine = Invoke-WtfQuery -Connection $conn -Query (Expand-Query $a.target.query $tf $fromMs $toMs)
+            $theirs = Invoke-WtfQuery -Connection $conn -Query ((Expand-Query $a.target.query $tf $fromMs $toMs) -replace [regex]::Escape("/^$hostName$/"), "/^$otherHost$/")
+            $n = if ($mine.PSObject.Properties['series'] -and $mine.series) { @($mine.series[0].values).Count } else { 0 }
+            $m = if ($theirs.PSObject.Properties['series'] -and $theirs.series) { @($theirs.series[0].values).Count } else { 0 }
+            Assert ($m -eq 1) "'$($a.name)' for $otherHost returned $m rows (1 planted)"
+            Assert ($a.name -notin 'Configuration changes', 'Benchmark sessions', 'Benchmark start and stop', 'PC off or asleep' -or $n -ge 1) "'$($a.name)' found no marker for $hostName (one was planted)"
+            if ($a.target.timeEndColumn -and $n) {
+                $cols = @($mine.series[0].columns)
+                Assert ($cols -contains $a.target.timeEndColumn) "'$($a.name)' does not return its end column $($a.target.timeEndColumn)"
+            }
+            "$($a.name) $n"
+        }
+        ($res -join ', ') + "; 1 each for $otherHost"
     }
     $null = Test-Step "InfluxDB $v.x: install verification counts only this collector's data" {
         # The fixture PC has HWiNFO data and Telegraf statistics, but not from a wintelefluxana

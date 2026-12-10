@@ -78,7 +78,7 @@ the prompt (the sessions are saved in your profile); another administrator accou
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
 itself. When it ends, a notification shows the result line (FPS, GPU temperature, length), unless a
-game is full screen. Results appear on the dashboard as purple markers, and in
+game is full screen. The session appears on the dashboard as a purple region, and its results in
 `Get-Benchmark.ps1` / `Compare-Benchmark.ps1`.
 
 **Restarts and crashes:** the session is a file in `%LOCALAPPDATA%\wintelefluxana\benchmarks`
@@ -130,7 +130,7 @@ can run the installer yourself from an elevated PowerShell.
 | Instead of | Use |
 |---|---|
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
-| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana |
+| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install) or your Grafana (the tray has the link once the install knows your Grafana's address: **Settings...** or `-GrafanaUrl`) |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |

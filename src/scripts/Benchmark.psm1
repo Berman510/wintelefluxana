@@ -112,6 +112,29 @@ function ConvertTo-LocalTime($Value) {
     [datetime]::Parse("$Value", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
 }
 
+function ConvertTo-BenchmarkSpanLine {
+    <#
+    The session as one span for the dashboards: a wtf_benchmark_span point at the session start with
+    its end in time_end (Unix milliseconds), which Grafana draws as a shaded region. A session cut
+    short by a Windows restart ends at the restart (restartedAt); the downtime span covers the rest.
+    Same tags and timestamp every time, so sending it again overwrites it.
+    #>
+    param([Parameter(Mandatory)]$Session)
+    $s = $Session      # read through the helper below
+    $prop = { param($n) $p = $s.PSObject.Properties[$n]; if ($p) { $p.Value } elseif ($s -is [System.Collections.IDictionary] -and $s.Contains($n)) { $s[$n] } }
+    $start = ConvertTo-LocalTime (& $prop 'start')
+    $endValue = & $prop 'restartedAt'; if (-not $endValue) { $endValue = & $prop 'end' }
+    $end = ConvertTo-LocalTime $endValue
+    if ($end -lt $start) { $end = $start }
+    $minutes = ($end - $start).TotalMinutes
+    $length = if ($minutes -ge 120) { '{0:0.#} h' -f ($minutes / 60) } elseif ($minutes -ge 10) { '{0:0} min' -f $minutes } elseif ($minutes -ge 1) { '{0:0.#} min' -f $minutes } else { '{0:0} s' -f ($end - $start).TotalSeconds }
+    $status = "$(& $prop 'status')"; $name = "$(& $prop 'name')"
+    ConvertTo-LineProtocol -Measurement 'wtf_benchmark_span' `
+        -Tags ([ordered]@{ host = "$(& $prop 'host')"; benchmark = $name; session = "$(& $prop 'id')"; status = $status }) `
+        -Fields ([ordered]@{ title = "Benchmark: $name"; text = "$name ($status, $length)"; time_end = [long][DateTimeOffset]::new($end.ToUniversalTime()).ToUnixTimeMilliseconds() }) `
+        -Timestamp $start
+}
+
 function New-BenchmarkSessionId([string]$Name, [datetime]$Start) {
     $slug = ($Name -replace '[^A-Za-z0-9]+', '-').Trim('-').ToLower()
     if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40) }
@@ -310,6 +333,6 @@ function Compare-BenchmarkResult {
     }
 }
 
-Export-ModuleMember -Function ConvertTo-LocalTime, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
+Export-ModuleMember -Function ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
     Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess

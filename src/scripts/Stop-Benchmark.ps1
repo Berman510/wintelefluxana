@@ -44,7 +44,7 @@ function Send-Result($Session, $Conn) {
     else { foreach ($p in $Session.results.PSObject.Properties) { $fields[$p.Name] = $p.Value } }
     $line = ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $Session.host; benchmark = $Session.name; session = $Session.id; status = $Session.status }) `
         -Fields $fields -Timestamp (ConvertTo-LocalTime $Session.end)
-    Write-WtfPoint -Connection $Conn -Lines $line
+    Write-WtfPoint -Connection $Conn -Lines @($line, (ConvertTo-BenchmarkSpanLine -Session $Session))
 }
 
 if ($Resync) {
@@ -102,6 +102,9 @@ if ($notes.Count) { $results['notes'] = ($notes -join '; ') }
 
 $s.status = $Status
 $s.end = $end.ToUniversalTime().ToString('o')
+if ($Status -eq 'interrupted' -and $boot -and $boot -gt $start -and $boot -lt $end) {
+    $s | Add-Member -NotePropertyName restartedAt -NotePropertyValue $boot.ToUniversalTime().ToString('o') -Force     # the span ends here
+}
 $s.results = $results
 $s | Add-Member -NotePropertyName synced -NotePropertyValue $false -Force
 $null = Save-BenchmarkSession -Session $s          # the local record is authoritative: saved before InfluxDB

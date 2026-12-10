@@ -46,7 +46,7 @@ function Invoke-InstallWizard {
     $changing = $mode -eq 'change'
     if ($changing) {
         $Current = $Current.Clone(); $s = $Manifest.settings
-        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays') {
+        foreach ($k in 'PresentMon', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl') {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
@@ -144,6 +144,16 @@ function Invoke-InstallWizard {
     $r.CaseDisplay = $shapes[$cd]
 
     # ---- 4. Grafana (remote installs)
+    $grafanaPrompt = {
+        # Optional: only for the tray's dashboard links. Any page of it will do; a proxy sub-path is found by itself.
+        Read-TuiText -Prompt 'Grafana address for the tray''s dashboard links (Enter to skip)' -AllowEmpty -Default $(if ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { '' }) `
+            -Validate { param($v) if (-not $v) { return $null }; try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
+    }
+    if ($mode -eq 'remote' -and $changing) {
+        Write-Host ''; Write-Host ' Grafana' -ForegroundColor Cyan
+        $g = & $grafanaPrompt
+        if ($g) { $r.GrafanaUrl = $g }
+    }
     if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
             @{ Label = 'Import it into my Grafana now'; Description = 'needs a Grafana service-account token (Editor)' },
@@ -154,6 +164,9 @@ function Invoke-InstallWizard {
                 -Validate { param($v) try { $null = Protect-Url $v; $null } catch { $_.Exception.Message } }
             $r.GrafanaToken = Read-TuiText -Prompt 'Grafana service-account token' -Secure
             $r.GrafanaDatasource = Read-TuiText -Prompt 'Name of the InfluxDB datasource in Grafana' -Default $Current.GrafanaDatasource
+        } else {
+            $g = & $grafanaPrompt
+            if ($g) { $r.GrafanaUrl = $g }
         }
     }
 

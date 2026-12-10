@@ -36,12 +36,14 @@ if ($Analyze) {
     $issues = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1 | Where-Object FullName -notmatch '\\(output|\.git)\\' |
         ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings } |
         # Pester: variables set in BeforeDiscovery are used by -TestCases; test data uses fixed computer names
-        # and known throw-away passwords; -TestCases parameters are often only used in test names.
-        Where-Object { -not ($_.ScriptPath -match '\\tests\\' -and $_.RuleName -in 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingComputerNameHardcoded', 'PSAvoidUsingConvertToSecureStringWithPlainText', 'PSReviewUnusedParameter') })
+        # and known throw-away passwords; -TestCases parameters are often only used in test names; a test
+        # runs get.ps1 the way its documentation does (irm | iex).
+        Where-Object { -not ($_.ScriptPath -match '\\tests\\' -and $_.RuleName -in 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingComputerNameHardcoded', 'PSAvoidUsingConvertToSecureStringWithPlainText', 'PSReviewUnusedParameter', 'PSAvoidUsingInvokeExpression') })
     $issues | Sort-Object ScriptName, Line | Format-Table -AutoSize Severity, RuleName, ScriptName, Line, Message | Out-String -Width 220 | Write-Host
-    $errors = @($issues | Where-Object Severity -eq 'Error').Count
-    Write-Host "PSScriptAnalyzer: $($issues.Count) findings, $errors errors"
-    $failed += $errors
+    # Every finding fails the run, warnings included: a passing run has none, so its log needs no reading.
+    # A false positive is suppressed where it occurs, with the reason ([Diagnostics.CodeAnalysis.SuppressMessageAttribute]).
+    Write-Host "PSScriptAnalyzer: $($issues.Count) findings (each one fails the run)"
+    $failed += $issues.Count
 }
 Write-Host "Passed $($r.PassedCount), failed $($r.FailedCount), skipped $($r.SkippedCount)"
 if ($env:GITHUB_STEP_SUMMARY) {
@@ -49,7 +51,7 @@ if ($env:GITHUB_STEP_SUMMARY) {
     $md = New-Object System.Collections.Generic.List[string]
     $md.Add("### Unit tests (PowerShell $($PSVersionTable.PSVersion))"); $md.Add('')
     $md.Add("| Passed | Failed | Skipped | Lint errors |"); $md.Add('|---|---|---|---|')
-    $md.Add("| $($r.PassedCount) | $($r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount) | $($r.SkippedCount) | $(if ($Analyze) { $errors } else { 'not run' }) |")
+    $md.Add("| $($r.PassedCount) | $($r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount) | $($r.SkippedCount) | $(if ($Analyze) { $issues.Count } else { 'not run' }) |")
     foreach ($t in @($r.Failed)) { $md.Add("- FAILED **$($t.ExpandedPath -replace '\|', '/')**: $((("$($t.ErrorRecord[0])" -split "`n")[0]) -replace '\|', '/')") }
     foreach ($t in @($r.Skipped)) { $md.Add("- skipped $($t.ExpandedPath -replace '\|', '/')") }
     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($md -join "`n") -Encoding UTF8

@@ -135,13 +135,19 @@ Describe 'Dashboard markers (annotations)' {
         $dir = Join-Path $TestDrive 'anno'; New-Item -ItemType Directory -Force -Path $dir | Out-Null
         & (Join-Path $Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx4080-intel.json') -OutFile (Join-Path $dir 'dash.json') 6>$null | Out-Null
         $list = @((Get-Content (Join-Path $dir 'dash.json') -Raw | ConvertFrom-Json).annotations.list | Where-Object { $_.datasource.type -eq 'influxdb' })
-        @($list.name) | Should -Be @('Windows crash events', 'Configuration changes', 'Benchmark sessions', 'Collection paused')
+        @($list.name) | Should -Be @('Windows crash events', 'Configuration changes', 'Benchmark sessions', 'Benchmark start and stop', 'PC off or asleep', 'Collection paused')
         foreach ($a in $list) {
             $a.target.query | Should -Be $a.query -Because $a.name
             $a.target.rawQuery | Should -BeTrue -Because "$($a.name): without it the backend builds a query from empty builder fields"
             $a.target.textColumn | Should -Be "$($a.textColumn)"
             $a.target.tagsColumn | Should -Be "$($a.tagsColumn)"
+            $a.query | Should -Match ([regex]::Escape('"host" =~ /^$host$/')) -Because "$($a.name): with several PCs on one server, a dashboard shows only the selected PC's markers"
         }
+        # Spans are drawn as regions: Grafana needs the end column.
+        foreach ($n in 'Benchmark sessions', 'PC off or asleep', 'Collection paused') {
+            ($list | Where-Object name -eq $n).target.timeEndColumn | Should -Be 'time_end' -Because $n
+        }
+        ($list | Where-Object name -eq 'Benchmark start and stop').enable | Should -BeFalse -Because 'the span replaces the start and end lines; the old ones stay available'
     }
     It 'opens with a collapsed legend row that explains every marker and links the docs' {
         $dir = Join-Path $TestDrive 'legend'; New-Item -ItemType Directory -Force -Path $dir | Out-Null

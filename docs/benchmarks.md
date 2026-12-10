@@ -34,7 +34,8 @@ Each session stores:
 - its start and end times.
 
 Sessions are kept in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json`. They are also
-written to InfluxDB (`wtf_benchmark`), so they show as markers on the dashboard.
+written to InfluxDB (`wtf_benchmark`), and the session as one span (`wtf_benchmark_span`), drawn as
+a purple region on the dashboard from start to end.
 
 ## Exact or sampled FPS
 
@@ -147,4 +148,5 @@ The comparison warns when:
 ```
 wtf_benchmark,host=<pc>,benchmark=<name>,session=<id>,status=started text="Benchmark started: <name>"
 wtf_benchmark,host=<pc>,benchmark=<name>,session=<id>,status=completed text="...",fps_avg=...,gpu_temp_max_c=...,...
+wtf_benchmark_span,host=<pc>,benchmark=<name>,session=<id>,status=completed title="Benchmark: <name>",text="<name> (completed, 5 min)",time_end=<end, Unix ms>i <start>
 ```
