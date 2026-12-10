@@ -100,6 +100,7 @@ function New-ItFixture {
     $script:lines += ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $otherHost; Source = 'nvlddmkm'; EventID = '153'; Level = '2' }) -Fields ([ordered]@{ Message = 'other PC'; Data_1 = ''; Data_2 = '' }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $otherHost; category = 'fix'; kind = 'manual' }) -Fields ([ordered]@{ title = 'other PC'; text = 'other PC' }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $otherHost; benchmark = 'other'; session = 'o-1'; status = 'completed' }) -Fields ([ordered]@{ text = 'other PC' }) -Timestamp $t
+    $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $otherHost; name = 'other'; id = 'o-1'; status = 'completed'; start = $t.ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-6).ToUniversalTime().ToString('o') })
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_collection_pause' -Tags ([ordered]@{ host = $otherHost; scope = 'remote' }) -Fields ([ordered]@{ title = 'Collection paused'; text = 'other PC'; time_end = [long]$tEnd }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $otherHost; kind = 'sleep' }) -Fields ([ordered]@{ title = 'Asleep'; text = 'other PC'; time_end = [long]$tEnd }) -Timestamp $t
     # This PC's spans: a benchmark (as Stop-Benchmark.ps1 sends it) and a downtime.
