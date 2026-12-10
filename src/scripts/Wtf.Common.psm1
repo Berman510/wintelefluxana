@@ -4,6 +4,11 @@
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:AdminSids = @('S-1-5-18', 'S-1-5-32-544')     # LocalSystem, BUILTIN\Administrators
+# Functions of a module read preference variables from the module and the global scope, not from the
+# script that calls them: a script started with & (as get.ps1 starts install.ps1) gets a progress bar
+# here, which makes Invoke-WebRequest and Expand-Archive in Windows PowerShell 5.1 many times slower
+# (Grafana: 3 min instead of 4 s to download, 2 min instead of 27 s to extract).
+$ProgressPreference = 'SilentlyContinue'
 
 # ------------------------------------------------------------------ version
 function Get-WtfVersion {
