@@ -491,26 +491,27 @@ $ds = Get-DsRef
 $annotations = @(
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
         query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
-        textColumn = 'Message'; tagsColumn = 'Source,EventID' }
+        textColumn = 'win_eventlog.Message'; tagsColumn = 'win_eventlog.Source,win_eventlog.EventID' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'blue'; name = 'Configuration changes'
         query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF"
-        titleColumn = 'wtf_annotation.title'; textColumn = 'text'; tagsColumn = 'category' }
+        titleColumn = 'wtf_annotation.title'; textColumn = 'wtf_annotation.text'; tagsColumn = 'wtf_annotation.category' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
         query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TF"
-        titleColumn = 'wtf_benchmark_span.title'; textColumn = 'text'; tagsColumn = 'benchmark,status'; timeEndColumn = 'wtf_benchmark_span.time_end' }
+        titleColumn = 'wtf_benchmark_span.title'; textColumn = 'wtf_benchmark_span.text'; tagsColumn = 'wtf_benchmark_span.benchmark,wtf_benchmark_span.status'; timeEndColumn = 'wtf_benchmark_span.time_end' }
     [ordered]@{ datasource = $ds; enable = $false; hide = $false; iconColor = 'purple'; name = 'Benchmark start and stop'
         query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
-        textColumn = 'text'; tagsColumn = 'benchmark,status' }
+        textColumn = 'wtf_benchmark.text'; tagsColumn = 'wtf_benchmark.benchmark,wtf_benchmark.status' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#5c6b7a'; name = 'PC off or asleep'
         query = "SELECT ""title"", ""text"", ""time_end"", ""kind"" FROM ""wtf_downtime"" WHERE $TF"
-        titleColumn = 'wtf_downtime.title'; textColumn = 'text'; tagsColumn = 'kind'; timeEndColumn = 'wtf_downtime.time_end' }
+        titleColumn = 'wtf_downtime.title'; textColumn = 'wtf_downtime.text'; tagsColumn = 'wtf_downtime.kind'; timeEndColumn = 'wtf_downtime.time_end' }
     [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#8e8e8e'; name = 'Collection paused'
         query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF"
-        titleColumn = 'wtf_collection_pause.title'; textColumn = 'text'; timeEndColumn = 'wtf_collection_pause.time_end' }
+        titleColumn = 'wtf_collection_pause.title'; textColumn = 'wtf_collection_pause.text'; timeEndColumn = 'wtf_collection_pause.time_end' }
 )
 # Column names: Grafana 13's InfluxDB plugin (grafana-influxdb-datasource, src/response_parser.ts) names each column of
-# an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly (textColumn and
-# tagsColumn by "contains"), so those two carry the full name; with a bare "time_end" every region was drawn as a line.
+# an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly, textColumn and
+# tagsColumn by "contains" (tags first). So every mapping carries the full name: with a bare "time_end" every region
+# was drawn as a line, and the tag "benchmark" is contained in every "wtf_benchmark_span.*" column, text and end included.
 # Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
 # top-level query/textColumn/tagsColumn only when a `target` exists without a query, so without
 # this no marker is drawn. Same shape as the plugin's own conversion, plus rawQuery (otherwise the

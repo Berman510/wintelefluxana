@@ -423,15 +423,16 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             if (-not $frames.Count -or -not $frames[0].data.values[0].Count) { "$($a.name) 0"; continue }
             $names = @($frames | ForEach-Object { $_.schema.name })
             $cols = @('Time') + $names
-            $timeEnd = 0; $title = 0
+            $timeEnd = 0; $title = 0; $text = 0
             for ($c = 1; $c -lt $cols.Count; $c++) {
                 $n = $cols[$c]
                 if ($a.target.titleColumn -and $n -ceq $a.target.titleColumn) { $title = $c; continue }
                 if (@("$($a.target.tagsColumn)".Replace(' ', '').Split(',') | Where-Object { $_ -and $n.Contains($_) }).Count) { continue }
-                if ($a.target.textColumn -and $n.Contains($a.target.textColumn)) { continue }
+                if ($a.target.textColumn -and $n.Contains($a.target.textColumn)) { $text = $c; continue }
                 if ($a.target.timeEndColumn -and $n -ceq $a.target.timeEndColumn) { $timeEnd = $c; continue }
             }
             if ($a.target.titleColumn) { Assert ($title -gt 0) "'$($a.name)': title column '$($a.target.titleColumn)' matches none of $($names -join ', ')" }
+            if ($a.target.textColumn) { Assert ($text -gt 0) "'$($a.name)': text column '$($a.target.textColumn)' is taken by an earlier rule (a tag?) or matches none of $($names -join ', ')" }
             if ($a.target.timeEndColumn) {
                 Assert ($timeEnd -gt 0) "'$($a.name)': end column '$($a.target.timeEndColumn)' matches none of $($names -join ', '): drawn as a line, not a region"
                 $t0 = [double]$frames[0].data.values[0][0]; $t1 = [double]$frames[$timeEnd - 1].data.values[1][0]

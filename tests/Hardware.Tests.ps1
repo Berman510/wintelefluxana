@@ -152,6 +152,13 @@ Describe 'Dashboard markers (annotations)' {
             $a.target.timeEndColumn | Should -BeExactly "$m.time_end" -Because $n
             $a.target.titleColumn | Should -BeExactly "$m.title" -Because $n
         }
+        # Every mapping by its full name: "contains" on a bare name also matches the measurement's own name.
+        foreach ($a in $list) {
+            $m = [regex]::Match($a.query, 'FROM "([^"]+)"').Groups[1].Value
+            foreach ($c in @($a.target.titleColumn, $a.target.textColumn, $a.target.timeEndColumn) + @("$($a.target.tagsColumn)".Split(','))) {
+                if ($c) { $c | Should -BeLike "$m.*" -Because "$($a.name): '$c'" }
+            }
+        }
         foreach ($a in $list) {
             ([regex]::Matches($a.query, [regex]::Escape('"host" =~ /^$host$/'))).Count | Should -Be 1 -Because "$($a.name): one host filter"
         }
