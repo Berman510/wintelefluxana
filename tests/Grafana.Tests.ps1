@@ -61,6 +61,15 @@ Describe 'Test-GrafanaConnection' {
         $t.CanShare | Should -BeTrue
         @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0 -Because 'the check changes nothing'
     }
+    It 'works with a health reply without a version (hide_version), under strict mode' {
+        # A local install with anonymous viewing hides the version; the check threw there under Set-StrictMode (CI, 1.8.0 work).
+        $r = $script:Healthy.Clone(); $r['GET /api/health'] = @{ Status = 200; Body = @{ database = 'ok' } }
+        New-FakeGrafana $r
+        $t = & { Set-StrictMode -Version Latest; Test-GrafanaConnection (New-TestConnection) }
+        $t.Ok | Should -BeTrue
+        $t.Version | Should -BeNullOrEmpty
+        $t.Identity | Should -Be 'wintelefluxana'
+    }
     It 'an Editor may write dashboards but not share them as public links (Grafana 13.3)' {
         $r = $script:Healthy.Clone(); $r['GET /api/access-control/user/permissions'] = @{ Status = 200; Body = @{ 'dashboards:create' = @('folders:*'); 'dashboards:write' = @('dashboards:*') } }
         New-FakeGrafana $r

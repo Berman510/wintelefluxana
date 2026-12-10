@@ -88,8 +88,11 @@ function Test-GrafanaConnection {
     # CanShare (not needed for Ok): may share a dashboard as a public link, for the case display's kiosk link
     # (permission dashboards.public:write: an org Admin, not an Editor; checked with Grafana 13.3).
     $res = [ordered]@{ Ok = $false; Version = $null; Identity = $null; Role = $null; CanWrite = $false; CanShare = $false; DatasourceUid = $null; Problems = New-Object System.Collections.Generic.List[string] }
+    # Grafana leaves fields out (no version with hide_version, as a local install with anonymous viewing
+    # sets): read every optional one through $prop, which also works under Set-StrictMode.
+    $prop = { param($o, [string]$n) if ($null -ne $o -and $o.PSObject.Properties[$n]) { $o.$n } else { $null } }
     $h = Invoke-GrafanaApi $Connection 'api/health'
-    if ($h.Status -eq 200 -and $h.Data) { $res.Version = "$($h.Data.version)" }
+    if ($h.Status -eq 200 -and $h.Data) { $v = & $prop $h.Data 'version'; if ($v) { $res.Version = "$v" } }
 
     $u = Invoke-GrafanaApi $Connection 'api/user'
     if ($u.Status -in 401, 403) {
@@ -97,7 +100,7 @@ function Test-GrafanaConnection {
         return [pscustomobject]$res
     }
     if ($u.Status -ne 200) { $res.Problems.Add("Grafana answered $($u.Status) for the signed-in account: $(Get-GrafanaErrorText $u)"); return [pscustomobject]$res }
-    $res.Identity = "$($u.Data.login)"
+    $res.Identity = "$(& $prop $u.Data 'login')"
 
     # What it may do: Grafana's own permission list (RBAC, Grafana 9+); the org role where that is missing.
     $p = Invoke-GrafanaApi $Connection 'api/access-control/user/permissions'
@@ -109,7 +112,7 @@ function Test-GrafanaConnection {
     } else {
         $o = Invoke-GrafanaApi $Connection 'api/user/orgs'
         $org = if ($o.Status -eq 200) { @($o.Data) | Select-Object -First 1 } else { $null }
-        $res.Role = if ($org) { "$($org.role)" } else { $null }
+        $res.Role = if ($org) { "$(& $prop $org 'role')" } else { $null }
         $res.CanWrite = $res.Role -in 'Editor', 'Admin'
         $res.CanShare = $res.Role -eq 'Admin'
         if (-not $res.CanWrite) { $res.Problems.Add("'$($res.Identity)' has the role '$($res.Role)'; creating dashboards needs Editor or Admin.") }
@@ -119,8 +122,8 @@ function Test-GrafanaConnection {
     $f = Invoke-GrafanaApi $Connection 'api/frontend/settings'
     if ($f.Status -eq 200 -and $f.Data -and $f.Data.PSObject.Properties['datasources']) {
         $ds = $f.Data.datasources.PSObject.Properties | Where-Object { $_.Name -eq $Datasource } | Select-Object -First 1
-        if ($ds -and "$($ds.Value.type)" -match 'influx') { $res.DatasourceUid = "$($ds.Value.uid)" }
-        elseif ($ds) { $res.Problems.Add("The datasource '$Datasource' is $($ds.Value.type), not InfluxDB.") }
+        if ($ds -and "$(& $prop $ds.Value 'type')" -match 'influx') { $res.DatasourceUid = "$(& $prop $ds.Value 'uid')" }
+        elseif ($ds) { $res.Problems.Add("The datasource '$Datasource' is $(& $prop $ds.Value 'type'), not InfluxDB.") }
         else { $res.Problems.Add("No InfluxDB datasource named '$Datasource' that '$($res.Identity)' may use (create it, or give its name with -GrafanaDatasource).") }
     } else { $res.Problems.Add("Could not list the datasources '$($res.Identity)' may use: $(Get-GrafanaErrorText $f)") }
 
