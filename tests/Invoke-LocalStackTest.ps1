@@ -157,11 +157,16 @@ try {
         Assert ((Publish-KioskDashboard $c -CaseDisplay $case -HostName 'LS-TEST-PC' -Gpu "$gpu" -DatasourceUid $check.DatasourceUid -Version '0.0.0').Url -eq $k.Url) 'the kiosk link changed on the next run'
         # Provisioned from a file: an edit saved in Grafana survives a new file (Keep), and Replace takes the new one.
         $target = Join-Path $work 'data\grafana\dashboards\wintelefluxana-case.json'
-        Copy-Item $case $target -Force
-        $uid = (Get-Content $case -Raw | ConvertFrom-Json).uid
+        # The install already provisioned this uid: wait for THIS file (a marker in it), or the edit below races the
+        # provisioner's reload of the copy and is overwritten (seen in CI).
+        $marker = "test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $cj = Get-Content $case -Raw | ConvertFrom-Json; $cj.description = $marker
+        [IO.File]::WriteAllText($target, ($cj | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
+        $uid = $cj.uid
         $live = { $r = Invoke-GrafanaApi $c "api/dashboards/uid/$uid"; if ($r.Status -eq 200) { $r.Data.dashboard } }
-        $deadline = (Get-Date).AddSeconds(90); while (-not (& $live) -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
-        Assert ([bool](& $live)) 'Grafana did not load the provisioned file within 90 s'
+        $loaded = { $d = & $live; $d -and $d.PSObject.Properties['description'] -and $d.description -eq $marker }
+        $deadline = (Get-Date).AddSeconds(90); while (-not (& $loaded) -and (Get-Date) -lt $deadline) { Start-Sleep 3 }
+        Assert (& $loaded) 'Grafana did not load the provisioned file within 90 s'
         $x = & $live; $x.panels[0].title = 'Mine'
         $null = Invoke-GrafanaApi $c 'api/dashboards/db' -Method POST -Body @{ dashboard = $x; overwrite = $true; message = 'my edit' }
         $newFile = Join-Path $work 'case-new.json'; $n = Get-Content $case -Raw | ConvertFrom-Json; $n.description = 'next version'
