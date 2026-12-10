@@ -449,8 +449,10 @@ if ($Grafana -and $conns.ContainsKey('1')) {
     $null = Test-Step 'Grafana: import-dashboard.ps1 checks first, then keeps, copies or replaces a dashboard edited in Grafana' -If ([bool]$gImported) -Body {
         Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
         $imp = Join-Path $repo 'src\import-dashboard.ps1'
-        $post = { param($d, $m) $null = Invoke-RestMethod -Method Post "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ dashboard = $d; overwrite = $true; message = $m } | ConvertTo-Json -Depth 100 -Compress))) }
-        $live = { (Invoke-RestMethod "$gurl/api/dashboards/uid/it-edits" -Headers $gh).dashboard }
+        # Read and save as a browser would, in UTF-8: Windows PowerShell's Invoke-RestMethod decodes Grafana's replies
+        # (no charset) as Latin-1, and saving that back garbles the legend's emoji, which is a real edit.
+        $post = { param($d, $m) $r = Invoke-GrafanaApi $c 'api/dashboards/db' -Method POST -Body @{ dashboard = $d; overwrite = $true; message = $m }; Assert ($r.Status -eq 200) "save: $($r.Text)" }
+        $live = { (Invoke-GrafanaApi $c 'api/dashboards/uid/it-edits').Data.dashboard }
         $file = Join-Path $env:TEMP "wtf-it-edits-$gport.json"
         $d = $dash | ConvertTo-Json -Depth 100 | ConvertFrom-Json; $d.uid = 'it-edits'; $d.title = 'IT edits'
         [IO.File]::WriteAllText($file, ($d | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
