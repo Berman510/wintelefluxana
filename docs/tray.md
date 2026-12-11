@@ -211,8 +211,11 @@ mean and the max of each reading per 10 seconds up to 1 hour, per minute up to 6
 up to 24 hours (the longest window). Everything else is exported as recorded. An export stops at:
 a million rows per measurement, 3000 HWiNFO series (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
 in all, 10 minutes per query, 45 minutes in all, and 3 GB free disk (1 GB while it runs). One export
-runs at a time. On a PC with about 450 HWiNFO readings and InfluxDB on a Home Assistant box, 10
-minutes took about 4 minutes and made a 5 MB ZIP.
+runs at a time. On a PC with about 450 HWiNFO readings and InfluxDB 1.x on a Home Assistant box,
+a shareable export took about 20 seconds and used about 240 MB of memory for each of these
+windows: 10 minutes (266,000 HWiNFO rows, 27 MB from InfluxDB, 3.5 MB ZIP), 1 hour (163,000 rows of
+10 s means and maxima, 2.3 MB ZIP) and 6 hours (140,000 rows of 1-minute means and maxima, 3.9 MB
+ZIP). The work folder holds at most one measurement's download at a time.
 
 ### Where it is kept
 
