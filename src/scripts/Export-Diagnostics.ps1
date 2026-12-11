@@ -70,7 +70,7 @@ try {
     # ---- what to redact: names, and drive serials as Windows and HWiNFO each report them
     $words = @()
     if ($Redact) {
-        $words = @(Get-DiagnosticsRedactWords -HostName $HostName -Connection $conn -Start $Start -End $End)
+        $words = @(Get-DiagnosticsRedactWords -HostName $HostName -Connection $conn)
     }
 
     # ---- the incident report for the window (findings, events, changes, coverage)

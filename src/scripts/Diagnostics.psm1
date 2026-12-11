@@ -161,7 +161,7 @@ function Get-DiagnosticsRedactWords {
     The words to redact: the PC and user names, and drive serial numbers as Windows reports them and as HWiNFO
     names them (in the install's hardware profile, and in the sensor names stored for this PC).
     #>
-    param([Parameter(Mandatory)][string]$HostName, $Connection, [datetime]$Start, [datetime]$End)
+    param([Parameter(Mandatory)][string]$HostName, $Connection)
     $sensors = @()
     try {
         $m = Read-WtfManifest
