@@ -15,6 +15,9 @@ For after you add or change hardware (a GPU, a Thermal Grizzly WireView, a fan c
          in the wintelefluxana folder. Without a saved token, this says which files to import.
      A dashboard edited in Grafana is not replaced without asking (-DashboardUpdate, as install.ps1).
 
+Exit codes: 0 done; 3 done, but the dashboards are to be imported by hand (no saved Grafana token);
+anything else failed.
+
 The tray's "Rescan hardware..." runs this. Run it from an elevated PowerShell in the setup folder
 (C:\Program Files\wintelefluxana\setup). One thing needs the full upgrade: starting or stopping
 nvidia-smi collection when an NVIDIA GPU arrives or leaves; this says so when it is the case.
@@ -120,7 +123,7 @@ try {
             Step 'Done: import the dashboards'
             Info "No saved Grafana token for this install: import $(@($files.Dashboard, $files.Overview) -join ' and ') in Grafana (Dashboards > New > Import),"
             Info 'or give a token once: .\install.ps1 -Upgrade -GrafanaUrl <address> -GrafanaToken (Read-Host -AsSecureString ''Token''), kept for next time.'
-            exit 0
+            exit 3      # done, with something to do (Invoke-TrayAction.ps1 keeps the tray's window open)
         }
         Step "Sending the dashboards to Grafana at $(Protect-Url $url)"
         $t = New-Object Security.SecureString; foreach ($ch in "$($saved.token)".ToCharArray()) { $t.AppendChar($ch) }; $t.MakeReadOnly()

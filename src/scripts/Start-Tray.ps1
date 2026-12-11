@@ -312,8 +312,12 @@ function Start-Installer([string[]]$Arguments, [string]$Script = 'install.ps1') 
         return
     }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    # Through Invoke-TrayAction.ps1: the window closes by itself when the script worked, and stays open when
+    # it failed or has something to read. A setup folder from before it keeps the window open (-NoExit).
+    $action = Join-Path $setup 'scripts\Invoke-TrayAction.ps1'
+    $run = if (Test-Path -LiteralPath $action) { @('-File', "`"$action`"", '-Script', $Script) } else { @('-NoExit', '-File', "`"$installer`"") }
     try {
-        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"") + $Arguments)
+        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass') + $run + $Arguments)
     } catch [ComponentModel.Win32Exception] { Write-Verbose 'UAC prompt cancelled' }
 }
 
