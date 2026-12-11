@@ -319,6 +319,9 @@ try {
         Assert (@($all | Where-Object { $_.id -in 361, 362, 363 }).Count -eq 3) "WireView row: $(($all | Where-Object { $_.id -ge 361 -and $_.id -le 369 } | ForEach-Object title) -join ', ')"
         Assert (-not @($titles | Where-Object { $_ -like 'Thermal Grizzly*' }).Count) 'the WireView went to Other devices instead of its own row'
         Assert ((Get-Content (Join-Path $dataDir 'hardware-profile.json') -Raw) -match 'Acme FlowMeter X') 'the installed profile copy was not updated'
+        # What it wrote in the setup folder is admin-only, so the tray still runs that folder.
+        $trayProblem = Find-TrayPathProblem -Path $setupDir
+        Assert (-not $trayProblem) "the tray would refuse the setup folder: $trayProblem"
         $after = (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId).StartTime
         Assert ($after -eq $before) 'the collector was restarted'
         'WireView and an unknown device found with no flag: WireView row and Other devices panels; collector untouched'

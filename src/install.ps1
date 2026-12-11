@@ -525,7 +525,9 @@ try {
     }
 
     Step 'Hardware profile'
-    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+    # Admin-only when it is in the setup folder the tray runs elevated (Initialize-OutputDirectory); again at the end.
+    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
+    if ($why) { throw "Cannot protect ${OutputDir}: $why" }
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
     if ($ProfilePath) {
         $null = Read-HardwareProfile -Path $ProfilePath      # validates (throws a readable error)
@@ -563,6 +565,7 @@ try {
     $caseFile = Join-Path $OutputDir 'case-display.json'
 
     if ($GenerateOnly) {
+        $null = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
         Step 'Done (generate only)'
         Info "Files are in $OutputDir. Nothing was installed, started or written to InfluxDB."
         exit 0
@@ -1017,6 +1020,8 @@ try {
         Info "            for a screen in the case: .\scripts\Register-CaseDisplay.ps1 -Screen <n>$(if (-not $Tray) { " -Url '$kioskUrl'" }) (docs/dashboard.md#kiosk-mode-setup)"
     } }
 
+    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
+    if ($why) { Write-Warning "The generated files in $OutputDir could not be made administrators-only: $why" }
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
     Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"

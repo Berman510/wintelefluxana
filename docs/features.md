@@ -179,7 +179,7 @@ Optional hardware integration for the **Thermal Grizzly WireView Pro II**, when 
 - Fan header duty.
 - Optional pin-current alert; `-WireView` retains panels before a device is detected.
 
-WireView sensor naming support is implemented, but physical-device validation remains outstanding. Only one application can access the device's COM port at a time. Monitoring is informational, not an electrical safety guarantee or a substitute for the device's own protection.
+Checked with a real WireView Pro II on HWiNFO 8.61: it is found with no flag, its data is collected as soon as HWiNFO sees it, and every one of its readings has a panel. Only one application can access the device's COM port at a time. Monitoring is informational, not an electrical safety guarantee or a substitute for the device's own protection.
 
 See [Customization](customization.md#thermal-grizzly-wireview-pro-ii), [Dashboard guide](dashboard.md) and [Alerting](alerting.md).
 

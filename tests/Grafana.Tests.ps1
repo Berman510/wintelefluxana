@@ -439,6 +439,25 @@ Describe 'Rescanning hardware' {
             Test-Path "$dir\case-display.json" | Should -BeTrue
         } finally { Remove-Item $dir -Recurse -Force }
     }
+    It 'fills every WireView panel from a real WireView Pro II''s readings, with no flag' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-wv-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        try {
+            # The reading names HWiNFO 8.61 gives a real WireView Pro II (tests\fixtures\wireview-pro-ii-readings.json).
+            $wv = Get-Content (Join-Path $script:Repo 'tests\fixtures\wireview-pro-ii-readings.json') -Raw | ConvertFrom-Json
+            $p = Get-Content (Join-Path $script:Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json') -Raw | ConvertFrom-Json
+            $p.Readings = @($p.Readings) + @($wv)
+            [IO.File]::WriteAllText("$dir\p.json", ($p | ConvertTo-Json -Depth 20))
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath "$dir\p.json" -OutFile "$dir\d.json" 6>$null | Out-Null
+            $all = @((Get-Content "$dir\d.json" -Raw | ConvertFrom-Json).panels | ForEach-Object { $_; if ($_.PSObject.Properties['panels']) { $_.panels } })
+            @($all | Where-Object { $_.id -ge 361 -and $_.id -le 368 }).Count | Should -Be 8
+            @($all | Where-Object { $_.id -ge 2001 -and $_.id -lt 3000 -and $_.title -like '*WireView*' }) | Should -BeNullOrEmpty -Because 'the WireView has its own row'
+            # Every reading is drawn by a panel of the row: each WireView query's reading pattern, by field.
+            $pats = @($all | Where-Object { $_.id -ge 361 -and $_.id -le 368 } | ForEach-Object { $_.targets } | ForEach-Object {
+                    if ($_.query -match 'SELECT \w+\("(\w+)"\).*"readingName" =~ /(.+?)/ GROUP') { [pscustomobject]@{ Field = $Matches[1]; Rx = $Matches[2] } } })
+            $missed = @($wv | Where-Object { $r = $_; -not @($pats | Where-Object { $_.Field -eq $r.Field -and $r.Reading -match $_.Rx }).Count } | ForEach-Object Reading | Select-Object -Unique)
+            $missed | Should -BeNullOrEmpty
+        } finally { Remove-Item $dir -Recurse -Force }
+    }
     It 'gives a device no panel is made for panels of its own, by kind of reading, and leaves known ones to their rows' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-other-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
         try {

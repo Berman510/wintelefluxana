@@ -322,6 +322,47 @@ Describe 'Protected install directory' {
         Test-AdminOnlyAcl -Path $dir -Explain | Should -Match '^owned by '
     }
 }
+Describe 'Generated files in the setup folder' {
+    # In C:\Program Files, CREATOR OWNER gives whoever creates a folder full control of it: an install or rescan
+    # writing setup\output made it writable by the signed-in user, and the tray refused the setup folder.
+    BeforeAll {
+        $script:root = Join-Path ([IO.Path]::GetTempPath()) ('wtf-out-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+        $script:me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    }
+    AfterAll {
+        & icacls.exe $script:root /grant "*$($script:me):(OI)(CI)F" /T /C /Q | Out-Null
+        Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'makes the output folder and every file in it admin-only, owned by Administrators, before and after writing (needs admin)' -Skip:(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        # The setup folder as it was found on a real PC: the user has full control through inheritance, and owns what they wrote.
+        $setup = Join-Path $script:root 'setup'; $out = Join-Path $setup 'output'
+        New-Item -ItemType Directory -Force -Path $out | Out-Null
+        & icacls.exe $script:root /grant "*$($script:me):(OI)(CI)F" /Q | Out-Null
+        Set-Content -LiteralPath (Join-Path $out 'dashboard.json') -Value '{}'
+        & icacls.exe $out /setowner "*$($script:me)" /T /C /Q | Out-Null
+        Test-AdminOnlyAcl -Path $out | Should -BeFalse -Because 'the starting state is the one the tray refused'
+
+        Initialize-OutputDirectory -Path $out -InstallRoot $script:root | Should -BeNullOrEmpty
+        Test-AdminOnlyAcl -Path $out | Should -BeTrue
+        Test-AdminOnlyAcl -Path (Join-Path $out 'dashboard.json') | Should -BeTrue
+
+        # A file written afterwards is owned by its writer until the call after the last write.
+        Set-Content -LiteralPath (Join-Path $out 'overview.json') -Value '{}'
+        & icacls.exe (Join-Path $out 'overview.json') /setowner "*$($script:me)" /C /Q | Out-Null
+        Test-AdminOnlyAcl -Path (Join-Path $out 'overview.json') | Should -BeFalse
+        Initialize-OutputDirectory -Path $out -InstallRoot $script:root | Should -BeNullOrEmpty
+        Test-AdminOnlyAcl -Path (Join-Path $out 'overview.json') | Should -BeTrue
+    }
+    It 'only creates a folder outside the install (an -OutputDir of your own), leaving its permissions alone' {
+        $mine = Join-Path ([IO.Path]::GetTempPath()) ('wtf-mine-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            Initialize-OutputDirectory -Path $mine -InstallRoot $script:root | Should -BeNullOrEmpty
+            Test-Path -LiteralPath $mine | Should -BeTrue
+            (Get-Acl -LiteralPath $mine).AreAccessRulesProtected | Should -BeFalse
+        } finally { Remove-Item -LiteralPath $mine -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 Describe 'Deletion never follows junctions or links' {
     # Everything happens inside a temporary folder: "outside" is a sibling folder that must survive.
     BeforeEach {
