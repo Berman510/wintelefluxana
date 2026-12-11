@@ -52,6 +52,7 @@ dashboard itself, with a short how-to and links to these guides.
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
 | **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
 | **Storage** | Drive temperatures, system-drive I/O, SMART health. |
+| **Other devices (found by HWiNFO)** | Any device HWiNFO reports that no row above is made for (a fan or pump controller, a flow meter, VRM or chipset sensors, an embedded controller, a battery, an add-on nobody has written panels for): one panel per device and kind of reading (temperatures, power, voltages, currents, clocks, load, other), straight from the hardware scan. A new device shows up here after **Rescan hardware...**, with no flag. Fans are in **Fans & pumps**. |
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
 
@@ -242,8 +243,8 @@ them), each dashboard has the panels for its own hardware, and installing anothe
 removes any. The shared **All PCs** overview shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
 dashboards. The **All PCs** menu at the top of every one of them opens the others. They all go to a
-`wintelefluxana` folder. After a hardware change, **Update for new hardware...** in the
-[tray](tray.md) (or `install.ps1 -Upgrade`) rebuilds this PC's dashboard
+`wintelefluxana` folder. After a hardware change, **Rescan hardware...** in the
+[tray](tray.md) (or `rescan-hardware.ps1`) rebuilds this PC's dashboard
 ([sending it](installation.md#4-import-the-dashboard)).
 
 **A local install** (`-Local`, Grafana on the PC) has one dashboard with the **Host** dropdown,

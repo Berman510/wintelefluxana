@@ -41,14 +41,17 @@ yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
 The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
-**Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...**, **Update for new hardware...** and **Exit**. Double-click
+**Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
-**Update for new hardware...** is for after you add or change hardware (a GPU, a WireView Pro II):
-it asks first, then runs `install.ps1 -Upgrade` as administrator (a UAC prompt) from the setup
-folder. That discovers the hardware again, updates the collector with the same settings, and
-rebuilds this PC's dashboard. With your own Grafana, the dashboard is sent there when the install
-has a saved token (given once with `-GrafanaToken`); otherwise the window says which file to import
+**Rescan hardware...** is for after you add, remove or change hardware (a GPU, a WireView Pro II,
+a fan controller, a drive): it asks first, then runs `rescan-hardware.ps1` as administrator (a UAC
+prompt) from the setup folder. That reads HWiNFO's sensors again, lists the devices that came or
+went, and rebuilds this PC's dashboards with the install's settings: the panels of every device
+found, with no flag for any of them (one no panel is made for appears under **Other devices**). The
+collector is not touched: it already sends every HWiNFO sensor. A local install's Grafana gets the
+new dashboards straight away; with your own Grafana they are sent there when the install has a
+saved token (given once with `-GrafanaToken`), otherwise the window says which files to import
 ([how](installation.md#4-import-the-dashboard)).
 
 ## Pausing collection
@@ -151,7 +154,7 @@ can run the installer yourself from an elevated PowerShell.
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
 | Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
-| Update for new hardware | `.\install.ps1 -Upgrade` from an elevated PowerShell in the setup folder |
+| Rescan hardware | `.\rescan-hardware.ps1` from an elevated PowerShell in the setup folder |
 
 ## Security
 

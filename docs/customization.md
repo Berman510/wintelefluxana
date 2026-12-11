@@ -74,8 +74,9 @@ HWiNFO64 reads the WireView Pro II over USB with no extra setup, so its data flo
 sees it. Close the Thermal Grizzly WireView app (and anything else using its COM port): only one
 program can hold the device, and HWiNFO's readings stop updating while another one has it.
 
-The **GPU power connector** row appears once a profile contains a WireView sensor; `-WireView` adds
-it before that. The panels select readings by type and keyword (currents/voltages/power with "Pin"
+The **GPU power connector** row appears once a profile contains a WireView sensor: plug it in,
+start HWiNFO, then **Rescan hardware...** in the tray (or `rescan-hardware.ps1`), with no flag.
+`-WireView` only adds the row before the device is there. The panels select readings by type and keyword (currents/voltages/power with "Pin"
 or "Total", every temperature, fault/alarm flags); adjust the `3b.` section of
 `scripts/New-Dashboard.ps1` if your readings are named differently.
 

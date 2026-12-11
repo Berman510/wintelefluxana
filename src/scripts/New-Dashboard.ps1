@@ -408,6 +408,37 @@ TS 605 'Fans & pumps (RPM)' 'Every fan/pump HWiNFO reports (motherboard headers,
     Q "SELECT mean(""fan"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object Field -eq 'fan'))
 ) 'rpm' 0 $null 'green:0'
 
+# ======================================================================== 6b. OTHER DEVICES
+# Any HWiNFO device no panel above is made for (a fan or pump controller, a VRM or chipset sensor, an EC, a battery, a
+# device nobody has written panels for yet) gets panels of its own: one per kind of reading, from what the profile
+# found. So new hardware appears after a rescan without a flag. Fans are in "Fans & pumps" already; Network and WHEA
+# have their own panels.
+$RX_COVERED = '^d?GPU \[#\d+\]: |^CPU \[#\d+\]: |' + $MB.Rx + '|^System: |^Memory Timings$|^DDR\d DIMM |^DIMM Temperature Sensor$|' +
+    '^S\.M\.A\.R\.T\.: |^Drive: |(?i)wireview|^PresentMon|^Network: |^Windows Hardware Errors'
+$KINDS = @(
+    @{ Field = 'temp'; Title = 'temperatures'; Unit = 'celsius'; Agg = 'max' }
+    @{ Field = 'power'; Title = 'power'; Unit = 'watt'; Agg = 'max' }
+    @{ Field = 'volt'; Title = 'voltages'; Unit = 'volt'; Agg = 'mean' }
+    @{ Field = 'current'; Title = 'currents'; Unit = 'amp'; Agg = 'max' }
+    @{ Field = 'clock'; Title = 'clocks'; Unit = 'rotmhz'; Agg = 'mean' }
+    @{ Field = 'usage'; Title = 'load'; Unit = 'percent'; Agg = 'mean' }
+    @{ Field = 'other'; Title = 'other readings'; Unit = 'none'; Agg = 'mean' }
+)
+$otherIds = @(); $nextId = 2001
+$otherSensors = @($Readings | Where-Object { $_.Sensor -notmatch $RX_COVERED } | ForEach-Object { $_.Sensor } | Select-Object -Unique | Sort-Object)
+foreach ($s in $otherSensors) {
+    foreach ($k in $KINDS) {
+        $rs = @($Readings | Where-Object { $_.Sensor -eq $s -and $_.Field -eq $k.Field })
+        if (-not $rs.Count -or $otherIds.Count -ge 40) { continue }
+        # One unit for "other" readings (flow, level, a count) when they share it; otherwise none.
+        $units = @($rs | ForEach-Object { "$($_.Unit)" } | Select-Object -Unique)
+        $unit = if ($k.Field -ne 'other') { $k.Unit } elseif ($units.Count -eq 1 -and $units[0]) { "suffix: $($units[0])" } else { 'none' }
+        $q = "SELECT $($k.Agg)(""$($k.Field)"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" = '$($s.Replace('\', '\\').Replace("'", "\'"))' GROUP BY time(`$__interval), ""readingName"" fill(null)"
+        TS $nextId "${s}: $($k.Title)" "Every $($k.Title) reading HWiNFO reports for $s ($($k.Agg) per interval). Found by the hardware scan; no panel is made for this device otherwise." @(Q $q '$tag_readingName') $unit
+        $otherIds += $nextId; $nextId++
+    }
+}
+
 # ======================================================================== 7. STORAGE
 TS 701 'SSD temperatures' 'NVMe/SATA drive temperatures (peak per interval). Most NVMe drives throttle around 70-80 C.' @(
     Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" =~ /^(S\.M\.A\.R\.T\.|Drive): / AND ""readingName"" =~ /^Drive Temperature( \d)?$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object { $_.Sensor -match '^(S\.M\.A\.R\.T\.|Drive): ' -and $_.Reading -match '^Drive Temperature' }))
@@ -541,6 +572,7 @@ $layout = @(
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }
     @{ Title = 'Storage'; Lines = @(, @(@(701, 8, 7), @(702, 8, 7), @(703, 8, 7))) }
+    @{ Title = 'Other devices (found by HWiNFO)'; Lines = @(for ($i = 0; $i -lt $otherIds.Count; $i += 2) { , @($otherIds[$i..([Math]::Min($i + 1, $otherIds.Count - 1))] | ForEach-Object { , @($_, 12, 8) }) }) }
     @{ Title = 'Network - was it lag or the PC?'; Lines = @(@(@(1101, 18, 8), @(1104, 6, 8)), @(@(1102, 18, 6), @(1103, 6, 6))) }
     @{ Title = 'Windows Event Log & configuration changes'; Lines = @(@(, @(801, 24, 11)), @(, @(802, 24, 7))) }
     @{ Title = 'Benchmark sessions'; Lines = @(, @(, @(803, 24, 8))) }

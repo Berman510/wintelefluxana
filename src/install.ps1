@@ -149,6 +149,7 @@ Import-Module (Join-Path $Scripts 'LocalStack.psm1') -Force
 Import-Module (Join-Path $Scripts 'HWiNFO.Setup.psm1') -Force
 Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force      # Get-PcDashboardUid
+Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force        # New-WtfDashboardSet (also rescan-hardware.ps1)
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
@@ -553,20 +554,13 @@ try {
     # earlier exact results stay visible after it is turned off (set again below if setting it up fails).
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
-    $newDashboard = {
-        param([bool]$Exact)
-        $pcArg = if ($perPc) { @{ HostName = $pcHost } } else { @{} }
-        & (Join-Path $Scripts 'New-Dashboard.ps1') -ProfilePath $dashProfiles -OutFile (Join-Path $OutputDir 'dashboard.json') -Title $DashboardTitle -Uid $DashboardUid `
-            -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$Exact -Datasource $GrafanaDatasource -HwinfoInterval $HwinfoInterval @pcArg
-    }
-    & $newDashboard ($useCapture -or $wasCapture)
+    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $PresentMon
+        Datasource = $GrafanaDatasource; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
+    if ($perPc) { $dashArgs.HostName = $pcHost }
+    $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
+    $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture)
     $overviewFile = Join-Path $OutputDir 'overview.json'
-    if ($perPc) { & (Join-Path $Scripts 'New-OverviewDashboard.ps1') -OutFile $overviewFile -Datasource $GrafanaDatasource }
-    elseif (Test-Path -LiteralPath $overviewFile) { Remove-Item -LiteralPath $overviewFile -Force }
     $caseFile = Join-Path $OutputDir 'case-display.json'
-    if ($CaseDisplay -ne 'None') {
-        & (Join-Path $Scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $dashProfiles -OutFile $caseFile -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $GrafanaDatasource
-    } elseif (Test-Path -LiteralPath $caseFile) { Remove-Item -LiteralPath $caseFile -Force }
 
     if ($GenerateOnly) {
         Step 'Done (generate only)'
