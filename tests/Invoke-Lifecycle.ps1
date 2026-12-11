@@ -175,7 +175,14 @@ try {
         foreach ($sf in 'Watch-ConfigChanges.ps1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Assert (Test-Path (Join-Path $installDir $sf)) "$sf not installed" }
         $m = Read-WtfManifest -Path $manifest
         Assert ($m -and @($m.services | ForEach-Object { $_.name }) -contains $svc) 'manifest missing or without the service'
-        "exit $code"
+        # A remote install: this PC's own dashboard (host fixed) and the All PCs overview, ready to import.
+        $pcDash = Get-Content (Join-Path $work 'out\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pcUid = 'wintelefluxana-pc-' + ([Net.Dns]::GetHostName().ToLowerInvariant() -replace '[^a-z0-9-]', '-')
+        $pcUid = $pcUid.Substring(0, [Math]::Min(40, $pcUid.Length))
+        $hv = $pcDash.templating.list | Where-Object name -eq 'host'
+        Assert ($pcDash.uid -eq $pcUid -and $m.dashboardUid -eq $pcUid -and $hv.type -eq 'constant' -and $hv.query -eq [Net.Dns]::GetHostName()) "dashboard: uid $($pcDash.uid) (manifest $($m.dashboardUid)), host $($hv.type) '$($hv.query)'"
+        Assert ((Get-Content (Join-Path $work 'out\overview.json') -Raw | ConvertFrom-Json).uid -eq 'wintelefluxana-overview') 'no All PCs overview'
+        "exit $code; this PC's own dashboard $pcUid and the All PCs overview"
     }
     Test-Step 'the service delivers its own metrics to InfluxDB' {
         $deadline = (Get-Date).AddSeconds(90); $n = 0

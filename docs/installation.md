@@ -380,9 +380,17 @@ Preview first, without changing anything:
 
 ## 4. Import the dashboard
 
+With your own Grafana (a remote install), each PC has **its own dashboard**, built from its own
+hardware: `output\dashboard.json`, named after the PC (uid `wintelefluxana-pc-<name>`), with no
+Host dropdown and no panels for hardware it lacks. Next to it, `output\overview.json` is the
+shared **All PCs** overview: every PC side by side (when it last sent data, temperatures, load,
+power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
+folder in Grafana (created when missing). Installing another PC adds its own dashboard and never
+changes this one. A local install has one PC and its own Grafana: one dashboard, as before.
+
 Pick one:
 
-- **Grafana UI:** Dashboards > New > Import > upload `output\dashboard.json`.
+- **Grafana UI:** Dashboards > New > Import > upload `output\dashboard.json`, then `output\overview.json`.
 - **API** (a service-account token or a user with the Editor role):
 
   ```powershell
@@ -392,6 +400,18 @@ Pick one:
 
   Or pass `-GrafanaUrl` and `-GrafanaToken` (or `-GrafanaCredential`) to `install.ps1`, or answer
   "Send it to my Grafana now" in the questions, so it is sent in the same run.
+
+**After a hardware change** (a new GPU, a WireView), run `.\install.ps1 -Upgrade` in
+`C:\Program Files\wintelefluxana\setup`, or use **Update for new hardware...** in the
+[tray](tray.md): the hardware is discovered again and this PC's dashboard rebuilt. It is sent to
+Grafana when the install has a saved token: a token given once with `-GrafanaToken` is kept for
+that Grafana (`C:\ProgramData\wintelefluxana\grafana-token.json`, administrators only;
+`-ForgetGrafanaToken` deletes it, uninstalling removes it). A user name and password are never kept.
+
+**Coming from 1.8 or earlier**, where all PCs shared one dashboard (`wintelefluxana-gaming`): the
+first upgrade that sends to Grafana keeps that dashboard, with any edits, and adds "(replaced by one
+dashboard per PC: see All PCs)" to its title. Delete it when you no longer need it. A tray link to
+it is moved to this PC's dashboard.
 
 **Checked first.** Before anything is installed, the installer checks that Grafana answers, that
 it accepts the token or password, that the account may create and change dashboards, and that it
@@ -542,7 +562,7 @@ Other useful parameters:
 | `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
-| `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send the dashboards to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). Neither credential is stored. |
+| `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send this PC's dashboard and the All PCs overview to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). A token is kept (administrators only) for later upgrades and the tray's refresh; a password never. `-ForgetGrafanaToken` deletes the kept token. |
 | `-Tray` [`-TrayUser <account>`] | The [tray icon](tray.md) for the account signed in at the console (or the one given). On by default for a new install when someone is signed in; `-Tray:$false` leaves it out or removes it. Upgrades keep the choice. |
 | `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |

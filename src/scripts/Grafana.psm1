@@ -364,6 +364,48 @@ function New-GrafanaServiceAccountToken {
     $s = New-Object Security.SecureString; foreach ($ch in "$($t.Data.key)".ToCharArray()) { $s.AppendChar($ch) }; $s.MakeReadOnly(); $s
 }
 
+function Initialize-GrafanaFolder {
+    <#
+    .SYNOPSIS
+    The folder wintelefluxana's dashboards go to (uid and title "wintelefluxana"), created when missing, so
+    they do not crowd Grafana's dashboard list. Returns its uid, or $null when it cannot be made (the
+    dashboards then go to Grafana's top level, with a warning).
+    #>
+    param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana', [string]$Title = 'wintelefluxana')
+    $g = Invoke-GrafanaApi $Connection "api/folders/$Uid"
+    if ($g.Status -eq 200) { return $Uid }
+    if ($g.Status -eq 404) {
+        $c = Invoke-GrafanaApi $Connection 'api/folders' -Method POST -Body @{ uid = $Uid; title = $Title }
+        if ($c.Status -eq 200) { return $Uid }
+        Write-Warning "Could not create the Grafana folder '$Title' ($(Get-GrafanaErrorText $c)): the dashboards go to the top level."
+        return $null
+    }
+    Write-Warning "Could not look up the Grafana folder '$Title' ($(Get-GrafanaErrorText $g)): the dashboards go to the top level."
+    $null
+}
+
+function Set-GrafanaDashboardReplaced {
+    <#
+    .SYNOPSIS
+    Marks the shared dashboard of earlier versions (one for every PC) as replaced by the per-PC dashboards:
+    only its title changes, so it is kept with any edits made to it, and it stays in its folder. Returns
+    $true when it was renamed now, $false when it is missing or already marked.
+    #>
+    param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana-gaming', [string]$Version = (Get-WtfVersion))
+    $mark = ' (replaced by one dashboard per PC: see All PCs)'
+    $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid"
+    if ($d.Status -ne 200 -or -not $d.Data.dashboard) { return $false }
+    $dash = $d.Data.dashboard
+    if ("$($dash.title)".EndsWith($mark)) { return $false }
+    $dash.title = "$($dash.title)$mark"
+    $folder = if ($d.Data.meta -and $d.Data.meta.PSObject.Properties['folderUid']) { "$($d.Data.meta.folderUid)" } else { $null }
+    $body = [ordered]@{ dashboard = $dash; overwrite = $true; message = "wintelefluxana ${Version}: replaced by one dashboard per PC" }
+    if ($folder) { $body.folderUid = $folder }
+    $r = Invoke-GrafanaApi $Connection 'api/dashboards/db' -Method POST -Body $body
+    if ($r.Status -ne 200) { throw "Could not mark the shared dashboard '$Uid' as replaced: $(Get-GrafanaErrorText $r)" }
+    $true
+}
+
 function Get-KioskDashboardUid([Parameter(Mandatory)][string]$HostName) {
     # One kiosk dashboard per PC (several PCs can share a Grafana); Grafana uids are at most 40 characters.
     $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-')
@@ -393,4 +435,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

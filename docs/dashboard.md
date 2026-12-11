@@ -232,12 +232,27 @@ NVIDIA cards, even at idle; it is drawn in blue and is not a problem.
 
 ## Multiple PCs and GPUs
 
-Every PC writes with its own `host` tag (the Windows computer name), so data never mixes. Pick the
-PC in the **Host** dropdown and, on PCs with several GPUs, the GPU in the **GPU** dropdown.
+Every PC writes with its own `host` tag (the Windows computer name), so data never mixes.
 
-The dashboard uses generic sensor patterns, so one dashboard serves every PC. Only **which panels
-are kept** depends on hardware: a panel is kept if any of the profiles it was generated from has
-the readings it needs. Build it from all your PCs:
+**Your own Grafana (remote installs): one dashboard per PC.** Each install builds its PC's own
+dashboard from that PC's hardware ("Gaming PC Health & Performance: *PC name*", uid
+`wintelefluxana-pc-<name>`): the PC is fixed (no Host dropdown), and every panel is one this PC's
+hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a WireView on one of
+them), each dashboard has the panels for its own hardware, and installing another PC never
+removes any. The shared **All PCs** overview shows every PC side by side: when each last sent data,
+CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
+dashboards. The **All PCs** menu at the top of every one of them opens the others. They all go to a
+`wintelefluxana` folder. After a hardware change, **Update for new hardware...** in the
+[tray](tray.md) (or `install.ps1 -Upgrade`) rebuilds this PC's dashboard
+([sending it](installation.md#4-import-the-dashboard)).
+
+**A local install** (`-Local`, Grafana on the PC) has one dashboard with the **Host** dropdown,
+built from that PC.
+
+On PCs with several GPUs, pick the GPU in the **GPU** dropdown.
+
+**Building a dashboard by hand.** A query is kept if any of the profiles it was built from has the
+readings it needs. One shared dashboard for several PCs (as before 1.9.0) needs all their profiles:
 
 ```powershell
 # profiles for every PC that has sent data in the last 30 minutes, straight from InfluxDB
@@ -245,8 +260,9 @@ the readings it needs. Build it from all your PCs:
 .\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
 ```
 
-Or pass `-ExtraProfiles pc2.json` to `install.ps1`, or use `-NoPrune` to keep every panel.
-`-Redact` on the profile scripts replaces drive serial numbers and computer names, for sharing.
+Or `-NoPrune` to keep every panel. `.\scripts\New-Dashboard.ps1 -HostName <PC>` makes a PC's own
+dashboard, and `.\scripts\New-OverviewDashboard.ps1` the All PCs overview. `-Redact` on the profile
+scripts replaces drive serial numbers and computer names, for sharing.
 
 ## Data reference
 

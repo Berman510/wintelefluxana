@@ -149,6 +149,7 @@ $miBenchCancel.Visible = $false
 Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
 $null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings window (administrator)
+$null = Add-Item 'Update for new hardware...' { Update-Hardware }      # discover the hardware again, update this PC's dashboard
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
@@ -287,7 +288,17 @@ function Test-UpdateDue {
 }
 
 # ---------------------------------------------------------------- settings: the installed installer, elevated
-function Open-Settings {
+function Open-Settings { Start-Installer @('-ChangeSettings') }
+
+function Update-Hardware {
+    $ok = [Windows.Forms.MessageBox]::Show(("Detects this PC's hardware again (for example after adding a GPU or a WireView), then updates " +
+        "the collector and this PC's dashboard: an upgrade with the same settings, as administrator. Collection stops for a few seconds.`n`n" +
+        "With a shared Grafana, the dashboard is sent there when the install has a saved Grafana token; otherwise the window says which file to import."),
+        'wintelefluxana', 'OKCancel', 'Information')
+    if ($ok -eq 'OK') { Start-Installer @('-Upgrade') }
+}
+
+function Start-Installer([string[]]$Arguments) {
     $setup = if ($script:settings) { $script:settings.SetupDir } else { $null }
     $why = if (-not $setup) { 'no installer folder is recorded' } else {
         [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::WaitCursor
@@ -296,13 +307,13 @@ function Open-Settings {
     $installer = if ($setup) { Join-Path $setup 'install.ps1' } else { $null }
     if (-not $why -and -not (Test-Path -LiteralPath $installer)) { $why = "$installer is missing" }
     if ($why) {
-        Show-Message ("Settings cannot be opened from here: $why.`n`nTo change settings, open PowerShell as administrator and run install.ps1 again " +
+        Show-Message ("The installer cannot be started from here: $why.`n`nTo change settings, open PowerShell as administrator and run install.ps1 again " +
             "(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.") 'Warning'
         return
     }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     try {
-        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"", '-ChangeSettings')
+        Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $setup -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$installer`"") + $Arguments)
     } catch [ComponentModel.Win32Exception] { Write-Verbose 'UAC prompt cancelled' }
 }
 

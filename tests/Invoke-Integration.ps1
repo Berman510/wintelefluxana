@@ -127,7 +127,12 @@ $casePath = Join-Path $WorkDir 'case-display.json'
 & (Join-Path $repo 'src\scripts\New-CaseDisplayDashboard.ps1') -ProfilePath $profilePath -OutFile $casePath -PresentMon | Out-Null
 $targets = @($targets) + @(foreach ($p in @((Get-Content -LiteralPath $casePath -Raw -Encoding UTF8 | ConvertFrom-Json).panels)) {
     foreach ($t in $p.targets) { [pscustomobject]@{ Panel = 5000 + $p.id; Title = "case display: $($p.title)"; RefId = $t.refId; Query = $t.query; Format = $t.resultFormat } } })
-Write-Host "Dashboard: $($targets.Count) queries (with the case display)"
+# The All PCs overview (panel ids + 6000): one line per PC, so it must show this PC's data too.
+$overviewPath = Join-Path $WorkDir 'overview.json'
+& (Join-Path $repo 'src\scripts\New-OverviewDashboard.ps1') -OutFile $overviewPath | Out-Null
+$targets = @($targets) + @(foreach ($p in @((Get-Content -LiteralPath $overviewPath -Raw -Encoding UTF8 | ConvertFrom-Json).panels)) {
+    if ($p.PSObject.Properties['targets']) { foreach ($t in $p.targets) { [pscustomobject]@{ Panel = 6000 + $p.id; Title = "All PCs: $($p.title)"; RefId = $t.refId; Query = $t.query; Format = $t.resultFormat } } } })
+Write-Host "Dashboard: $($targets.Count) queries (with the case display and the All PCs overview)"
 $gpuRegex = [regex]::Escape('dGPU [#0]')
 function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toMs) {
     # As Grafana: the browser fills in ${__from}/${__to} (the dashboard time range, epoch ms) and the variables; the backend $timeFilter.
@@ -135,7 +140,7 @@ function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toM
         -replace '/\^\$host\$/', "/^$hostName$/"
 }
 # Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
-$mustHaveData = @(1001, 301, 401, 801, 802, 803, 5001, 5002, 5004, 5005, 5006, 5007)   # 500x: case display tiles
+$mustHaveData = @(1001, 301, 401, 801, 802, 803, 5001, 5002, 5004, 5005, 5006, 5007, 6002, 6003, 6010, 6011, 6012, 6013, 6014, 6015)   # 500x: case display tiles, 60xx: All PCs
 
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
@@ -485,6 +490,43 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         Assert ($msgs -contains 'my panel') 'the edit is not in the version history'
         Remove-Item -LiteralPath $file -Force
         "wrong token and Viewer refused before sending; time range alone not an edit; Keep, Copy (it-edits-new) and Replace (edit kept in history)"
+    }
+    $null = Test-Step 'Grafana: per-PC dashboards: each PC''s own and the All PCs overview go to the wintelefluxana folder, link each other, and the old shared one is marked replaced' -If ([bool]$gImported) -Body {
+        Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
+        Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force
+        $c = New-GrafanaConnection -Url $gurl -Credential (New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force))
+        # The shared dashboard of earlier versions, as an earlier install sent it.
+        $old = $dash | ConvertTo-Json -Depth 100 | ConvertFrom-Json; $old.uid = 'wintelefluxana-gaming'; $old.title = 'Gaming PC Health & Performance'
+        $null = Publish-GrafanaDashboard $c -Dashboard $old -Version '1.8.1' -Overwrite
+        $files = foreach ($h in $hostName, $otherHost) {
+            $f = Join-Path $WorkDir "pc-$h.json"
+            & (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $f -HostName $h | Out-Null; $f
+        }
+        $sent = @(& (Join-Path $repo 'src\import-dashboard.ps1') -Connection $c -DashboardPath (@($files) + $overviewPath) -DashboardUpdate Copy 6>$null)
+        Assert ($sent.Count -eq 3 -and -not @($sent | Where-Object Action -ne 'Created').Count) "sent: $(($sent | ForEach-Object { "$($_.Uid) $($_.Action)" }) -join ', ')"
+        # Each one's own record says where it is (the search index may lag behind a save).
+        $want = @('wintelefluxana-overview', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost))
+        $where = @(foreach ($u in $want) { "$u=$((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).meta.folderUid)" })
+        Assert (-not @($where | Where-Object { $_ -notlike '*=wintelefluxana' }).Count) "folders: $($where -join ', ')"
+        # The menu and the overview's list find the dashboards by tag: the overview and both PCs.
+        # Windows PowerShell returns a JSON array as one object: unrolled before counting.
+        $tagged = 0
+        for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | Where-Object { $_.uid }).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
+        if ($tagged -ne 3) {
+            $found = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object uid)
+            $saved = @(foreach ($u in $want) { "$u [$(((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).dashboard.tags) -join ',')]" })
+            $all = @((Invoke-RestMethod "$gurl/api/search?type=dash-db&limit=500" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object { "$($_.uid) [$($_.tags -join ',')]" })
+            throw "$tagged dashboards with the tag after 10 s: found $($found -join ', '); saved tags: $($saved -join '; '); search sees: $($all -join '; ')"
+        }
+        # Each PC's dashboard shows only that PC: the host is fixed, as saved in Grafana.
+        $mine = (Invoke-RestMethod "$gurl/api/dashboards/uid/$(Get-PcDashboardUid $otherHost)" -Headers $gh).dashboard
+        $hv = $mine.templating.list | Where-Object name -eq 'host'
+        Assert ($hv.type -eq 'constant' -and $hv.query -eq $otherHost) "host variable: $($hv | ConvertTo-Json -Compress)"
+        Assert (Set-GrafanaDashboardReplaced $c) 'the shared dashboard was not marked'
+        Assert (-not (Set-GrafanaDashboardReplaced $c)) 'marked twice'
+        $o = (Invoke-RestMethod "$gurl/api/dashboards/uid/wintelefluxana-gaming" -Headers $gh).dashboard
+        Assert ($o.title -like '*(replaced by one dashboard per PC*' -and @($o.panels).Count -eq @($dash.panels).Count) "shared: '$($o.title)'"
+        "folder holds the overview and 2 PCs (host fixed in each), 3 found by tag; the shared one kept and marked replaced once"
     }
     $null = Test-Step 'Grafana: kiosk link: the case display fixed to one PC opens and shows its data without a session' -If ([bool]$gImported) -Body {
         Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force

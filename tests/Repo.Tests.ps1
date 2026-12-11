@@ -202,7 +202,7 @@ Describe 'Install options survive upgrade and repair' {
             Force = 'action'; GenerateOnly = 'mode'; Validate = 'mode'; Upgrade = 'mode'; Repair = 'mode'; Interactive = 'UI'; ChangeSettings = 'UI'; NonInteractive = 'UI'
             OutputDir = 'where generated files go this run'; SkipVerify = 'this run'; VerifyTimeoutSec = 'this run'; MigrateLegacy = 'one-time migration'; KeepLegacy = 'one-time migration'
             Password = 'secret: kept in the service environment, never in the manifest'; Token = 'secret'; ReadUsername = 'verification only'; ReadPassword = 'secret'; ReadToken = 'secret'
-            GrafanaToken = 'secret'; GrafanaCredential = 'secret'; DashboardUpdate = 'a choice for this run''s dashboard import'; GrafanaAdminPassword = 'secret'; GrafanaUrl = 'dashboard import target this run'
+            GrafanaToken = 'secret'; GrafanaCredential = 'secret'; ForgetGrafanaToken = 'an action for this run (deletes the saved token)'; DashboardUpdate = 'a choice for this run''s dashboard import'; GrafanaAdminPassword = 'secret'; GrafanaUrl = 'dashboard import target this run'
             ProfilePath = 'repair reuses the installed profile; upgrade re-detects hardware'; ExtraProfiles = 'dashboard merge input this run'
             TelegrafVersion = 'recorded, not restored: upgrade moves to the pinned version'; AllowUnpinnedTelegraf = 'goes with -TelegrafVersion'
             CaCertificate = 'restored from the installed copy (special case)'; Local = 'restored from the manifest mode'

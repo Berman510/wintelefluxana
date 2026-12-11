@@ -26,6 +26,7 @@ for future hardening (see the [roadmap](roadmap.md)).
 - Error messages are scrubbed of the secret before printing; the install manifest refuses credential fields.
 - URLs with embedded credentials (`http://user:pw@host`) are rejected.
 - The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start, then removed from it. With `-GrafanaAnonymous` and no password given, a generated one is kept in `grafana\admin-password.txt` (admin-only).
+- A Grafana token given with `-GrafanaToken` (your own Grafana) is kept with the Grafana address it was given for, in `grafana-token.json` (admin-only), so upgrades and the tray's **Update for new hardware...** can send this PC's dashboard. It is used only for that address, never read by the tray (which runs the installer elevated), deleted by `-ForgetGrafanaToken` and by uninstalling. Give a service-account token with the Editor role: it can be revoked in Grafana and does nothing else. A user name and password (`-GrafanaCredential`) are never kept.
 - **Grafana's datasource account limits what every Grafana user can do with InfluxDB**, not only what the panels show: any user who can query (an anonymous viewer too) can send their own InfluxQL through it. The `-Local` datasource therefore uses a READ-only InfluxDB account (generated, in `influxdb\credentials.json`, admin-only). For your own Grafana, connect the datasource with a read-only account as well (`setup-influxdb.ps1` offers one), never with Telegraf's write account or an admin.
 
 ## Network
@@ -109,6 +110,7 @@ the signature.
 | `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
+| `C:\ProgramData\wintelefluxana\grafana-token.json` | the Grafana token given with `-GrafanaToken`, and its Grafana address (remote installs) | SYSTEM + Administrators only |
 | `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |

@@ -9,6 +9,11 @@ patterns (e.g. "^d?GPU \[#n\]:", "^CPU \[#0\]:") instead of model names, and eve
 filtered by the selected host (and GPU). One dashboard therefore serves every PC that reports
 to the database.
 
+With -HostName, it is that PC's own dashboard (install.ps1 makes one per PC for a shared Grafana):
+the host is fixed (no Host dropdown), the uid comes from the name (Get-PcDashboardUid) unless -Uid is
+given, the title ends with the name, and a menu links the All PCs overview
+(New-OverviewDashboard.ps1) and the other PCs' dashboards.
+
 Profiles only decide which panels/queries to keep: a query is kept if ANY of the given profiles
 has a matching reading. Pass the profiles of all your PCs (-ProfilePath a.json, b.json, or
 scripts\Get-ProfileFromInflux.ps1 -AllHosts), or -NoPrune, so a panel needed by one PC is not
@@ -28,6 +33,7 @@ param(
     [Parameter(Mandatory)][string]$OutFile,
     [string]$Title = 'Gaming PC Health & Performance',
     [string]$Uid   = 'wintelefluxana-gaming',
+    [string]$HostName,       # this PC's own dashboard: the host fixed to this Telegraf host tag
     [switch]$NoPrune,
     [switch]$WireView,       # keep the WireView panels even if no profile has seen one yet
     [switch]$PresentMon,     # keep the gaming panels even if no profile has PresentMon data
@@ -576,13 +582,18 @@ foreach ($an in $annotations) {
     $an.target = [ordered]@{ refId = 'Anno'; query = $an.query; rawQuery = $true; queryType = 'tags'; fromAnnotations = $true
         textColumn = "$($an.textColumn)"; tagsColumn = "$($an.tagsColumn)"; titleColumn = "$($an.titleColumn)"; timeEndColumn = "$($an.timeEndColumn)"; name = $an.name }
 }
+$tags = @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana')
+$links = @()
+if ($HostName) {
+    if (-not $PSBoundParameters.ContainsKey('Uid')) { $Uid = Get-PcDashboardUid $HostName }
+    $Title = "${Title}: $HostName"; $tags += Get-PcDashboardTag; $links = @(New-PcDashboardLink)
+}
 $variables = @(
     (New-DatasourceVariable $Datasource)
-    (New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"')
+    $(if ($HostName) { New-ConstantVariable 'host' $HostName } else { New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"' })
     (New-QueryVariable 'gpu' 'GPU' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "sensorName" WHERE "host" =~ /^$host$/ AND "sensorName" =~ /^d?GPU \[#[0-9]+\]: /' '/^(d?GPU \[#[0-9]+\]):/' -Refresh 2)
 )
-$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations $annotations `
-    -Tags @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana') `
+$dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations $annotations -Tags $tags -Links $links `
     -Description ('Gaming PC health, performance and troubleshooting (HWiNFO64 + Telegraf + InfluxDB, wintelefluxana). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', '))
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null
 [IO.File]::WriteAllText($OutFile, ($dash | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
