@@ -149,6 +149,8 @@ try {
                 Remove-Folder (Join-Path $installRoot 'presentmon.previous') @($installRoot) 'frame capture kept by an unfinished upgrade'
             }
             if ($dataRoot) { Remove-Folder (Join-Path $dataRoot 'captures') @($dataRoot) 'raw benchmark frame captures' }
+            if ($dataRoot) { Remove-Folder (Join-Path $dataRoot 'diagnostics') @($dataRoot) 'diagnostics exports (copies in your own exports folder stay)' }
+            if ($dataRoot) { Remove-Folder (Join-Path $dataRoot 'incidents') @($dataRoot) 'incident reports' }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             if ((Test-Path -LiteralPath $installRoot) -and -not (Get-ChildItem -LiteralPath $installRoot -Force)) { Remove-Folder $installRoot $null 'empty program folder' }
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.

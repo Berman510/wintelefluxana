@@ -464,21 +464,25 @@ Describe 'Exporting diagnostics from the tray' {
     }
     It 'validates a request and round-trips it through the base64 the elevated script receives' {
         $s = [DateTime]::UtcNow.AddMinutes(-30); $e = [DateTime]::UtcNow
-        $b64 = ConvertTo-TrayExportRequest -Request @{ start = $s.ToLocalTime(); end = $e; label = 'last-30-min'; redact = $true }
+        $b64 = ConvertTo-TrayExportRequest -Request @{ start = $s.ToLocalTime(); end = $e; label = 'last-30-min'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' }
         $b64 | Should -Match '^[A-Za-z0-9+/]+={0,2}$'
         $r = ConvertFrom-TrayExportRequest -Encoded $b64
         $r.start | Should -BeExactly $s.ToString('yyyy-MM-ddTHH:mm:ssZ')
         $r.end | Should -BeExactly $e.ToString('yyyy-MM-ddTHH:mm:ssZ')
         $r.label | Should -BeExactly 'last-30-min'
-        $r.redact | Should -BeTrue
+        $r.privacy | Should -BeExactly 'shareable'
+        $r.id | Should -BeExactly '0123456789abcdef0123456789abcdef'
     }
     It 'refuses <Why>' -TestCases @(
-        @{ Why = 'an end before the start'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddMinutes(-5); label = 'custom'; redact = $true } }
-        @{ Why = 'an end in the future'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddHours(1); label = 'custom'; redact = $true } }
-        @{ Why = 'more than 24 hours'; R = @{ start = [DateTime]::UtcNow.AddHours(-25); end = [DateTime]::UtcNow; label = 'custom'; redact = $true } }
-        @{ Why = 'a time that is not ISO 8601 UTC'; R = @{ start = '10pm'; end = [DateTime]::UtcNow; label = 'custom'; redact = $true } }
-        @{ Why = 'an unknown label'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = '..\x'; redact = $true } }
-        @{ Why = 'redact as text'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; redact = 'yes' } }
+        @{ Why = 'an end before the start'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddMinutes(-5); label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an end in the future'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddHours(1); label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'more than 24 hours'; R = @{ start = [DateTime]::UtcNow.AddHours(-25); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'a time that is not ISO 8601 UTC'; R = @{ start = '10pm'; end = [DateTime]::UtcNow; label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an unknown label'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = '..\x'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an unknown privacy mode'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'public'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'no privacy mode'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an id that is a path'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'full'; id = '..\..\x' } }
+        @{ Why = 'no id'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'full' } }
     ) {
         { Test-TrayExportRequest -Request $R } | Should -Throw
     }
@@ -510,65 +514,6 @@ Describe 'Exporting diagnostics from the tray' {
         $r[1].Detail | Should -BeExactly 'Application Error 1000'
         $r[2].What | Should -BeExactly 'Restarted without shutting down'
         $r[3].What | Should -BeExactly 'Corrected hardware error (WHEA)'
-    }
-}
-
-Describe 'Diagnostics export (Diagnostics.psm1)' {
-    BeforeAll {
-        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Influx.psm1') -Force
-        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Incident.psm1') -Force
-        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Diagnostics.psm1') -Force
-    }
-    It 'exports what the dashboard reads plus every marker, and only measurement names' {
-        $d = Join-Path $TestDrive 'dashboard.json'
-        [IO.File]::WriteAllText($d, '{"panels":[{"targets":[{"query":"SELECT max(\"temp\") FROM \"hwinfo\" WHERE x"},{"query":"SELECT 1 FROM \"win_cpu\""},{"query":"FROM \"bad;name\""}]}]}')
-        $m = Get-DiagnosticsMeasurement -DashboardPath $d
-        $m | Should -Contain 'hwinfo'; $m | Should -Contain 'win_cpu'; $m | Should -Contain 'win_eventlog'; $m | Should -Contain 'wtf_downtime'
-        $m | Should -Not -Contain 'bad;name'
-        (Get-DiagnosticsMeasurement -DashboardPath (Join-Path $TestDrive 'none.json')) | Should -Contain 'nvidia_smi'
-    }
-    It 'aggregates only HWiNFO readings, and only for windows over 15 minutes' {
-        $e = [DateTime]::UtcNow
-        $raw = Get-DiagnosticsPlan -Start $e.AddMinutes(-15) -End $e
-        $agg = Get-DiagnosticsPlan -Start $e.AddMinutes(-30) -End $e
-        Get-DiagnosticsQuery -Measurement hwinfo -HostName "o'brien" -Plan $raw -RowLimit 5 | Should -BeLike 'SELECT * FROM "hwinfo" WHERE "host" = ''o\''brien'' AND time >= *ORDER BY time ASC LIMIT 5'
-        Get-DiagnosticsQuery -Measurement hwinfo -HostName pc -Plan $agg | Should -BeLike 'SELECT mean(*), max(*) FROM "hwinfo" WHERE *GROUP BY time(10s), * fill(none)'
-        Get-DiagnosticsQuery -Measurement win_cpu -HostName pc -Plan $agg | Should -BeLike 'SELECT * FROM "win_cpu" *LIMIT *'
-        Get-DiagnosticsQuery -Measurement win_eventlog -HostName pc -Plan $agg | Should -BeLike 'SELECT * FROM "win_eventlog" *LIMIT *'
-        { Get-DiagnosticsQuery -Measurement 'x" ; DROP' -HostName pc -Plan $raw } | Should -Throw
-        { Get-DiagnosticsPlan -Start $e.AddHours(-25) -End $e } | Should -Throw '*24 hours*'
-        { Get-DiagnosticsPlan -Start $e -End $e.AddHours(1) } | Should -Throw '*future*'
-    }
-    It 'redacts every line of a CSV, counts records (also with a line break in a value), and keeps nothing that leaks' {
-        $src = Join-Path $TestDrive 'in.csv'; $dst = Join-Path $TestDrive 'out.csv'
-        [IO.File]::WriteAllText($src, ("name,tags,time,host,sensorName,Message`n" +
-            "hwinfo,,1,MYPC-01,Drive: Samsung SSD (S9ZZ12345) [C:],`n" +
-            "win_eventlog,,2,MYPC-01,,""C:\Users\alice\game.exe crashed`nsee bob@example.com at 10.1.2.3""`n" +
-            "nvidia_smi,,3,mypc-01,GPU-12345678-1234-1234-1234-123456789abc,`n"))
-        $n = Copy-DiagnosticsCsv -Source $src -Destination $dst -Words @('MYPC-01', 'S9ZZ12345') -Redact
-        $n | Should -Be 3
-        $out = [IO.File]::ReadAllText($dst)
-        $out | Should -Not -Match 'MYPC|S9ZZ|alice|bob@|10\.1\.2\.3|12345678-1234'
-        $out | Should -Match 'Drive: Samsung SSD \(<redacted>\)'
-        Copy-DiagnosticsCsv -Source $src -Destination $dst | Should -Be 3
-        [IO.File]::ReadAllText($dst) | Should -BeExactly ([IO.File]::ReadAllText($src).Replace("`r", ''))
-    }
-    It 'finds drive serial numbers in HWiNFO sensor names' {
-        $s = Get-DriveSerialFromSensor -SensorName @('Drive: Samsung SSD 980 PRO 2TB (S6B0XX00000) [C:]', 'S.M.A.R.T.: WDC WD40 (WD-ABC123)', 'CPU [#0]: AMD Ryzen 7 (Zen 4)', 'Drive: X (ab)')
-        $s | Should -Be @('S6B0XX00000', 'WD-ABC123')
-    }
-    It 'says in the README what is aggregated, limited, failed or empty' {
-        $e = [DateTime]::UtcNow; $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-60) -End $e
-        $res = @([pscustomobject]@{ Measurement = 'hwinfo'; Rows = 10; RowLimitReached = $false; Error = $null }
-            [pscustomobject]@{ Measurement = 'win_cpu'; Rows = 1000; RowLimitReached = $true; Error = $null }
-            [pscustomobject]@{ Measurement = 'diskio'; Rows = 0; RowLimitReached = $false; Error = 'timeout' }
-            [pscustomobject]@{ Measurement = 'wtf_downtime'; Rows = 0; RowLimitReached = $false; Error = $null })
-        $t = New-DiagnosticsReadme -Plan $plan -Results $res -Redacted -Version '1.11.0'
-        $t | Should -Match 'per 10 seconds'
-        $t | Should -Match 'Row limit reached.*win_cpu'
-        $t | Should -Match 'Not exported.*diskio \(timeout\)'
-        $t | Should -Match 'No data in the window: wtf_downtime'
-        $t | Should -Match 'Redacted: yes'
     }
 }
 

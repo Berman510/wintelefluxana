@@ -52,7 +52,7 @@ $local = "$($manifest.mode)" -eq 'local'
 $outputDir = Join-Path $PSScriptRoot 'output'
 $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['installRoot']) { "$($manifest.paths.installRoot)" } else { Split-Path -Parent $PSScriptRoot }
 # Admin-only, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
-$why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot
+$why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
 if ($why) { throw "Cannot protect ${outputDir}: $why" }
 try {
     $profileFile = Join-Path $outputDir 'hardware-profile.json'
@@ -144,6 +144,6 @@ try {
     Info "The hardware profile and dashboards are in $outputDir."
 } finally {
     # New files are owned by whoever wrote them: admin-only again, also when the rescan stopped early.
-    $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot
+    $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The files in $outputDir could not be made administrators-only: $why" }
 }

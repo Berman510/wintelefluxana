@@ -11,7 +11,10 @@ recorded around that time and writes a report:
 ```
 
 To find the time, look at the crash markers on the dashboard, or at Windows' Reliability Monitor
-(`perfmon /rel`). The report goes to `output\incidents\` as Markdown and JSON.
+(`perfmon /rel`). The report goes to `%ProgramData%\wintelefluxana\incidents\` as Markdown and JSON
+(admin-only: a report names events, programs and serial numbers), or `-OutDir`. Run from a copy that
+is not installed, it goes to `output\incidents\`. Reports that earlier versions wrote to the setup
+folder (readable by every user) are moved there on upgrade.
 
 To send the data behind it as well (every measurement of the window as CSV, with this report), use
 the tray's **Export diagnostics** > **Around a crash**, or `scripts\Export-Diagnostics.ps1`

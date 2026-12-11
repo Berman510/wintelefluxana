@@ -213,24 +213,5 @@ function Get-BucketCoverage {
     [ordered]@{ coverage_pct = [math]::Round(100 * $seen.Count / $n, 1); intervals_expected = $n; intervals_with_data = $seen.Count; largest_gap_s = [math]::Round($maxRun * $IntervalSec, 1) }
 }
 
-function Find-UnredactedText {
-    <#
-    Leak check for a redacted report: returns what Protect-IncidentText should have removed but is
-    still in $Text (given words, user-profile paths, e-mail and IPv4 addresses, GPU UUIDs).
-    Get-IncidentReport runs it over every file it writes and refuses to keep a leaking one.
-    #>
-    param([AllowEmptyString()][string]$Text, [string[]]$Words = @())
-    if (-not $Text) { return @() }
-    $hits = New-Object System.Collections.Generic.List[string]
-    foreach ($w in ($Words | Where-Object { $_ -and $_.Length -ge 3 })) { if ($Text.IndexOf($w, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hits.Add("word '$w'") } }
-    foreach ($p in @(
-            @{ N = 'user path'; R = '(?i)[A-Z]:\\{1,2}Users\\{1,2}(?!<user>)[^\\\s"'']+' }
-            @{ N = 'e-mail address'; R = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' }
-            @{ N = 'IP address'; R = '\b(?:\d{1,3}\.){3}\d{1,3}\b' }
-            @{ N = 'GPU UUID'; R = '(?i)\bGPU-[0-9a-f]{8}-[0-9a-f-]{27}\b' })) {
-        if ([regex]::IsMatch($Text, $p.R)) { $hits.Add($p.N) }
-    }
-    @($hits)
-}
 
 Export-ModuleMember -Function Get-IncidentEventCategory, Get-IncidentFindings, New-IncidentRedactor, Protect-IncidentText, Find-UnredactedText, Get-BucketCoverage

@@ -488,10 +488,9 @@ $menu.add_Opening({ try { Update-Benchmark } catch { Write-Verbose "$_" } })
 
 # ---------------------------------------------------------------- export diagnostics: Invoke-TrayExport.ps1, elevated
 # The window is chosen here (times read as local time, shown back before anything runs); the export runs
-# elevated, because reading InfluxDB needs the collector's credentials, and writes the ZIP to this
-# user's %LOCALAPPDATA%\wintelefluxana\exports.
+# elevated, because reading InfluxDB needs the collector's credentials, in the admin-only diagnostics folder.
+# This process (not elevated) then copies the checked ZIP to %LOCALAPPDATA%\wintelefluxana\exports.
 $script:exportProc = $null
-$exportOutcome = Join-Path $stateDir 'tray-export.json'
 $exportDir = Join-Path $stateDir 'exports'
 function Show-ExportDialog([string]$From, [string]$To, [string]$Label, [string]$Title) {
     $f = New-Object Windows.Forms.Form
@@ -508,11 +507,15 @@ function Show-ExportDialog([string]$From, [string]$To, [string]$Label, [string]$
     $hint = & $newLabel 'For example: 30 minutes ago, now, yesterday at 10pm, last monday 22:30, 2026-12-08 21:14' -Grey
     $t.Controls.Add($hint); $t.SetColumnSpan($hint, 2)
     $t.Controls.Add($span); $t.SetColumnSpan($span, 2)
-    $redact = New-Object Windows.Forms.CheckBox; $redact.AutoSize = $true; $redact.Checked = $true
-    $redact.Text = 'Remove this PC''s name, your user name and serial numbers (to share it)'
-    $t.Controls.Add($redact); $t.SetColumnSpan($redact, 2)
-    $what = & $newLabel ("Exports the dashboard's measurements for this PC, the Windows events and markers, and an incident report, " +
-        "as one ZIP in your exports folder. Reading InfluxDB needs administrator rights.") -Grey
+    $modes = New-Object Windows.Forms.FlowLayoutPanel; $modes.FlowDirection = 'TopDown'; $modes.AutoSize = $true; $modes.Margin = New-Object Windows.Forms.Padding 0, 6, 0, 0
+    $share = New-Object Windows.Forms.RadioButton; $share.AutoSize = $true; $share.Checked = $true
+    $share.Text = 'Shareable (for a vendor or a forum): hardware telemetry and event IDs; no names, serial numbers, messages or notes'
+    $full = New-Object Windows.Forms.RadioButton; $full.AutoSize = $true
+    $full.Text = 'Full (for your own analysis): everything recorded, with this PC''s name and event messages. Do not post it.'
+    $modes.Controls.Add($share); $modes.Controls.Add($full)
+    $t.Controls.Add($modes); $t.SetColumnSpan($modes, 2)
+    $what = & $newLabel ("Exports this PC's measurements, Windows events and markers, and an incident report, as one ZIP in your exports " +
+        "folder. Reading InfluxDB needs administrator rights. Nothing is uploaded.") -Grey
     $t.Controls.Add($what); $t.SetColumnSpan($what, 2)
     $buttons = New-Object Windows.Forms.FlowLayoutPanel; $buttons.FlowDirection = 'RightToLeft'; $buttons.AutoSize = $true; $buttons.Dock = 'Fill'
     $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'
@@ -537,7 +540,7 @@ function Show-ExportDialog([string]$From, [string]$To, [string]$Label, [string]$
     $script:exportReq = $null
     $f.add_FormClosing({ param($src, $e)
         if ($src.DialogResult -ne 'OK') { return }
-        try { $script:exportReq = Test-TrayExportRequest -Request @{ start = (ConvertFrom-TrayTime -Text $fromBox.Text); end = (ConvertFrom-TrayTime -Text $toBox.Text); label = $Label; redact = $redact.Checked } }
+        try { $script:exportReq = Test-TrayExportRequest -Request @{ start = (ConvertFrom-TrayTime -Text $fromBox.Text); end = (ConvertFrom-TrayTime -Text $toBox.Text); label = $Label; privacy = $(if ($full.Checked) { 'full' } else { 'shareable' }); id = [guid]::NewGuid().ToString('N') } }
         catch { Show-Message $_.Exception.Message 'Warning'; $e.Cancel = $true }
     })
     try { $res = $f.ShowDialog() } finally { $f.Dispose() }
@@ -557,7 +560,7 @@ function Invoke-ExportAction([string]$From, [string]$To, [string]$Label, [string
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req))   # base64: nothing to quote
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
-    $script:exportProc = @{ Process = $p; Started = [DateTime]::UtcNow }
+    $script:exportProc = @{ Process = $p; Started = [DateTime]::UtcNow; Id = $req.id }
     $miExport.Text = 'Exporting diagnostics...'
 }
 function Complete-ExportAction {
@@ -565,23 +568,14 @@ function Complete-ExportAction {
     if (-not $c.Process.HasExited -and ([DateTime]::UtcNow - $c.Started).TotalMinutes -lt 60) { return }
     $script:exportProc = $null
     $miExport.Text = 'Export diagnostics'
-    $o = $null
-    try {
-        if ([IO.File]::Exists($exportOutcome) -and (New-Object IO.FileInfo $exportOutcome).Length -lt 64KB) {
-            $o = [IO.File]::ReadAllText($exportOutcome) | ConvertFrom-Json
-            $at = if ($o.at -is [datetime]) { $o.at.ToUniversalTime() } else { [DateTime]::Parse("$($o.at)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
-            if ($at -lt $c.Started.AddSeconds(-5)) { $o = $null }      # an older outcome
-        }
-    } catch { $o = $null }
-    if (-not $o) { return }                                       # cancelled, or the window says why
-    if (-not $o.ok) { return }                                    # the window shows the error and waits
-    # Only a ZIP in this user's exports folder is shown.
-    $path = "$($o.path)"
-    $inside = $path -and [IO.Path]::GetExtension($path) -eq '.zip' -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq [IO.Path]::GetFullPath($exportDir) -and [IO.File]::Exists($path)
-    $ans = [Windows.Forms.MessageBox]::Show("$($o.message).`n`nShow it in File Explorer?", 'wintelefluxana', 'YesNo', 'Information')
-    if ($ans -eq 'Yes') {
-        if ($inside) { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "/select,`"$path`"" } else { Open-ExportFolder }
-    }
+    $dataRoot = if ($script:settings -and $script:settings.StatusFile) { Split-Path -Parent (Split-Path -Parent $script:settings.StatusFile) } else { $null }
+    $o = if ($dataRoot) { Read-TrayExportOutcome -DataRoot $dataRoot -Id $c.Id } else { $null }
+    if (-not $o -or -not $o.ok) { return }                        # cancelled, or the window shows why and waits
+    # The checked ZIP, copied by this (non-elevated) process into this user's exports folder.
+    try { $path = Copy-TrayExport -Source "$($o.path)" -Destination $exportDir -Sha256 "$($o.sha256)" -DataRoot $dataRoot }
+    catch { Show-Message "The export was made, but could not be copied to your exports folder: $($_.Exception.Message)" 'Warning'; return }
+    $ans = [Windows.Forms.MessageBox]::Show("$($o.message).`n`n$(Split-Path -Leaf $path)`n`nShow it in File Explorer?", 'wintelefluxana', 'YesNo', 'Information')
+    if ($ans -eq 'Yes') { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "/select,`"$path`"" }
 }
 function Open-ExportFolder {
     [void][IO.Directory]::CreateDirectory($exportDir)

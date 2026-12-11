@@ -52,6 +52,12 @@ Agreed, not scheduled. Roughly in this order:
   manifest and journal edge cases (R2-3.2), full service restore on rollback (R2-3.3), persisting
   every option (R2-3.5), links and ownership checks in privileged file operations (R2-4.1, R2-4.2),
   benchmarks on multi-GPU PCs (R2-6.2).
+- **From the review of the diagnostics export** (2026-12-11; not reproduced, low severity):
+  per-PC dashboard UIDs could collide for two PC names that differ only in characters outside
+  a-z, 0-9 and `-` (check for a UID owned by another host before writing); an upgrade killed while
+  swapping the setup folder can leave a newer setup folder than the installed version (make its
+  recovery manifest-driven, as the PresentMon copy is); the public `setup\output\telegraf.conf`
+  names the InfluxDB address and user name (no password).
 - **Exact ACL checks:** `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries
   as write access (their mask includes `Modify`): stricter than needed, not unsafe.
 - **Tests:** uninstalling next to another Telegraf service; screenshot packaging and a case display
@@ -68,7 +74,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
-| 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with the dashboard's measurements for this PC as CSV, the markers, the incident report, a README and a manifest with hashes, redacted by default and checked line by line. `scripts\Export-Diagnostics.ps1` does the same from PowerShell |
+| 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with this PC's measurements as CSV, the markers, the incident report, a README and a manifest (schema version, privacy mode, per-measurement status and limits, hashes). Shareable by default (an allowlist of hardware telemetry, checked for this PC's identifiers and the install's credentials before it is saved) or full; made in an admin-only store and copied by the tray. Incident reports of an install move to an admin-only folder. |
 | 1.10.5 | 2026-12-11 | When Grafana's home dashboard (the organization's) is still the shared dashboard that the per-PC dashboards replaced, an upgrade makes **All PCs** the home, so Grafana's home page shows the new dashboards. Without the Admin role it says where to change it. |
 | 1.10.4 | 2026-12-11 | The PowerShell window the tray opens for **Settings...** and **Rescan hardware...** closes by itself 15 seconds after the work is done (any key closes it sooner), and stays open until Enter when something failed or there is something to do. |
 | 1.10.3 | 2026-12-11 | The tray's **Rescan hardware...** and **Settings...** work after a 1.10.2 upgrade: 1.10.2 made the setup folder's generated files (`output`) unreadable to the signed-in user, so the tray could not check that folder ("Attempted to perform an unauthorized operation"). They get the setup folder's own permissions now: readable by Users, changeable only by administrators. |

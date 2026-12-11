@@ -399,7 +399,7 @@ function Get-TrayExportResolution {
 }
 
 function Test-TrayExportRequest {
-    <# The validated export request (ordered: start, end as UTC ISO 8601; label; redact), or throws. #>
+    <# The validated export request (ordered: start, end as UTC ISO 8601; label; privacy; id: 32 hex digits naming its outcome), or throws. #>
     param([Parameter(Mandatory)]$Request, [datetime]$Now = [DateTime]::UtcNow)
     $h = @{}
     if ($Request -is [Collections.IDictionary]) { foreach ($k in $Request.Keys) { $h["$k"] = $Request[$k] } } else { foreach ($p in $Request.PSObject.Properties) { $h[$p.Name] = $p.Value } }
@@ -417,9 +417,11 @@ function Test-TrayExportRequest {
     if ($s -lt $now.AddDays(-400)) { throw 'That is more than 400 days ago.' }
     $label = "$($h['label'])"
     if ($label -notin 'last-30-min', 'crash', 'custom') { throw 'Unknown kind of export.' }
-    $redact = $h['redact']
-    if ($redact -isnot [bool]) { throw 'Say whether to redact.' }
-    [ordered]@{ start = $s.ToString('yyyy-MM-ddTHH:mm:ssZ'); end = $e.ToString('yyyy-MM-ddTHH:mm:ssZ'); label = $label; redact = $redact }
+    $privacy = "$($h['privacy'])"
+    if ($privacy -cnotin 'shareable', 'full') { throw 'Choose shareable or full.' }
+    $id = "$($h['id'])"
+    if ($id -cnotmatch '^[0-9a-f]{32}$') { throw 'The request has no valid id.' }
+    [ordered]@{ start = $s.ToString('yyyy-MM-ddTHH:mm:ssZ'); end = $e.ToString('yyyy-MM-ddTHH:mm:ssZ'); label = $label; privacy = $privacy; id = $id }
 }
 function ConvertTo-TrayExportRequest {
     param([Parameter(Mandatory)]$Request)
@@ -434,6 +436,49 @@ function ConvertFrom-TrayExportRequest {
     # ConvertFrom-Json turns an ISO time into a [datetime] in 7: back to the text Test-TrayExportRequest checks.
     foreach ($k in 'start', 'end') { if ($j.PSObject.Properties[$k] -and $j.$k -is [datetime]) { $j.$k = $j.$k.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } }
     Test-TrayExportRequest -Request $j
+}
+
+function Read-TrayExportOutcome {
+    <#
+    The outcome of the export with request id -Id: diagnostics\tray\<id>.json under -DataRoot, which only the tray's
+    account (and administrators) can read. $null when there is none (cancelled, or the window says why).
+    #>
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][string]$Id)
+    if ($Id -cnotmatch '^[0-9a-f]{32}$') { return $null }
+    $f = Join-Path $DataRoot "diagnostics\tray\$Id.json"
+    try {
+        if (-not [IO.File]::Exists($f) -or (New-Object IO.FileInfo $f).Length -gt 64KB) { return $null }
+        [IO.File]::ReadAllText($f) | ConvertFrom-Json
+    } catch { $null }
+}
+
+function Copy-TrayExport {
+    <#
+    Copies a finished export from the protected store (-Source, readable by this account only through its own ACL)
+    to -Destination (the user's exports folder), as this user, not elevated: to a new temporary file, checked against
+    -Sha256, then renamed to a name not taken yet. Returns the new path; throws (and keeps nothing) otherwise.
+    #>
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][string]$Sha256, [string]$DataRoot)
+    $src = [IO.Path]::GetFullPath($Source)
+    if ($DataRoot -and [IO.Path]::GetDirectoryName($src) -ne [IO.Path]::GetFullPath((Join-Path $DataRoot 'diagnostics\exports'))) { throw 'The export is not in the diagnostics folder.' }
+    if ([IO.Path]::GetExtension($src) -ne '.zip' -or $Sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Not an export.' }
+    [void][IO.Directory]::CreateDirectory($Destination)
+    $size = (New-Object IO.FileInfo $src).Length
+    if ((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Destination)))).AvailableFreeSpace -lt $size + 100MB) { throw "Not enough free space for the export ($([math]::Round($size / 1MB)) MB) in $Destination." }
+    $tmp = Join-Path $Destination ('.' + [guid]::NewGuid().ToString('N') + '.partial')
+    try {
+        $in = [IO.File]::OpenRead($src)
+        try { $out = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write); try { $in.CopyTo($out) } finally { $out.Dispose() } } finally { $in.Dispose() }
+        $got = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($got -ne $Sha256) { throw 'The copy does not match the export (SHA-256).' }
+        $name = [IO.Path]::GetFileNameWithoutExtension($src)
+        $dest = Join-Path $Destination "$name.zip"; $i = 2
+        while ([IO.File]::Exists($dest)) { $dest = Join-Path $Destination "$name-$i.zip"; $i++ }
+        [IO.File]::Move($tmp, $dest)
+        $dest
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
 }
 
 function Get-TrayCrashEvent {
@@ -477,4 +522,5 @@ function Get-TrayCrashEvent {
 
 Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
-    ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent
+    ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
+    Read-TrayExportOutcome, Copy-TrayExport
