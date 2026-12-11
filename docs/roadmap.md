@@ -299,8 +299,16 @@ Decided: **separate builds for Windows and Linux.**
 - Code that does not depend on the OS can be shared at build time only if it truly has no OS-specific
   code: dashboard generation and the Grafana and InfluxDB API calls, for example. It is copied into
   each package, never branched on the OS at run time.
-- The release build has an allowlist per platform. CI fails if either package contains a file of the
-  other platform.
+- **One consolidated release per platform, architecture and package format, with nothing unused.**
+  Examples: Windows x64, Windows arm64, Linux amd64 and arm64 as `.deb`, `.rpm`, and a tarball for
+  systems that cannot install packages (SteamOS and other immutable systems).
+  - Each holds exactly what that target runs: its installer, the scripts it uses, and pinned
+    dependencies for its own architecture only.
+  - No binaries for other architectures, no files for other package formats, and nothing chosen at
+    install time from a set.
+  - Today's Windows ZIP is x64 only: `src/dependencies.json` pins `windows-amd64` downloads.
+- **Per-target allowlists.** The release build has one for each target. CI fails if a package contains
+  a file of another platform, architecture or format, or a file its target does not use.
 
 What likely replaces HWiNFO (to verify per vendor):
 
