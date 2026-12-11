@@ -384,12 +384,12 @@ function Initialize-GrafanaFolder {
 
 function Get-DashboardFolderTarget {
     <#
-    The folder a dashboard is saved to: a new one to -FolderUid; an existing one stays in its folder, except one of the
-    per-PC set (tag wintelefluxana-pcs) left at the top level, sent before the folder could be made, which moves in.
+    The folder a dashboard is saved to: a new one to -FolderUid; an existing one stays in its folder, except one of
+    wintelefluxana's own (tag wintelefluxana) at the top level, sent before there was a folder, which moves in.
     #>
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Dashboard, [string]$FolderUid)
     if (-not $State.Exists) { return $FolderUid }
-    $ours = @($Dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -contains 'wintelefluxana-pcs'
+    $ours = @($Dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -contains 'wintelefluxana'
     if (-not $State.FolderUid -and $ours -and $FolderUid) { return $FolderUid }
     $State.FolderUid
 }
@@ -398,22 +398,24 @@ function Set-GrafanaDashboardReplaced {
     <#
     .SYNOPSIS
     Marks the shared dashboard of earlier versions (one for every PC) as replaced by the per-PC dashboards:
-    only its title changes, so it is kept with any edits made to it, and it stays in its folder. Returns
-    $true when it was renamed now, $false when it is missing or already marked.
+    only its title changes, so it is kept with any edits made to it. It stays in its folder; at the top level,
+    it moves to -FolderUid. Returns $true when it was renamed now, $false when it is missing or already marked.
     #>
-    param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana-gaming', [string]$Version = (Get-WtfVersion))
+    param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana-gaming', [string]$Version = (Get-WtfVersion), [string]$FolderUid)
     $mark = ' (replaced by one dashboard per PC: see All PCs)'
     $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid"
     if ($d.Status -ne 200 -or -not $d.Data.dashboard) { return $false }
     $dash = $d.Data.dashboard
-    if ("$($dash.title)".EndsWith($mark)) { return $false }
-    $dash.title = "$($dash.title)$mark"
     $folder = if ($d.Data.meta -and $d.Data.meta.PSObject.Properties['folderUid']) { "$($d.Data.meta.folderUid)" } else { $null }
+    $marked = "$($dash.title)".EndsWith($mark)
+    if ($marked -and ($folder -or -not $FolderUid)) { return $false }
+    if (-not $marked) { $dash.title = "$($dash.title)$mark" }
+    if (-not $folder) { $folder = $FolderUid }
     $body = [ordered]@{ dashboard = $dash; overwrite = $true; message = "wintelefluxana ${Version}: replaced by one dashboard per PC" }
     if ($folder) { $body.folderUid = $folder }
     $r = Invoke-GrafanaApi $Connection 'api/dashboards/db' -Method POST -Body $body
     if ($r.Status -ne 200) { throw "Could not mark the shared dashboard '$Uid' as replaced: $(Get-GrafanaErrorText $r)" }
-    $true
+    -not $marked
 }
 
 function Get-KioskDashboardUid([Parameter(Mandatory)][string]$HostName) {
@@ -430,7 +432,7 @@ function Publish-KioskDashboard {
     signing in, and nothing else in Grafana becomes visible. Returns Uid and Url.
     #>
     param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)]$CaseDisplay, [Parameter(Mandatory)][string]$HostName,
-        [string]$Gpu, [Parameter(Mandatory)][string]$DatasourceUid, [string]$Version = (Get-WtfVersion))
+        [string]$Gpu, [Parameter(Mandatory)][string]$DatasourceUid, [string]$Version = (Get-WtfVersion), [string]$FolderUid)
     $case = if ($CaseDisplay -is [string]) { Get-Content -LiteralPath $CaseDisplay -Raw -Encoding UTF8 | ConvertFrom-Json } else { $CaseDisplay }
     $uid = Get-KioskDashboardUid $HostName
     $values = @{ host = $HostName; ds = $DatasourceUid }
@@ -440,7 +442,8 @@ function Publish-KioskDashboard {
         $values.gpu = $Matches[1]
     }
     $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$($case.title) (kiosk, $HostName)"
-    $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -Overwrite
+    $folder = Get-DashboardFolderTarget -State (Get-GrafanaDashboardState $Connection -Uid $uid) -Dashboard $fixed -FolderUid $FolderUid
+    $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -FolderUid $folder -Overwrite
     $p = Set-GrafanaPublicDashboard $Connection -Uid $uid
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
