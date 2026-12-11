@@ -509,12 +509,13 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $where = @(foreach ($u in $want) { "$u=$((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).meta.folderUid)" })
         Assert (-not @($where | Where-Object { $_ -notlike '*=wintelefluxana' }).Count) "folders: $($where -join ', ')"
         # The menu and the overview's list find the dashboards by tag: the overview and both PCs.
+        # Windows PowerShell returns a JSON array as one object: unrolled before counting.
         $tagged = 0
-        for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
+        for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | Where-Object { $_.uid }).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
         if ($tagged -ne 3) {
-            $found = @(Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh | ForEach-Object uid)
+            $found = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object uid)
             $saved = @(foreach ($u in $want) { "$u [$(((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).dashboard.tags) -join ',')]" })
-            $all = @(Invoke-RestMethod "$gurl/api/search?type=dash-db&limit=500" -Headers $gh | ForEach-Object { "$($_.uid) [$($_.tags -join ',')]" })
+            $all = @((Invoke-RestMethod "$gurl/api/search?type=dash-db&limit=500" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object { "$($_.uid) [$($_.tags -join ',')]" })
             throw "$tagged dashboards with the tag after 10 s: found $($found -join ', '); saved tags: $($saved -join '; '); search sees: $($all -join '; ')"
         }
         # Each PC's dashboard shows only that PC: the host is fixed, as saved in Grafana.
