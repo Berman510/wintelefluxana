@@ -419,7 +419,11 @@ nvidia-smi input); the rescan says so when it happens.
 **Coming from 1.8 or earlier**, where all PCs shared one dashboard (`wintelefluxana-gaming`): the
 first upgrade that sends to Grafana keeps that dashboard, with any edits, and adds "(replaced by one
 dashboard per PC: see All PCs)" to its title. Delete it when you no longer need it. A tray link to
-it is moved to this PC's dashboard.
+it is moved to this PC's dashboard. If it is your organization's home dashboard (what Grafana's home
+page opens), the home becomes **All PCs**, on every upgrade that finds it still set. Changing it
+needs the token's Admin role; with less, the installer says so, and an admin can choose All PCs in
+**Administration > Default preferences > Home dashboard**. A home dashboard set per user or per
+team is theirs and is not changed.
 
 **Checked first.** Before anything is installed, the installer checks that Grafana answers, that
 it accepts the token or password, that the account may create and change dashboards, and that it

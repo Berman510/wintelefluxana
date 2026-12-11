@@ -986,6 +986,16 @@ try {
         if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
         }
+        # Grafana's home page still opening the replaced dashboard hides the new ones: the home moves to All PCs.
+        if ($perPc) {
+            try {
+                switch (Move-GrafanaHomeDashboard $grafanaConn) {
+                    'Moved' { Ok 'Grafana''s home dashboard was the replaced shared one: it is All PCs now (Administration > Default preferences)' }
+                    'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still the replaced shared one, and this account may not change it (it needs the Admin role). ' +
+                        'An admin can choose All PCs in Administration > Default preferences > Home dashboard.') }
+                }
+            } catch { Write-Warning "Grafana's home dashboard was not checked: $($_.Exception.Message)" }
+        }
         # A token given now is kept (administrators only) for this Grafana, so later upgrades and the tray's refresh can
         # send this PC's dashboard. A user name and password are never kept.
         if ($GrafanaToken -and -not $savedGrafanaToken -and -not $ForgetGrafanaToken) {
