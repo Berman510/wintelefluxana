@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-11 (1.10.4).
+Last updated: 2026-12-11 (1.10.5).
 
 ## Next up
 
@@ -78,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.10.5 | 2026-12-11 | When Grafana's home dashboard (the organization's) is still the shared dashboard that the per-PC dashboards replaced, an upgrade makes **All PCs** the home, so Grafana's home page shows the new dashboards. Without the Admin role it says where to change it. |
 | 1.10.4 | 2026-12-11 | The PowerShell window the tray opens for **Settings...** and **Rescan hardware...** closes by itself 15 seconds after the work is done (any key closes it sooner), and stays open until Enter when something failed or there is something to do. |
 | 1.10.3 | 2026-12-11 | The tray's **Rescan hardware...** and **Settings...** work after a 1.10.2 upgrade: 1.10.2 made the setup folder's generated files (`output`) unreadable to the signed-in user, so the tray could not check that folder ("Attempted to perform an unauthorized operation"). They get the setup folder's own permissions now: readable by Users, changeable only by administrators. |
 | 1.10.2 | 2026-12-11 | Checked with a real WireView Pro II: the fault flags panel shows its over-power and over-temperature flags too, and a new **Pin power** panel shows each pin's power. The tray runs **Rescan hardware...** and **Settings...** again after an upgrade: the generated files in the setup folder (`output`) were left writable by the account that ran the installer, so the tray refused that folder; they are administrators-only now, and the next install, upgrade or rescan repairs them. |
