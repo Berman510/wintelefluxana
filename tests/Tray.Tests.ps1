@@ -215,7 +215,9 @@ $internal
             $raw | Should -Not -Match 'SENTINEL' -Because "$($f.Name) must not carry host, database, credentials or global tags"
             $recs += @($raw -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
         }
-        $recs.Count | Should -BeGreaterThan 10
+        # How many records the kept files hold depends on the machine's speed (older rotated files are
+        # deleted): the checks below need a few, not a set number (a busy CI runner left exactly 10).
+        $recs.Count | Should -BeGreaterOrEqual 3
         foreach ($r in $recs) {
             $r.name | Should -BeIn @('internal_agent', 'internal_gather', 'internal_write')
             @($r.tags.PSObject.Properties.Name) | ForEach-Object { $_ | Should -BeIn @('output', 'input', 'alias', 'wtf_collector') }

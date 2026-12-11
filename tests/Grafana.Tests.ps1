@@ -424,6 +424,21 @@ Describe 'Rescanning hardware' {
         $d.Removed | Should -Be @('Old Fan Hub')
         (Compare-HardwareProfileDevice -Old $null -New $new).Added.Count | Should -Be 2 -Because 'a first scan finds everything'
     }
+    It 'leaves the caller''s modules usable after building the dashboards (the 1.10.0 kiosk step lost Read-HardwareProfile)' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-set-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        try {
+            $s = Join-Path $script:Repo 'src\scripts'
+            $fixture = Join-Path $script:Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+            # A new process, as install.ps1 and rescan-hardware.ps1 run: import, build every file, then use the modules.
+            $cmd = "`$ErrorActionPreference = 'Stop'; Import-Module '$s\HardwareProfile.psm1' -Force; Import-Module '$s\DashboardKit.psm1' -Force; Import-Module '$s\Dashboards.psm1' -Force; " +
+                "`$null = New-WtfDashboardSet -ProfilePath '$fixture' -OutputDir '$dir' -HostName 'TEST-PC' -CaseDisplay Wide 6>`$null; " +
+                "(Read-HardwareProfile -Path '$fixture').Gpu.Vendor; Get-PcDashboardUid -HostName 'TEST-PC'"
+            $out = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -Command $cmd 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+            "$($out[-1])" | Should -Be 'wintelefluxana-pc-test-pc'
+            Test-Path "$dir\case-display.json" | Should -BeTrue
+        } finally { Remove-Item $dir -Recurse -Force }
+    }
     It 'gives a device no panel is made for panels of its own, by kind of reading, and leaves known ones to their rows' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-other-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
         try {
