@@ -57,7 +57,7 @@ function Test-TrayInstalled {
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
         Assert ($users.Count -ge 1) "Users cannot read $d"
     }
-    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     $m = Read-WtfManifest -Path $manifest
@@ -293,6 +293,33 @@ try {
         }
         Assert (-not (Find-TrayPathProblem -Path $trayDir)) 'tray folder changed'
         'the tray runs the admin-only setup copy, not the checkout; refused from the checkout; 5 s session completed, saved, 2 markers'
+    }
+    Test-Step 'export diagnostics from the tray: a redacted ZIP of this PC''s data in the user''s exports folder; a request for the future is refused' {
+        $xs = Join-Path $trayDir 'Invoke-TrayExport.ps1'
+        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-export.json'
+        $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $xs @a *> (Join-Path $work "export-$(Get-Random).log"); $LASTEXITCODE }
+        # Refused: an end in the future (the tray checks it too; this side never trusts the request).
+        $future = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ start = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); end = [DateTime]::UtcNow.AddHours(1).ToString('yyyy-MM-ddTHH:mm:ssZ'); label = 'custom'; redact = $true } | ConvertTo-Json -Compress)))
+        $code = & $run @('-Request', $future)
+        $o = Get-Content $outcome -Raw | ConvertFrom-Json
+        Assert ($code -eq 1 -and -not $o.ok -and $o.message -like '*future*') "future window: exit $code, $($o.message)"
+        $req = ConvertTo-TrayExportRequest -Request @{ start = [DateTime]::UtcNow.AddMinutes(-10); end = [DateTime]::UtcNow; label = 'last-30-min'; redact = $true }
+        $code = & $run @('-Request', $req)
+        $o = Get-Content $outcome -Raw | ConvertFrom-Json
+        Assert ($code -eq 0 -and $o.ok) "export: exit $code, $($o.message)"
+        $zip = "$($o.path)"
+        Assert ((Split-Path -Parent $zip) -eq (Join-Path $env:LOCALAPPDATA 'wintelefluxana\exports') -and (Test-Path -LiteralPath $zip)) "ZIP at $zip"
+        $x = Join-Path $work 'export-unzipped'; Expand-Archive -LiteralPath $zip -DestinationPath $x -Force
+        $mf = Get-Content (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+        Assert ($mf.redacted -and $mf.resolution -eq 'raw') "manifest: redacted $($mf.redacted), resolution $($mf.resolution)"
+        $have = @($mf.measurements | Where-Object { $_.rows -gt 0 } | ForEach-Object name)
+        foreach ($m in 'win_cpu', 'win_system', 'internal_agent') { Assert ($have -contains $m) "no rows for $m (have: $($have -join ', '))" }
+        Assert (-not @($mf.measurements | Where-Object error).Count) "failed: $(@($mf.measurements | Where-Object error | ForEach-Object { "$($_.name): $($_.error)" }) -join '; ')"
+        foreach ($f in $mf.files) { Assert ((Get-FileHash (Join-Path $x $f.name) -Algorithm SHA256).Hash -ieq $f.sha256) "hash mismatch for $($f.name)" }
+        foreach ($f in Get-ChildItem $x -Recurse -File) { Assert ([IO.File]::ReadAllText($f.FullName) -notmatch [regex]::Escape($env:COMPUTERNAME)) "$($f.Name) holds the PC name" }
+        Assert (Test-Path (Join-Path $x 'report.md')) 'no incident report'
+        Remove-Item $zip, $x -Recurse -Force
+        "redacted ZIP: $($have.Count) measurements with data, $(@($mf.files).Count) files; future refused"
     }
     Test-Step 'rescan from the tray''s setup folder: new devices get panels with no flag, the collector is not touched' {
         $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'

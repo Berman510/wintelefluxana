@@ -147,19 +147,50 @@ function Get-IncidentFindings {
     @($f | Sort-Object { $order[$_.Severity] })
 }
 
+function New-IncidentRedactor {
+    <#
+    The redaction rules as precompiled regexes, for redacting many lines fast (Export-Diagnostics redacts
+    every line of a CSV): Replace = what to substitute, in order; Leaks = what must not be left after it.
+    Words (host names, serials) shorter than 3 characters are ignored.
+    #>
+    param([string[]]$Words = @())
+    $opt = [Text.RegularExpressions.RegexOptions]::Compiled
+    $ic = $opt -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase
+    $w = @($Words | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) })
+    $replace = New-Object System.Collections.Generic.List[object]
+    if ($w.Count) { $replace.Add(@{ R = New-Object regex ('(?:' + ($w -join '|') + ')'), $ic; With = '<redacted>' }) }
+    $replace.Add(@{ R = New-Object regex '(?i)([A-Z]:\\Users\\)[^\\\s"'']+', $opt; With = '$1<user>' })
+    $replace.Add(@{ R = New-Object regex '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', $opt; With = '<email>' })
+    $replace.Add(@{ R = New-Object regex '\b(?:\d{1,3}\.){3}\d{1,3}\b', $opt; With = '<ip>' })
+    $replace.Add(@{ R = New-Object regex '(?i)\bGPU-[0-9a-f]{8}-[0-9a-f-]{27}\b', $opt; With = 'GPU-<uuid>' })
+    $leaks = New-Object System.Collections.Generic.List[object]
+    foreach ($x in @($Words | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique)) { $leaks.Add(@{ N = "word '$x'"; R = New-Object regex ([regex]::Escape($x)), $ic }) }
+    $leaks.Add(@{ N = 'user path'; R = New-Object regex '(?i)[A-Z]:\\{1,2}Users\\{1,2}(?!<user>)[^\\\s"'']+', $opt })
+    $leaks.Add(@{ N = 'e-mail address'; R = New-Object regex '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', $opt })
+    $leaks.Add(@{ N = 'IP address'; R = New-Object regex '\b(?:\d{1,3}\.){3}\d{1,3}\b', $opt })
+    $leaks.Add(@{ N = 'GPU UUID'; R = New-Object regex '(?i)\bGPU-[0-9a-f]{8}-[0-9a-f-]{27}\b', $opt })
+    [pscustomobject]@{ Replace = $replace.ToArray(); Leaks = $leaks.ToArray() }
+}
 function Protect-IncidentText {
     <# Redacts personal data from free text: user names in paths, e-mail and IP addresses, GPU UUIDs, given words (host names, serials). #>
-    param([AllowEmptyString()][string]$Text, [string[]]$Words = @())
+    param([AllowEmptyString()][string]$Text, [string[]]$Words = @(), $Redactor)
     if (-not $Text) { return $Text }
+    if (-not $Redactor) { $Redactor = New-IncidentRedactor -Words $Words }
     $t = $Text
-    foreach ($w in ($Words | Where-Object { $_ -and $_.Length -ge 3 } | Sort-Object Length -Descending)) { $t = [regex]::Replace($t, [regex]::Escape($w), '<redacted>', 'IgnoreCase') }
-    $t = [regex]::Replace($t, '(?i)([A-Z]:\\Users\\)[^\\\s"'']+', '$1<user>')
-    $t = [regex]::Replace($t, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<email>')
-    $t = [regex]::Replace($t, '\b(?:\d{1,3}\.){3}\d{1,3}\b', '<ip>')
-    $t = [regex]::Replace($t, '(?i)\bGPU-[0-9a-f]{8}-[0-9a-f-]{27}\b', 'GPU-<uuid>')
+    foreach ($r in $Redactor.Replace) { $t = $r.R.Replace($t, $r.With) }
     $t
 }
-
+function Find-UnredactedText {
+    <#
+    Leak check for a redacted report: returns what Protect-IncidentText should have removed but is
+    still in $Text (given words, user-profile paths, e-mail and IPv4 addresses, GPU UUIDs).
+    Get-IncidentReport runs it over every file it writes and refuses to keep a leaking one.
+    #>
+    param([AllowEmptyString()][string]$Text, [string[]]$Words = @(), $Redactor)
+    if (-not $Text) { return @() }
+    if (-not $Redactor) { $Redactor = New-IncidentRedactor -Words $Words }
+    @($Redactor.Leaks | Where-Object { $_.R.IsMatch($Text) } | ForEach-Object { $_.N })
+}
 function Get-BucketCoverage {
     <#
     Coverage from InfluxDB "GROUP BY time(<interval>) fill(none)" results: $BucketTimes are the
@@ -202,4 +233,4 @@ function Find-UnredactedText {
     @($hits)
 }
 
-Export-ModuleMember -Function Get-IncidentEventCategory, Get-IncidentFindings, Protect-IncidentText, Find-UnredactedText, Get-BucketCoverage
+Export-ModuleMember -Function Get-IncidentEventCategory, Get-IncidentFindings, New-IncidentRedactor, Protect-IncidentText, Find-UnredactedText, Get-BucketCoverage

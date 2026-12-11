@@ -416,6 +416,162 @@ Describe 'Benchmarks from the tray' {
     }
 }
 
+Describe 'Exporting diagnostics from the tray' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Diagnostics.psm1') -Force
+        # Thursday 2026-12-10 09:15 local time.
+        $script:Now = [datetime]::new(2026, 12, 10, 9, 15, 0, [DateTimeKind]::Local)
+    }
+    It 'reads "<Text>" as <Want>' -TestCases @(
+        @{ Text = 'now'; Want = '2026-12-10 09:15:00' }
+        @{ Text = '30 minutes ago'; Want = '2026-12-10 08:45:00' }
+        @{ Text = '10 min ago'; Want = '2026-12-10 09:05:00' }
+        @{ Text = '90s ago'; Want = '2026-12-10 09:13:30' }
+        @{ Text = '2 hours ago'; Want = '2026-12-10 07:15:00' }
+        @{ Text = 'an hour ago'; Want = '2026-12-10 08:15:00' }
+        @{ Text = 'half an hour ago'; Want = '2026-12-10 08:45:00' }
+        @{ Text = '3 days ago'; Want = '2026-12-07 09:15:00' }
+        @{ Text = 'a week ago'; Want = '2026-12-03 09:15:00' }
+        @{ Text = 'today'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'yesterday'; Want = '2026-12-09 00:00:00' }
+        @{ Text = 'monday'; Want = '2026-12-07 00:00:00' }
+        @{ Text = 'thursday'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'last thursday'; Want = '2026-12-03 00:00:00' }
+        @{ Text = 'last monday at 10pm'; Want = '2026-12-07 22:00:00' }
+        @{ Text = 'Last Monday 22:30'; Want = '2026-12-07 22:30:00' }
+        @{ Text = 'yesterday at 10pm'; Want = '2026-12-09 22:00:00' }
+        @{ Text = '10pm yesterday'; Want = '2026-12-09 22:00:00' }
+        @{ Text = 'Yesterday 11:45 PM'; Want = '2026-12-09 23:45:00' }
+        @{ Text = 'tuesday 14:30'; Want = '2026-12-08 14:30:00' }
+        @{ Text = '10pm'; Want = '2026-12-09 22:00:00' }
+        @{ Text = '8am'; Want = '2026-12-10 08:00:00' }
+        @{ Text = '9:30'; Want = '2026-12-09 09:30:00' }
+        @{ Text = 'at 7:05:30 p.m.'; Want = '2026-12-09 19:05:30' }
+        @{ Text = '12 am'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'noon'; Want = '2026-12-09 12:00:00' }
+        @{ Text = 'midnight'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'today at noon'; Want = '2026-12-10 12:00:00' }
+        @{ Text = '2026-12-08 21:14'; Want = '2026-12-08 21:14:00' }
+        @{ Text = '2026-12-08T21:14:05'; Want = '2026-12-08 21:14:05' }
+    ) {
+        (ConvertFrom-TrayTime -Text $Text -Now $Now).ToString('yyyy-MM-dd HH:mm:ss') | Should -BeExactly $Want
+    }
+    It 'refuses "<Text>"' -TestCases @(
+        @{ Text = '' }; @{ Text = 'blah' }; @{ Text = '25:00' }; @{ Text = '13pm' }; @{ Text = '10' }; @{ Text = 'monday 10:61' }
+        @{ Text = 'last' }; @{ Text = '5 parsecs ago' }; @{ Text = 'x' * 61 }
+    ) {
+        { ConvertFrom-TrayTime -Text $Text -Now $Now } | Should -Throw
+    }
+    It 'validates a request and round-trips it through the base64 the elevated script receives' {
+        $s = [DateTime]::UtcNow.AddMinutes(-30); $e = [DateTime]::UtcNow
+        $b64 = ConvertTo-TrayExportRequest -Request @{ start = $s.ToLocalTime(); end = $e; label = 'last-30-min'; redact = $true }
+        $b64 | Should -Match '^[A-Za-z0-9+/]+={0,2}$'
+        $r = ConvertFrom-TrayExportRequest -Encoded $b64
+        $r.start | Should -BeExactly $s.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $r.end | Should -BeExactly $e.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $r.label | Should -BeExactly 'last-30-min'
+        $r.redact | Should -BeTrue
+    }
+    It 'refuses <Why>' -TestCases @(
+        @{ Why = 'an end before the start'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddMinutes(-5); label = 'custom'; redact = $true } }
+        @{ Why = 'an end in the future'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddHours(1); label = 'custom'; redact = $true } }
+        @{ Why = 'more than 24 hours'; R = @{ start = [DateTime]::UtcNow.AddHours(-25); end = [DateTime]::UtcNow; label = 'custom'; redact = $true } }
+        @{ Why = 'a time that is not ISO 8601 UTC'; R = @{ start = '10pm'; end = [DateTime]::UtcNow; label = 'custom'; redact = $true } }
+        @{ Why = 'an unknown label'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = '..\x'; redact = $true } }
+        @{ Why = 'redact as text'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; redact = 'yes' } }
+    ) {
+        { Test-TrayExportRequest -Request $R } | Should -Throw
+    }
+    It 'refuses a malformed encoded request' {
+        { ConvertFrom-TrayExportRequest -Encoded 'not base64!' } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayExportRequest -Encoded ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('"x"'))) } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayExportRequest -Encoded ('A' * 1100) } | Should -Throw '*Malformed*'
+    }
+    It 'shows the same resolution as the export uses, for <Minutes> minutes' -TestCases @(
+        @{ Minutes = 5 }; @{ Minutes = 15 }; @{ Minutes = 16 }; @{ Minutes = 60 }; @{ Minutes = 61 }; @{ Minutes = 360 }; @{ Minutes = 361 }; @{ Minutes = 1440 }
+    ) {
+        $e = [DateTime]::UtcNow; $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-$Minutes) -End $e
+        $shown = Get-TrayExportResolution -Span ([TimeSpan]::FromMinutes($Minutes))
+        $want = switch ($plan.IntervalSeconds) { 0 { 'every sample' } 10 { 'HWiNFO readings per 10 seconds' } 60 { 'HWiNFO readings per minute' } 300 { 'HWiNFO readings per 5 minutes' } }
+        $shown | Should -BeExactly $want
+    }
+    It 'lists crash events newest first, named by what they are, without paths' {
+        $t = [datetime]'2026-12-10 08:00'
+        $ev = @(
+            [pscustomobject]@{ ProviderName = 'nvlddmkm'; Id = 153; Level = 2; TimeCreated = $t.AddMinutes(-30); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Microsoft-Windows-WHEA-Logger'; Id = 17; Level = 3; TimeCreated = $t.AddMinutes(-20); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; Level = 1; TimeCreated = $t.AddMinutes(-10); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Application Error'; Id = 1000; Level = 2; TimeCreated = $t; Properties = @([pscustomobject]@{ Value = 'Game.exe' }) }
+            [pscustomobject]@{ ProviderName = 'Application Error'; Id = 1000; Level = 2; TimeCreated = $t.AddMinutes(-5); Properties = @([pscustomobject]@{ Value = 'C:\Users\someone\evil"name.exe' }) }
+        )
+        $r = @(Get-TrayCrashEvent -Events $ev -Max 4)
+        $r.Count | Should -Be 4
+        $r[0].What | Should -BeExactly 'Application crashed'; $r[0].Detail | Should -BeExactly 'Game.exe'
+        $r[1].Detail | Should -BeExactly 'Application Error 1000'
+        $r[2].What | Should -BeExactly 'Restarted without shutting down'
+        $r[3].What | Should -BeExactly 'Corrected hardware error (WHEA)'
+    }
+}
+
+Describe 'Diagnostics export (Diagnostics.psm1)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Influx.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Incident.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Diagnostics.psm1') -Force
+    }
+    It 'exports what the dashboard reads plus every marker, and only measurement names' {
+        $d = Join-Path $TestDrive 'dashboard.json'
+        [IO.File]::WriteAllText($d, '{"panels":[{"targets":[{"query":"SELECT max(\"temp\") FROM \"hwinfo\" WHERE x"},{"query":"SELECT 1 FROM \"win_cpu\""},{"query":"FROM \"bad;name\""}]}]}')
+        $m = Get-DiagnosticsMeasurement -DashboardPath $d
+        $m | Should -Contain 'hwinfo'; $m | Should -Contain 'win_cpu'; $m | Should -Contain 'win_eventlog'; $m | Should -Contain 'wtf_downtime'
+        $m | Should -Not -Contain 'bad;name'
+        (Get-DiagnosticsMeasurement -DashboardPath (Join-Path $TestDrive 'none.json')) | Should -Contain 'nvidia_smi'
+    }
+    It 'aggregates only HWiNFO readings, and only for windows over 15 minutes' {
+        $e = [DateTime]::UtcNow
+        $raw = Get-DiagnosticsPlan -Start $e.AddMinutes(-15) -End $e
+        $agg = Get-DiagnosticsPlan -Start $e.AddMinutes(-30) -End $e
+        Get-DiagnosticsQuery -Measurement hwinfo -HostName "o'brien" -Plan $raw -RowLimit 5 | Should -BeLike 'SELECT * FROM "hwinfo" WHERE "host" = ''o\''brien'' AND time >= *ORDER BY time ASC LIMIT 5'
+        Get-DiagnosticsQuery -Measurement hwinfo -HostName pc -Plan $agg | Should -BeLike 'SELECT mean(*), max(*) FROM "hwinfo" WHERE *GROUP BY time(10s), * fill(none)'
+        Get-DiagnosticsQuery -Measurement win_cpu -HostName pc -Plan $agg | Should -BeLike 'SELECT * FROM "win_cpu" *LIMIT *'
+        Get-DiagnosticsQuery -Measurement win_eventlog -HostName pc -Plan $agg | Should -BeLike 'SELECT * FROM "win_eventlog" *LIMIT *'
+        { Get-DiagnosticsQuery -Measurement 'x" ; DROP' -HostName pc -Plan $raw } | Should -Throw
+        { Get-DiagnosticsPlan -Start $e.AddHours(-25) -End $e } | Should -Throw '*24 hours*'
+        { Get-DiagnosticsPlan -Start $e -End $e.AddHours(1) } | Should -Throw '*future*'
+    }
+    It 'redacts every line of a CSV, counts records (also with a line break in a value), and keeps nothing that leaks' {
+        $src = Join-Path $TestDrive 'in.csv'; $dst = Join-Path $TestDrive 'out.csv'
+        [IO.File]::WriteAllText($src, ("name,tags,time,host,sensorName,Message`n" +
+            "hwinfo,,1,MYPC-01,Drive: Samsung SSD (S9ZZ12345) [C:],`n" +
+            "win_eventlog,,2,MYPC-01,,""C:\Users\alice\game.exe crashed`nsee bob@example.com at 10.1.2.3""`n" +
+            "nvidia_smi,,3,mypc-01,GPU-12345678-1234-1234-1234-123456789abc,`n"))
+        $n = Copy-DiagnosticsCsv -Source $src -Destination $dst -Words @('MYPC-01', 'S9ZZ12345') -Redact
+        $n | Should -Be 3
+        $out = [IO.File]::ReadAllText($dst)
+        $out | Should -Not -Match 'MYPC|S9ZZ|alice|bob@|10\.1\.2\.3|12345678-1234'
+        $out | Should -Match 'Drive: Samsung SSD \(<redacted>\)'
+        Copy-DiagnosticsCsv -Source $src -Destination $dst | Should -Be 3
+        [IO.File]::ReadAllText($dst) | Should -BeExactly ([IO.File]::ReadAllText($src).Replace("`r", ''))
+    }
+    It 'finds drive serial numbers in HWiNFO sensor names' {
+        $s = Get-DriveSerialFromSensor -SensorName @('Drive: Samsung SSD 980 PRO 2TB (S6B0XX00000) [C:]', 'S.M.A.R.T.: WDC WD40 (WD-ABC123)', 'CPU [#0]: AMD Ryzen 7 (Zen 4)', 'Drive: X (ab)')
+        $s | Should -Be @('S6B0XX00000', 'WD-ABC123')
+    }
+    It 'says in the README what is aggregated, limited, failed or empty' {
+        $e = [DateTime]::UtcNow; $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-60) -End $e
+        $res = @([pscustomobject]@{ Measurement = 'hwinfo'; Rows = 10; RowLimitReached = $false; Error = $null }
+            [pscustomobject]@{ Measurement = 'win_cpu'; Rows = 1000; RowLimitReached = $true; Error = $null }
+            [pscustomobject]@{ Measurement = 'diskio'; Rows = 0; RowLimitReached = $false; Error = 'timeout' }
+            [pscustomobject]@{ Measurement = 'wtf_downtime'; Rows = 0; RowLimitReached = $false; Error = $null })
+        $t = New-DiagnosticsReadme -Plan $plan -Results $res -Redacted -Version '1.11.0'
+        $t | Should -Match 'per 10 seconds'
+        $t | Should -Match 'Row limit reached.*win_cpu'
+        $t | Should -Match 'Not exported.*diskio \(timeout\)'
+        $t | Should -Match 'No data in the window: wtf_downtime'
+        $t | Should -Match 'Redacted: yes'
+    }
+}
+
 Describe 'The window of a tray action' {
     # Invoke-TrayAction.ps1 runs a setup folder script for the tray, then closes its window when it worked.
     BeforeAll {

@@ -41,7 +41,7 @@ yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
 The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
-**Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
+**Resume collection**, **Start benchmark** / **Stop benchmark**, **Export diagnostics**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
 **Rescan hardware...** is for after you add, remove or change hardware (a GPU, a WireView Pro II,
@@ -116,6 +116,53 @@ runs: the session would have no data. With [frame capture](benchmarks.md#setting
 set up (`-FrameCapture`), sessions from the tray capture every frame too (the tray runs them
 elevated); name the game process for the most reliable result.
 
+## Exporting diagnostics
+
+**Export diagnostics** saves this PC's data for a time window as one ZIP, to look at elsewhere or to
+send to a vendor or a forum:
+
+- **Last 30 minutes...**
+- **Around a crash:** the crash events of the last 24 hours, newest first: GPU driver faults and
+  timeouts, WHEA hardware errors, restarts without a shutdown, application crashes and hangs (the
+  sources of the dashboard's red markers, read from Windows' own logs). One exports 10 minutes
+  before it to 2 minutes after.
+- **Custom range...:** type the start and end as you would say them: `30 minutes ago`, `now`,
+  `yesterday at 10pm`, `last monday 22:30`, `noon`, `3 days ago`, or a date such as
+  `2026-12-08 21:14`. A time of day alone is the most recent one (`10pm` in the morning is last
+  night's). The dialog shows the times it understood, in local time, before anything runs.
+- **Open exports folder:** `%LOCALAPPDATA%\wintelefluxana\exports`.
+
+Each opens the same dialog, filled in. **Remove this PC's name, your user name and serial numbers**
+is ticked by default: every file then has the PC and user names, drive serial numbers, user-profile
+paths, e-mail and IP addresses and GPU UUIDs replaced, and every line is checked before it is kept
+(if anything is left, nothing is written). Reading InfluxDB needs the collector's credentials, so
+**Export (administrator)** asks through UAC and opens a window that shows the progress; it closes
+by itself when the ZIP is saved, and the tray offers to show it in File Explorer. Collection goes on
+meanwhile.
+
+The ZIP holds:
+
+| File | What |
+|---|---|
+| `report.md`, `report.json`, `events.csv` | the [incident report](incidents.md) for the window: findings, Windows events, configuration changes, data coverage |
+| `metrics\<measurement>.csv` | every measurement this PC's dashboard uses, and the markers (changes, benchmarks, pauses, PC off), as InfluxDB returns them, for this PC only |
+| `manifest.json` | the window, the resolution, row counts, limits reached, and the SHA-256 of every file |
+| `README.txt` | how to read the files, and what was left out or cut short |
+
+HWiNFO readings (hundreds a second) follow the window's length so an export stays a size InfluxDB
+can serve in a few minutes: every sample up to 15 minutes; the mean and the max of each reading per
+10 seconds up to 1 hour, per minute up to 6 hours, per 5 minutes up to 24 hours (the longest window).
+Everything else is collected every 10 seconds or less often and is exported as recorded, up to a
+million rows per measurement (README.txt says when that cut one short). On a PC with about 450
+HWiNFO readings and InfluxDB on a Home Assistant box, 10 minutes took about 3 minutes and made a
+5 MB ZIP.
+
+The same from an elevated PowerShell in the setup folder (any window, other options):
+
+```powershell
+.\scripts\Export-Diagnostics.ps1 -Start '2026-12-08 21:00' -End '2026-12-08 21:20' -Redact
+```
+
 ## Where the numbers come from
 
 The Telegraf service writes its own counters (readings gathered, written, dropped, errors, buffer
@@ -159,6 +206,7 @@ can run the installer yourself from an elevated PowerShell.
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
 | Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 | Rescan hardware | `.\rescan-hardware.ps1` from an elevated PowerShell in the setup folder |
+| Export diagnostics | `.\scripts\Export-Diagnostics.ps1 -Start ... -End ... -Redact` from an elevated PowerShell in the setup folder |
 
 ## Security
 

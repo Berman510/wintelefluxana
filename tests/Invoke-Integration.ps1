@@ -298,6 +298,31 @@ foreach ($v in $Versions) {
         Assert ($md -notmatch [regex]::Escape($hostName)) 'host name not redacted'
         "$($titles.Count) findings, coverage $($j.coveragePct)%"
     }
+    $null = Test-Step "InfluxDB $v.x: diagnostics export: raw and aggregated windows, redacted, with every file hashed" {
+        foreach ($c in @(@{ Min = 10; Res = 'raw' }, @{ Min = 20; Res = 'HWiNFO: 10s mean and max' })) {
+            $out = Join-Path $WorkDir "export$v-$($c.Min)"
+            $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-$c.Min) -End $end -HostName $hostName -OutDir $out -Redact `
+                -DashboardPath $dashPath @common 6>$null 3>$null
+            $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
+            Assert ($r.Resolution -eq $c.Res) "$($c.Min) min: resolution $($r.Resolution)"
+            Assert (-not @($r.Failed).Count -and -not $r.ReportFailed) "$($c.Min) min: failed $(@($r.Failed) -join ', '); report: $($r.ReportFailed)"
+            $x = Join-Path $out 'unzipped'; Expand-Archive -LiteralPath $r.Path -DestinationPath $x
+            $mf = Get-Content (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+            foreach ($f in $mf.files) { Assert ((Get-FileHash (Join-Path $x $f.name) -Algorithm SHA256).Hash -ieq $f.sha256) "hash mismatch for $($f.name)" }
+            $hw = @($mf.measurements | Where-Object name -eq 'hwinfo')[0]
+            Assert ($hw.rows -gt 0) "$($c.Min) min: no hwinfo rows"
+            Assert ([bool]$hw.aggregated -eq ($c.Res -ne 'raw')) "$($c.Min) min: hwinfo aggregated $($hw.aggregated)"
+            $csv = [IO.File]::ReadAllText((Join-Path $x 'metrics\hwinfo.csv'))
+            if ($c.Res -ne 'raw') { Assert ($csv -match 'max_temp') "$($c.Min) min: no max_temp column" }
+            Assert ($csv -match 'GPU \[#0\]') "$($c.Min) min: no GPU readings"
+            Assert (@($mf.measurements | Where-Object { $_.name -eq 'win_eventlog' -and $_.rows -gt 0 }).Count) "$($c.Min) min: no Windows events"
+            foreach ($f in Get-ChildItem $x -Recurse -File) {
+                $body = [IO.File]::ReadAllText($f.FullName)
+                Assert ($body -notmatch [regex]::Escape($hostName) -and $body -notmatch 'fixtureuser|192\.0\.2\.10') "$($c.Min) min: $($f.Name) is not fully redacted"
+            }
+        }
+        'raw 10 min and 10 s aggregates for 20 min'
+    }
     $null = Test-Step "InfluxDB $v.x: benchmark telemetry summary" {
         # The fixture polls every 10 s: coverage must be computed against that, and be (near) complete.
         $t = Get-BenchmarkTelemetry -Connection $conn -HostName $hostName -Start $end.AddMinutes(-10) -End $end -IntervalSec 10 -ExcludePattern ((Get-DefaultPresentMonExclude) -join '|')
