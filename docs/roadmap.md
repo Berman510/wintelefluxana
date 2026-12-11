@@ -173,7 +173,8 @@ later, as its own decision).
 
 8. **Linux (2.x, after the Windows release; added 2026-12-10).** The source-neutral data model
    (phase 2) is what makes Linux possible: the same schema, dashboards, alerts and benchmarks, fed by
-   Linux sources. Research and sources are in [Linux support](#linux-support). Two ways to read sensors,
+   Linux sources. It ships as a separate Linux build; no code from one platform goes into the other's
+   package ([Linux support](#linux-support)). Research and sources are in [Linux support](#linux-support). Two ways to read sensors,
    compared in phase 1's prototype on a Linux machine as well:
    - **LHM on Linux:** not a stated platform today (its README lists Windows drivers and Windows
      Forms), but its library targets .NET 10, Storage was enabled for Linux (merged 2026-08), and the
@@ -290,6 +291,17 @@ show an always-on view of the PC. Proposed (2026-12-08):
 Status: planned for 2.x ([2.0 plan](#phases), phase 8); not researched yet. Linux gaming PCs (regular distros) and immutable ones such as
 SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
 
+Decided: **separate builds for Windows and Linux.**
+
+- Each release has its own artifacts: the Windows ZIP, plus a Linux package with its own name,
+  checksums and SBOM.
+- No Linux code goes into the Windows package, and no Windows code into the Linux one.
+- Code that does not depend on the OS can be shared at build time only if it truly has no OS-specific
+  code: dashboard generation and the Grafana and InfluxDB API calls, for example. It is copied into
+  each package, never branched on the OS at run time.
+- The release build has an allowlist per platform. CI fails if either package contains a file of the
+  other platform.
+
 What likely replaces HWiNFO (to verify per vendor):
 
 - Sensors from the kernel: hwmon in `/sys/class/hwmon` (CPU `k10temp`/`coretemp`, motherboard
@@ -311,7 +323,8 @@ Open questions:
 - **Install on immutable systems:** SteamOS has a read-only root file system, and changes there
   are lost on updates. Telegraf (a static binary) in the user's home with a systemd user unit, or
   a container (Podman/Distrobox) on Bazzite and similar. Some sensors may need root.
-- **Installer:** a shell script or a cross-platform PowerShell 7 script.
+- **Installer:** its own, in the Linux package only (a shell script, or PowerShell 7 if that is
+  what Linux users have; not a shared installer that branches on the OS).
 - Which panels have no Linux source (Windows counters, WHEA) and which only exist there.
 
 First step: a research spike on a SteamOS device and one regular distro, listing which readings
