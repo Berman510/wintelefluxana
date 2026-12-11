@@ -291,6 +291,18 @@ show an always-on view of the PC. Proposed (2026-12-08):
 Status: planned for 2.x ([2.0 plan](#phases), phase 8); not researched yet. Linux gaming PCs (regular distros) and immutable ones such as
 SteamOS (Steam Deck, Steam Machines, Bazzite) could send to the same InfluxDB and dashboards.
 
+Decided: **first targets are SteamOS, CachyOS and Bazzite** (x86-64). They shape the first Linux packages:
+
+- **CachyOS** is Arch-based, with a writable system: a native pacman package (`.pkg.tar.zst`) and a
+  systemd system service.
+- **SteamOS** is Arch-based, but its root file system is read-only and updates replace it, so a
+  system package would not survive an update: a per-user install (the tarball) in the home folder,
+  with a systemd user unit.
+- **Bazzite** is Fedora Atomic: an `.rpm` would have to be layered with rpm-ostree (a reboot each time,
+  and it slows updates). So it uses the same per-user tarball install as SteamOS. Sensors that need
+  root are listed per device in the research spike.
+- `.deb` and other `.rpm` targets (Debian, Ubuntu, Fedora Workstation) come after these three.
+
 Decided: **separate builds for Windows and Linux.**
 
 - Each release has its own artifacts: the Windows ZIP, plus a Linux package with its own name,
@@ -300,8 +312,9 @@ Decided: **separate builds for Windows and Linux.**
   code: dashboard generation and the Grafana and InfluxDB API calls, for example. It is copied into
   each package, never branched on the OS at run time.
 - **One consolidated release per platform, architecture and package format, with nothing unused.**
-  Examples: Windows x64, Windows arm64, Linux amd64 and arm64 as `.deb`, `.rpm`, and a tarball for
-  systems that cannot install packages (SteamOS and other immutable systems).
+  Examples: Windows x64 and arm64; for Linux first an x86-64 pacman package (CachyOS) and an
+  x86-64 per-user tarball (SteamOS, Bazzite), later `.deb` and `.rpm`, and arm64 where there is
+  demand.
   - Each holds exactly what that target runs: its installer, the scripts it uses, and pinned
     dependencies for its own architecture only.
   - No binaries for other architectures, no files for other package formats, and nothing chosen at
@@ -335,8 +348,8 @@ Open questions:
   what Linux users have; not a shared installer that branches on the OS).
 - Which panels have no Linux source (Windows counters, WHEA) and which only exist there.
 
-First step: a research spike on a SteamOS device and one regular distro, listing which readings
-are available without root and how they map to the current dashboard.
+First step: a research spike on SteamOS, CachyOS and Bazzite, listing which readings are
+available without root and how they map to the current dashboard.
 
 ### VictoriaMetrics as an optional local backend
 
