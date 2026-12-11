@@ -334,25 +334,39 @@ Describe 'Generated files in the setup folder' {
         & icacls.exe $script:root /grant "*$($script:me):(OI)(CI)F" /T /C /Q | Out-Null
         Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
     }
-    It 'makes the output folder and every file in it admin-only, owned by Administrators, before and after writing (needs admin)' -Skip:(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        # The setup folder as it was found on a real PC: the user has full control through inheritance, and owns what they wrote.
-        $setup = Join-Path $script:root 'setup'; $out = Join-Path $setup 'output'
-        New-Item -ItemType Directory -Force -Path $out | Out-Null
-        & icacls.exe $script:root /grant "*$($script:me):(OI)(CI)F" /Q | Out-Null
-        Set-Content -LiteralPath (Join-Path $out 'dashboard.json') -Value '{}'
-        & icacls.exe $out /setowner "*$($script:me)" /T /C /Q | Out-Null
-        Test-AdminOnlyAcl -Path $out | Should -BeFalse -Because 'the starting state is the one the tray refused'
+    It 'makes the output folder and every file in it readable by Users, changeable only by administrators, so the tray accepts the setup folder (needs admin)' -Skip:(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Tray.psm1') -Force      # Find-TrayPathProblem: the tray's own check
+        # An install root as the installer makes it, under ProgramData (whose parents the tray accepts).
+        $root = Join-Path $env:ProgramData ('wtf-out-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            New-PublicReadDirectory -Path (Join-Path $root 'setup') | Should -BeNullOrEmpty
+            $setup = Join-Path $root 'setup'; $out = Join-Path $setup 'output'
+            Set-Content -LiteralPath (Join-Path $setup 'install.ps1') -Value '#'
+            $null = New-PublicReadDirectory -Path $setup
+            Find-TrayPathProblem -Path $setup | Should -BeNullOrEmpty -Because 'the starting setup folder is one the tray accepts'
+            # The state found on a real PC: output owned by the user who ran the installer, with full control (CREATOR OWNER).
+            New-Item -ItemType Directory -Path $out | Out-Null
+            Set-Content -LiteralPath (Join-Path $out 'dashboard.json') -Value '{}'
+            & icacls.exe $out /grant "*$($script:me):(OI)(CI)F" /Q | Out-Null
+            & icacls.exe $out /setowner "*$($script:me)" /T /C /Q | Out-Null
+            Find-TrayPathProblem -Path $setup | Should -Match 'output' -Because 'that is the state the tray refused'
 
-        Initialize-OutputDirectory -Path $out -InstallRoot $script:root | Should -BeNullOrEmpty
-        Test-AdminOnlyAcl -Path $out | Should -BeTrue
-        Test-AdminOnlyAcl -Path (Join-Path $out 'dashboard.json') | Should -BeTrue
+            Initialize-OutputDirectory -Path $out -InstallRoot $root | Should -BeNullOrEmpty
+            Find-TrayPathProblem -Path $setup | Should -BeNullOrEmpty
+            foreach ($p in $out, (Join-Path $out 'dashboard.json')) {
+                # The tray runs as the signed-in user and reads the whole setup folder to check it (1.10.2 left output unreadable).
+                $users = @((Get-Acl -LiteralPath $p).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+                    Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Read) -eq [Security.AccessControl.FileSystemRights]::Read })
+                $users.Count | Should -BeGreaterThan 0 -Because "Users must be able to read $p"
+            }
 
-        # A file written afterwards is owned by its writer until the call after the last write.
-        Set-Content -LiteralPath (Join-Path $out 'overview.json') -Value '{}'
-        & icacls.exe (Join-Path $out 'overview.json') /setowner "*$($script:me)" /C /Q | Out-Null
-        Test-AdminOnlyAcl -Path (Join-Path $out 'overview.json') | Should -BeFalse
-        Initialize-OutputDirectory -Path $out -InstallRoot $script:root | Should -BeNullOrEmpty
-        Test-AdminOnlyAcl -Path (Join-Path $out 'overview.json') | Should -BeTrue
+            # A file written afterwards is owned by its writer until the call after the last write.
+            Set-Content -LiteralPath (Join-Path $out 'overview.json') -Value '{}'
+            & icacls.exe (Join-Path $out 'overview.json') /setowner "*$($script:me)" /C /Q | Out-Null
+            Find-TrayPathProblem -Path $setup | Should -Match 'overview'
+            Initialize-OutputDirectory -Path $out -InstallRoot $root | Should -BeNullOrEmpty
+            Find-TrayPathProblem -Path $setup | Should -BeNullOrEmpty
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'only creates a folder outside the install (an -OutputDir of your own), leaving its permissions alone' {
         $mine = Join-Path ([IO.Path]::GetTempPath()) ('wtf-mine-' + [guid]::NewGuid().ToString('N').Substring(0, 8))

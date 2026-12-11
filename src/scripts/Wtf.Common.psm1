@@ -463,11 +463,13 @@ function New-ProtectedInstallDirectory {
 function Initialize-OutputDirectory {
     <#
     The folder install.ps1 and rescan-hardware.ps1 write generated files to (-OutputDir, by default
-    'output' next to the script). Inside the install's admin-only tree (the setup folder the tray runs
-    elevated), it and every file in it are made admin-only and owned by Administrators: Program Files'
-    CREATOR OWNER entry would otherwise give the account that ran the installer full control, and the
-    tray then refuses that setup folder. Call it before writing and again after the last write (a new
-    file is owned by its creator). Elsewhere it only creates the folder. Returns $null, else the reason.
+    'output' next to the script). Inside the install's tree (the setup folder the tray runs elevated), it
+    and every file in it get the setup folder's own permissions: readable by Users, changeable only by
+    SYSTEM and Administrators, owned by Administrators (New-PublicReadDirectory). Program Files' CREATOR
+    OWNER entry would otherwise give the account that ran the installer full control, and the tray refuses
+    that setup folder; with no read access at all, the tray (which runs as the user) cannot check it and
+    fails. Call it before writing and again after the last write (a new file is owned by its creator).
+    Elsewhere it only creates the folder. Returns $null, else the reason.
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot)
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -475,13 +477,7 @@ function Initialize-OutputDirectory {
     if (-not $root -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
         New-Item -ItemType Directory -Force -Path $full | Out-Null; return $null
     }
-    $why = New-ProtectedInstallDirectory -Path $full -Repair
-    if ($why) { return $why }
-    foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) {
-        if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" }
-        if (-not (Test-AdminOnlyAcl -Path $c.FullName)) { Set-Acl -LiteralPath $c.FullName -AclObject (New-AdminOnlySecurity -Directory:$c.PSIsContainer) }
-    }
-    $null
+    New-PublicReadDirectory -Path $full
 }
 
 # ------------------------------------------------------------------ the installed setup folder (the tray's installer)
