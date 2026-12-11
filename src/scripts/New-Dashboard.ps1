@@ -43,8 +43,8 @@ param(
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s'  # HWiNFO polling interval (install.ps1 -HwinfoInterval): time played per game
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
+Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 $Profiles = @($ProfilePath | ForEach-Object { Read-HardwareProfile -Path $_ })
 Initialize-DashboardKit -Readings @($Profiles | ForEach-Object { $_.Readings }) -NoPrune:$NoPrune
 $Readings = @($Profiles | ForEach-Object { $_.Readings })

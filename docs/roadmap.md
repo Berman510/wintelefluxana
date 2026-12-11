@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-11 (1.10.0).
+Last updated: 2026-12-11 (1.10.1).
 
 ## Next up
 
@@ -78,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.10.1 | 2026-12-11 | The case display's kiosk link is updated on an upgrade again (1.10.0 stopped with "Read-HardwareProfile is not recognized" after the dashboards were built; the install itself completed). |
 | 1.10.0 | 2026-12-11 | **Rescan hardware...** in the tray (`rescan-hardware.ps1`): reads HWiNFO's sensors again, lists the devices that came or went and rebuilds this PC's dashboards, for a local Grafana or your own (with the saved token), without touching the collector. New **Other devices (found by HWiNFO)** row: any device no panel is made for (fan and pump controllers, flow meters, VRM sensors, embedded controllers, batteries, new add-ons) gets panels per kind of reading, so new hardware shows up with no flag. |
 | 1.9.1 | 2026-12-11 | Fixes from the first real 1.9.0 upgrade: `get.ps1` passes `-GrafanaToken`, `-Password` and credentials to the installer (encrypted for your Windows account, not as text), and fails when the installer cannot start; the `wintelefluxana` folder is made with an Editor token (Grafana answers 403, not 404, for a folder it may not read), and wintelefluxana's dashboards left at the top level (the per-PC ones, the case display and its kiosk copy, the replaced shared one) move into it; admin-only files are written correctly from PowerShell 7; no kiosk link with an Editor is a note, not a failure |
 | 1.9.0 | 2026-12-10 | A dashboard per PC for your own Grafana, built from its own hardware (no Host dropdown, no panels it cannot fill), the shared All PCs overview, all in a `wintelefluxana` folder; the shared dashboard of earlier versions kept and marked replaced; the tray's **Update for new hardware...**; a Grafana token kept admin-only for later upgrades |

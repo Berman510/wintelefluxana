@@ -34,8 +34,8 @@ param(
     [string]$Datasource = 'PC Metrics'
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
+Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 $Profiles = @($ProfilePath | ForEach-Object { Read-HardwareProfile -Path $_ })
 Initialize-DashboardKit -Readings @($Profiles | ForEach-Object { $_.Readings }) -NoPrune:$NoPrune
 
