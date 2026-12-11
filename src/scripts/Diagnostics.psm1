@@ -330,12 +330,15 @@ function Get-DiagnosticsIdentity {
     param([Parameter(Mandatory)][string]$HostName, $Connection, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
     $known = New-Object System.Collections.Generic.List[object]; $secrets = New-Object System.Collections.Generic.List[object]
     $add = { param($list, [string]$kind, $values) foreach ($v in @($values)) { $s = "$v".Trim(); if (Test-DiagnosticsIdentifierValue $s) { $list.Add(@{ Kind = $kind; Value = $s }) } } }
+    # Account names that are generic or product names identify nobody, and are words exports legitimately hold.
+    $genericAccount = '^(?i)(admin|administrator|root|user|users|guest|default|telegraf|influx|influxdb|grafana|kapacitor|homeassistant|hassio|pcmetrics|metrics|wintelefluxana|reader|writer|readonly|read|write|monitor|monitoring)$'
+    $addAccount = { param([string]$kind, [string]$name) if ($name -notmatch $genericAccount) { & $add $known $kind $name } }
     $addServer = { param([string]$kind, [string]$url) try { $h = ([uri]$url).Host.Trim('[', ']'); if ($h -and $h -notmatch '^(?i)(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$') { & $add $known $kind $h } } catch { Write-Verbose "$_" } }
     & $add $known 'the PC name' @($HostName, $env:COMPUTERNAME, [Net.Dns]::GetHostName())
     # A DNS suffix only when it names something (a LAN's "home" or "lan" is in ordinary words too).
     $generic = '^(?i)(home|local|lan|localdomain|domain|internal|intranet|workgroup|corp|home\.arpa)$'
     try { $ip = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); if ($ip.DomainName) { & $add $known 'the PC name' "$($ip.HostName).$($ip.DomainName)"; if ($ip.DomainName -notmatch $generic) { & $add $known 'the domain' $ip.DomainName } } } catch { Write-Verbose "$_" }
-    & $add $known 'a user name' @($env:USERNAME)
+    & $addAccount 'a user name' $env:USERNAME
     if ($env:USERDOMAIN -and $env:USERDOMAIN -ne $env:COMPUTERNAME) { & $add $known 'the domain' $env:USERDOMAIN }
     if ($env:USERDNSDOMAIN -notmatch $generic) { & $add $known 'the domain' $env:USERDNSDOMAIN }
     & $add $known 'the profile folder' $env:USERPROFILE
@@ -345,7 +348,7 @@ function Get-DiagnosticsIdentity {
     $mf = try { Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot) } catch { $null }
     if ($mf -and $mf.settings -and $mf.settings.PSObject.Properties['trayUser'] -and $mf.settings.trayUser) {
         $sid = "$($mf.settings.trayUser)"; & $add $known 'an account SID' $sid
-        try { $acct = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value; & $add $known 'a user name' ($acct -split '\\')[-1] } catch { Write-Verbose "$_" }
+        try { $acct = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value; & $addAccount 'a user name' ($acct -split '\\')[-1] } catch { Write-Verbose "$_" }
     }
     try {
         foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
@@ -387,7 +390,7 @@ function Get-DiagnosticsIdentity {
         if ($auth -match '^Basic (.+)$') {
             $b64 = $Matches[1]
             $pair = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
-            $i = $pair.IndexOf(':'); if ($i -gt 0) { & $add $known 'the InfluxDB user name' $pair.Substring(0, $i); & $add $secrets 'the InfluxDB password' $pair.Substring($i + 1) }
+            $i = $pair.IndexOf(':'); if ($i -gt 0) { & $addAccount 'the InfluxDB user name' $pair.Substring(0, $i); & $add $secrets 'the InfluxDB password' $pair.Substring($i + 1) }
             & $add $secrets 'the InfluxDB password' $b64
         } elseif ($auth -match '^(Token|Bearer) (.+)$') { & $add $secrets 'the InfluxDB token' $Matches[2] }
     }

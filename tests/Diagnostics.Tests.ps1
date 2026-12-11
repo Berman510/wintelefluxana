@@ -168,6 +168,13 @@ Describe 'The final privacy check of the archive' {
         @($id.Secrets | ForEach-Object { $_.Value }) | Should -Contain $b64
         foreach ($k in $id.Known) { Test-DiagnosticsIdentifierValue $k.Value | Should -BeTrue -Because $k.Kind }
     }
+    It 'does not treat a generic account name (telegraf, admin) as an identifier; its password stays a secret' {
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('telegraf:s3cret-pass-2'))
+        $conn = [pscustomobject]@{ Url = 'http://127.0.0.1:9'; Major = 1; Database = 'x'; Organization = $null; Headers = @{ Authorization = "Basic $b64" }; Host = $null }
+        $id = Get-DiagnosticsIdentity -HostName 'TESTHOST-9' -Connection $conn -DataRoot (Join-Path $TestDrive 'none')
+        @($id.Known | ForEach-Object { $_.Value }) | Should -Not -Contain 'telegraf'
+        @($id.Secrets | ForEach-Object { $_.Value }) | Should -Contain 's3cret-pass-2'
+    }
     It 'records failures as a category, never the text of the error' {
         Get-DiagnosticsFailureKind 'InfluxDB answered HTTP 401: user alice at 192.168.7.20' | Should -BeExactly 'InfluxDB answered HTTP 401'
         Get-DiagnosticsFailureKind 'InfluxDB did not answer (Timeout).' | Should -BeExactly 'InfluxDB did not answer'

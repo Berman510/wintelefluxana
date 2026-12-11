@@ -200,7 +200,8 @@ versions; HWiNFO sensor and reading names; game process names in HWiNFO's Presen
 times of events and markers (the incident report shows them in this PC's local time); a benchmark
 session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
 are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as
-`10.0.26100.1` looks like one). The check is exact: if it ever refuses an export for something that
+`10.0.26100.1` looks like one). Generic account names (`admin`, `telegraf`, `grafana`...) are not
+treated as identifiers: they identify nobody and are words an export holds anyway. The check is exact: if it ever refuses an export for something that
 is not personal (a user name that is also a word in a sensor name), make a full export and share
 only what you choose.
 
