@@ -311,6 +311,9 @@ $wvCustom = TSCustom; $wvCustom.thresholdsStyle = [ordered]@{ mode = 'dashed' }
 TS 361 'Pin currents (12V-2x6)' ('Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.' + $WVNOTE) @(
     HQ 'max' 'current' $WV '(?i)pin'
 ) 'amp' 0 $null 'green:0,orange:8.5,red:9.2' @() $wvCustom
+TS 368 'Pin power' 'Power through each of the six 12V pins (peak per interval): current times that pin''s voltage, as the WireView reports it. Under load they should sit close together, like the currents.' @(
+    HQ 'max' 'power' $WV '(?i)^pin'
+) 'watt' 0 $null 'green:0' @() $wvCustom
 TS 362 'Pin current imbalance' ('Highest minus lowest pin current at the same moment (worst per interval, compared within 10 s buckets). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' + $WVNOTE) @(
     Q $WVSPREAD 'Max - min pin current' (Has $WV '(?i)pin' 'current')
 ) 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
@@ -329,7 +332,7 @@ TS 365 'Pin voltages' 'Voltage at each 12V pin (lowest per interval). Should sta
     HQ 'min' 'volt' $WV '(?i)pin'
 ) 'volt' $null $null 'red:0,orange:11.4,green:11.7' @() $wvCustom
 StateP 366 'WireView fault flags' ('The WireView''s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval, empty = no data). Any red here deserves a look at the cable and connector, even if the GPU kept running.' + $WVNOTE) @(
-    HQ 'max' 'other' $WV '(?i)fault|alarm|warn|over|imbalance'
+    HQ 'max' 'other' $WV '(?i)fault|alarm|warn|over|imbalance|exceed|limit'
 ) 'FAULT' -AnyNonZeroBad
 TS 367 'WireView fan' 'Duty of the fan header on the WireView (%), if you use it to cool the connector area.' @(
     HQ 'mean' 'usage' $WV '(?i)fan'
@@ -567,7 +570,7 @@ $layout = @(
             @(@(1006, 8, 7), @(1007, 8, 7), @(1008, 8, 7))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(, @(204, 24, 6)), @(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = 'GPU'; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(306, 12, 8)), @(@(307, 12, 7), @(308, 12, 7))) }
-    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 12, 8), @(362, 12, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 5), @(367, 8, 5))) }
+    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 8, 8), @(368, 8, 8), @(362, 8, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 5), @(367, 8, 5))) }
     @{ Title = 'CPU'; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }

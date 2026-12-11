@@ -1,0 +1,224 @@
+[
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Average Pin Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Current Imbalance",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Current Imbalance",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Ext1",
+    "Field": "temp",
+    "Unit": "C"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Fan Duty",
+    "Field": "usage",
+    "Unit": "%"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Over Current Limit Exceeded (Total)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Over Current Limit Exceeded (Total)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Over Current Limit Exceeded (Wire)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Over Current Limit Exceeded (Wire)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 1 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 1 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 1 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 2 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 2 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 2 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 3 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 3 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 3 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 4 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 4 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 4 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 5 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 5 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 5 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 6 Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 6 Power",
+    "Field": "power",
+    "Unit": "W"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Pin 6 Voltage",
+    "Field": "volt",
+    "Unit": "V"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Power Limit Exceeded",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Power Limit Exceeded",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature In",
+    "Field": "temp",
+    "Unit": "C"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature Limit Exceeded (Chip)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature Limit Exceeded (Chip)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature Limit Exceeded (Sensor)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature Limit Exceeded (Sensor)",
+    "Field": "other",
+    "Unit": "Yes/No"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Temperature Out",
+    "Field": "temp",
+    "Unit": "C"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Total Current",
+    "Field": "current",
+    "Unit": "A"
+  },
+  {
+    "Sensor": "Thermal Grizzly WireView Pro II",
+    "Reading": "Total Power",
+    "Field": "power",
+    "Unit": "W"
+  }
+]

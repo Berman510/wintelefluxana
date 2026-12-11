@@ -123,7 +123,7 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 | One-line installer | every published release (quick start test) | package smoke test; tampered download refused; arguments passed through |
 | Moving an install from before 1.0 (`-MigrateLegacy`) | the second PC, 2026-12-10: its `telegraf` service from a pre-1.0 checkout replaced, the password reused, data arriving | lifecycle: a legacy service replaced, its password reused, its folder removed and config backed up, then uninstalled |
 | HWiNFO setup by the installer | WinGet install, settings, Auto Start and a reboot on the real PC | settings, autostart checks and INI write safety in unit tests |
-| WireView Pro II panels | **no** (no device available) | names from documentation; queries match loosely |
+| WireView Pro II panels | **yes** (HWiNFO 8.61, a real device) | found with no flag; a test checks every reading of the real device has a panel |
 | Intel CPUs | history of a real Core i9-12900K + RTX 4080 PC (Z690), rebuilt into a sanitized fixture: it showed that Intel reports thermal throttling per core, which the dashboard now counts | hardware tests on that fixture: detection, throttling, E-core clocks, buffer sizing, every tile |
 | AMD GPUs | reading names from the AMD iGPU of the real PC (`Throttle Reason - *`, `GPU Memory Usage` in MB); **no** discrete Radeon | synthetic Radeon fixture: limit panels, case display tiles, no nvidia-smi |
 | Laptops / integrated graphics only | **no** | synthetic laptop fixture: no GPU, no board chip, no DIMM sensors; everything still generates |
