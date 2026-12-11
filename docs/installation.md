@@ -192,7 +192,10 @@ installer options, use `& ([scriptblock]::Create((irm <same URL>))) -Local -Graf
 - `-Version 1.1.2` gets a specific release.
 
 Every other option goes to `install.ps1`. A mistyped one stops before anything runs, with its name
-and the closest real option (`Unknown option '--Usernaame' ... Did you mean -Username?`).
+and the closest real option (`Unknown option '--Usernaame' ... Did you mean -Username?`). A
+SecureString or credential (`-Password`, `-GrafanaToken`, `-GrafanaCredential`) is handed to the
+installer encrypted for your Windows account, never as text:
+`& $get -Upgrade -GrafanaUrl https://grafana.lan:3000 -GrafanaToken (Read-Host -AsSecureString 'Token')`.
 
 The setup folder stays afterwards, for `-Upgrade`, the scripts and the uninstaller. See
 [security](security.md#the-one-line-installer-irm-getps1--iex) for what it checks.

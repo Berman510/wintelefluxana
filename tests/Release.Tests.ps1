@@ -315,9 +315,11 @@ Describe 'One-line installer (src/get.ps1)' {
             $pkg = Join-Path $Dir 'pkg\wintelefluxana'; [void][IO.Directory]::CreateDirectory($pkg)
             [IO.File]::WriteAllText((Join-Path $pkg 'VERSION'), "9.9.9`n")
             [IO.File]::WriteAllText((Join-Path $pkg 'install.ps1'), @'
-param([switch]$Local, [switch]$GrafanaAnonymous, [string]$InfluxUrl, [string]$Database, [int]$RetentionDays)
+param([switch]$Local, [switch]$GrafanaAnonymous, [string]$InfluxUrl, [string]$Database, [int]$RetentionDays, [securestring]$GrafanaToken, [pscredential]$GrafanaCredential)
+$plain = { param($s) if ($s) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) } }
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'args.json'), (@{ Local = [bool]$Local; GrafanaAnonymous = [bool]$GrafanaAnonymous
-    AnonGiven = $PSBoundParameters.ContainsKey('GrafanaAnonymous'); InfluxUrl = $InfluxUrl; Database = $Database; RetentionDays = $RetentionDays } | ConvertTo-Json))
+    AnonGiven = $PSBoundParameters.ContainsKey('GrafanaAnonymous'); InfluxUrl = $InfluxUrl; Database = $Database; RetentionDays = $RetentionDays
+    Token = (& $plain $GrafanaToken); User = $(if ($GrafanaCredential) { $GrafanaCredential.UserName }); Pw = $(if ($GrafanaCredential) { & $plain $GrafanaCredential.Password }) } | ConvertTo-Json))
 exit 7
 '@)
             $zip = Join-Path $Dir 'wintelefluxana-9.9.9.zip'
@@ -397,6 +399,22 @@ exit 7
             # A unique start of a name is fine, as in PowerShell itself.
             & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -Retention 14 3>$null 6>$null
             (Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json).RetentionDays | Should -Be 14
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'passes a token and a credential to the installer as secure values, and an installer that cannot start fails (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        $prot = New-AdminOnlyDirectory
+        try {
+            $tok = ConvertTo-SecureString 'glsa_test-123' -AsPlainText -Force
+            $cred = New-Object pscredential "o'brien", (ConvertTo-SecureString "pa's wd" -AsPlainText -Force)
+            & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -GrafanaToken $tok -GrafanaCredential $cred -GrafanaAnonymous:$false 3>$null 6>$null
+            $r = Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json
+            "$($r.Token)|$($r.User)|$($r.Pw)|$($r.AnonGiven)|$($r.GrafanaAnonymous)" | Should -Be "glsa_test-123|o'brien|pa's wd|True|False"
+            # A value the installer cannot take stops it before it runs: a failure, not exit 0.
+            Remove-Item "$prot\setup\args.json"
+            & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" -RetentionDays 'many' 3>$null 6>$null *>$null
+            $LASTEXITCODE | Should -Be 1
+            Test-Path "$prot\setup\args.json" | Should -BeFalse
         } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
     }
     It 'binds nothing by position' {

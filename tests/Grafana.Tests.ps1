@@ -340,6 +340,25 @@ Describe 'Per-PC dashboards in a shared Grafana' {
         Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
         ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json | ForEach-Object { $_.uid + '/' + $_.title } | Should -Be 'wintelefluxana/wintelefluxana'
     }
+    It 'makes the folder when Grafana will not say it is missing (403 for an Editor), and takes "already exists" as there' {
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 403; Body = @{ message = 'Permissions needed: folders:read' } }
+            'POST /api/folders' = @{ Status = 200; Body = @{ uid = 'wintelefluxana' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 403; Body = @{ message = 'denied' } }
+            'POST /api/folders' = @{ Status = 409; Body = @{ message = 'a folder with the same uid already exists' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+    }
+    It 'moves wintelefluxana''s dashboards left at the top level into the folder, and leaves others where they are' {
+        $pc = [pscustomobject]@{ uid = 'wintelefluxana-pc-a'; tags = @('wintelefluxana', 'wintelefluxana-pcs') }
+        $case = [pscustomobject]@{ uid = 'my-own'; tags = @('mine') }
+        $top = [pscustomobject]@{ Exists = $true; FolderUid = $null }; $mine = [pscustomobject]@{ Exists = $true; FolderUid = 'my-folder' }
+        Get-DashboardFolderTarget -State $top -Dashboard $pc -FolderUid 'wintelefluxana' | Should -Be 'wintelefluxana'
+        Get-DashboardFolderTarget -State $top -Dashboard $case -FolderUid 'wintelefluxana' | Should -BeNullOrEmpty -Because 'not one of wintelefluxana''s'
+        Get-DashboardFolderTarget -State $top -Dashboard ([pscustomobject]@{ tags = @('wintelefluxana', 'kiosk') }) -FolderUid 'wintelefluxana' | Should -Be 'wintelefluxana' -Because 'the case display and its kiosk copy too'
+        Get-DashboardFolderTarget -State $mine -Dashboard $pc -FolderUid 'wintelefluxana' | Should -Be 'my-folder' -Because 'moved there by someone'
+        Get-DashboardFolderTarget -State ([pscustomobject]@{ Exists = $false }) -Dashboard $case -FolderUid 'wintelefluxana' | Should -Be 'wintelefluxana'
+        Get-DashboardFolderTarget -State $top -Dashboard $pc -FolderUid $null | Should -BeNullOrEmpty -Because 'no folder could be made'
+    }
     It 'sends to the top level, with a warning, when the folder cannot be made' {
         New-FakeGrafana @{ 'POST /api/folders' = @{ Status = 403; Body = @{ message = 'Permission denied' } } }
         Initialize-GrafanaFolder (New-TestConnection) -WarningVariable w 3>$null | Should -BeNullOrEmpty
@@ -360,6 +379,12 @@ Describe 'Per-PC dashboards in a shared Grafana' {
         New-FakeGrafana @{ 'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = $live; meta = @{} } } }
         Set-GrafanaDashboardReplaced (New-TestConnection) | Should -BeFalse
         @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
+        # Marked, but at the top level: moved into the folder, the title left as it is.
+        New-FakeGrafana @{ 'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = $live; meta = @{} } }
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'wintelefluxana-gaming'; version = 5 } } }
+        Set-GrafanaDashboardReplaced (New-TestConnection) -FolderUid 'wintelefluxana' | Should -BeFalse -Because 'it was marked before'
+        $moved = ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json
+        "$($moved.folderUid)|$($moved.dashboard.title)" | Should -Be "wintelefluxana|$($live.title)"
         New-FakeGrafana @{}
         Set-GrafanaDashboardReplaced (New-TestConnection) | Should -BeFalse -Because 'there is none'
     }

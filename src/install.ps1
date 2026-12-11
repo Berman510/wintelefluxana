@@ -986,7 +986,7 @@ try {
         $folder = Initialize-GrafanaFolder $grafanaConn
         $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update `
             -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn)) {
+        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
         }
         # A token given now is kept (administrators only) for this Grafana, so later upgrades and the tray's refresh can
@@ -1004,9 +1004,13 @@ try {
         Step 'Kiosk link for the case display'
         $check = Test-GrafanaConnection $installGrafana -Datasource $GrafanaDatasource
         if (-not $check.DatasourceUid) { throw ($check.Problems -join ' ') }
-        if (-not $check.CanShare) { throw "'$($check.Identity)' may not share dashboards as public links (Grafana: an organization Admin, permission dashboards.public:write; an Editor may not). Give such an account, or see docs/dashboard.md#kiosk-mode-setup." }
+        # An Editor (what sending the dashboards needs) may not share: a note, not a failure, on every upgrade.
+        if (-not $check.CanShare) {
+            Info "No kiosk link: '$($check.Identity)' may not share dashboards as public links (an organization Admin may; an Editor may not). -NoKioskLink leaves this out; see docs/dashboard.md#kiosk-mode-setup"
+            return
+        }
         $gpu = (Read-HardwareProfile -Path $profileFile).Gpu
-        $k = Publish-KioskDashboard $installGrafana -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+        $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaFolder $installGrafana }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
         $kioskUrl = $k.Url
         $m.settings.kioskUrl = $kioskUrl
         Write-WtfManifest -Manifest $m -Path $ManifestPath
@@ -1022,7 +1026,7 @@ try {
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
     Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"
-    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json$(if ($CaseDisplay -ne 'None') { ', case-display.json' }))"
+    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json$(if ($perPc) { ', overview.json' })$(if ($CaseDisplay -ne 'None') { ', case-display.json' }))"
     if ($stack) {
         Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
         $signIn = if ($stack.Anonymous) { 'no sign-in needed; to change settings sign in as admin' + $(if ($stack.AdminPasswordFile) { ", password in $($stack.AdminPasswordFile)" } else { '' }) } else { "sign in with user name 'admin' and your password" }

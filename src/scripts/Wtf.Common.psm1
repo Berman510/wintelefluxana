@@ -314,7 +314,11 @@ function Write-AtomicBytes {
     if (-not (Test-Path -LiteralPath $dir)) { [void][IO.Directory]::CreateDirectory($dir) }
     $tmp = Join-Path $dir ('.' + (Split-Path -Leaf $full) + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
     try {
-        $fs = if ($Security) { [IO.File]::Create($tmp, 4096, [IO.FileOptions]::WriteThrough, $Security) }
+        # The ACL at creation: File.Create with a FileSecurity in Windows PowerShell (.NET Framework); PowerShell 7
+        # (.NET) has it only as FileSystemAclExtensions.Create.
+        $fs = if ($Security -and $PSVersionTable.PSEdition -eq 'Core') {
+                  [IO.FileSystemAclExtensions]::Create([IO.FileInfo]$tmp, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough, $Security) }
+              elseif ($Security) { [IO.File]::Create($tmp, 4096, [IO.FileOptions]::WriteThrough, $Security) }
               else { New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough) }
         try { $fs.Write($Bytes, 0, $Bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
         if ($BackupPath -and (Test-Path -LiteralPath $full)) { Copy-Item -LiteralPath $full -Destination $BackupPath -Force }

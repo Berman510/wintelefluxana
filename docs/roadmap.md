@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-10 (1.9.0).
+Last updated: 2026-12-11 (1.9.1).
 
 ## Next up
 
@@ -78,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.9.1 | 2026-12-11 | Fixes from the first real 1.9.0 upgrade: `get.ps1` passes `-GrafanaToken`, `-Password` and credentials to the installer (encrypted for your Windows account, not as text), and fails when the installer cannot start; the `wintelefluxana` folder is made with an Editor token (Grafana answers 403, not 404, for a folder it may not read), and wintelefluxana's dashboards left at the top level (the per-PC ones, the case display and its kiosk copy, the replaced shared one) move into it; admin-only files are written correctly from PowerShell 7; no kiosk link with an Editor is a note, not a failure |
 | 1.9.0 | 2026-12-10 | A dashboard per PC for your own Grafana, built from its own hardware (no Host dropdown, no panels it cannot fill), the shared All PCs overview, all in a `wintelefluxana` folder; the shared dashboard of earlier versions kept and marked replaced; the tray's **Update for new hardware...**; a Grafana token kept admin-only for later upgrades |
 | 1.8.1 | 2026-12-10 | Fixes from real installs: `get.ps1` names a mistyped option; the tray always runs an admin-only installer copy (an upgrade from a download or checkout no longer breaks Settings, Pause and benchmarks); Windows PowerShell started from PowerShell 7 can check signatures; a storage budget for frame captures (size, free space, kept captures); legacy migration verified on a real PC and in the lifecycle test |
 | 1.8.0 | 2026-12-10 | Exact benchmark FPS from the installer (`-FrameCapture`, hardened after two reviews); one game per FPS stat and a Games table; connect-first remote Grafana with dedicated accounts; dashboard edits kept across upgrades; kiosk links for the case display |

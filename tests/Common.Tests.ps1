@@ -266,6 +266,13 @@ Describe 'Atomic file replacement' {
         [IO.File]::ReadAllText($p) | Should -Be 'old'
         @(Get-ChildItem -LiteralPath $script:d -Force -Filter '*.tmp').Count | Should -Be 0
     }
+    It 'creates the file admin-only from the first byte, in Windows PowerShell and PowerShell 7 (needs admin)' -Skip:(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $p = Join-Path $script:d 'secret.json'
+        Write-RestrictedFile -Path $p -Content 'token'
+        [IO.File]::ReadAllText($p) | Should -Be 'token'
+        $who = @((Get-Acl -LiteralPath $p).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
+        $who | Should -Be @('S-1-5-18', 'S-1-5-32-544') -Because 'SYSTEM and Administrators only'
+    }
     It 'keeps a backup of the previous version when asked' {
         $p = Join-Path $script:d 'install-manifest.json'; $b = Join-Path $script:d 'install-manifest.json.bak'
         Write-RestrictedFile -Path $p -Content 'v1' -SkipAcl
