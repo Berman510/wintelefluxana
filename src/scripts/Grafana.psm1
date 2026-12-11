@@ -374,14 +374,24 @@ function Initialize-GrafanaFolder {
     param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana', [string]$Title = 'wintelefluxana')
     $g = Invoke-GrafanaApi $Connection "api/folders/$Uid"
     if ($g.Status -eq 200) { return $Uid }
-    if ($g.Status -eq 404) {
-        $c = Invoke-GrafanaApi $Connection 'api/folders' -Method POST -Body @{ uid = $Uid; title = $Title }
-        if ($c.Status -eq 200) { return $Uid }
-        Write-Warning "Could not create the Grafana folder '$Title' ($(Get-GrafanaErrorText $c)): the dashboards go to the top level."
-        return $null
-    }
-    Write-Warning "Could not look up the Grafana folder '$Title' ($(Get-GrafanaErrorText $g)): the dashboards go to the top level."
+    # Missing: 404, or 403 for an Editor (Grafana 13 does not say a folder it may not read is missing). Either way,
+    # try to make it; "already exists" (409, 412) means it is there.
+    $c = Invoke-GrafanaApi $Connection 'api/folders' -Method POST -Body @{ uid = $Uid; title = $Title }
+    if ($c.Status -eq 200 -or $c.Status -in 409, 412 -or "$($c.Text)" -match 'already exists') { return $Uid }
+    Write-Warning "Could not create the Grafana folder '$Title' ($(Get-GrafanaErrorText $c)): the dashboards go to the top level."
     $null
+}
+
+function Get-DashboardFolderTarget {
+    <#
+    The folder a dashboard is saved to: a new one to -FolderUid; an existing one stays in its folder, except one of the
+    per-PC set (tag wintelefluxana-pcs) left at the top level, sent before the folder could be made, which moves in.
+    #>
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Dashboard, [string]$FolderUid)
+    if (-not $State.Exists) { return $FolderUid }
+    $ours = @($Dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -contains 'wintelefluxana-pcs'
+    if (-not $State.FolderUid -and $ours -and $FolderUid) { return $FolderUid }
+    $State.FolderUid
 }
 
 function Set-GrafanaDashboardReplaced {
@@ -435,4 +445,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Get-DashboardFolderTarget, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

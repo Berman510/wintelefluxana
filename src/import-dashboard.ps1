@@ -75,7 +75,7 @@ $link = { param($uid) if ($Connection.Root -eq "$($Connection.Given)".TrimEnd('/
 foreach ($path in $DashboardPath) {
     $dash = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
     $state = Get-GrafanaDashboardState $Connection -Uid $dash.uid
-    $folder = if ($state.Exists) { $state.FolderUid } else { $FolderUid }
+    $folder = Get-DashboardFolderTarget -State $state -Dashboard $dash -FolderUid $FolderUid
     $action = 'Replace'
     if ($state.Edited) {
         $action = Select-DashboardUpdate -Title $state.Title -EditedBy $state.LastBy -Version $state.Version -Choice $DashboardUpdate -NewVersion $version

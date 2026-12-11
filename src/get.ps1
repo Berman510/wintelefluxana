@@ -43,7 +43,7 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
         [string]$Version,
         [string]$Destination = (Join-Path $env:ProgramFiles 'wintelefluxana\setup'),
         [string]$BaseUrl,                     # tests: a folder with the release files instead of GitHub
-        [Parameter(ValueFromRemainingArguments = $true)][string[]]$InstallerArguments
+        [Parameter(ValueFromRemainingArguments = $true)][object[]]$InstallerArguments      # objects: a SecureString or credential stays one
     )
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -216,7 +216,7 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
             $prev[$b.Length]
         }
         foreach ($a in $InstallerArguments) {
-            if ($a -notmatch '^-{1,}([A-Za-z][A-Za-z0-9]*):?$') { continue }
+            if ($a -isnot [string] -or $a -notmatch '^-{1,}([A-Za-z][A-Za-z0-9]*):?$') { continue }
             $n = $Matches[1]; $dashes = $a -match '^--'
             if (-not $dashes -and @($known | Where-Object { $_ -like "$n*" }).Count) { continue }
             $best = $known | Sort-Object { & $distance $n $_ } | Select-Object -First 1
@@ -225,18 +225,27 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
         }
 
         # Rebuild the options as PowerShell source: names as given, every value single-quoted, and
-        # -Switch:$false (which arrives as '-Switch:' and 'False') as a real boolean.
+        # -Switch:$false (which arrives as '-Switch:' and 'False') as a real boolean. A SecureString (-Password,
+        # -GrafanaToken) or a credential cannot cross to another process as text: it goes encrypted with DPAPI for
+        # this Windows account (ConvertFrom-SecureString), and the installer's process, the same account, decrypts it.
+        $literal = {
+            param($v)
+            if ($v -is [securestring]) { return "(ConvertTo-SecureString '$(ConvertFrom-SecureString $v)')" }
+            if ($v -is [pscredential]) { return "(New-Object pscredential '$($v.UserName.Replace("'", "''"))', (ConvertTo-SecureString '$(ConvertFrom-SecureString $v.Password)'))" }
+            if ($v -is [bool] -or "$v" -in 'True', 'False') { return "`$$("$v".ToLower())" }
+            "'" + "$v".Replace("'", "''") + "'"
+        }
         $parts = New-Object System.Collections.Generic.List[string]
         for ($i = 0; $i -lt $InstallerArguments.Count; $i++) {
             $a = $InstallerArguments[$i]
-            if ($a -match '^-[A-Za-z][A-Za-z0-9]*:$' -and $i + 1 -lt $InstallerArguments.Count) {
-                $v = $InstallerArguments[++$i]
-                $parts.Add($a + $(if ($v -in 'True', 'False') { "`$$($v.ToLower())" } else { "'" + $v.Replace("'", "''") + "'" }))
-            } elseif ($a -match '^-[A-Za-z][A-Za-z0-9]*$') { $parts.Add($a) }
-            else { $parts.Add("'" + $a.Replace("'", "''") + "'") }
+            if ($a -is [string] -and $a -match '^-[A-Za-z][A-Za-z0-9]*:$' -and $i + 1 -lt $InstallerArguments.Count) { $parts.Add($a + (& $literal $InstallerArguments[++$i])) }
+            elseif ($a -is [string] -and $a -match '^-[A-Za-z][A-Za-z0-9]*$') { $parts.Add($a) }
+            elseif ($a -is [securestring] -or $a -is [pscredential]) { $parts.Add((& $literal $a)) }
+            else { $parts.Add("'" + "$a".Replace("'", "''") + "'") }
         }
         $entry = Join-Path $Destination $(if ($Uninstall) { 'uninstall.ps1' } else { 'install.ps1' })
-        $cmd = "Set-Location -LiteralPath '$($Destination.Replace("'", "''"))'; & '$($entry.Replace("'", "''"))' $($parts -join ' '); exit `$LASTEXITCODE"
+        # An error before the script runs (an option it cannot take) ends with exit code 1, not 0.
+        $cmd = "trap { Write-Host (`$_ | Out-String) -ForegroundColor Red; exit 1 }; `$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath '$($Destination.Replace("'", "''"))'; & '$($entry.Replace("'", "''"))' $($parts -join ' '); exit `$LASTEXITCODE"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
         # Windows PowerShell from the Windows folder (not whatever powershell.exe PATH finds first).
         $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
