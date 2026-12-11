@@ -8,11 +8,11 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-11 (1.9.1).
+Last updated: 2026-12-11 (1.10.0).
 
 ## Next up
 
-1. **Export diagnostics from the tray** (1.10.0, its own release). A tray submenu that saves the
+1. **Export diagnostics from the tray** (1.11.0, its own release). A tray submenu that saves the
    metrics of a time window as a ZIP to analyse elsewhere or share with vendors:
    - **Windows:** the last 30 minutes; a recent incident's window (the crash events behind the red
      markers, newest first, for 24 hours); or a custom range with natural-language times
@@ -22,12 +22,12 @@ Last updated: 2026-12-11 (1.9.1).
    - **How:** reading InfluxDB needs the collector's credentials, so it runs through UAC like
      pause; the tray passes only a validated request. A small built-in time parser, tested against
      a fixed list of phrases.
-2. **Choose what the uninstaller removes** (1.11.0). A list of the components this install added
+2. **Choose what the uninstaller removes** (1.12.0). A list of the components this install added
    (collector, tray, frame capture, local InfluxDB and Grafana, their data, HWiNFO if the installer
    installed it), each kept or removed, with flags for the same. Anything that was on the PC
    before (HWiNFO, PresentMon, an InfluxDB or Grafana) is never offered: the installer records
    what it added.
-3. **A local install next to an existing InfluxDB or Grafana** (1.11.0). Find an InfluxDB or
+3. **A local install next to an existing InfluxDB or Grafana** (1.12.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 2 never
    offers to remove it.
@@ -78,6 +78,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.10.0 | 2026-12-11 | **Rescan hardware...** in the tray (`rescan-hardware.ps1`): reads HWiNFO's sensors again, lists the devices that came or went and rebuilds this PC's dashboards, for a local Grafana or your own (with the saved token), without touching the collector. New **Other devices (found by HWiNFO)** row: any device no panel is made for (fan and pump controllers, flow meters, VRM sensors, embedded controllers, batteries, new add-ons) gets panels per kind of reading, so new hardware shows up with no flag. |
 | 1.9.1 | 2026-12-11 | Fixes from the first real 1.9.0 upgrade: `get.ps1` passes `-GrafanaToken`, `-Password` and credentials to the installer (encrypted for your Windows account, not as text), and fails when the installer cannot start; the `wintelefluxana` folder is made with an Editor token (Grafana answers 403, not 404, for a folder it may not read), and wintelefluxana's dashboards left at the top level (the per-PC ones, the case display and its kiosk copy, the replaced shared one) move into it; admin-only files are written correctly from PowerShell 7; no kiosk link with an Editor is a note, not a failure |
 | 1.9.0 | 2026-12-10 | A dashboard per PC for your own Grafana, built from its own hardware (no Host dropdown, no panels it cannot fill), the shared All PCs overview, all in a `wintelefluxana` folder; the shared dashboard of earlier versions kept and marked replaced; the tray's **Update for new hardware...**; a Grafana token kept admin-only for later upgrades |
 | 1.8.1 | 2026-12-10 | Fixes from real installs: `get.ps1` names a mistyped option; the tray always runs an admin-only installer copy (an upgrade from a download or checkout no longer breaks Settings, Pause and benchmarks); Windows PowerShell started from PowerShell 7 can check signatures; a storage budget for frame captures (size, free space, kept captures); legacy migration verified on a real PC and in the lifecycle test |

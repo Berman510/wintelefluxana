@@ -404,12 +404,17 @@ Pick one:
   Or pass `-GrafanaUrl` and `-GrafanaToken` (or `-GrafanaCredential`) to `install.ps1`, or answer
   "Send it to my Grafana now" in the questions, so it is sent in the same run.
 
-**After a hardware change** (a new GPU, a WireView), run `.\install.ps1 -Upgrade` in
-`C:\Program Files\wintelefluxana\setup`, or use **Update for new hardware...** in the
-[tray](tray.md): the hardware is discovered again and this PC's dashboard rebuilt. It is sent to
+**After a hardware change** (a new GPU, a WireView, a fan controller), use **Rescan hardware...** in
+the [tray](tray.md), or run `.\rescan-hardware.ps1` from an elevated PowerShell in
+`C:\Program Files\wintelefluxana\setup`: HWiNFO's sensors are read again, the devices that came or
+went are listed, and this PC's dashboards are rebuilt (no flag is needed for any device; the
+collector is not touched, as it already sends every HWiNFO sensor). A local install's Grafana gets
+them straight away. With your own Grafana, they are sent to
 Grafana when the install has a saved token: a token given once with `-GrafanaToken` is kept for
 that Grafana (`C:\ProgramData\wintelefluxana\grafana-token.json`, administrators only;
 `-ForgetGrafanaToken` deletes it, uninstalling removes it). A user name and password are never kept.
+One change needs `.\install.ps1 -Upgrade` instead: an NVIDIA GPU arriving or leaving (the collector's
+nvidia-smi input); the rescan says so when it happens.
 
 **Coming from 1.8 or earlier**, where all PCs shared one dashboard (`wintelefluxana-gaming`): the
 first upgrade that sends to Grafana keeps that dashboard, with any edits, and adds "(replaced by one

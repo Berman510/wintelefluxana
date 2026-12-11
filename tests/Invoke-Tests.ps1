@@ -34,7 +34,11 @@ if ($Analyze) {
     if ($AnalyzerPath) { Import-Module $AnalyzerPath -Force } else { Import-Module PSScriptAnalyzer -Force }
     $settings = Join-Path $repo 'tests\PSScriptAnalyzerSettings.psd1'
     $issues = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1 | Where-Object FullName -notmatch '\\(output|\.git)\\' |
-        ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Settings $settings } |
+        # PSScriptAnalyzer under Windows PowerShell sometimes fails inside a rule (a NullReferenceException on a
+        # different, unchanged file each time): such a file is analysed once more before it counts.
+        ForEach-Object { $f = $_.FullName
+            try { Invoke-ScriptAnalyzer -Path $f -Settings $settings -ErrorAction Stop }
+            catch { Write-Host "PSScriptAnalyzer failed on $f ($($_.Exception.Message)); once more"; Invoke-ScriptAnalyzer -Path $f -Settings $settings -ErrorAction Stop } } |
         # Pester: variables set in BeforeDiscovery are used by -TestCases; test data uses fixed computer names
         # and known throw-away passwords; -TestCases parameters are often only used in test names; a test
         # runs get.ps1 the way its documentation does (irm | iex).

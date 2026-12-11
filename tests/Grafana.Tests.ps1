@@ -412,3 +412,34 @@ Describe 'Per-PC dashboards in a shared Grafana' {
         } finally { Remove-Item $dir -Recurse -Force }
     }
 }
+
+Describe 'Rescanning hardware' {
+    BeforeAll { Import-Module (Join-Path $script:Repo 'src\scripts\Dashboards.psm1') -Force }
+    It 'lists the devices that came and went, not the games PresentMon saw' {
+        $r = { param($s) [pscustomobject]@{ Sensor = $s; Reading = 'x'; Field = 'temp' } }
+        $old = [pscustomobject]@{ Readings = @((& $r 'CPU [#0]: X'), (& $r 'Old Fan Hub'), (& $r 'PresentMon [game.exe]')) }
+        $new = [pscustomobject]@{ Readings = @((& $r 'CPU [#0]: X'), (& $r 'Thermal Grizzly WireView Pro II'), (& $r 'PresentMon [other.exe]')) }
+        $d = Compare-HardwareProfileDevice -Old $old -New $new
+        $d.Added | Should -Be @('Thermal Grizzly WireView Pro II')
+        $d.Removed | Should -Be @('Old Fan Hub')
+        (Compare-HardwareProfileDevice -Old $null -New $new).Added.Count | Should -Be 2 -Because 'a first scan finds everything'
+    }
+    It 'gives a device no panel is made for panels of its own, by kind of reading, and leaves known ones to their rows' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-other-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        try {
+            # A real profile with Aqua Computer devices, motherboard VRM sensors and network adapters.
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $script:Repo 'tests\fixtures\profiles\v0-rtx3080-amd.json') -OutFile "$dir\d.json" 6>$null | Out-Null
+            $d = Get-Content "$dir\d.json" -Raw | ConvertFrom-Json
+            $all = @($d.panels | ForEach-Object { $_; if ($_.PSObject.Properties['panels']) { $_.panels } })
+            $row = $all | Where-Object { $_.type -eq 'row' -and $_.title -eq 'Other devices (found by HWiNFO)' }
+            $row | Should -Not -BeNullOrEmpty
+            $other = @($all | Where-Object { $_.id -ge 2001 -and $_.id -lt 3000 })
+            $other.title | Should -Contain 'Aqua Computer D5 Next: temperatures'
+            $other.title | Should -Contain 'MSI MPG X570S CARBON MAX WIFI (MS-7D52) (Intersil ISL69269): currents'
+            @($other | Where-Object { $_.title -match '^(Network|Windows Hardware Errors|dGPU|CPU \[)' }) | Should -BeNullOrEmpty -Because 'those have rows of their own'
+            ($other | Where-Object title -eq 'Aqua Computer D5 Next: temperatures').targets[0].query | Should -BeLike '*"sensorName" = ''Aqua Computer D5 Next''*'
+            ($other | Where-Object title -eq 'Aqua Computer D5 Next: power').fieldConfig.defaults.unit | Should -Be 'watt'
+            $other.Count | Should -BeLessOrEqual 40
+        } finally { Remove-Item $dir -Recurse -Force }
+    }
+}

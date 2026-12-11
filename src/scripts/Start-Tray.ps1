@@ -149,7 +149,7 @@ $miBenchCancel.Visible = $false
 Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
 $null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings window (administrator)
-$null = Add-Item 'Update for new hardware...' { Update-Hardware }      # discover the hardware again, update this PC's dashboard
+$null = Add-Item 'Rescan hardware...' { Update-Hardware }      # find the hardware again, rebuild this PC's dashboards (rescan-hardware.ps1)
 Add-Separator
 $null = Add-Item 'Exit' { Stop-Tray }
 $miDash.Enabled = [bool]($script:settings -and $script:settings.DashboardUrl)
@@ -291,20 +291,20 @@ function Test-UpdateDue {
 function Open-Settings { Start-Installer @('-ChangeSettings') }
 
 function Update-Hardware {
-    $ok = [Windows.Forms.MessageBox]::Show(("Detects this PC's hardware again (for example after adding a GPU or a WireView), then updates " +
-        "the collector and this PC's dashboard: an upgrade with the same settings, as administrator. Collection stops for a few seconds.`n`n" +
-        "With a shared Grafana, the dashboard is sent there when the install has a saved Grafana token; otherwise the window says which file to import."),
+    $ok = [Windows.Forms.MessageBox]::Show(("Scans this PC's hardware again (after adding or changing a GPU, a WireView, a fan controller...) " +
+        "and rebuilds its dashboards with the panels for every device found, as administrator. Collection is not interrupted.`n`n" +
+        "With your own Grafana, they are sent there when the install has a saved Grafana token; otherwise the window says which files to import."),
         'wintelefluxana', 'OKCancel', 'Information')
-    if ($ok -eq 'OK') { Start-Installer @('-Upgrade') }
+    if ($ok -eq 'OK') { Start-Installer @() -Script 'rescan-hardware.ps1' }
 }
 
-function Start-Installer([string[]]$Arguments) {
+function Start-Installer([string[]]$Arguments, [string]$Script = 'install.ps1') {
     $setup = if ($script:settings) { $script:settings.SetupDir } else { $null }
     $why = if (-not $setup) { 'no installer folder is recorded' } else {
         [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::WaitCursor
         try { Find-TrayPathProblem -Path $setup } finally { [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::Default }
     }
-    $installer = if ($setup) { Join-Path $setup 'install.ps1' } else { $null }
+    $installer = if ($setup) { Join-Path $setup $Script } else { $null }
     if (-not $why -and -not (Test-Path -LiteralPath $installer)) { $why = "$installer is missing" }
     if ($why) {
         Show-Message ("The installer cannot be started from here: $why.`n`nTo change settings, open PowerShell as administrator and run install.ps1 again " +

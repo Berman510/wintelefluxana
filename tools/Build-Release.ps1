@@ -45,7 +45,7 @@ $utf8 = New-Object Text.UTF8Encoding $false
 # What ships lives in src/ and lands at the root of the package, so the package layout (install.ps1
 # at the top, scripts\ next to it) is independent of how the repository is organized.
 $allow = @(
-    '^src/(install|uninstall|setup-influxdb|import-dashboard)\.ps1$', '^src/dependencies\.json$'
+    '^src/(install|uninstall|setup-influxdb|import-dashboard|rescan-hardware)\.ps1$', '^src/dependencies\.json$'
     '^README\.md$', '^LICENSE$', '^\.github/(SECURITY|CONTRIBUTING)\.md$'
     '^src/scripts/[^/]+\.(ps1|psm1|star)$'
     '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'

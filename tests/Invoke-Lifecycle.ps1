@@ -294,6 +294,35 @@ try {
         Assert (-not (Find-TrayPathProblem -Path $trayDir)) 'tray folder changed'
         'the tray runs the admin-only setup copy, not the checkout; refused from the checkout; 5 s session completed, saved, 2 markers'
     }
+    Test-Step 'rescan from the tray''s setup folder: new devices get panels with no flag, the collector is not touched' {
+        $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
+        # The same PC with two devices added (synthetic): a WireView and a device no panel is made for.
+        $p = Get-Content $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $add = @(
+            @{ Sensor = 'Thermal Grizzly WireView Pro II'; Reading = 'Pin 1 Current'; Field = 'current'; Unit = 'A' }
+            @{ Sensor = 'Thermal Grizzly WireView Pro II'; Reading = 'Total Power'; Field = 'power'; Unit = 'W' }
+            @{ Sensor = 'Acme FlowMeter X'; Reading = 'Coolant Flow'; Field = 'other'; Unit = 'l/h' }
+            @{ Sensor = 'Acme FlowMeter X'; Reading = 'Coolant Temperature'; Field = 'temp'; Unit = [char]0x00B0 + 'C' })
+        $p.Readings = @($p.Readings) + @($add | ForEach-Object { [pscustomobject]$_ })
+        $newProfile = Join-Path $work 'profile-new-devices.json'
+        [IO.File]::WriteAllText($newProfile, ($p | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+        $before = (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId).StartTime
+        # Compared with the profile the install kept: it says what came.
+        $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -ProfilePath $newProfile -DashboardUpdate Copy *>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE`: $out"
+        Assert ($out -match 'New: Acme FlowMeter X' -and $out -match 'New: Thermal Grizzly WireView Pro II') "what came: $out"
+        Assert ($out -match 'import') "no saved Grafana token: it should say what to import: $out"
+        $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $all = @($d.panels | ForEach-Object { $_; if ($_.PSObject.Properties['panels']) { $_.panels } } | Where-Object { $_.type -ne 'row' })
+        $titles = @($all | ForEach-Object title)
+        Assert ($titles -contains 'Acme FlowMeter X: other readings' -and $titles -contains 'Acme FlowMeter X: temperatures') "other devices: $(($titles | Where-Object { $_ -like 'Acme*' }) -join ', ')"
+        Assert (@($all | Where-Object { $_.id -in 361, 362, 363 }).Count -eq 3) "WireView row: $(($all | Where-Object { $_.id -ge 361 -and $_.id -le 369 } | ForEach-Object title) -join ', ')"
+        Assert (-not @($titles | Where-Object { $_ -like 'Thermal Grizzly*' }).Count) 'the WireView went to Other devices instead of its own row'
+        Assert ((Get-Content (Join-Path $dataDir 'hardware-profile.json') -Raw) -match 'Acme FlowMeter X') 'the installed profile copy was not updated'
+        $after = (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId).StartTime
+        Assert ($after -eq $before) 'the collector was restarted'
+        'WireView and an unknown device found with no flag: WireView row and Other devices panels; collector untouched'
+    }
     Test-Step 'pause and resume from the tray: stopped, kept after a restart if asked, back as before, marked on the dashboard' {
         $sc = Join-Path $trayDir 'Set-Collection.ps1'
         $run = { param([string[]]$a) & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $sc @a *> (Join-Path $work "pause-$($results.Count).log"); $LASTEXITCODE }
