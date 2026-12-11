@@ -477,3 +477,50 @@ Describe 'Rescanning hardware' {
         } finally { Remove-Item $dir -Recurse -Force }
     }
 }
+
+Describe 'The organization''s home dashboard after the shared one is replaced' {
+    It 'moves the home from the replaced shared dashboard to All PCs, changing only the home' {
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ theme = 'dark'; homeDashboardId = 0; homeDashboardUID = 'wintelefluxana-gaming'; timezone = 'browser' } }
+            'PATCH /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        $w = @($script:Calls | Where-Object Method -eq 'PATCH')
+        $w.Count | Should -Be 1
+        ($w[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        @(($w[0].Body | ConvertFrom-Json).PSObject.Properties.Name) | Should -Be @('homeDashboardUID') -Because 'theme and time zone stay as they are'
+    }
+    It 'recognizes the old dashboard by its numeric id (older Grafana), and uses PUT where there is no PATCH' {
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ theme = 'light'; homeDashboardId = 42; timezone = 'utc' } }
+            'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = @{ id = 42; uid = 'wintelefluxana-gaming' }; meta = @{} } }
+            'PATCH /api/org/preferences' = @{ Status = 405; Body = @{ message = 'Method not allowed' } }
+            'PUT /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        $put = ($script:Calls | Where-Object Method -eq 'PUT' | Select-Object -First 1).Body | ConvertFrom-Json
+        $put.homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        $put.theme | Should -Be 'light'
+        $put.timezone | Should -Be 'utc'
+        $put.PSObject.Properties['homeDashboardId'] | Should -BeNullOrEmpty
+    }
+    It 'leaves another home dashboard alone, and an unset one' {
+        foreach ($prefs in @(@{ homeDashboardUID = 'my-own'; homeDashboardId = 0 }, @{ homeDashboardUID = ''; homeDashboardId = 0 }, @{ homeDashboardId = 7 })) {
+            New-FakeGrafana @{
+                'GET /api/org/preferences' = @{ Status = 200; Body = $prefs }
+                'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = @{ id = 42 }; meta = @{} } }
+            }
+            Move-GrafanaHomeDashboard (New-TestConnection) | Should -BeNullOrEmpty
+            @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0 -Because ($prefs | ConvertTo-Json -Compress)
+        }
+    }
+    It 'says when the account may not change it (an Editor), and when the preferences cannot be read' {
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-gaming' } }
+            'PATCH /api/org/preferences' = @{ Status = 403; Body = @{ message = 'Permissions needed: org.preferences:write' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'NotAllowed'
+        New-FakeGrafana @{ 'GET /api/org/preferences' = @{ Status = 403; Body = @{ message = 'denied' } } }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -BeNullOrEmpty
+    }
+}

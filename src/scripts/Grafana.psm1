@@ -418,6 +418,38 @@ function Set-GrafanaDashboardReplaced {
     -not $marked
 }
 
+function Move-GrafanaHomeDashboard {
+    <#
+    .SYNOPSIS
+    When the organization's home dashboard is the shared dashboard of earlier versions (replaced by the
+    per-PC dashboards), makes -To (the All PCs overview) the home instead. Grafana keeps the home as a uid
+    (homeDashboardUID, Grafana 9+) and, in older versions, as a numeric id (homeDashboardId): either is
+    recognized. Changing it needs the organization's Admin role.
+    Returns 'Moved', 'NotAllowed' (it is the old one, but this account may not change it), or $null (the
+    home is another dashboard, or the preferences cannot be read).
+    #>
+    param([Parameter(Mandatory)]$Connection, [string]$From = 'wintelefluxana-gaming', [string]$To = 'wintelefluxana-overview')
+    $p = Invoke-GrafanaApi $Connection 'api/org/preferences'
+    if ($p.Status -ne 200 -or -not $p.Data) { return $null }
+    $uid = if ($p.Data.PSObject.Properties['homeDashboardUID']) { "$($p.Data.homeDashboardUID)" } else { '' }
+    $isOld = $uid -eq $From
+    if (-not $uid -and $p.Data.PSObject.Properties['homeDashboardId'] -and [int64]$p.Data.homeDashboardId -gt 0) {
+        $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$From"
+        $isOld = $d.Status -eq 200 -and $d.Data.dashboard -and [int64]$d.Data.dashboard.id -eq [int64]$p.Data.homeDashboardId
+    }
+    if (-not $isOld) { return $null }
+    # PATCH changes only the home; where a Grafana has no PATCH, PUT the preferences as read with the new home.
+    $r = Invoke-GrafanaApi $Connection 'api/org/preferences' -Method PATCH -Body @{ homeDashboardUID = $To }
+    if ($r.Status -in 404, 405) {
+        $body = [ordered]@{}; foreach ($pr in $p.Data.PSObject.Properties) { if ($pr.Name -ne 'homeDashboardId') { $body[$pr.Name] = $pr.Value } }
+        $body.homeDashboardUID = $To
+        $r = Invoke-GrafanaApi $Connection 'api/org/preferences' -Method PUT -Body $body
+    }
+    if ($r.Status -eq 200) { return 'Moved' }
+    if ($r.Status -in 401, 403) { return 'NotAllowed' }
+    throw "Could not change the organization's home dashboard: $(Get-GrafanaErrorText $r)"
+}
+
 function Get-KioskDashboardUid([Parameter(Mandatory)][string]$HostName) {
     # One kiosk dashboard per PC (several PCs can share a Grafana); Grafana uids are at most 40 characters.
     $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-')
@@ -448,4 +480,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Get-DashboardFolderTarget, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

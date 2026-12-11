@@ -526,7 +526,13 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         Assert (-not (Set-GrafanaDashboardReplaced $c)) 'marked twice'
         $o = (Invoke-RestMethod "$gurl/api/dashboards/uid/wintelefluxana-gaming" -Headers $gh).dashboard
         Assert ($o.title -like '*(replaced by one dashboard per PC*' -and @($o.panels).Count -eq @($dash.panels).Count) "shared: '$($o.title)'"
-        "folder holds the overview and 2 PCs (host fixed in each), 3 found by tag; the shared one kept and marked replaced once"
+        # The organization's home dashboard set to the shared one (as before 1.9) moves to All PCs; then nothing to do.
+        $null = Invoke-RestMethod "$gurl/api/org/preferences" -Method Put -Headers $gh -ContentType 'application/json' -Body (@{ homeDashboardUID = 'wintelefluxana-gaming' } | ConvertTo-Json)
+        Assert ((Move-GrafanaHomeDashboard $c) -eq 'Moved') 'the home dashboard was not moved'
+        $homeUid = (Invoke-RestMethod "$gurl/api/org/preferences" -Headers $gh).homeDashboardUID
+        Assert ($homeUid -eq 'wintelefluxana-overview') "home dashboard: '$homeUid'"
+        Assert ($null -eq (Move-GrafanaHomeDashboard $c)) 'moved again'
+        "folder holds the overview and 2 PCs (host fixed in each), 3 found by tag; the shared one kept and marked replaced once; the home moved to All PCs"
     }
     $null = Test-Step 'Grafana: kiosk link: the case display fixed to one PC opens and shows its data without a session' -If ([bool]$gImported) -Body {
         Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
