@@ -33,8 +33,10 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Range')][datetime]$Start,
     [Parameter(Mandatory, ParameterSetName = 'Range')][datetime]$End,
     [string]$HostName = $env:COMPUTERNAME,
-    [string]$OutDir,                         # default: .\output\incidents next to the scripts
+    [string]$OutDir,                         # default: %ProgramData%\wintelefluxana\incidents (admin-only) for an install, else .\output\incidents
     [switch]$Redact,
+    [string[]]$RedactWords = @(),            # more words to redact (with -Redact): Export-Diagnostics passes this PC's identifiers
+    [switch]$OmitFreeText,                   # leave out event messages and the titles and text of changes and notes (shareable exports)
     [switch]$Bundle,
     [ValidateRange(1, 3600)][int]$IntervalSeconds,            # Telegraf interval (default: from the install, else 10 s)
     [ValidateRange(0.1, 600)][double]$HwinfoIntervalSeconds,  # HWiNFO interval (default: from the install, else 1 s)
@@ -49,7 +51,16 @@ Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
 if ($PSCmdlet.ParameterSetName -eq 'Around') { $Start = $Time.AddMinutes(-$Before); $End = $Time.AddMinutes($After); $focus = $Time } else { $focus = $null }
 if ($End -le $Start) { throw '-End must be after -Start.' }
-if (-not $OutDir) { $OutDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'output\incidents' }
+if (-not $OutDir) {
+    # Reports of an installed copy go to an admin-only folder: the setup folder's output is readable by every user.
+    $mfDefault = try { Read-WtfManifest } catch { $null }
+    $installRoot = if ($mfDefault -and $mfDefault.paths -and $mfDefault.paths.installRoot) { [IO.Path]::GetFullPath("$($mfDefault.paths.installRoot)").TrimEnd('\') + '\' } else { $null }
+    if ($installRoot -and ([IO.Path]::GetFullPath($PSScriptRoot) + '\').StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        $OutDir = Join-Path "$($mfDefault.paths.dataRoot)" 'incidents'
+        $why = New-ProtectedInstallDirectory -Path $OutDir
+        if ($why) { throw "The reports folder $OutDir is not protected: $why. Pass -OutDir." }
+    } else { $OutDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'output\incidents' }
+}
 $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token
 
 $iso = { param([datetime]$d) "'" + $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') + "'" }
@@ -161,6 +172,11 @@ $changes = @(ConvertFrom-InfluxSeries (Q 'changes' "SELECT ""title"", ""text"", 
     [pscustomobject]@{ Time = ToLocal $_.time; Title = "$($_.title)"; Text = "$($_.text)"; Category = "$($_.category)"; Kind = "$($_.kind)" }
 })
 if ($changes.Count -gt 100) { $truncated['changes'] = 100; $changes = @($changes | Select-Object -First 100) }
+if ($OmitFreeText) {
+    # Messages, and the titles and text people or programs wrote, are free text: no rule can make them safe to share.
+    $events = @($events | ForEach-Object { $_.Message = ''; $_ })
+    $changes = @($changes | ForEach-Object { $_.Title = '(title not exported)'; $_.Text = ''; $_ })
+}
 $findings = Get-IncidentFindings -Events $events -Metrics $metrics -CoveragePct $coverage -Coverage @($coverageDetail) -Restarted $restarted -Changes $changes `
     -QueryFailed @($failed) -Truncated $truncated -Attribution $attribution
 
@@ -168,7 +184,7 @@ $findings = Get-IncidentFindings -Events $events -Metrics $metrics -CoveragePct 
 $redactWords = @()
 if ($Redact) {
     $serials = @(try { Get-CimInstance Win32_DiskDrive -ErrorAction Stop | ForEach-Object { "$($_.SerialNumber)".Trim(' ', '.', '_') } } catch { @() }) | Where-Object { $_.Length -ge 4 }
-    $redactWords = @(@($HostName, $env:COMPUTERNAME, $env:USERNAME) + $serials) | Where-Object { $_ } | Select-Object -Unique
+    $redactWords = @(@($HostName, $env:COMPUTERNAME, $env:USERNAME) + $serials + @($RedactWords)) | Where-Object { $_ } | Select-Object -Unique
     $events = @($events | ForEach-Object { $_.Message = Protect-IncidentText $_.Message -Words $redactWords; $_ })
     $changes = @($changes | ForEach-Object { $_.Title = Protect-IncidentText $_.Title -Words $redactWords; $_.Text = Protect-IncidentText $_.Text -Words $redactWords; $_ })
     $findings = @($findings | ForEach-Object {

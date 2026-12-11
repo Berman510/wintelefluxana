@@ -407,6 +407,28 @@ InfluxDB 1.x open source is in maintenance mode, so this also hedges against its
 Considered and not pursued: Prometheus (pull model, heavier), SQLite (poor fit for about 400
 readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and QuestDB (heavier).
 
+## Review of the diagnostics export (2026-12-11)
+
+An independent review of the 1.11.0 pull request, before it was released. Confirmed = seen in the
+code or reproduced; hypothesis = possible, not reproduced.
+
+| # | Finding | Status | What was done |
+|---|---|---|---|
+| 1 | Privileged writes into the user's profile (ZIP, outcome file), recursive deletes there | Confirmed (design); no escalation reproduced | The export works only in `%ProgramData%\wintelefluxana\diagnostics` (admin-only, checked like the capture folders, links refused, interrupted work deleted by the next export, one export at a time). The elevated side writes nothing in the profile: the tray's account gets read access to its own ZIP and outcome, and the tray copies the ZIP itself, checked by SHA-256, under a name not taken yet. |
+| 2 | Redaction by patterns is not a privacy model | Confirmed | An export schema (version 1) with an allowlist of tags and text fields per measurement; privacy modes Shareable (default) and Full, recorded in the manifest; no free text (event messages, notes, titles, benchmark names) in a shareable export; documented in [tray](tray.md#what-a-shareable-export-holds-and-what-it-does-not). Never uploaded. |
+| 3 | Raw downloads and partial ZIPs could be left behind | Confirmed | Raw files stay in the protected work folder and are deleted after each measurement and in `finally`; leftovers are deleted at the next export; the ZIP is written under a temporary name, checked, then renamed into `exports\`. Free disk is checked before and during. |
+| 4 | Line regexes over CSV: quoting, multiline values, IPv4 regex corrupting versions, formulas | Confirmed | A streaming RFC 4180 parser and writer (`DiagnosticsCsv.cs`): columns by name, tags from the aggregated `tags` column, times normalized to UTC, malformed rows and times refused, formulas disarmed (numbers kept), values replaced only when equal to a known identifier. Row counts and hashes describe the final files. |
+| 5 | Resource limits; `LIMIT` with `GROUP BY` is per series; silent fallback to raw | Confirmed | Rows, series (`SLIMIT`), bytes per query and in all, query timeout, overall deadline, free disk; no fallback; truncation recorded per measurement with the last time it reaches. |
+| 6 | One redaction policy for every file and name; final check independent of the redaction | Confirmed | `Test-DiagnosticsArchive` reads the finished ZIP (names and contents) for this PC's actual identifiers and the install's credentials (values, not patterns) and generic formats; any hit fails the export. Failures are recorded as a category, never the error text. |
+| 7 | Host scope, empty vs failed, HTTP 200 errors, versioned schema | Confirmed in part (host was already restricted) | Every query names `host` and the window; status ok, empty, truncated, failed, absent; JSON errors, CSV error columns and answers without a time column are refused; resolution per measurement; the dashboard no longer decides what is exported. |
+| 8 | Duplicate `Find-UnredactedText`; analyzer failure | Confirmed | Removed; the parameters were already removed. |
+| 9a | The 1.10.5 home dashboard change | Documented | [Installation](installation.md): only an organization home that is still the replaced shared dashboard is changed, and only with the token's Admin role. |
+| 9b | Preferences kept by the PATCH/PUT fallback | Confirmed safe | Covered by the Grafana tests (theme and timezone kept). |
+| 9c | Grafana token readable by users | Not reproduced | `grafana-token.json` is SYSTEM and Administrators only; tokens are now also checked for in every export. |
+| 9d | Private files in the Users-readable `setup\output` | Confirmed for incident reports | Reports of an install now go to the admin-only `%ProgramData%\wintelefluxana\incidents`; existing ones are moved there on upgrade and rescan. `telegraf.conf` there names the InfluxDB address and user name, no password: in Later. |
+| 9e | Per-PC UID collisions | Hypothesis | In Later. |
+| 9f | Setup folder recovery after an interrupted upgrade | Hypothesis | In Later. |
+
 ## Second review (2026-12-08)
 
 Status of each finding. "Verified" notes say whether the finding was confirmed in the code first.

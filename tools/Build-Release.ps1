@@ -47,7 +47,7 @@ $utf8 = New-Object Text.UTF8Encoding $false
 $allow = @(
     '^src/(install|uninstall|setup-influxdb|import-dashboard|rescan-hardware)\.ps1$', '^src/dependencies\.json$'
     '^README\.md$', '^LICENSE$', '^\.github/(SECURITY|CONTRIBUTING)\.md$'
-    '^src/scripts/[^/]+\.(ps1|psm1|star)$'
+    '^src/scripts/[^/]+\.(ps1|psm1|star|cs)$'
     '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'
     '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json)$'
     '^deploy/README\.md$'

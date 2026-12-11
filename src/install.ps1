@@ -526,7 +526,7 @@ try {
 
     Step 'Hardware profile'
     # Admin-only when it is in the setup folder the tray runs elevated (Initialize-OutputDirectory); again at the end.
-    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
+    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { throw "Cannot protect ${OutputDir}: $why" }
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
     if ($ProfilePath) {
@@ -565,7 +565,7 @@ try {
     $caseFile = Join-Path $OutputDir 'case-display.json'
 
     if ($GenerateOnly) {
-        $null = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
+        $null = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
         Step 'Done (generate only)'
         Info "Files are in $OutputDir. Nothing was installed, started or written to InfluxDB."
         exit 0
@@ -704,7 +704,7 @@ try {
             # starts the tray as that user, not elevated. docs/tray-design.md.
             Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
             foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
-            $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Wtf.Common.psm1'
+            $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1'
             foreach ($f in @($trayScripts) + 'tray.json') {
                 $tf = Join-Path $TrayDir $f
                 $transaction.TrayFiles[$tf] = if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { $null }
@@ -1030,7 +1030,7 @@ try {
         Info "            for a screen in the case: .\scripts\Register-CaseDisplay.ps1 -Screen <n>$(if (-not $Tray) { " -Url '$kioskUrl'" }) (docs/dashboard.md#kiosk-mode-setup)"
     } }
 
-    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot
+    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The generated files in $OutputDir could not be made administrators-only: $why" }
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 The optional wintelefluxana tray icon: collector health at a glance, links to the dashboards,
-pause/resume and benchmark sessions (elevated, through UAC),
+pause/resume, benchmark sessions and diagnostics exports (elevated, through UAC),
 update notices, and the installer's settings (elevated, with the normal UAC prompt).
 
 .DESCRIPTION
@@ -146,6 +146,14 @@ $miPause = Add-Item 'Pause collection...' { Invoke-CollectionAction }
 $miBench = Add-Item 'Start benchmark...' { Invoke-BenchmarkMenu }
 $miBenchCancel = Add-Item 'Cancel benchmark (kept, marked aborted)...' { Invoke-BenchmarkAction -Action Stop -Status aborted }
 $miBenchCancel.Visible = $false
+$miExport = Add-Item 'Export diagnostics'
+$null = Add-Item 'Last 30 minutes...' -Parent $miExport { Invoke-ExportAction -From '30 minutes ago' -To 'now' -Label 'last-30-min' -Title 'Export the last 30 minutes' }
+$miCrash = Add-Item 'Around a crash' -Parent $miExport
+$null = Add-Item '(reading the event log)' -Disabled -Parent $miCrash
+$miCrash.add_DropDownOpening({ try { Update-CrashMenu } catch { Write-Verbose "$_" } })
+$null = Add-Item 'Custom range...' -Parent $miExport { Invoke-ExportAction -From '1 hour ago' -To 'now' -Label 'custom' -Title 'Export diagnostics' }
+[void]$miExport.DropDownItems.Add((New-Object Windows.Forms.ToolStripSeparator))
+$null = Add-Item 'Open exports folder' -Parent $miExport { Open-ExportFolder }
 Add-Separator
 $miUpdate = Add-Item 'Check for updates' { if ($script:updateUrl) { Open-Link $script:updateUrl } else { Start-UpdateCheck -Manual } }
 $null = Add-Item 'Settings...' { Open-Settings }      # the installer's settings window (administrator)
@@ -478,6 +486,118 @@ function Update-Benchmark {
 }
 $menu.add_Opening({ try { Update-Benchmark } catch { Write-Verbose "$_" } })
 
+# ---------------------------------------------------------------- export diagnostics: Invoke-TrayExport.ps1, elevated
+# The window is chosen here (times read as local time, shown back before anything runs); the export runs
+# elevated, because reading InfluxDB needs the collector's credentials, in the admin-only diagnostics folder.
+# This process (not elevated) then copies the checked ZIP to %LOCALAPPDATA%\wintelefluxana\exports.
+$script:exportProc = $null
+$exportDir = Join-Path $stateDir 'exports'
+function Show-ExportDialog([string]$From, [string]$To, [string]$Label, [string]$Title) {
+    $f = New-Object Windows.Forms.Form
+    $f.Text = "$Title - wintelefluxana"; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.Padding = New-Object Windows.Forms.Padding 10
+    $t = New-Object Windows.Forms.TableLayoutPanel; $t.ColumnCount = 2; $t.AutoSize = $true; $t.Dock = 'Fill'
+    $newLabel = { param($text, [switch]$Grey) $l = New-Object Windows.Forms.Label; $l.Text = $text; $l.AutoSize = $true; $l.MaximumSize = New-Object Drawing.Size 520, 0; $l.Anchor = 'Left'; $l.Margin = New-Object Windows.Forms.Padding 3, 6, 3, 3
+        if ($Grey) { $l.ForeColor = [Drawing.SystemColors]::GrayText }; $l }
+    $fromBox = New-Object Windows.Forms.TextBox; $fromBox.Width = 300; $fromBox.MaxLength = 60; $fromBox.Text = $From
+    $toBox = New-Object Windows.Forms.TextBox; $toBox.Width = 300; $toBox.MaxLength = 60; $toBox.Text = $To
+    $fromSeen = & $newLabel '' -Grey; $toSeen = & $newLabel '' -Grey; $span = & $newLabel ''
+    $t.Controls.Add((& $newLabel 'From')); $t.Controls.Add($fromBox); $t.Controls.Add((& $newLabel '')); $t.Controls.Add($fromSeen)
+    $t.Controls.Add((& $newLabel 'To')); $t.Controls.Add($toBox); $t.Controls.Add((& $newLabel '')); $t.Controls.Add($toSeen)
+    $hint = & $newLabel 'For example: 30 minutes ago, now, yesterday at 10pm, last monday 22:30, 2026-12-08 21:14' -Grey
+    $t.Controls.Add($hint); $t.SetColumnSpan($hint, 2)
+    $t.Controls.Add($span); $t.SetColumnSpan($span, 2)
+    $modes = New-Object Windows.Forms.FlowLayoutPanel; $modes.FlowDirection = 'TopDown'; $modes.AutoSize = $true; $modes.Margin = New-Object Windows.Forms.Padding 0, 6, 0, 0
+    $share = New-Object Windows.Forms.RadioButton; $share.AutoSize = $true; $share.Checked = $true
+    $share.Text = 'Shareable (for a vendor or a forum): hardware telemetry and event IDs; no names, serial numbers, messages or notes'
+    $full = New-Object Windows.Forms.RadioButton; $full.AutoSize = $true
+    $full.Text = 'Full (for your own analysis): everything recorded, with this PC''s name and event messages. Do not post it.'
+    $modes.Controls.Add($share); $modes.Controls.Add($full)
+    $t.Controls.Add($modes); $t.SetColumnSpan($modes, 2)
+    $what = & $newLabel ("Exports this PC's measurements, Windows events and markers, and an incident report, as one ZIP in your exports " +
+        "folder. Reading InfluxDB needs administrator rights. Nothing is uploaded.") -Grey
+    $t.Controls.Add($what); $t.SetColumnSpan($what, 2)
+    $buttons = New-Object Windows.Forms.FlowLayoutPanel; $buttons.FlowDirection = 'RightToLeft'; $buttons.AutoSize = $true; $buttons.Dock = 'Fill'
+    $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'
+    $ok = New-Object Windows.Forms.Button; $ok.Text = 'Export (administrator)'; $ok.AutoSize = $true; $ok.DialogResult = 'OK'
+    $buttons.Controls.Add($cancel); $buttons.Controls.Add($ok)
+    $t.Controls.Add($buttons); $t.SetColumnSpan($buttons, 2)
+    $f.Controls.Add($t); $f.AcceptButton = $ok; $f.CancelButton = $cancel
+    # Shown back as understood, while typing.
+    $refresh = {
+        $a = $null; $b = $null
+        try { $a = ConvertFrom-TrayTime -Text $fromBox.Text; $fromSeen.Text = $a.ToString('dddd yyyy-MM-dd HH:mm:ss'); $fromSeen.ForeColor = [Drawing.SystemColors]::GrayText }
+        catch { $fromSeen.Text = $_.Exception.Message; $fromSeen.ForeColor = [Drawing.Color]::Firebrick }
+        try { $b = ConvertFrom-TrayTime -Text $toBox.Text; $toSeen.Text = $b.ToString('dddd yyyy-MM-dd HH:mm:ss'); $toSeen.ForeColor = [Drawing.SystemColors]::GrayText }
+        catch { $toSeen.Text = $_.Exception.Message; $toSeen.ForeColor = [Drawing.Color]::Firebrick }
+        $span.Text = if ($a -and $b -and $b -gt $a) {
+            $d = $b - $a
+            $len = if ($d.TotalHours -ge 1) { '{0} h {1:00} min' -f [int][math]::Floor($d.TotalHours), $d.Minutes } else { '{0} min {1:00} s' -f [int][math]::Floor($d.TotalMinutes), $d.Seconds }
+            if ($d.TotalHours -gt 24) { "$($len): longer than 24 hours, the most one export holds" } else { "$len, $(Get-TrayExportResolution -Span $d)" }
+        } elseif ($a -and $b) { 'The end must be after the start.' } else { '' }
+    }
+    $fromBox.add_TextChanged($refresh); $toBox.add_TextChanged($refresh); & $refresh
+    $script:exportReq = $null
+    $f.add_FormClosing({ param($src, $e)
+        if ($src.DialogResult -ne 'OK') { return }
+        try { $script:exportReq = Test-TrayExportRequest -Request @{ start = (ConvertFrom-TrayTime -Text $fromBox.Text); end = (ConvertFrom-TrayTime -Text $toBox.Text); label = $Label; privacy = $(if ($full.Checked) { 'full' } else { 'shareable' }); id = [guid]::NewGuid().ToString('N') } }
+        catch { Show-Message $_.Exception.Message 'Warning'; $e.Cancel = $true }
+    })
+    try { $res = $f.ShowDialog() } finally { $f.Dispose() }
+    if ($res -ne 'OK') { return $null }
+    $script:exportReq
+}
+function Invoke-ExportAction([string]$From, [string]$To, [string]$Label, [string]$Title) {
+    if ($script:exportProc -and -not $script:exportProc.Process.HasExited) { Show-Message 'An export is running: wait for it to finish.' 'Information'; return }
+    $exportScript = Join-Path $PSScriptRoot 'Invoke-TrayExport.ps1'
+    # Only a script that only administrators can change is started elevated (as for Settings).
+    $why = Find-TrayPathProblem -Path $PSScriptRoot
+    if (-not $why -and -not (Test-Path -LiteralPath $exportScript)) { $why = "$exportScript is missing" }
+    if ($why) { Show-Message "Diagnostics cannot be exported from here: $why. Use scripts\Export-Diagnostics.ps1 (docs/tray.md)." 'Warning'; return }
+    $req = Show-ExportDialog -From $From -To $To -Label $Label -Title $Title
+    if (-not $req) { return }
+    $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req))   # base64: nothing to quote
+    try { $p = Start-Process -FilePath $winPs -Verb RunAs -ArgumentList $argList -PassThru }
+    catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
+    $script:exportProc = @{ Process = $p; Started = [DateTime]::UtcNow; Id = $req.id }
+    $miExport.Text = 'Exporting diagnostics...'
+}
+function Complete-ExportAction {
+    $c = $script:exportProc; if (-not $c) { return }
+    if (-not $c.Process.HasExited -and ([DateTime]::UtcNow - $c.Started).TotalMinutes -lt 60) { return }
+    $script:exportProc = $null
+    $miExport.Text = 'Export diagnostics'
+    $dataRoot = if ($script:settings -and $script:settings.StatusFile) { Split-Path -Parent (Split-Path -Parent $script:settings.StatusFile) } else { $null }
+    $o = if ($dataRoot) { Read-TrayExportOutcome -DataRoot $dataRoot -Id $c.Id } else { $null }
+    if (-not $o -or -not $o.ok) { return }                        # cancelled, or the window shows why and waits
+    # The checked ZIP, copied by this (non-elevated) process into this user's exports folder.
+    try { $path = Copy-TrayExport -Source "$($o.path)" -Destination $exportDir -Sha256 "$($o.sha256)" -DataRoot $dataRoot }
+    catch { Show-Message "The export was made, but could not be copied to your exports folder: $($_.Exception.Message)" 'Warning'; return }
+    $ans = [Windows.Forms.MessageBox]::Show("$($o.message).`n`n$(Split-Path -Leaf $path)`n`nShow it in File Explorer?", 'wintelefluxana', 'YesNo', 'Information')
+    if ($ans -eq 'Yes') { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "/select,`"$path`"" }
+}
+function Open-ExportFolder {
+    [void][IO.Directory]::CreateDirectory($exportDir)
+    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList "`"$exportDir`""
+}
+function Update-CrashMenu {
+    $miCrash.DropDownItems.Clear()
+    $events = @(try { Get-TrayCrashEvent -Hours 24 -Max 15 } catch { Write-Verbose "$_"; @() })
+    if (-not $events.Count) { $null = Add-Item 'No crash events in the last 24 hours' -Disabled -Parent $miCrash; return }
+    foreach ($ev in $events) {
+        $i = New-Object Windows.Forms.ToolStripMenuItem ('{0:ddd HH:mm}  {1} ({2})...' -f $ev.Time, $ev.What, $ev.Detail)
+        $i.Tag = $ev.Time
+        $i.add_Click({ param($source) try { Invoke-CrashExport $source.Tag } catch { Show-Message "That did not work: $($_.Exception.Message)" 'Warning' } })
+        [void]$miCrash.DropDownItems.Add($i)
+    }
+}
+function Invoke-CrashExport([datetime]$At) {
+    # 10 minutes before the event to 2 after (or now): every sample, around what led to it.
+    $end = $At.AddMinutes(2); if ($end -gt (Get-Date)) { $end = Get-Date }
+    Invoke-ExportAction -From $At.AddMinutes(-10).ToString('yyyy-MM-dd HH:mm:ss') -To $end.ToString('yyyy-MM-dd HH:mm:ss') -Label 'crash' -Title 'Export around a crash'
+}
+
 # ---------------------------------------------------------------- loop
 $script:ticks = 0
 $timer = New-Object Windows.Forms.Timer
@@ -504,7 +624,7 @@ if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" }      # remembered 
 # A pause or resume ends within seconds: check for it twice a second, not only every 15 s.
 $fast = New-Object Windows.Forms.Timer
 $fast.Interval = 500
-$fast.add_Tick({ try { Complete-CollectionAction; Complete-BenchmarkAction } catch { Write-Verbose "$_" } })
+$fast.add_Tick({ try { Complete-CollectionAction; Complete-BenchmarkAction; Complete-ExportAction } catch { Write-Verbose "$_" } })
 $fast.Start()
 Update-Health
 Update-Benchmark

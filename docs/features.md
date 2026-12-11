@@ -257,9 +257,10 @@ Optional, introduced in v1.4.0; pause/resume and the bar-chart icon added in v1.
 - Optional logon startup and immediate start when the configured user is signed in; upgrade restart handling and removal through the installer/uninstaller.
 - Headless console startup on supported Windows builds; suppresses warning balloons and scheduled update checks in detected full-screen/presentation states.
 - Exiting the tray does not stop collection or the local stack.
+- **Export diagnostics:** this PC's measurements for a window as CSV with the incident report, in one ZIP: shareable (an allowlist of hardware telemetry, checked for this PC's identifiers before it is saved) or full ([how](tray.md#exporting-diagnostics)).
 - **Benchmarks:** start (name, game, length, delay, notes), stop or cancel a session; a timed session stops itself and its result line appears as a notification. Sessions are files shared with the CLI, so a tray restart, a reboot or a crash loses nothing; a session cut short by a restart is shown and finished as interrupted.
 
-No privileged IPC broker is shipped: pause/resume and benchmark actions run admin-only scripts through a normal UAC prompt, and nothing privileged runs in the background except a timed session waiting for its length. Annotation creation and incident execution are not tray features in this release. They remain CLI/administrative workflows; see [Tray design](tray-design.md) for gated future work. See [Tray guide](tray.md) for installation and usage.
+No privileged IPC broker is shipped: pause/resume and benchmark actions run admin-only scripts through a normal UAC prompt, and nothing privileged runs in the background except a timed session waiting for its length. **Export diagnostics** (the last 30 minutes, around a crash event, or a typed range) runs the same way, through UAC, and saves a ZIP in the user's profile. Annotation creation is not a tray feature in this release: it remains a CLI workflow; see [Tray design](tray-design.md) for gated future work. See [Tray guide](tray.md) for installation and usage.
 
 ## Multi-PC and multi-GPU monitoring
 

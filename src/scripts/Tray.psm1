@@ -316,5 +316,211 @@ function Get-TrayBenchmarkState {
     $out
 }
 
+# ---------------------------------------------------------------- export diagnostics
+function ConvertFrom-TrayTime {
+    <#
+    A time typed in the export dialog, as a local [datetime], or throws. Understands:
+      now; 30 minutes ago, 2 hours ago, an hour ago, half an hour ago, 3 days ago (s/sec, m/min, h/hr, d, w);
+      today, yesterday, monday ... sunday (the most recent one, today included), last monday (before today);
+      a time of day alone or with any of those: 10pm, 10:30 pm, 22:30, noon, midnight, "yesterday at 10pm",
+      "10pm yesterday" (a time of day alone is the most recent one: 10pm at 9am is last night's);
+      a date as Windows writes it in your format, or 2026-12-08 21:14.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [datetime]$Now = (Get-Date))
+    $t = ($Text.Trim().ToLowerInvariant() -replace '\s+', ' ')
+    if (-not $t) { throw 'Type a time, for example "30 minutes ago" or "yesterday at 10pm".' }
+    if ($t.Length -gt 60) { throw 'That is longer than any time.' }
+    if ($t -eq 'now') { return $Now }
+    # relative: "<n> <unit> ago"
+    $units = @{ s = 1; sec = 1; secs = 1; second = 1; seconds = 1; m = 60; min = 60; mins = 60; minute = 60; minutes = 60
+        h = 3600; hr = 3600; hrs = 3600; hour = 3600; hours = 3600; d = 86400; day = 86400; days = 86400; w = 604800; week = 604800; weeks = 604800 }
+    if ($t -eq 'half an hour ago') { return $Now.AddMinutes(-30) }
+    if ($t -match '^(\d{1,5}|an?|one)\s?([a-z]+) ago$' -and $units.ContainsKey($Matches[2])) {
+        $count = $Matches[1]; $unit = $Matches[2]
+        $n = if ($count -match '^\d+$') { [int]$count } else { 1 }
+        return $Now.AddSeconds(-$n * $units[$unit])
+    }
+    # a day, a time of day, or both (either order, "at" optional)
+    $days = 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'
+    $dayRx = '(today|yesterday|(?:last )?(?:' + ($days -join '|') + '))'
+    $timeRx = '(noon|midnight|\d{1,2}(?::\d{2})?(?::\d{2})? ?(?:am|pm|a\.m\.|p\.m\.)?)'
+    $day = $null; $tod = $null
+    if ($t -match "^$dayRx(?:,? (?:at )?$timeRx)?$") { $day = $Matches[1]; if ($Matches.Count -gt 2) { $tod = $Matches[2] } }
+    elseif ($t -match "^(?:at )?$timeRx(?: $dayRx)?$") { $tod = $Matches[1]; if ($Matches.Count -gt 2) { $day = $Matches[2] } }
+    if ($day -or $tod) {
+        $span = $null
+        if ($tod) {
+            $x = $tod -replace '\.', '' -replace ' ', ''
+            if ($x -eq 'noon') { $span = [TimeSpan]::FromHours(12) }
+            elseif ($x -eq 'midnight') { $span = [TimeSpan]::Zero }
+            elseif ($x -match '^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?(am|pm)?$') {
+                $hh = [int]$Matches[1]; $mm = if ($Matches[2]) { [int]$Matches[2] } else { 0 }; $ss = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+                $ap = $Matches[4]
+                if (-not $ap -and -not $Matches[2] -and -not $day) { $span = $null }       # a bare number is no time
+                elseif ($mm -gt 59 -or $ss -gt 59 -or ($ap -and ($hh -lt 1 -or $hh -gt 12)) -or (-not $ap -and $hh -gt 23)) { throw "'$tod' is not a time of day." }
+                else {
+                    if ($ap -eq 'am' -and $hh -eq 12) { $hh = 0 } elseif ($ap -eq 'pm' -and $hh -lt 12) { $hh += 12 }
+                    $span = New-Object TimeSpan $hh, $mm, $ss
+                }
+            }
+        }
+        if ($tod -and $null -eq $span) { $day = $null; $tod = $null }
+    }
+    if ($day -or $tod) {
+        $base = $Now.Date
+        if ($day -eq 'yesterday') { $base = $base.AddDays(-1) }
+        elseif ($day -and $day -ne 'today') {
+            $last = $day.StartsWith('last ')
+            $want = [array]::IndexOf($days, ($day -replace '^last ', ''))
+            $back = ((7 + [int]$Now.DayOfWeek - $want) % 7)
+            if ($last -and $back -eq 0) { $back = 7 }
+            $base = $base.AddDays(-$back)
+        }
+        $r = if ($null -ne $span) { $base.Add($span) } else { $base }
+        if (-not $day -and $r -gt $Now) { $r = $r.AddDays(-1) }           # a time of day alone: the most recent one
+        return [datetime]::SpecifyKind($r, [DateTimeKind]::Local)
+    }
+    # a date and time as written in this culture, or ISO
+    $p = [datetime]::MinValue
+    foreach ($c in @([Globalization.CultureInfo]::CurrentCulture, [Globalization.CultureInfo]::InvariantCulture)) {
+        if ([datetime]::TryParse($Text.Trim(), $c, [Globalization.DateTimeStyles]::AssumeLocal -bor [Globalization.DateTimeStyles]::AllowWhiteSpaces, [ref]$p)) {
+            if ($Text -notmatch '\d') { break }
+            return $p.ToLocalTime()
+        }
+    }
+    throw "'$($Text.Trim())' is not a time I understand. Try ""30 minutes ago"", ""yesterday at 10pm"", ""last monday 22:30"" or ""2026-12-08 21:14""."
+}
+
+function Get-TrayExportResolution {
+    <# How HWiNFO readings are exported for a window of this length; the same steps as Get-DiagnosticsPlan (Diagnostics.psm1). #>
+    param([Parameter(Mandatory)][TimeSpan]$Span)
+    if ($Span.TotalMinutes -le 15.01) { 'every sample' } elseif ($Span.TotalHours -le 1.001) { 'HWiNFO readings per 10 seconds' }
+    elseif ($Span.TotalHours -le 6.001) { 'HWiNFO readings per minute' } else { 'HWiNFO readings per 5 minutes' }
+}
+
+function Test-TrayExportRequest {
+    <# The validated export request (ordered: start, end as UTC ISO 8601; label; privacy; id: 32 hex digits naming its outcome), or throws. #>
+    param([Parameter(Mandatory)]$Request, [datetime]$Now = [DateTime]::UtcNow)
+    $h = @{}
+    if ($Request -is [Collections.IDictionary]) { foreach ($k in $Request.Keys) { $h["$k"] = $Request[$k] } } else { foreach ($p in $Request.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+    $time = { param($k)
+        $v = $h[$k]
+        if ($v -is [datetime]) { return $v.ToUniversalTime() }
+        $d = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact("$v", 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$d)) { throw "The $k of the window is not a time." }
+        $d }
+    $s = & $time 'start'; $e = & $time 'end'
+    $now = $Now.ToUniversalTime()
+    if ($e -le $s) { throw 'The end of the window must be after its start.' }
+    if ($e -gt $now.AddMinutes(1)) { throw 'The end of the window is in the future.' }
+    if (($e - $s).TotalHours -gt 24) { throw "That is $([math]::Round(($e - $s).TotalHours, 1)) hours: export at most 24 hours at a time." }
+    if ($s -lt $now.AddDays(-400)) { throw 'That is more than 400 days ago.' }
+    $label = "$($h['label'])"
+    if ($label -notin 'last-30-min', 'crash', 'custom') { throw 'Unknown kind of export.' }
+    $privacy = "$($h['privacy'])"
+    if ($privacy -cnotin 'shareable', 'full') { throw 'Choose shareable or full.' }
+    $id = "$($h['id'])"
+    if ($id -cnotmatch '^[0-9a-f]{32}$') { throw 'The request has no valid id.' }
+    [ordered]@{ start = $s.ToString('yyyy-MM-ddTHH:mm:ssZ'); end = $e.ToString('yyyy-MM-ddTHH:mm:ssZ'); label = $label; privacy = $privacy; id = $id }
+}
+function ConvertTo-TrayExportRequest {
+    param([Parameter(Mandatory)]$Request)
+    $v = Test-TrayExportRequest -Request $Request
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($v | ConvertTo-Json -Compress)))
+}
+function ConvertFrom-TrayExportRequest {
+    param([Parameter(Mandatory)][string]$Encoded)
+    if ($Encoded.Length -gt 1024 -or $Encoded -notmatch '^[A-Za-z0-9+/]+={0,2}$') { throw 'Malformed export request.' }
+    try { $j = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Encoded)) | ConvertFrom-Json } catch { throw 'Malformed export request.' }
+    if ($null -eq $j -or $j -is [array] -or $j.GetType().Name -ne 'PSCustomObject') { throw 'Malformed export request.' }
+    # ConvertFrom-Json turns an ISO time into a [datetime] in 7: back to the text Test-TrayExportRequest checks.
+    foreach ($k in 'start', 'end') { if ($j.PSObject.Properties[$k] -and $j.$k -is [datetime]) { $j.$k = $j.$k.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } }
+    Test-TrayExportRequest -Request $j
+}
+
+function Read-TrayExportOutcome {
+    <#
+    The outcome of the export with request id -Id: diagnostics\tray\<id>.json under -DataRoot, which only the tray's
+    account (and administrators) can read. $null when there is none (cancelled, or the window says why).
+    #>
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][string]$Id)
+    if ($Id -cnotmatch '^[0-9a-f]{32}$') { return $null }
+    $f = Join-Path $DataRoot "diagnostics\tray\$Id.json"
+    try {
+        if (-not [IO.File]::Exists($f) -or (New-Object IO.FileInfo $f).Length -gt 64KB) { return $null }
+        [IO.File]::ReadAllText($f) | ConvertFrom-Json
+    } catch { $null }
+}
+
+function Copy-TrayExport {
+    <#
+    Copies a finished export from the protected store (-Source, readable by this account only through its own ACL)
+    to -Destination (the user's exports folder), as this user, not elevated: to a new temporary file, checked against
+    -Sha256, then renamed to a name not taken yet. Returns the new path; throws (and keeps nothing) otherwise.
+    #>
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][string]$Sha256, [string]$DataRoot)
+    $src = [IO.Path]::GetFullPath($Source)
+    if ($DataRoot -and [IO.Path]::GetDirectoryName($src) -ne [IO.Path]::GetFullPath((Join-Path $DataRoot 'diagnostics\exports'))) { throw 'The export is not in the diagnostics folder.' }
+    if ([IO.Path]::GetExtension($src) -ne '.zip' -or $Sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Not an export.' }
+    [void][IO.Directory]::CreateDirectory($Destination)
+    $size = (New-Object IO.FileInfo $src).Length
+    if ((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Destination)))).AvailableFreeSpace -lt $size + 100MB) { throw "Not enough free space for the export ($([math]::Round($size / 1MB)) MB) in $Destination." }
+    $tmp = Join-Path $Destination ('.' + [guid]::NewGuid().ToString('N') + '.partial')
+    try {
+        $in = [IO.File]::OpenRead($src)
+        try { $out = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write); try { $in.CopyTo($out) } finally { $out.Dispose() } } finally { $in.Dispose() }
+        $got = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($got -ne $Sha256) { throw 'The copy does not match the export (SHA-256).' }
+        $name = [IO.Path]::GetFileNameWithoutExtension($src)
+        $dest = Join-Path $Destination "$name.zip"; $i = 2
+        while ([IO.File]::Exists($dest)) { $dest = Join-Path $Destination "$name-$i.zip"; $i++ }
+        [IO.File]::Move($tmp, $dest)
+        $dest
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
+
+function Get-TrayCrashEvent {
+    <#
+    The crash events of the last -Hours (24) from this PC's Windows logs, newest first, at most -Max: GPU driver
+    faults and timeouts, WHEA hardware errors, unexpected restarts, application crashes and hangs. The same
+    sources as the dashboard's red markers; read directly from Windows, so the tray needs no credentials.
+    -Events: event records to classify instead of reading the logs (tests).
+    #>
+    param([int]$Hours = 24, [int]$Max = 15, [datetime]$Now = (Get-Date), $Events)
+    if ($null -eq $Events) {
+        $since = $Now.AddHours(-$Hours)
+        $Events = @(
+            foreach ($f in @(
+                    @{ LogName = 'System'; ProviderName = 'nvlddmkm', 'amdkmdag', 'Display', 'Microsoft-Windows-WHEA-Logger'; Level = 1, 2, 3; StartTime = $since }
+                    @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $since }
+                    @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6008; StartTime = $since }
+                    @{ LogName = 'Application'; ProviderName = 'Application Error', 'Application Hang'; Id = 1000, 1002; StartTime = $since })) {
+                try { Get-WinEvent -FilterHashtable $f -MaxEvents 200 -ErrorAction Stop } catch { Write-Verbose "No events for $($f.ProviderName): $_" }
+            })
+    }
+    $out = foreach ($e in @($Events)) {
+        $p = "$($e.ProviderName)"; $id = [int]$e.Id
+        $what = switch -Regex ($p) {
+            '^(nvlddmkm|amdkmdag|Display)$' { if ($id -in 4101, 153, 14, 13) { 'GPU driver timeout or reset' } else { 'GPU driver error' } }
+            'WHEA' { if ([int]$e.Level -le 2) { 'Hardware error (WHEA)' } else { 'Corrected hardware error (WHEA)' } }
+            'Kernel-Power' { 'Restarted without shutting down' }
+            '^EventLog$' { 'Unexpected shutdown' }
+            '^Application Hang$' { 'Application stopped responding' }
+            default { 'Application crashed' }
+        }
+        $detail = "$p $id"
+        if ($p -like 'Application*') {
+            $prop = $null; try { $prop = @($e.Properties)[0].Value } catch { Write-Verbose "$_" }
+            if ("$prop" -match '^[A-Za-z0-9 _.()+\-]{1,64}$') { $detail = "$prop" }
+        }
+        [pscustomobject]@{ Time = [datetime]$e.TimeCreated; What = $what; Detail = $detail }
+    }
+    @($out | Sort-Object Time -Descending | Select-Object -First $Max)
+}
+
 Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
-    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState
+    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
+    ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
+    Read-TrayExportOutcome, Copy-TrayExport

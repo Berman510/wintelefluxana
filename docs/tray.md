@@ -41,7 +41,7 @@ yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
 The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
-**Resume collection**, **Start benchmark** / **Stop benchmark**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
+**Resume collection**, **Start benchmark** / **Stop benchmark**, **Export diagnostics**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
 **Rescan hardware...** is for after you add, remove or change hardware (a GPU, a WireView Pro II,
@@ -116,6 +116,125 @@ runs: the session would have no data. With [frame capture](benchmarks.md#setting
 set up (`-FrameCapture`), sessions from the tray capture every frame too (the tray runs them
 elevated); name the game process for the most reliable result.
 
+## Exporting diagnostics
+
+**Export diagnostics** saves this PC's data for a time window as one ZIP, to look at elsewhere or to
+send to a vendor or a forum:
+
+- **Last 30 minutes...**
+- **Around a crash:** the crash events of the last 24 hours, newest first: GPU driver faults and
+  timeouts, WHEA hardware errors, restarts without a shutdown, application crashes and hangs (the
+  sources of the dashboard's red markers, read from Windows' own logs). One exports 10 minutes
+  before it to 2 minutes after.
+- **Custom range...:** type the start and end as you would say them: `30 minutes ago`, `now`,
+  `yesterday at 10pm`, `last monday 22:30`, `noon`, `3 days ago`, or a date such as
+  `2026-12-08 21:14`. A time of day alone is the most recent one (`10pm` in the morning is last
+  night's). The dialog shows the times it understood, in local time, before anything runs.
+- **Open exports folder:** `%LOCALAPPDATA%\wintelefluxana\exports`.
+
+Each opens the same dialog, filled in, with a choice of two kinds of export:
+
+- **Shareable** (the default), for a vendor, a forum or a bug report: hardware telemetry, event
+  sources and IDs, marker kinds. No names, serial numbers, messages or notes.
+- **Full**, for your own analysis: everything recorded for this PC in the window, including its
+  name, event messages and serial numbers. Do not post it.
+
+Reading InfluxDB needs the collector's credentials, so **Export (administrator)** asks through UAC
+and opens a window that shows the progress; it closes by itself when the export is done. The export
+is made and checked in an admin-only folder; the tray then copies the finished ZIP into your exports
+folder, checks that the copy is identical (SHA-256), and offers to show it in File Explorer.
+Collection goes on meanwhile. Nothing is uploaded anywhere.
+
+The ZIP holds:
+
+| File | What |
+|---|---|
+| `report.md`, `report.json`, `events.csv` | the [incident report](incidents.md) for the window: findings, Windows events, configuration changes, data coverage |
+| `metrics\<measurement>.csv` | the measurements of the export schema (below), for this PC only: time in UTC, then tags, then fields |
+| `manifest.json` | the export schema version, the privacy mode, the window, per measurement its status, resolution, rows, first and last time and the limits reached, and the SHA-256 of every file |
+| `README.txt` | how to read the files, and what was cut short, failed or had no data |
+
+A measurement's status is `ok`, `empty` (no data in the window), `truncated` (a limit cut it short:
+the manifest says which limit and the last time it reaches), `failed` (the query failed: the
+manifest gives the kind of failure, never the error text) or `absent` (InfluxDB has no such
+measurement). A privacy problem is never one of these: it stops the export, and nothing is saved.
+
+### What a shareable export holds, and what it does not
+
+The export schema (version 1) names every measurement exported and, for a shareable export, every
+tag and text field it keeps. Numeric fields are always kept. Everything else is never queried.
+
+| Measurement | Tags kept | Text kept |
+|---|---|---|
+| `hwinfo` | sensorName, sensorInst, readingName, unit, sensorType | - |
+| `nvidia_smi` | name (GPU model), index, arch, compute_mode, pstate | driver_version, cuda_version, vbios_version, display_active |
+| `gpu_pcie_health` | gpu | classification |
+| `win_cpu`, `win_net` | instance, objectname | - |
+| `cpu` / `win_system` / `diskio` | cpu / objectname / name | - |
+| `internal_agent`, `internal_write` | version, go_version, wtf_collector (and output) | - |
+| `win_eventlog` | Source, EventID, Level, LevelText, Channel | - (no message, no event data) |
+| `wtf_annotation`, `wtf_downtime`, `wtf_collection_pause` | category, kind, scope | - (no titles or notes) |
+| `wtf_benchmark`, `wtf_benchmark_span` | session, status | coverage_source, gpu_selection (no benchmark name, notes or game) |
+
+Left out of a shareable export: the PC's host name, user and domain names, event messages and event
+data, the titles and text of notes, changes and benchmarks, GPU UUIDs and serial numbers. Drive
+serial numbers inside HWiNFO drive names (`Drive: <model> (<serial>)`) are replaced with
+`(serial removed)`, and any value equal to one of this PC's identifiers is replaced with
+`<removed>`. The incident report leaves out event messages and the titles and text of changes, and
+replaces names.
+
+**Checked before it is saved.** The finished ZIP, every file in it and every file name, is then
+read once more and refused if it holds any of:
+
+- this PC's actual identifiers, collected for the check (never written): its names (NetBIOS, DNS,
+  domain), user names and account SIDs, the profile folder, MAC and network addresses, serial
+  numbers and UUIDs from Windows, HWiNFO and nvidia-smi, and the addresses of the InfluxDB and
+  Grafana servers and the InfluxDB user name;
+- the install's credentials (InfluxDB password or token, Grafana token), checked in a full export
+  as well;
+- generic formats: e-mail addresses, IPv6 and MAC addresses, account SIDs, network paths, user
+  profile paths, GPU UUIDs, tokens and `password=`-style text.
+
+**What it still holds, and limits of the check.** Hardware models and driver, firmware and Windows
+versions; HWiNFO sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
+times of events and markers (the incident report shows them in this PC's local time); a benchmark
+session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
+are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as
+`10.0.26100.1` looks like one). Generic account names (`admin`, `telegraf`, `grafana`...) are not
+treated as identifiers: they identify nobody and are words an export holds anyway. The check is exact: if it ever refuses an export for something that
+is not personal (a user name that is also a word in a sensor name), make a full export and share
+only what you choose.
+
+### Limits
+
+HWiNFO readings (hundreds a second) follow the window's length: every sample up to 15 minutes; the
+mean and the max of each reading per 10 seconds up to 1 hour, per minute up to 6 hours, per 5 minutes
+up to 24 hours (the longest window). Everything else is exported as recorded. An export stops at:
+a million rows per measurement, 3000 HWiNFO series (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
+in all, 10 minutes per query, 45 minutes in all, and 3 GB free disk (1 GB while it runs). One export
+runs at a time. On a PC with about 450 HWiNFO readings and InfluxDB 1.x on a Home Assistant box,
+a shareable export took about 20 seconds and used about 240 MB of memory for each of these
+windows: 10 minutes (266,000 HWiNFO rows, 27 MB from InfluxDB, 3.5 MB ZIP), 1 hour (163,000 rows of
+10 s means and maxima, 2.3 MB ZIP) and 6 hours (140,000 rows of 1-minute means and maxima, 3.9 MB
+ZIP). The work folder holds at most one measurement's download at a time.
+
+### Where it is kept
+
+The export works in `%ProgramData%\wintelefluxana\diagnostics` (admin-only, checked like the
+benchmark capture folders before each use): `work\` while it runs (raw downloads never leave it,
+and what an interrupted export left is deleted by the next one), `exports\` for the newest 10
+finished ZIPs, `tray\` for the outcome the tray reads. The ZIP is written under a temporary name,
+checked, then renamed into `exports\`: a ZIP there is complete. The tray's account (only it) gets
+read access to its own ZIP and outcome, and copies the ZIP to `%LOCALAPPDATA%\wintelefluxana\exports`
+itself, not elevated. Uninstalling removes the diagnostics folder; your copies stay.
+
+The same from an elevated PowerShell in the setup folder (any window, other options):
+
+```powershell
+.\scripts\Export-Diagnostics.ps1 -Start '2026-12-08 21:00' -End '2026-12-08 21:20'
+.\scripts\Export-Diagnostics.ps1 -Start '2026-12-08 21:00' -End '2026-12-08 21:20' -Privacy Full -OutDir C:\Temp
+```
+
 ## Where the numbers come from
 
 The Telegraf service writes its own counters (readings gathered, written, dropped, errors, buffer
@@ -159,6 +278,7 @@ can run the installer yourself from an elevated PowerShell.
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
 | Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 | Rescan hardware | `.\rescan-hardware.ps1` from an elevated PowerShell in the setup folder |
+| Export diagnostics | `.\scripts\Export-Diagnostics.ps1 -Start ... -End ...` (add `-Privacy Full` for everything) from an elevated PowerShell in the setup folder |
 
 ## Security
 

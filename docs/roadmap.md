@@ -8,43 +8,33 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-11 (1.10.5).
+Last updated: 2026-12-11 (1.11.0).
 
 ## Next up
 
-1. **Export diagnostics from the tray** (1.11.0, its own release). A tray submenu that saves the
-   metrics of a time window as a ZIP to analyse elsewhere or share with vendors:
-   - **Windows:** the last 30 minutes; a recent incident's window (the crash events behind the red
-     markers, newest first, for 24 hours); or a custom range with natural-language times
-     ("last monday at 10pm", "2 hours ago"), shown as local time before exporting.
-   - **Content:** only the measurements and readings this install's dashboard uses, plus the
-     Windows events and markers in the window. Capped in rows and size, with a warning.
-   - **How:** reading InfluxDB needs the collector's credentials, so it runs through UAC like
-     pause; the tray passes only a validated request. A small built-in time parser, tested against
-     a fixed list of phrases.
-2. **Choose what the uninstaller removes** (1.12.0). A list of the components this install added
+1. **Choose what the uninstaller removes** (1.12.0). A list of the components this install added
    (collector, tray, frame capture, local InfluxDB and Grafana, their data, HWiNFO if the installer
    installed it), each kept or removed, with flags for the same. Anything that was on the PC
    before (HWiNFO, PresentMon, an InfluxDB or Grafana) is never offered: the installer records
    what it added.
-3. **A local install next to an existing InfluxDB or Grafana** (1.12.0). Find an InfluxDB or
+2. **A local install next to an existing InfluxDB or Grafana** (1.12.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 2 never
    offers to remove it.
-4. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
+3. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
    `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, PresentMon, Gitleaks).
    A weekly workflow that compares each pin with its latest upstream release and opens a pull
    request (hash verified; CI decides).
-5. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+4. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-6. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+5. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
    rights, fail-closed impersonation) before any database action goes through it. It would also
    remove the UAC prompt for pausing.
-7. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+6. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -62,6 +52,12 @@ Agreed, not scheduled. Roughly in this order:
   manifest and journal edge cases (R2-3.2), full service restore on rollback (R2-3.3), persisting
   every option (R2-3.5), links and ownership checks in privileged file operations (R2-4.1, R2-4.2),
   benchmarks on multi-GPU PCs (R2-6.2).
+- **From the review of the diagnostics export** (2026-12-11; not reproduced, low severity):
+  per-PC dashboard UIDs could collide for two PC names that differ only in characters outside
+  a-z, 0-9 and `-` (check for a UID owned by another host before writing); an upgrade killed while
+  swapping the setup folder can leave a newer setup folder than the installed version (make its
+  recovery manifest-driven, as the PresentMon copy is); the public `setup\output\telegraf.conf`
+  names the InfluxDB address and user name (no password).
 - **Exact ACL checks:** `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries
   as write access (their mask includes `Modify`): stricter than needed, not unsafe.
 - **Tests:** uninstalling next to another Telegraf service; screenshot packaging and a case display
@@ -78,6 +74,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with this PC's measurements as CSV, the markers, the incident report, a README and a manifest (schema version, privacy mode, per-measurement status and limits, hashes). Shareable by default (an allowlist of hardware telemetry, checked for this PC's identifiers and the install's credentials before it is saved) or full; made in an admin-only store and copied by the tray. Incident reports of an install move to an admin-only folder. |
 | 1.10.5 | 2026-12-11 | When Grafana's home dashboard (the organization's) is still the shared dashboard that the per-PC dashboards replaced, an upgrade makes **All PCs** the home, so Grafana's home page shows the new dashboards. Without the Admin role it says where to change it. |
 | 1.10.4 | 2026-12-11 | The PowerShell window the tray opens for **Settings...** and **Rescan hardware...** closes by itself 15 seconds after the work is done (any key closes it sooner), and stays open until Enter when something failed or there is something to do. |
 | 1.10.3 | 2026-12-11 | The tray's **Rescan hardware...** and **Settings...** work after a 1.10.2 upgrade: 1.10.2 made the setup folder's generated files (`output`) unreadable to the signed-in user, so the tray could not check that folder ("Attempted to perform an unauthorized operation"). They get the setup folder's own permissions now: readable by Users, changeable only by administrators. |

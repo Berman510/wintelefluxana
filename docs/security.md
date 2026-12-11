@@ -114,6 +114,9 @@ the signature.
 | `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
+| `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |
+| `C:\ProgramData\wintelefluxana\incidents` | incident reports of an installed copy (they name events, programs and serial numbers) | SYSTEM + Administrators only |
+| `%LOCALAPPDATA%\wintelefluxana\exports\` | the tray's copies of diagnostics exports (checked against the export's SHA-256) | the user's (written by the tray, not elevated) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-benchmark.json` | the outcome of the last tray benchmark action (message only), for the tray to show | the user's (written by the elevated script, which refuses links in that folder) |
 | `output\` (next to the scripts) | generated files, no secrets | the user's |
 

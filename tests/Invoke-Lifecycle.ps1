@@ -57,7 +57,7 @@ function Test-TrayInstalled {
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
         Assert ($users.Count -ge 1) "Users cannot read $d"
     }
-    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     $m = Read-WtfManifest -Path $manifest
@@ -294,6 +294,44 @@ try {
         Assert (-not (Find-TrayPathProblem -Path $trayDir)) 'tray folder changed'
         'the tray runs the admin-only setup copy, not the checkout; refused from the checkout; 5 s session completed, saved, 2 markers'
     }
+    Test-Step 'export diagnostics from the tray: made and checked in the admin-only store, readable by the tray''s account only, copied and verified by the tray; a request for the future is refused' {
+        $xs = Join-Path $trayDir 'Invoke-TrayExport.ps1'
+        $store = Join-Path $env:ProgramData 'wintelefluxana\diagnostics'
+        $log = Join-Path $work "export-$(Get-Random).log"
+        $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $xs @a *> $log; $LASTEXITCODE }
+        # Refused: an end in the future (the tray checks it too; this side never trusts the request).
+        $future = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{ start = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); end = [DateTime]::UtcNow.AddHours(1).ToString('yyyy-MM-ddTHH:mm:ssZ'); label = 'custom'; privacy = 'shareable'; id = 'f' * 32 } | ConvertTo-Json -Compress)))
+        $code = & $run @('-Request', $future)
+        Assert ($code -eq 1 -and (Get-Content $log -Raw) -match 'future') "future window: exit $code"
+        $id = [guid]::NewGuid().ToString('N')
+        $req = ConvertTo-TrayExportRequest -Request @{ start = [DateTime]::UtcNow.AddMinutes(-10); end = [DateTime]::UtcNow; label = 'last-30-min'; privacy = 'shareable'; id = $id }
+        $code = & $run @('-Request', $req)
+        $o = Read-TrayExportOutcome -DataRoot (Join-Path $env:ProgramData 'wintelefluxana') -Id $id
+        Assert ($code -eq 0 -and $o -and $o.ok) "export: exit $code, $(if ($o) { $o.message } else { Get-Content $log -Raw })"
+        Assert ((Split-Path -Parent "$($o.path)") -eq (Join-Path $store 'exports')) "published at $($o.path)"
+        # Nothing in the profile from the elevated side; the store admin-only; the tray's account may read this ZIP and its outcome only.
+        Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-export.json'))) 'an outcome file in the profile'
+        foreach ($d in $store, (Join-Path $store 'work'), (Join-Path $store 'exports'), (Join-Path $store 'tray')) { Assert (-not (Test-AdminOnlyAcl -Path $d -Explain)) "$d is not admin-only: $(Test-AdminOnlyAcl -Path $d -Explain)" }
+        Assert (-not @(Get-ChildItem (Join-Path $store 'work') -Force).Count) 'the work folder was left'
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        foreach ($f in "$($o.path)", (Join-Path $store "tray\$id.json")) {
+            $rules = @((Get-Acl -LiteralPath $f).Access | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
+            Assert ($rules -contains $me -and $rules -notcontains 'S-1-5-32-545' -and $rules -notcontains 'S-1-1-0' -and $rules -notcontains 'S-1-5-11') "$f access: $($rules -join ', ')"
+        }
+        $mine = Join-Path $work 'my-exports'
+        $zip = Copy-TrayExport -Source "$($o.path)" -Destination $mine -Sha256 "$($o.sha256)" -DataRoot (Join-Path $env:ProgramData 'wintelefluxana')
+        $x = Join-Path $work 'export-unzipped'; Expand-Archive -LiteralPath $zip -DestinationPath $x -Force
+        $mf = Get-Content (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+        Assert ($mf.privacy -eq 'shareable' -and $mf.schemaVersion -eq 1 -and $mf.hwinfoResolution -eq 'raw') "manifest: privacy $($mf.privacy), schema $($mf.schemaVersion), resolution $($mf.hwinfoResolution)"
+        $have = @($mf.measurements | Where-Object { $_.rows -gt 0 } | ForEach-Object name)
+        foreach ($m in 'win_cpu', 'win_system', 'internal_agent') { Assert ($have -contains $m) "no rows for $m (have: $($have -join ', '))" }
+        Assert (-not @($mf.measurements | Where-Object status -eq 'failed').Count) "failed: $(@($mf.measurements | Where-Object status -eq 'failed' | ForEach-Object { "$($_.name): $($_.failure)" }) -join '; ')"
+        foreach ($f in $mf.files) { Assert ((Get-FileHash (Join-Path $x $f.name) -Algorithm SHA256).Hash -ieq $f.sha256) "hash mismatch for $($f.name)" }
+        foreach ($f in Get-ChildItem $x -Recurse -File) { Assert ([IO.File]::ReadAllText($f.FullName) -notmatch [regex]::Escape($env:COMPUTERNAME)) "$($f.Name) holds the PC name" }
+        Assert (Test-Path (Join-Path $x 'report.md')) 'no incident report'
+        Remove-Item $mine, $x -Recurse -Force
+        "shareable ZIP: $($have.Count) measurements with data, $(@($mf.files).Count) files; store admin-only; copy verified; future refused"
+    }
     Test-Step 'rescan from the tray''s setup folder: new devices get panels with no flag, the collector is not touched' {
         $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
         # The same PC with two devices added (synthetic): a WireView and a device no panel is made for.
@@ -529,6 +567,7 @@ try {
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'))) 'frame capture folder still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\setup'))) 'the installer copy for the tray still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
+        Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'exit 0'
     }

@@ -416,6 +416,107 @@ Describe 'Benchmarks from the tray' {
     }
 }
 
+Describe 'Exporting diagnostics from the tray' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Diagnostics.psm1') -Force
+        # Thursday 2026-12-10 09:15 local time.
+        $script:Now = [datetime]::new(2026, 12, 10, 9, 15, 0, [DateTimeKind]::Local)
+    }
+    It 'reads "<Text>" as <Want>' -TestCases @(
+        @{ Text = 'now'; Want = '2026-12-10 09:15:00' }
+        @{ Text = '30 minutes ago'; Want = '2026-12-10 08:45:00' }
+        @{ Text = '10 min ago'; Want = '2026-12-10 09:05:00' }
+        @{ Text = '90s ago'; Want = '2026-12-10 09:13:30' }
+        @{ Text = '2 hours ago'; Want = '2026-12-10 07:15:00' }
+        @{ Text = 'an hour ago'; Want = '2026-12-10 08:15:00' }
+        @{ Text = 'half an hour ago'; Want = '2026-12-10 08:45:00' }
+        @{ Text = '3 days ago'; Want = '2026-12-07 09:15:00' }
+        @{ Text = 'a week ago'; Want = '2026-12-03 09:15:00' }
+        @{ Text = 'today'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'yesterday'; Want = '2026-12-09 00:00:00' }
+        @{ Text = 'monday'; Want = '2026-12-07 00:00:00' }
+        @{ Text = 'thursday'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'last thursday'; Want = '2026-12-03 00:00:00' }
+        @{ Text = 'last monday at 10pm'; Want = '2026-12-07 22:00:00' }
+        @{ Text = 'Last Monday 22:30'; Want = '2026-12-07 22:30:00' }
+        @{ Text = 'yesterday at 10pm'; Want = '2026-12-09 22:00:00' }
+        @{ Text = '10pm yesterday'; Want = '2026-12-09 22:00:00' }
+        @{ Text = 'Yesterday 11:45 PM'; Want = '2026-12-09 23:45:00' }
+        @{ Text = 'tuesday 14:30'; Want = '2026-12-08 14:30:00' }
+        @{ Text = '10pm'; Want = '2026-12-09 22:00:00' }
+        @{ Text = '8am'; Want = '2026-12-10 08:00:00' }
+        @{ Text = '9:30'; Want = '2026-12-09 09:30:00' }
+        @{ Text = 'at 7:05:30 p.m.'; Want = '2026-12-09 19:05:30' }
+        @{ Text = '12 am'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'noon'; Want = '2026-12-09 12:00:00' }
+        @{ Text = 'midnight'; Want = '2026-12-10 00:00:00' }
+        @{ Text = 'today at noon'; Want = '2026-12-10 12:00:00' }
+        @{ Text = '2026-12-08 21:14'; Want = '2026-12-08 21:14:00' }
+        @{ Text = '2026-12-08T21:14:05'; Want = '2026-12-08 21:14:05' }
+    ) {
+        (ConvertFrom-TrayTime -Text $Text -Now $Now).ToString('yyyy-MM-dd HH:mm:ss') | Should -BeExactly $Want
+    }
+    It 'refuses "<Text>"' -TestCases @(
+        @{ Text = '' }; @{ Text = 'blah' }; @{ Text = '25:00' }; @{ Text = '13pm' }; @{ Text = '10' }; @{ Text = 'monday 10:61' }
+        @{ Text = 'last' }; @{ Text = '5 parsecs ago' }; @{ Text = 'x' * 61 }
+    ) {
+        { ConvertFrom-TrayTime -Text $Text -Now $Now } | Should -Throw
+    }
+    It 'validates a request and round-trips it through the base64 the elevated script receives' {
+        $s = [DateTime]::UtcNow.AddMinutes(-30); $e = [DateTime]::UtcNow
+        $b64 = ConvertTo-TrayExportRequest -Request @{ start = $s.ToLocalTime(); end = $e; label = 'last-30-min'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' }
+        $b64 | Should -Match '^[A-Za-z0-9+/]+={0,2}$'
+        $r = ConvertFrom-TrayExportRequest -Encoded $b64
+        $r.start | Should -BeExactly $s.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $r.end | Should -BeExactly $e.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $r.label | Should -BeExactly 'last-30-min'
+        $r.privacy | Should -BeExactly 'shareable'
+        $r.id | Should -BeExactly '0123456789abcdef0123456789abcdef'
+    }
+    It 'refuses <Why>' -TestCases @(
+        @{ Why = 'an end before the start'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddMinutes(-5); label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an end in the future'; R = @{ start = [DateTime]::UtcNow; end = [DateTime]::UtcNow.AddHours(1); label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'more than 24 hours'; R = @{ start = [DateTime]::UtcNow.AddHours(-25); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'a time that is not ISO 8601 UTC'; R = @{ start = '10pm'; end = [DateTime]::UtcNow; label = 'custom'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an unknown label'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = '..\x'; privacy = 'shareable'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an unknown privacy mode'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'public'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'no privacy mode'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; id = '0123456789abcdef0123456789abcdef' } }
+        @{ Why = 'an id that is a path'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'full'; id = '..\..\x' } }
+        @{ Why = 'no id'; R = @{ start = [DateTime]::UtcNow.AddMinutes(-5); end = [DateTime]::UtcNow; label = 'custom'; privacy = 'full' } }
+    ) {
+        { Test-TrayExportRequest -Request $R } | Should -Throw
+    }
+    It 'refuses a malformed encoded request' {
+        { ConvertFrom-TrayExportRequest -Encoded 'not base64!' } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayExportRequest -Encoded ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('"x"'))) } | Should -Throw '*Malformed*'
+        { ConvertFrom-TrayExportRequest -Encoded ('A' * 1100) } | Should -Throw '*Malformed*'
+    }
+    It 'shows the same resolution as the export uses, for <Minutes> minutes' -TestCases @(
+        @{ Minutes = 5 }; @{ Minutes = 15 }; @{ Minutes = 16 }; @{ Minutes = 60 }; @{ Minutes = 61 }; @{ Minutes = 360 }; @{ Minutes = 361 }; @{ Minutes = 1440 }
+    ) {
+        $e = [DateTime]::UtcNow; $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-$Minutes) -End $e
+        $shown = Get-TrayExportResolution -Span ([TimeSpan]::FromMinutes($Minutes))
+        $want = switch ($plan.IntervalSeconds) { 0 { 'every sample' } 10 { 'HWiNFO readings per 10 seconds' } 60 { 'HWiNFO readings per minute' } 300 { 'HWiNFO readings per 5 minutes' } }
+        $shown | Should -BeExactly $want
+    }
+    It 'lists crash events newest first, named by what they are, without paths' {
+        $t = [datetime]'2026-12-10 08:00'
+        $ev = @(
+            [pscustomobject]@{ ProviderName = 'nvlddmkm'; Id = 153; Level = 2; TimeCreated = $t.AddMinutes(-30); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Microsoft-Windows-WHEA-Logger'; Id = 17; Level = 3; TimeCreated = $t.AddMinutes(-20); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; Level = 1; TimeCreated = $t.AddMinutes(-10); Properties = @() }
+            [pscustomobject]@{ ProviderName = 'Application Error'; Id = 1000; Level = 2; TimeCreated = $t; Properties = @([pscustomobject]@{ Value = 'Game.exe' }) }
+            [pscustomobject]@{ ProviderName = 'Application Error'; Id = 1000; Level = 2; TimeCreated = $t.AddMinutes(-5); Properties = @([pscustomobject]@{ Value = 'C:\Users\someone\evil"name.exe' }) }
+        )
+        $r = @(Get-TrayCrashEvent -Events $ev -Max 4)
+        $r.Count | Should -Be 4
+        $r[0].What | Should -BeExactly 'Application crashed'; $r[0].Detail | Should -BeExactly 'Game.exe'
+        $r[1].Detail | Should -BeExactly 'Application Error 1000'
+        $r[2].What | Should -BeExactly 'Restarted without shutting down'
+        $r[3].What | Should -BeExactly 'Corrected hardware error (WHEA)'
+    }
+}
+
 Describe 'The window of a tray action' {
     # Invoke-TrayAction.ps1 runs a setup folder script for the tray, then closes its window when it worked.
     BeforeAll {

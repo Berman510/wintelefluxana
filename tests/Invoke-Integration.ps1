@@ -38,6 +38,7 @@ Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Diagnostics.psm1') -Force
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -53,7 +54,7 @@ function Test-Step([string]$Name, [scriptblock]$Body, [bool]$If = $true) {
         return $false
     }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    try { $detail = & $Body; $ok = $true } catch { $ok = $false; $detail = "$_" }
+    try { $detail = & $Body; $ok = $true } catch { $ok = $false; $detail = "$_ (at $(Split-Path -Leaf $_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber))" }
     $script:Results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$detail"; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) })
     Write-Host ("  [{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($detail) { " - $detail" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
     $ok
@@ -297,6 +298,59 @@ foreach ($v in $Versions) {
         $md = Get-ChildItem $out -Filter *.md | Get-Content -Raw
         Assert ($md -notmatch [regex]::Escape($hostName)) 'host name not redacted'
         "$($titles.Count) findings, coverage $($j.coveragePct)%"
+    }
+    $null = Test-Step "InfluxDB $v.x: diagnostics export: shareable raw and aggregated, full, this PC only, every file hashed" {
+        # In an admin-only store of its own (the export runs elevated), never the installed one.
+        $diagRoot = Join-Path $env:ProgramData ('wtf-it-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            foreach ($c in @(@{ Min = 10; Res = 'raw'; Mode = 'Shareable' }, @{ Min = 20; Res = 'HWiNFO: 10s mean and max'; Mode = 'Shareable' }, @{ Min = 10; Res = 'raw'; Mode = 'Full' })) {
+                $tag = "$($c.Mode) $($c.Min) min"
+                $out = Join-Path $WorkDir "export$v-$($c.Mode)-$($c.Min)"
+                $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-$c.Min) -End $end -HostName $hostName -OutDir $out -Privacy $c.Mode `
+                    -DataRoot $diagRoot @common 6>$null 3>$null
+                $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
+                Assert ($r.Resolution -eq $c.Res) "${tag}: resolution $($r.Resolution)"
+                Assert (-not @($r.Failed).Count -and -not $r.ReportFailed -and -not @($r.Truncated).Count) "${tag}: failed $(@($r.Failed) -join ', ') (first: $(@($r.Measurements | Where-Object status -eq 'failed' | ForEach-Object detail)[0])); truncated $(@($r.Truncated) -join ', '); report: $($r.ReportFailed)"
+                Assert ((Split-Path -Parent $r.Path) -eq (Join-Path $diagRoot 'diagnostics\exports')) "${tag}: published to $($r.Path)"
+                Assert ((Get-FileHash $r.Copy -Algorithm SHA256).Hash -ieq $r.Sha256) "${tag}: the copy differs"
+                Assert (-not @(Get-ChildItem (Join-Path $diagRoot 'diagnostics\work') -Force).Count) "${tag}: the work folder was left"
+                $x = Join-Path $out 'unzipped'; Expand-Archive -LiteralPath $r.Copy -DestinationPath $x
+                $mf = Get-Content (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+                Assert ($mf.schemaVersion -eq 1 -and $mf.privacy -eq $c.Mode.ToLowerInvariant()) "${tag}: manifest schema $($mf.schemaVersion), privacy $($mf.privacy)"
+                foreach ($f in $mf.files) { Assert ((Get-FileHash (Join-Path $x $f.name) -Algorithm SHA256).Hash -ieq $f.sha256) "hash mismatch for $($f.name)" }
+                $hw = @($mf.measurements | Where-Object name -eq 'hwinfo')[0]
+                Assert ($hw.status -eq 'ok' -and $hw.rows -gt 0 -and $hw.firstTime -and $hw.lastTime) "${tag}: hwinfo $($hw.status), $($hw.rows) rows"
+                Assert (($hw.resolution -ne 'as recorded') -eq ($c.Res -ne 'raw')) "${tag}: hwinfo resolution $($hw.resolution)"
+                $csv = [IO.File]::ReadAllText((Join-Path $x 'metrics\hwinfo.csv'))
+                if ($c.Res -ne 'raw') { Assert ($csv -match 'max_temp') "${tag}: no max_temp column" }
+                Assert ($csv -match 'GPU \[#0\]') "${tag}: no GPU readings"
+                Assert (@($mf.measurements | Where-Object { $_.name -eq 'win_eventlog' -and $_.rows -gt 0 }).Count) "${tag}: no Windows events"
+                $all = (Get-ChildItem $x -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+                Assert ($all -notmatch [regex]::Escape($otherHost) -and $all -notmatch 'other PC') "${tag}: holds another PC's data"
+                if ($c.Mode -eq 'Shareable') {
+                    Assert ($all -notmatch [regex]::Escape($hostName) -and $all -notmatch 'fixtureuser|192\.0\.2\.10') "${tag}: not shareable"
+                    Assert ($all -notmatch "IT note|integration") "${tag}: holds note text"
+                } else {
+                    Assert ([IO.File]::ReadAllText((Join-Path $x 'metrics\win_eventlog.csv')) -match 'Message') "${tag}: no event messages in a full export"
+                    Assert ($all -match [regex]::Escape($hostName)) "${tag}: no host column in a full export"
+                }
+            }
+            # Limits: cut short, said so, and the time it reaches.
+            $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-10) -End $end -HostName $hostName -RowLimit 100 -DataRoot $diagRoot @common 6>$null 3>$null
+            $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
+            $hw = @($r.Measurements | Where-Object name -eq 'hwinfo')[0]
+            Assert ($hw.status -eq 'truncated' -and $hw.rows -eq 100 -and $hw.rowLimitReached -and $hw.lastTime) "row limit: hwinfo $($hw.status), $($hw.rows) rows"
+            Assert (@($r.Truncated) -contains 'hwinfo') 'row limit: not reported'
+            # An error InfluxDB answers (with HTTP 200 or not) is a failed measurement, never an empty one.
+            $bad = $conn.PSObject.Copy(); $bad.Database = 'no_such_database'
+            $raw = Join-Path $WorkDir "bad$v-raw"; $met = Join-Path $WorkDir "bad$v-out"; [void][IO.Directory]::CreateDirectory($raw); [void][IO.Directory]::CreateDirectory($met)
+            $m = Export-DiagnosticsMeasurement -Connection $bad -Measurement win_cpu -HostName $hostName -Plan (Get-DiagnosticsPlan -Start $end.AddMinutes(-10) -End $end) -RawDir $raw -OutDir $met
+            Assert ($m.status -eq 'failed' -and $m.failure) "a missing database: $($m.status) ($($m.detail))"
+            $err = $m.failure
+        } finally {
+            if (Test-Path -LiteralPath $diagRoot) { Remove-SafePath -Path $diagRoot }
+        }
+        "shareable 10 min raw and 20 min at 10 s, full 10 min, other PC absent; row limit reported; error answer refused ($err)"
     }
     $null = Test-Step "InfluxDB $v.x: benchmark telemetry summary" {
         # The fixture polls every 10 s: coverage must be computed against that, and be (near) complete.

@@ -469,13 +469,27 @@ function Initialize-OutputDirectory {
     OWNER entry would otherwise give the account that ran the installer full control, and the tray refuses
     that setup folder; with no read access at all, the tray (which runs as the user) cannot check it and
     fails. Call it before writing and again after the last write (a new file is owned by its creator).
-    Elsewhere it only creates the folder. Returns $null, else the reason.
+    Elsewhere it only creates the folder. With -DataRoot, incident reports that earlier versions wrote there
+    (output\incidents) are moved first to the admin-only <DataRoot>\incidents: that folder is readable by Users.
+    Returns $null, else the reason.
     #>
-    param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot)
+    param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot, [string]$DataRoot)
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     $root = if ($InstallRoot) { [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\' } else { $null }
     if (-not $root -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
         New-Item -ItemType Directory -Force -Path $full | Out-Null; return $null
+    }
+    $reports = Join-Path $full 'incidents'
+    if ($DataRoot -and [IO.Directory]::Exists($reports)) {
+        if (Find-ReparsePointInPath -Path $reports) { return "$reports is a link or junction" }
+        $to = Join-Path $DataRoot 'incidents'
+        $why = New-ProtectedInstallDirectory -Path $to
+        if ($why) { return "Cannot prepare ${to}: $why" }
+        $dest = Join-Path $to ('from-setup-folder-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
+        if ([IO.Path]::GetPathRoot($reports) -eq [IO.Path]::GetPathRoot($to)) { [IO.Directory]::Move($reports, $dest) }
+        else { Copy-Item -LiteralPath $reports -Destination $dest -Recurse; Remove-SafePath -Path $reports -Under @($full) }
+        $why = New-ProtectedInstallDirectory -Path $dest -Repair
+        if ($why) { return "Cannot protect ${dest}: $why" }
     }
     New-PublicReadDirectory -Path $full
 }
@@ -967,7 +981,7 @@ function Test-WintelefluxanaConfig {
 }
 
 Export-ModuleMember -Function Get-WtfVersion, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
-    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-ProtectedInstallDirectory, Test-WtfElevated,
+    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile
