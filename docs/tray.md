@@ -54,6 +54,10 @@ new dashboards straight away; with your own Grafana they are sent there when the
 saved token (given once with `-GrafanaToken`), otherwise the window says which files to import
 ([how](installation.md#4-import-the-dashboard)).
 
+The window that **Settings...** and **Rescan hardware...** open closes by itself 15 seconds after
+the work is done (any key closes it sooner). It stays open until you press Enter when something
+failed, or when it ends with something for you to do, such as files to import.
+
 ## Pausing collection
 
 **Pause collection...** stops collecting until you resume (Windows asks for administrator rights):

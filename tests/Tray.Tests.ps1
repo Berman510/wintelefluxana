@@ -415,3 +415,41 @@ Describe 'Benchmarks from the tray' {
         }
     }
 }
+
+Describe 'The window of a tray action' {
+    # Invoke-TrayAction.ps1 runs a setup folder script for the tray, then closes its window when it worked.
+    BeforeAll {
+        $script:setup = Join-Path ([IO.Path]::GetTempPath()) ('wtf-ta-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:setup 'scripts') | Out-Null
+        Copy-Item (Join-Path $PSScriptRoot '..\src\scripts\Invoke-TrayAction.ps1') (Join-Path $script:setup 'scripts')
+        $script:run = {
+            param([string]$Body, [string[]]$Arguments = @())
+            Set-Content -LiteralPath (Join-Path $script:setup 'rescan-hardware.ps1') -Value $Body
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            # Input redirected (one Enter for a Read-Host), as a test cannot press keys.
+            $out = "`n" | & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:setup 'scripts\Invoke-TrayAction.ps1') -Script rescan-hardware.ps1 -CloseAfter 1 @Arguments 2>&1
+            [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out | Out-String); Seconds = $sw.Elapsed.TotalSeconds }
+        }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:setup -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'closes by itself after a script that worked, and passes the arguments on' {
+        $r = & $script:run 'param([string]$Name, [switch]$Flag) "ran with $Name $Flag"; exit 0' @('-Name', 'x', '-Flag')
+        $r.Code | Should -Be 0
+        $r.Out | Should -Match 'ran with x True'
+        $r.Out | Should -Match 'closes in 1 seconds'
+        $r.Out | Should -Not -Match 'Press Enter'
+    }
+    It 'waits for Enter when there is something to do (exit code 3)' {
+        $r = & $script:run '"import these files"; exit 3'
+        $r.Code | Should -Be 3
+        $r.Out | Should -Match 'Press Enter to close'
+    }
+    It 'waits for Enter after a failure, an exit code or an error' {
+        foreach ($body in 'exit 1', 'throw "Grafana unreachable"') {
+            $r = & $script:run $body
+            $r.Code | Should -Be 1 -Because $body
+            $r.Out | Should -Match 'did not finish'
+        }
+        (& $script:run 'throw "Grafana unreachable"').Out | Should -Match 'Grafana unreachable'
+    }
+}

@@ -309,7 +309,7 @@ try {
         $before = (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId).StartTime
         # Compared with the profile the install kept: it says what came.
         $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -ProfilePath $newProfile -DashboardUpdate Copy *>&1) -join "`n"
-        Assert ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE`: $out"
+        Assert ($LASTEXITCODE -eq 3) "exit $LASTEXITCODE (3: done, the files to be imported by hand)`: $out"
         Assert ($out -match 'New: Acme FlowMeter X' -and $out -match 'New: Thermal Grizzly WireView Pro II') "what came: $out"
         Assert ($out -match 'import') "no saved Grafana token: it should say what to import: $out"
         $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
