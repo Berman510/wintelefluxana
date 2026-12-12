@@ -1,0 +1,133 @@
+name: Traffic statistics
+
+# Records GitHub traffic (kept by GitHub for 14 days only) and adoption indicators on the
+# traffic-stats branch. See tools/traffic/README.md. Runs from the default branch only: never for a
+# pull request or another branch, and never runs code from the traffic-stats branch.
+on:
+  schedule:
+    - cron: '37 4 * * *'      # daily, 04:37 UTC (off the hour, when scheduled runs are less delayed)
+  workflow_dispatch:
+    inputs:
+      create_branch:
+        description: Create the traffic-stats branch if it does not exist (first run only)
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One run at a time; a run never cancels another (each reading is merged, none is lost).
+concurrency:
+  group: traffic-stats
+  cancel-in-progress: false
+
+jobs:
+  # Reads the API with TRAFFIC_READ_TOKEN (traffic endpoints only) and the workflow token (everything
+  # else). Cannot write anything: the observation leaves this job as an artifact. The token is an
+  # environment secret: GitHub hands it only to jobs of this environment, which the owner restricts to
+  # the default branch (tools/traffic/README.md, Setup).
+  collect:
+    name: Collect
+    if: github.ref_name == github.event.repository.default_branch
+    environment: traffic-collection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the GitHub API
+        env:
+          TRAFFIC_READ_TOKEN: ${{ secrets.TRAFFIC_READ_TOKEN }}
+          GITHUB_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TRAFFIC_READ_TOKEN:-}" ]; then
+            echo "::error::The TRAFFIC_READ_TOKEN secret of the traffic-collection environment is not set. See tools/traffic/README.md (Setup)."
+            exit 1
+          fi
+          python3 tools/traffic/traffic_stats.py collect --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: observation
+          path: ${{ runner.temp }}/observation.json
+          retention-days: 7
+          if-no-files-found: error
+
+  # Merges the observation into the traffic-stats branch with the workflow token (contents: write).
+  # The merging code comes from this commit of the default branch, never from traffic-stats.
+  persist:
+    name: Persist
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: observation
+          path: ${{ runner.temp }}/observation
+      - name: Merge into the traffic-stats branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATE_BRANCH: ${{ inputs.create_branch && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          # The token reaches git through a credential helper that reads it from the environment:
+          # it is never written to .git/config, a command line or the log.
+          auth() { git -c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f' "$@"; }
+          obs="$RUNNER_TEMP/observation/observation.json"
+          tool="$GITHUB_WORKSPACE/source/tools/traffic/traffic_stats.py"
+          events="$GITHUB_WORKSPACE/source/tools/traffic/events.csv"
+          mkdir stats && cd stats
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            status=0
+            auth ls-remote --exit-code origin refs/heads/traffic-stats > /dev/null || status=$?
+            if [ "$status" -eq 0 ]; then
+              auth fetch -q --depth=1 origin +refs/heads/traffic-stats:refs/remotes/origin/traffic-stats
+              git checkout -q -B traffic-stats origin/traffic-stats
+              git clean -qfdx
+            elif [ "$status" -eq 2 ] && [ "$CREATE_BRANCH" = true ] && [ "$attempt" -eq 1 ]; then
+              echo "Creating the traffic-stats branch (no history: it shares no commit with the code)"
+              git checkout -q --orphan traffic-stats
+            elif [ "$status" -eq 2 ]; then
+              echo "::error::The traffic-stats branch does not exist. Run this workflow by hand with 'create_branch' ticked once (tools/traffic/README.md, Setup)."
+              exit 1
+            else
+              echo "::error::Could not reach the repository (git exit $status)."
+              exit 1
+            fi
+            # update refuses a checkout holding anything but the statistics files (links, scripts,
+            # workflows, other files); only those files are staged.
+            python3 "$tool" update --repo "$GITHUB_REPOSITORY" --observation "$obs" --data-dir . --events "$events"
+            git add -A -- README.md data charts reports
+            if [ -n "$(git status --porcelain --untracked-files=all | grep -v '^[MAD]  ' || true)" ]; then
+              echo "::error::Unexpected changes outside the statistics files:"; git status --short
+              exit 1
+            fi
+            if git diff --cached --quiet; then
+              echo "Nothing changed: no commit"
+              exit 0
+            fi
+            git commit -q -m "Traffic statistics observed at $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["observed_at"])' "$obs")"
+            if auth push -q origin HEAD:refs/heads/traffic-stats; then
+              echo "Pushed $(git rev-parse --short HEAD)"
+              exit 0
+            fi
+            echo "::warning::Push rejected (the branch moved): merging again on top of it (attempt $attempt)"
+            sleep $((attempt * 5))
+          done
+          echo "::error::Could not push after 3 attempts; the observation is kept as an artifact for 7 days."
+          exit 1

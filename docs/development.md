@@ -20,7 +20,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing |
+| `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json`, kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
@@ -85,6 +85,9 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   from history or from anyone who already cloned.
 - **deploy**: `docker compose config` for every example on `ubuntu-latest`, and an InfluxDB 1.x +
   Grafana stack started for real, with the provisioned datasource checked healthy.
+- **traffic-tools**: the unit tests of `tools/traffic/traffic_stats.py` (synthetic data, no token).
+  The collector itself runs from `.github/workflows/traffic-stats.yml`, daily and on the default
+  branch only, and writes to the `traffic-stats` branch, never to `master`.
 
 Repository settings (Settings > Actions > General):
 
