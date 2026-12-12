@@ -74,7 +74,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
 - Grafana checked before installing (address behind a proxy such as Home Assistant, token or password, permissions, datasource); a dashboard edited in Grafana is kept, added next to the new one, or replaced on request, on a remote server and locally.
 
-![Overview dashboard](images/dashboard-overview.png)
+![Overview row over one hour of a game: FPS and 1% low, error counts all zero, PCIe Gen 5 x16, peak power and temperatures, no throttling, gauges](images/dashboard-overview.png)
 
 See [Dashboard guide](dashboard.md) and [Customization](customization.md).
 
@@ -92,7 +92,7 @@ When HWiNFO publishes PresentMon readings:
 - Exclusion of common desktop processes, browsers and launchers from game statistics; customizable process exclusions.
 - Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed.
 
-![Gaming performance](images/gaming.png)
+![Gaming row: games in the range with FPS and 1% low, FPS and frame time per game, CPU-bound vs GPU-bound](images/gaming.png)
 
 ### Repeatable benchmark sessions
 
