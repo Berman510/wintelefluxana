@@ -22,10 +22,13 @@ concurrency:
 
 jobs:
   # Reads the API with TRAFFIC_READ_TOKEN (traffic endpoints only) and the workflow token (everything
-  # else). Cannot write anything: the observation leaves this job as an artifact.
+  # else). Cannot write anything: the observation leaves this job as an artifact. The token is an
+  # environment secret: GitHub hands it only to jobs of this environment, which the owner restricts to
+  # the default branch (tools/traffic/README.md, Setup).
   collect:
     name: Collect
     if: github.ref_name == github.event.repository.default_branch
+    environment: traffic-collection
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -42,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${TRAFFIC_READ_TOKEN:-}" ]; then
-            echo "::error::The TRAFFIC_READ_TOKEN secret is not set. See tools/traffic/README.md (Setup)."
+            echo "::error::The TRAFFIC_READ_TOKEN secret of the traffic-collection environment is not set. See tools/traffic/README.md (Setup)."
             exit 1
           fi
           python3 tools/traffic/traffic_stats.py collect --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/observation.json"
@@ -106,8 +109,14 @@ jobs:
               echo "::error::Could not reach the repository (git exit $status)."
               exit 1
             fi
+            # update refuses a checkout holding anything but the statistics files (links, scripts,
+            # workflows, other files); only those files are staged.
             python3 "$tool" update --repo "$GITHUB_REPOSITORY" --observation "$obs" --data-dir . --events "$events"
-            git add -A
+            git add -A -- README.md data charts reports
+            if [ -n "$(git status --porcelain --untracked-files=all | grep -v '^[MAD]  ' || true)" ]; then
+              echo "::error::Unexpected changes outside the statistics files:"; git status --short
+              exit 1
+            fi
             if git diff --cached --quiet; then
               echo "Nothing changed: no commit"
               exit 0
