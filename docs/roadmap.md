@@ -39,6 +39,11 @@ Agreed, not scheduled. Roughly in this order:
   `scripts\New-GrafanaAlerts.ps1` exist but are never installed; an optional contact point such as
   a Home Assistant webhook; "HWiNFO data stopped" left out with HWiNFO Free. Then the remaining
   proposed alerts (R2-8.3).
+- **Found while taking the website screenshots** (2026-12-12): the **Benchmark sessions** table
+  leaves **Start** empty for a short session (a 2-minute one on the real PC); graph lines are drawn
+  straight across off, asleep and paused regions instead of breaking there.
+- **A documented reset for a forgotten local Grafana `admin` password.** `-GrafanaAdminPassword`
+  applies only at Grafana's first start; a tested procedure (or an installer switch) is missing.
 - **FPS impact of collection** measured on a real PC during a game (R2-13; overhead without a game
   is in [performance](performance.md)).
 - **Several PCs on one dashboard** (R2-10): per-host intervals, thresholds and system drives; no
@@ -213,7 +218,6 @@ design here), kept only where they help troubleshooting from history:
 | Idea | Why |
 |---|---|
 | Run Telegraf as a virtual service account instead of LocalSystem | Least privilege; needs testing that HWiNFO shared memory and counters stay readable. |
-| Verify the WireView panels with a real device | Reading names are from documentation, not observed. |
 | Test on AMD and Intel GPUs and an Intel CPU | Patterns follow HWiNFO naming, never seen live. |
 | Locale-independent Windows counters (`UseWildcardsExpansion`/counter IDs) | Non-English Windows shows empty Windows-counter panels. |
 | Detect hardware/HWiNFO changes automatically and offer `-Upgrade` | Profiles go stale after a GPU swap or HWiNFO update. |
@@ -262,7 +266,7 @@ Today the dashboard is generated from the hardware profile with a few switches (
 ### Case display dashboard
 
 Small monitors inside PC cases (8.8" bar screens, 5" panels), wall tablets and kiosk screens can
-show an always-on view of the PC. Proposed (2026-12-08):
+show an always-on view of the PC. Released in 1.3.0; the proposal as written on 2026-12-08:
 
 - **A separate dashboard**, not a mode of the full one: the full dashboard stays as it is for
   investigating, and the kiosk dashboard is generated next to it (its own uid, e.g.
@@ -365,6 +369,6 @@ InfluxDB 1.x open source is in maintenance mode, so this also hedges against its
 Considered and not pursued: Prometheus (pull model, heavier), SQLite (poor fit for about 400
 readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and QuestDB (heavier).
 
-### System tray app (planned)
+### System tray app
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 6 of [Next up](#next-up).
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 4 of [Next up](#next-up).

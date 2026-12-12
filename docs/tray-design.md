@@ -1,7 +1,7 @@
 # System tray app: design
 
 Status: **design, not implemented. Phase 1 approved; Phase 2 conditional on a security proof of
-concept.** Based on the first proposal in the [roadmap](roadmap.md#system-tray-app-planned), the
+concept.** Based on the first proposal in the [roadmap](roadmap.md#system-tray-app), the
 external architecture and security review (2026-12-08), and the subsequent review of this design.
 This document supersedes the original tray proposal and consolidates the follow-up review. It is
 the implementation reference, not a claim that the broker has been audited or implemented.

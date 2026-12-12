@@ -23,7 +23,8 @@ Markers on every graph: **red** = crash-relevant Windows events (GPU driver faul
 Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes.
 Shaded regions run from start to end: **purple** = a benchmark session, **slate** = the PC was off
 or asleep (from the shutdown, crash or sleep to the next start), **grey** = collection paused on
-purpose from the [tray](tray.md). So a gap in the data has its reason on the graph. Each kind has a
+purpose from the [tray](tray.md). Only those are shaded: a gap without shading means the data was
+not collected or not delivered, and [Collector health](#collector-health-can-i-trust-what-i-see) shows why. Each kind has a
 toggle at the top of the dashboard, and shows only the PC chosen in **Host**. **Benchmark start and
 stop** (off by default) shows the older start and end lines, with the results; sessions recorded
 before 1.7.0 have only those.
@@ -58,7 +59,7 @@ The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 509
 | **GPU power connector (WireView)** | Only with a Thermal Grizzly WireView Pro II: per-pin current and power, pin imbalance, total power and current against the cable's advertised rating, all temperature sensors, pin voltages, fault flags (imbalance, over-current per wire and in total, over-power, chip and probe over-temperature) and fan duty. Informational only: it does not replace the WireView's own protection. |
 | **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, a throttling timeline. |
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
-| **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
+| **Power delivery, motherboard & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
 | **Storage** | Drive temperatures, system-drive I/O, SMART health. |
 | **Other devices (found by HWiNFO)** | Any device HWiNFO reports that no row above is made for (a fan or pump controller, a flow meter, VRM or chipset sensors, an embedded controller, a battery, an add-on nobody has written panels for): one panel per device and kind of reading (temperatures, power, voltages, currents, clocks, load, other), straight from the hardware scan. A new device shows up here after **Rescan hardware...**, with no flag. Fans are in **Fans & pumps**. |
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
@@ -199,7 +200,7 @@ How long an outage the buffer covers, and the optional disk buffer, are describe
    - **Kernel-Power 41 with nothing else logged:** an instant power loss, a hard hang, or a forced power-off; the event alone does not say which. Check the 12 V rails and GPU power transients.
    - **Suspected PCIe recoveries under load:** a lead worth checking (seating, riser, PCIe generation), not proof of a hardware fault.
 4. **Peak temperatures** and **time limited/throttling:** was anything hot or throttling?
-5. **Commit charge** near 100% means the game ran out of memory: enlarge the page file.
+5. **Commit charge** near 100% is consistent with an out-of-memory crash, not proof of one: check the game's own error message or crash log first. If it was out of memory, enlarge the page file or close background apps.
 6. Check the subsystem rows for the exact moment: clocks collapsing, voltages dipping, fans stopping.
 7. Check the blue markers: did something change just before the problem started?
 
@@ -219,8 +220,9 @@ The **Windows Event Log** row has them: `nvlddmkm` event 153, twice at 19:21 and
 The **GPU** row below shows the same two moments as red dashed lines: the clocks, power and VRAM
 use drop to near idle while the driver resets the GPU, the PCIe link drops speed, and everything
 recovers. The temperatures were moderate (under 82 degrees), the GPU was not throttling, and no
-recovery counts as suspected. That points at the driver or the game rather than heat or the PCIe
-link; with a GPU overclock or undervolt, going back to stock is the first test.
+recovery counts as suspected. The screenshots show what happened and rule out heat and throttling;
+they do not show the cause. With a GPU overclock or undervolt, going back to stock is the first
+test; at stock, a fault at the same spot in the game every time points at the game or the driver.
 
 ## Gaming, GPU, CPU, memory and power connector rows
 
