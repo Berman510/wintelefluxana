@@ -13,7 +13,8 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 3. -Upgrade -SkipVerify: backup made, service running; -Tray: public status and tray files, a limited task;
 4. -Upgrade with verification (fails again): rolled back to the previous, still running install;
    the tray kept through a rolled-back upgrade, removed with -Tray false, added again;
-5. uninstall: service, program folder, tray and manifest gone;
+5. uninstall: service, program folder, tray and manifest gone; frame capture and reports kept on request,
+   recorded, taken over by a new install, and removed by running the uninstaller again;
 6. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
@@ -35,6 +36,7 @@ Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Uninstall.psm1') -Force     # Read-KeptRecord
 $svc = 'wintelefluxana-telegraf'
 $trayTask = 'wintelefluxana-tray'
 $trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
@@ -555,21 +557,53 @@ try {
         } finally { $env:PATH = $oldPath }
         'stayed off; on again from the copy on PATH (recorded as its source)'
     }
-    Test-Step 'uninstall removes everything it installed' {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false; exit `$LASTEXITCODE" *> (Join-Path $work 'uninstall.log')
-        $code = $LASTEXITCODE
+    $uninstall = {
+        param([string[]]$Arguments = @(), [string]$Log)
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'src\uninstall.ps1') -Confirm:$false @Arguments *> (Join-Path $work $Log)
+        $LASTEXITCODE
+    }
+    $kept = Join-Path $env:ProgramData 'wintelefluxana\kept-components.json'
+    $report = Join-Path $env:ProgramData 'wintelefluxana\incidents\lifecycle-report.txt'
+    $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'
+    Test-Step 'uninstall keeping frame capture and reports: the rest removed, what is kept recorded' {
+        Assert (Test-Path $pmDir) 'frame capture is not installed at this point (test order changed?)'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $report) | Out-Null; Set-Content -LiteralPath $report -Value 'kept'
+        $code = & $uninstall @('-KeepFrameCapture', '-KeepReports') 'uninstall-keep.log'
         Assert ($code -eq 0) "exit $code"
+        Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $manifest)) 'wintelefluxana itself not removed'
+        Assert ((Test-Path (Join-Path $pmDir 'PresentMon.exe')) -and (Test-Path $report)) 'frame capture or the report not kept'
+        $rec = Read-KeptRecord -Path $kept
+        Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
+        Assert (Test-AdminOnlyAcl $kept) 'the record is writable by non-administrators'
+        'service, program files and manifest gone; frame capture and reports kept and recorded'
+    }
+    Test-Step 'a new install takes over what an uninstall kept' {
+        $code = Invoke-Installer ($base + @('-SkipVerify')) -WithPassword
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (-not (Test-Path $kept)) 'the record of kept parts is still there'
+        Assert ((Get-Service $svc).Status -eq 'Running' -and (Read-WtfManifest -Path $manifest)) 'not installed'
+        "exit $code; record gone"
+    }
+    Test-Step 'uninstall keeping reports, then the uninstaller again removes them' {
+        $code = & $uninstall @('-KeepReports') 'uninstall-keep2.log'
+        Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
+        $code = & $uninstall @() 'uninstall-again.log'
+        Assert ($code -eq 0) "second run: exit $code"
+        Assert (-not (Test-Path $report) -and -not (Test-Path $kept)) 'the kept report or the record is still there'
+        'kept, then removed by a second run'
+    }
+    Test-Step 'nothing of the install is left' {
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'
         Assert (-not (Test-Path $installDir)) "$installDir still exists"
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
-        Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'))) 'frame capture folder still exists'
+        Assert (-not (Test-Path $pmDir)) 'frame capture folder still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\setup'))) 'the installer copy for the tray still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
-        'exit 0'
+        'nothing left'
     }
     Test-Step 'legacy migration: an install from before 1.0 (service "telegraf") is replaced with -MigrateLegacy, its password reused, then uninstalled' {
         # What releases before 2026-12 left: telegraf.exe and a generated config in C:\Program Files\Telegraf, run as the service "telegraf".

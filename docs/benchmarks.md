@@ -79,7 +79,8 @@ Frame capture is **off by default**: it adds a program. Turn it on with the setu
   keeps them if it is turned off later, so earlier exact results stay visible. Installs that never
   had it show the sampled values only.
 - **On and off:** your choice is recorded. Turned off, it stays off on later upgrades, even with
-  PresentMon on the PC. `-FrameCapture:$false`, or uninstalling, deletes the copy. A PresentMon you
+  PresentMon on the PC. `-FrameCapture:$false`, or uninstalling, deletes the copy (unless the
+  uninstall keeps it with `-KeepFrameCapture`, for the next install). A PresentMon you
   installed yourself is never removed.
 
 With frame capture set up, every benchmark captures, from the tray or from an elevated PowerShell
