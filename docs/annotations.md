@@ -12,7 +12,7 @@ There are two kinds of marker:
 | **manual** | you (`Add-Annotation.ps1`) | `Raised the GPU power limit to 110%` |
 
 Both are stored in the `wtf_annotation` measurement and appear as markers on the dashboard. The
-**Changes and notes** table lists them. Get-IncidentReport.ps1 lists those from the 7 days before
+**Configuration changes & notes** table lists them. Get-IncidentReport.ps1 lists those from the 7 days before
 an incident.
 
 ## What is detected
@@ -28,8 +28,9 @@ an incident.
 | `software` | HWiNFO and Telegraf versions |
 
 The first run records a baseline without markers; after that each difference becomes one marker.
-The state is kept in `C:\ProgramData\wintelefluxana\telegraf\config-state.json`. Serial
-numbers, user names and the computer's network identity are never collected.
+The state is kept in `C:\ProgramData\wintelefluxana\telegraf\config-state.json`. The watcher
+collects no serial numbers or user names. Like all wintelefluxana data, its markers carry the
+computer name (the `host` tag).
 
 The check runs inside the Telegraf service as an `[[inputs.exec]]` input (PowerShell,
 10-minute interval, 2-minute timeout). To turn it off, generate the config with

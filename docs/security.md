@@ -64,7 +64,7 @@ rebuilds the ZIP and checks that it is byte-identical to the one CI tested. With
 [GitHub CLI](https://cli.github.com/):
 
 ```powershell
-gh attestation verify .\wintelefluxana-1.3.0.zip --repo Berman510/wintelefluxana
+gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # or the versioned ZIP you downloaded
 gh attestation verify .\get.ps1 --repo Berman510/wintelefluxana
 ```
 

@@ -74,7 +74,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
 - Grafana checked before installing (address behind a proxy such as Home Assistant, token or password, permissions, datasource); a dashboard edited in Grafana is kept, added next to the new one, or replaced on request, on a remote server and locally.
 
-![Overview dashboard](images/dashboard-overview.png)
+![Overview row over one hour of a game: FPS and 1% low, error counts all zero, PCIe Gen 5 x16, peak power and temperatures, no throttling, gauges](images/dashboard-overview.png)
 
 See [Dashboard guide](dashboard.md) and [Customization](customization.md).
 
@@ -92,7 +92,7 @@ When HWiNFO publishes PresentMon readings:
 - Exclusion of common desktop processes, browsers and launchers from game statistics; customizable process exclusions.
 - Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed.
 
-![Gaming performance](images/gaming.png)
+![Gaming row: games in the range with FPS and 1% low, FPS and frame time per game, CPU-bound vs GPU-bound](images/gaming.png)
 
 ### Repeatable benchmark sessions
 
@@ -109,7 +109,7 @@ When HWiNFO publishes PresentMon readings:
 - List sessions, inspect detailed results/configuration, and export CSV/JSON.
 - Compare baseline and candidate sessions with absolute/relative metric changes, better/worse/within-noise classification, configurable noise threshold, configuration differences and comparability warnings. Export comparison as Markdown, CSV or JSON.
 
-Sampled FPS statistics are **not** exact whole-session frame percentiles. Exact capture is tested with fixtures and real captures (on a real PC, and real frames on the CI runner): see [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (exact values too, with frame capture set up).
+Sampled FPS statistics are **not** exact whole-session frame percentiles. Exact capture is tested with fixtures, a synthetic capture through the whole pipeline in CI, and real frames on a real PC (GitHub's runners present none): see [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (exact values too, with frame capture set up).
 
 See [Benchmarks](benchmarks.md) for commands, statistical definitions and interpretation.
 
@@ -318,7 +318,7 @@ See [Installation](installation.md) and [Docker Compose deployment](../deploy/RE
 - Protected installation journal and recovery information for failed/interrupted installs; recovery guidance in the installation documentation.
 - Bounded backup retention: latest three managed backups by default, with program files retained in the newest; older backups retain configuration/profile/scripts as documented.
 - Documented credential rotation, backup/restore and retention procedures. Local retention defaults to 30 days and can be set to another duration or indefinite history; remote retention depends on the server configuration.
-- Legacy service migration support (`-MigrateLegacy`), explicit keep/force choices and ownership checks. Legacy migration has not been physically exercised end-to-end.
+- Legacy service migration support (`-MigrateLegacy`), explicit keep/force choices and ownership checks. Legacy migration was exercised on a real PC (2026-12-10): see [Operations](operations.md#what-has-been-verified-and-how).
 - Manifest-guided uninstall with options to keep files or remove local data; stops/removes recorded resources and performs path safety checks. HWiNFO and its license are not removed. Coexistence with an unrelated Telegraf instance is intended, but the full second-service uninstall scenario remains an outstanding validation item.
 - Structured installer exit codes distinguishing verified success, unverified success and failure/recovery categories; documented for automated deployments.
 

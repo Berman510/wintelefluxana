@@ -25,18 +25,18 @@ CPU is given as a share of **one** logical processor; divide by 16 for the share
 
 Reading it:
 
-- **CPU:** what wintelefluxana itself adds is about 0.1% of this CPU, and it does not go up while
-  gaming. HWiNFO costs more than everything else together, as it would for anyone running HWiNFO.
+- **CPU:** what wintelefluxana itself adds is about 0.08% of this CPU (median over 3.5 hours), and
+  it did not go up during the 3DMark run, the only load measured. HWiNFO costs more than everything else together, as it would for anyone running HWiNFO.
   A longer HWiNFO polling period lowers it.
 - **Memory:**
-  - The peaks come from rare events: Telegraf's buffer during the InfluxDB outage (308 MB), and Grafana while dashboards were open in a browser (up to about 450 MB).
+  - The peaks come from rare events: Telegraf's buffer during the InfluxDB outage (308 MB), and Grafana while dashboards were open in a browser (up to 547 MB).
   - A server install (not `-Local`) has only Telegraf on the PC: about 150 MB.
 - **Disk:** the local InfluxDB grew from about 54 to 73 MB over these 3.5 hours, with the database
   compacting as it goes. Check the long-term size against your retention (`-RetentionDays`,
   30 days by default) with `Get-ChildItem C:\ProgramData\wintelefluxana\influxdb -Recurse | Measure-Object Length -Sum`.
 - **Not measured here:**
   - the HWiNFO plugin process (`hwinfo-telegraf-plugin`), about 0.05% in the earlier measurement below;
-  - whether collection changes frame rates, which needs benchmark sessions with the service stopped and started (step 3 below).
+  - whether collection changes frame rates, which needs exact benchmark sessions with the service stopped and started (step 3 below).
 
 The memory numbers matter more than the CPU numbers on a PC with little RAM. They are also what an
 [alternative database](roadmap.md#victoriametrics-as-an-optional-local-backend) or
@@ -69,7 +69,7 @@ The event log input is event-driven: it costs nothing until an event arrives.
    ```
 
    Divide `% Processor Time` by the number of logical processors to get "% of the whole CPU".
-3. Repeat with the service stopped (`Stop-Service wintelefluxana-telegraf`) and compare the game's average and 1% low FPS from a [benchmark session](benchmarks.md) to see whether collection affects frame rates measurably.
+3. Repeat with the service stopped (`Stop-Service wintelefluxana-telegraf`) and compare the game's average and 1% low FPS from a [benchmark session](benchmarks.md) to see whether collection affects frame rates measurably. Use exact sessions ([frame capture](benchmarks.md#setting-up-frame-capture)): sampled FPS comes from HWiNFO through the service, so a sampled session has no FPS while it is stopped.
 4. Buffer memory: stop InfluxDB (or block it with the firewall) for 5 minutes and watch Telegraf's private working set grow; the **Output buffer fill** panel shows how full the buffer is. Record working set at 0% and at the maximum fill reached.
 5. Note: Windows and HWiNFO versions, HWiNFO polling period, `-HwinfoInterval`, number of HWiNFO readings (`hardware-profile.json`), `-DiskBuffer`.
 

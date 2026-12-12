@@ -6,6 +6,7 @@
 - [Case display](#case-display)
 - [Collector health: can I trust what I see?](#collector-health-can-i-trust-what-i-see)
 - [Investigating a crash, stutter or reboot](#investigating-a-crash-stutter-or-reboot)
+- [Gaming, GPU, CPU, memory and power connector rows](#gaming-gpu-cpu-memory-and-power-connector-rows)
 - [PCIe recoveries](#pcie-recoveries)
 - [Sampled statistics](#sampled-statistics)
 - [Multiple PCs and GPUs](#multiple-pcs-and-gpus)
@@ -22,7 +23,8 @@ Markers on every graph: **red** = crash-relevant Windows events (GPU driver faul
 Kernel-Power, unexpected shutdowns, app crashes), **blue** = configuration changes and notes.
 Shaded regions run from start to end: **purple** = a benchmark session, **slate** = the PC was off
 or asleep (from the shutdown, crash or sleep to the next start), **grey** = collection paused on
-purpose from the [tray](tray.md). So a gap in the data has its reason on the graph. Each kind has a
+purpose from the [tray](tray.md). Only those are shaded: a gap without shading means the data was
+not collected or not delivered, and [Collector health](#collector-health-can-i-trust-what-i-see) shows why. Each kind has a
 toggle at the top of the dashboard, and shows only the PC chosen in **Host**. **Benchmark start and
 stop** (off by default) shows the older start and end lines, with the results; sessions recorded
 before 1.7.0 have only those.
@@ -33,12 +35,19 @@ shutdown Windows logged; after a crash or power loss nothing is logged, so the r
 the collector last ran, up to a minute early. The first region appears after the first restart or
 sleep following the install or upgrade.
 
+![GPU temperature and power from 17:40 to 19:20, with a shaded region from about 18:04 to 18:52 bounded by dashed lines, where the PC was off after an unexpected shutdown; the lines are drawn straight across the gap](images/pc-off-region.png)
+
+The shaded band is the time the PC was off: from the last reading before an unexpected shutdown to
+the restart. Grafana draws the lines straight across the gap; the band shows there was no data there.
+
 The first row, **Legend & help** (collapsed: click it to open), explains these markers on the
 dashboard itself, with a short how-to and links to these guides.
 
 ## Layout
 
-![Overview row: what happened in the selected range](images/dashboard-overview.png)
+![Overview row over one hour of a game (RDR2): 154 FPS average and 120 FPS 1% low (sampled), no GPU driver faults, hardware errors, app crashes or suspected PCIe recoveries, PCIe Gen 5 x16, peak power and temperatures, 0% of the time limited or throttling, gauges for VRAM, commit charge, RAM and CPU limits, 6.14 A peak pin current](images/dashboard-overview.png)
+
+The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 5090 with a WireView Pro II).
 
 | Row | What's in it |
 |---|---|
@@ -50,7 +59,7 @@ dashboard itself, with a short how-to and links to these guides.
 | **GPU power connector (WireView)** | Only with a Thermal Grizzly WireView Pro II: per-pin current and power, pin imbalance, total power and current against the cable's advertised rating, all temperature sensors, pin voltages, fault flags (imbalance, over-current per wire and in total, over-power, chip and probe over-temperature) and fan duty. Informational only: it does not replace the WireView's own protection. |
 | **CPU** | Temperatures, power, PPT/TDC/EDC headroom, total CPU vs busiest thread, effective clocks against the frequency limit, a throttling timeline. |
 | **System memory & DRAM** | Memory pressure, **commit charge vs commit limit**, DIMM temps and voltages, DDR5 PMIC fault flags, memory clock/timing tiles (they show if the BIOS reset or EXPO/XMP switched off). |
-| **Power, board & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
+| **Power delivery, motherboard & cooling** | 12 V / 5 V / 3.3 V rails (lowest value per interval, so dips show), CPU and SoC voltages, VRM and board temps, every fan and pump. |
 | **Storage** | Drive temperatures, system-drive I/O, SMART health. |
 | **Other devices (found by HWiNFO)** | Any device HWiNFO reports that no row above is made for (a fan or pump controller, a flow meter, VRM or chipset sensors, an embedded controller, a battery, an add-on nobody has written panels for): one panel per device and kind of reading (temperatures, power, voltages, currents, clocks, load, other), straight from the hardware scan. A new device shows up here after **Rescan hardware...**, with no flag. Fans are in **Fans & pumps**. |
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
@@ -63,6 +72,8 @@ A second, small dashboard for a screen inside the PC case, a bar monitor, a wall
 readable from a distance, refreshed every 5 seconds over the last 5 minutes: CPU and GPU temperature,
 game FPS (`no game` when none runs), CPU and GPU load, GPU and CPU power. Tiles a PC has no readings
 for are left out.
+
+![The Wide case display at 1920x480, idle between games: CPU temperature 62 degrees, GPU temperature 40 degrees, FPS showing no game, CPU load 4%, GPU load 3%, GPU power 64 W and CPU power 51 W, each with a short sparkline](images/case-display.png)
 
 The installer generates and provisions it next to the full dashboard (`-CaseDisplay`, default
 `Wide`; kept by `-Upgrade`):
@@ -189,18 +200,45 @@ How long an outage the buffer covers, and the optional disk buffer, are describe
    - **Kernel-Power 41 with nothing else logged:** an instant power loss, a hard hang, or a forced power-off; the event alone does not say which. Check the 12 V rails and GPU power transients.
    - **Suspected PCIe recoveries under load:** a lead worth checking (seating, riser, PCIe generation), not proof of a hardware fault.
 4. **Peak temperatures** and **time limited/throttling:** was anything hot or throttling?
-5. **Commit charge** near 100% means the game ran out of memory: enlarge the page file.
+5. **Commit charge** near 100% is consistent with an out-of-memory crash, not proof of one: check the game's own error message or crash log first. If it was out of memory, enlarge the page file or close background apps.
 6. Check the subsystem rows for the exact moment: clocks collapsing, voltages dipping, fans stopping.
 7. Check the blue markers: did something change just before the problem started?
 
 `scripts/Get-IncidentReport.ps1` collects all of this into a report for a time window, separating
 evidence (what was measured) from inference (what it might mean). See [incidents](incidents.md).
 
-## Gaming and GPU rows
+### A real example: two GPU driver faults during a game
 
-![Gaming row: FPS, frame time and CPU vs GPU bound per game, from HWiNFO's PresentMon support](images/gaming.png)
+![Overview row from 18:50 to 20:30: RDR2 at 142 FPS average, GPU driver faults 4 in red; hardware errors, app crashes and suspected PCIe recoveries 0; no throttling](images/incident-overview.png)
 
-![GPU row: temperatures, power against the limit, clocks and voltage, utilization, VRAM](images/gpu.png)
+The **GPU driver faults** tile shows 4 (step 3), and nothing else is out of line: no WHEA errors,
+no app crashes, no suspected PCIe recoveries, no throttling.
+
+![Windows Event Log table: four Error rows from source nvlddmkm, event ID 153, two at 19:21 and two at 20:10](images/incident-events.png)
+
+The **Windows Event Log** row has them: `nvlddmkm` event 153, twice at 19:21 and twice at 20:10.
+The **GPU** row below shows the same two moments as red dashed lines: the clocks, power and VRAM
+use drop to near idle while the driver resets the GPU, the PCIe link drops speed, and everything
+recovers. The temperatures were moderate (under 82 degrees), the GPU was not throttling, and no
+recovery counts as suspected. The screenshots show what happened and rule out heat and throttling;
+they do not show the cause. With a GPU overclock or undervolt, going back to stock is the first
+test; at stock, a fault at the same spot in the game every time points at the game or the driver.
+
+## Gaming, GPU, CPU, memory and power connector rows
+
+![Gaming row over one hour: RDR2 played 60 minutes, 154 FPS average and 120 FPS 1% low; FPS over time with its sampled lows; frame time mostly 6 to 8 ms with spikes up to about 17 ms; frame time against GPU busy time, CPU-bound vs GPU-bound](images/gaming.png)
+
+![GPU row from 18:50 to 20:30: temperatures, power against the limit, clocks and core voltage, utilization, VRAM in use against the card's total, VRAM module temperatures, the limit-reason timeline and PCIe link health; at 19:21 and 20:10, marked by red dashed lines, two GPU driver faults](images/gpu.png)
+
+The GPU row in the window of the [example above](#a-real-example-two-gpu-driver-faults-during-a-game).
+
+![CPU row over one hour of a game: temperatures up to 83 degrees, package power 60 to 99 W, EDC/PPT/TDC headroom, total CPU around 23% against the busiest thread around 44%, effective clocks against the frequency limit, no thermal throttling](images/cpu.png)
+
+![System memory and DRAM row: RAM about 48% used, commit charge about 67% of the limit, page file 2%, DIMM temperatures 41 to 46 degrees, DDR5 voltages, no PMIC fault flags, and the memory clock and timing tiles](images/memory.png)
+
+Commit charge stayed around two thirds of the limit: memory was not under pressure.
+
+![GPU power connector row from a Thermal Grizzly WireView Pro II: per-pin currents up to about 5.9 A, total connector power up to 417 W, pin current imbalance mostly under 1 A against the dashed 3 A line, connector temperatures 32 to 46 degrees, pin voltages around 12.0 V, no fault flags](images/wireview.png)
 
 ## PCIe recoveries
 

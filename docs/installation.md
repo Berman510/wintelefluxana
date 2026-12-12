@@ -335,7 +335,15 @@ the suggested value):
 .\install.ps1
 ```
 
-![The install wizard's first question](images/install-wizard.png)
+![The install wizard's first question, What do you want to do: send to an existing InfluxDB server (recommended), install InfluxDB + Grafana on this PC (highlighted), or only generate the files](images/install-wizard.png)
+
+Later it asks for the options (Space ticks or unticks):
+
+![The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS](images/install-wizard-options.png)
+
+and shows a summary before anything is changed:
+
+![The summary: install InfluxDB + Grafana on this PC, keep data 30 days, Grafana not on the LAN, no Grafana sign-in needed, tray icon, Wide case display; then Install, Only show what would be done, or Cancel](images/install-wizard-summary.png)
 
 ### The questions
 

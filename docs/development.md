@@ -124,7 +124,7 @@ need action (renamed parameters, data, dashboard or config changes that break th
 every release. A PR that leaves VERSION alone (docs, tests, refactoring) merges without a release;
 its changes ship with the next release.
 
-Changes to Markdown files, `LICENSE` or the wiki workflow alone skip the long CI jobs (reported as
+Changes to Markdown files, screenshots in `docs/images`, `LICENSE` or the wiki workflow alone skip the long CI jobs (reported as
 skipped, so the PR can still merge); the secret scan of the git history always runs.
 
 A merge that bumps VERSION is released automatically by `.github/workflows/release.yml`, which

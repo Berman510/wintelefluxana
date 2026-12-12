@@ -85,8 +85,9 @@ The rules are deliberately conservative and documented in `scripts/Incident.psm1
 | Commit charge nearly exhausted | 95% or more of the commit limit |
 | PCIe recoveries under load | recoveries the classifier marked as under load |
 
-"No anomaly found" is a real result. It means the cause is probably outside what is monitored
-(a game bug, a mod, the network), or it fell between samples.
+"No anomaly found" is a real result: no monitored warning sign was detected. The cause is still
+unknown. It may be outside what is monitored (a game bug, a mod, the network), or it fell between
+samples.
 
 ## Sharing a report
 
