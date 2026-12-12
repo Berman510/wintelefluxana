@@ -5,8 +5,8 @@ Generated daily by `tools/traffic/traffic_stats.py` on the default branch (see i
 ## Collection
 
 - Collection started: 2026-12-12T20:58:01Z
-- Latest observation: 2026-12-12T20:58:01Z
-- Observations: 1
+- Latest observation: 2026-12-12T21:04:05Z
+- Observations: 2
 - Traffic days recorded: 2026-11-28 to 2026-12-11; final up to 2026-12-10 (the last two days of each reading are provisional until a later reading)
 - Days without clone data: none
 - Days without view data: none
@@ -30,7 +30,7 @@ GitHub's own views total for 2026-11-28 to 2026-12-11: 67, with 15 unique (uniqu
 
 ## Repository
 
-As of 2026-12-12T20:58:01Z:
+As of 2026-12-12T21:04:05Z:
 
 - Stars: 0
 - Forks: 0
@@ -40,7 +40,7 @@ As of 2026-12-12T20:58:01Z:
 
 ## Release downloads
 
-Download counters as of 2026-12-12T20:58:01Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
+Download counters as of 2026-12-12T21:04:05Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
 
 | Release | Published | ZIP (versioned) | ZIP (generic) | get.ps1 | Checksums | SBOM | Other |
 |---|---|---|---|---|---|---|---|
