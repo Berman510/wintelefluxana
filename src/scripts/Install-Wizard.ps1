@@ -27,10 +27,12 @@ function Invoke-InstallWizard {
         $opts.Add(@{ Label = 'Upgrade the existing install'; Description = "same settings as last time ($($Manifest.mode), installed $($Manifest.installedAt))" }); $ids.Add('upgrade')
         $opts.Add(@{ Label = 'Repair the existing install'; Description = 'reinstall with the recorded settings and hardware profile' }); $ids.Add('repair')
     }
-    $opts.Add(@{ Label = 'Send to an existing InfluxDB server'; Description = 'recommended: a NAS, Home Assistant add-on, server or container' }); $ids.Add('remote')
-    $opts.Add(@{ Label = 'Install InfluxDB + Grafana on this PC'; Description = 'simplest, but stops collecting when this PC is off' }); $ids.Add('local')
+    # On this PC first: recommended for a first install. An existing server is for people who already run
+    # InfluxDB and Grafana elsewhere.
+    $opts.Add(@{ Label = 'Install InfluxDB + Grafana on this PC'; Description = 'recommended for a first install' }); $ids.Add('local')
+    $opts.Add(@{ Label = 'Send to an existing InfluxDB server'; Description = 'if you already run InfluxDB + Grafana elsewhere' }); $ids.Add('remote')
     $opts.Add(@{ Label = 'Only generate the files'; Description = 'Telegraf config + dashboard; installs nothing (no admin needed)' }); $ids.Add('generate')
-    $def = if ($Current.ChangeSettings -and $Manifest) { 'change' } elseif ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } else { 'remote' }
+    $def = if ($Current.ChangeSettings -and $Manifest) { 'change' } elseif ($Current.Upgrade) { 'upgrade' } elseif ($Current.Repair) { 'repair' } elseif ($Current.Local) { 'local' } elseif ($Current.GenerateOnly) { 'generate' } elseif ($Manifest -and -not $Current.InfluxUrl) { 'upgrade' } elseif ($Current.InfluxUrl) { 'remote' } else { 'local' }
     $i = Read-TuiMenu -Title 'What do you want to do?' -Options $opts.ToArray() -Default ([Math]::Max(0, $ids.IndexOf($def)))
     if ($null -eq $i) { return $null }
     $mode = $ids[$i]
@@ -58,9 +60,9 @@ function Invoke-InstallWizard {
     # ---- 2. where the data goes
     if (($mode -in 'remote', 'generate') -and -not $changing) {
         Write-Host ''; Write-Host ' InfluxDB server' -ForegroundColor Cyan
-        $r.InfluxUrl = Read-TuiText -Prompt 'InfluxDB URL' -Default $(if ($Current.InfluxUrl) { $Current.InfluxUrl } else { 'http://' }) `
-            -Help 'For example http://192.168.1.10:8086 or https://influx.example.lan:8086 (no user name or password in the URL).' `
-            -Validate { param($v) try { $null = Protect-Url $v; if ($v -notmatch '^https?://[^/:]+') { 'Enter a full URL such as http://192.168.1.10:8086' } } catch { $_.Exception.Message } }
+        $r.InfluxUrl = Read-TuiText -Prompt 'InfluxDB URL' -Default $(if ($Current.InfluxUrl) { $Current.InfluxUrl } else { '' }) `
+            -Help 'For example https://influx.example.lan:8086, or http://192.168.1.10:8086 if your server has no https (no user name or password in the URL).' `
+            -Validate { param($v) try { $null = Protect-Url $v; if ($v -notmatch '^https?://[^/:]+') { 'Enter a full URL such as https://influx.example.lan:8086' } } catch { $_.Exception.Message } }
         if (Test-InsecureTransport $r.InfluxUrl) { Write-Host '   Note: plain http sends the credentials unencrypted over your network; https is recommended.' -ForegroundColor Yellow }
         $major = 0
         if ($Current.InfluxVersion -ne 'auto') { $major = [int]$Current.InfluxVersion }

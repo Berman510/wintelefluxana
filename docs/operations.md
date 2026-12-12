@@ -93,7 +93,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
 | Grafana | 10+ | Tested: 13.3.2. Classic JSON dashboard model. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
-| Deployment | remote server (recommended), local stack, Docker Compose server ([`deploy/`](../deploy/)) | |
+| Deployment | local stack (recommended for a first install), a server you already run, Docker Compose server ([`deploy/`](../deploy/)) | |
 
 ## What has been verified, and how
 

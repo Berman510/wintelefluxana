@@ -36,13 +36,16 @@ but `install.ps1 -Local` can install them on the PC itself.
 ## Where to run InfluxDB and Grafana
 
 > [!TIP]
-> **Use a separate machine if you have one** (NAS, Home Assistant box, home server, Docker host,
-> even a Raspberry Pi 4/5). The gaming PC then only runs Telegraf, your history survives a Windows
+> **First install: put InfluxDB and Grafana on this PC** (`-Local`, the wizard's first choice).
+> Nothing else to set up, and you can move to a server later.
+>
+> **Already run InfluxDB and Grafana elsewhere** (NAS, Home Assistant box, home server, Docker host,
+> even a Raspberry Pi 4/5)? Send to them instead. The gaming PC then only runs Telegraf, your history survives a Windows
 > reinstall or a dead drive, and you can watch the dashboard from another screen while you play.
 > The [Home Assistant InfluxDB add-on](https://github.com/hassio-addons/addon-influxdb) plus the
 > Grafana add-on is an easy way to get both. Docker Compose examples are in [`deploy/`](../deploy/).
 
-| | **Remote (recommended)** | **Local (`-Local`)** |
+| | **Remote (if you already run a server)** | **Local (`-Local`, recommended for a first install)** |
 |---|---|---|
 | Runs on the gaming PC | Telegraf only | Telegraf + InfluxDB 1.13 + Grafana 13 |
 | Collects while the PC is off | n/a (nothing to collect) - but the **dashboard** stays reachable | no: everything stops with the PC |
@@ -335,7 +338,7 @@ the suggested value):
 .\install.ps1
 ```
 
-![The install wizard's first question, What do you want to do: send to an existing InfluxDB server (recommended), install InfluxDB + Grafana on this PC (highlighted), or only generate the files](images/install-wizard.png)
+![The install wizard's first question, What do you want to do: install InfluxDB + Grafana on this PC (recommended for a first install, highlighted), send to an existing InfluxDB server (if you already run InfluxDB + Grafana elsewhere), or only generate the files](images/install-wizard.png)
 
 Later it asks for the options (Space ticks or unticks):
 
@@ -349,7 +352,7 @@ and shows a summary before anything is changed:
 
 | Step | Asked when | What it sets |
 |---|---|---|
-| **What do you want to do?** Change the settings of / Upgrade / Repair the existing install (only when one is recorded), send to an existing InfluxDB server, install InfluxDB + Grafana on this PC, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
+| **What do you want to do?** Change the settings of / Upgrade / Repair the existing install (only when one is recorded), install InfluxDB + Grafana on this PC (preselected for a new install unless `-InfluxUrl` is given), send to an existing InfluxDB server, only generate the files | always | the mode (`-Upgrade`, `-Repair`, `-InfluxUrl`, `-Local`, `-GenerateOnly`) |
 | Upgrade / Repair **now with the recorded settings?** | upgrade or repair | nothing else is asked |
 | **Change the settings**: the steps below except where the data goes, pre-filled with the installed settings | change settings (`-ChangeSettings`, the tray's **Settings...**) | applied as `-Upgrade` with the answers |
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |

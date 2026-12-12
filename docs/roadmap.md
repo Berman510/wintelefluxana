@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-12 (1.12.0).
+Last updated: 2026-12-12 (1.12.1).
 
 ## Next up
 
@@ -74,6 +74,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.12.1 | 2026-12-12 | The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install; an existing server is for people who already run InfluxDB and Grafana elsewhere. The server URL is no longer pre-filled with `http://`. The commit charge panels say a crash at ~100% is consistent with running out of memory, not proof of it. |
 | 1.12.0 | 2026-12-12 | **Choose what the uninstaller removes**: frame capture, the local InfluxDB and Grafana, their history, reports, and HWiNFO when the installer installed it, each kept or removed (a checklist in the menu; `-KeepFrameCapture`, `-KeepLocalStack`, `-KeepReports`, `-RemoveData`, `-RemoveHWiNFO`). What is kept is recorded: running the uninstaller again removes it, installing again takes it over. `-RemoveData` after an uninstall that kept the history works again. |
 | 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with this PC's measurements as CSV, the markers, the incident report, a README and a manifest (schema version, privacy mode, per-measurement status and limits, hashes). Shareable by default (an allowlist of hardware telemetry, checked for this PC's identifiers and the install's credentials before it is saved) or full; made in an admin-only store and copied by the tray. Incident reports of an install move to an admin-only folder. |
 | 1.10.5 | 2026-12-11 | When Grafana's home dashboard (the organization's) is still the shared dashboard that the per-PC dashboards replaced, an upgrade makes **All PCs** the home, so Grafana's home page shows the new dashboards. Without the Admin role it says where to change it. |

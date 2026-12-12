@@ -279,8 +279,8 @@ Mixed-host sampling intervals, system-drive selections and hardware-specific thr
 
 | Deployment | What is included |
 |---|---|
-| Local (`-Local`) | Automated installation of InfluxDB 1.13.2 and Grafana 13.3.2 on the PC, authenticated database, provisioned datasource and dashboards, boot-start scheduled tasks running at below-normal CPU priority. |
-| Existing server (recommended for centralized monitoring) | Connect the Windows collector to an existing InfluxDB and use an existing Grafana. History and dashboard remain accessible when the gaming PC is off, provided the server stays running. |
+| Local (`-Local`, recommended for a first install) | Automated installation of InfluxDB 1.13.2 and Grafana 13.3.2 on the PC, authenticated database, provisioned datasource and dashboards, boot-start scheduled tasks running at below-normal CPU priority. |
+| Existing server (if you already run InfluxDB and Grafana elsewhere) | Connect the Windows collector to an existing InfluxDB and use an existing Grafana. History and dashboard remain accessible when the gaming PC is off, provided the server stays running. |
 | Docker Compose server | Separate examples for InfluxDB 1.x, 2.x and 3 Core with Grafana, pinned container images, persistent volumes, environment configuration and provisioning folders. |
 | Existing home server/NAS | Works with a compatible reachable InfluxDB and Grafana, including an existing Home Assistant InfluxDB add-on. No special Home Assistant integration is required or supplied. |
 
