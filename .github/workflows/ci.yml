@@ -20,7 +20,7 @@ concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Changes that cannot affect what is tested or built (Markdown, LICENSE, the wiki workflow) skip
+  # Changes that cannot affect what is tested or built (Markdown, docs screenshots, LICENSE, the wiki workflow) skip
   # the long jobs. They still report (as skipped), so required checks on master pass.
   changes:
     name: Detect changes
@@ -44,7 +44,7 @@ jobs:
           fi
           files=$(git diff --name-only "$BASE" HEAD)
           echo "$files"
-          code=$(echo "$files" | grep -Ev '\.md$|^LICENSE$|^\.github/workflows/wiki\.yml$' | grep -c . || true)
+          code=$(echo "$files" | grep -Ev '\.md$|^docs/images/[^/]+\.png$|^LICENSE$|^\.github/workflows/wiki\.yml$' | grep -c . || true)
           if [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; echo "Docs-only change: the long jobs are skipped"; fi
 
   version:
