@@ -559,7 +559,8 @@ try {
     }
     $uninstall = {
         param([string[]]$Arguments = @(), [string]$Log)
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'src\uninstall.ps1') -Confirm:$false @Arguments *> (Join-Path $work $Log)
+        # -Command, not -File: -File passes "-Confirm:$false" as a string, which a switch refuses.
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $repo 'src\uninstall.ps1')' -Confirm:`$false $($Arguments -join ' '); exit `$LASTEXITCODE" *> (Join-Path $work $Log)
         $LASTEXITCODE
     }
     $kept = Join-Path $env:ProgramData 'wintelefluxana\kept-components.json'
