@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="454" viewBox="0 0 900 454" font-family="sans-serif" font-size="11">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="64" y="22" font-size="15" font-weight="bold">Daily git clones (all clients, automated included)</text>
+<text x="64" y="50" font-weight="bold">Clones per day</text>
+<rect x="64" y="56" width="820" height="150" fill="none" stroke="#d1d5db"/>
+<text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
+<text x="58" y="141.8" text-anchor="end" fill="#6b7280">409</text>
+<text x="58" y="73.6" text-anchor="end" fill="#6b7280">818</text>
+<line x1="694.8" y1="56" x2="694.8" y2="206" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<text x="697.8" y="67" fill="#6b7280" font-size="10">v1.0.0 released</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 127.1,206.0 190.2,206.0 253.2,206.0 316.3,206.0 379.4,206.0 442.5,206.0 505.5,206.0 568.6,206.0 631.7,206.0 694.8,142.5 757.8,69.6 820.9,73.0 884.0,103.6"/>
+<text x="68" y="220" fill="#2563eb">clones</text>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3" points="442.5,206.0 505.5,206.0 568.6,206.0 631.7,206.0 694.8,196.9 757.8,177.4 820.9,158.4 884.0,143.8"/>
+<text x="118" y="220" fill="#dc2626">7-day average</text>
+<text x="64" y="234" fill="#6b7280">2026-11-28</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-11</text>
+<text x="64" y="246" font-weight="bold">Unique cloners per day (not addable across days)</text>
+<rect x="64" y="252" width="820" height="150" fill="none" stroke="#d1d5db"/>
+<text x="58" y="406.0" text-anchor="end" fill="#6b7280">0</text>
+<text x="58" y="337.8" text-anchor="end" fill="#6b7280">76</text>
+<text x="58" y="269.6" text-anchor="end" fill="#6b7280">153</text>
+<line x1="694.8" y1="252" x2="694.8" y2="402" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 127.1,402.0 190.2,402.0 253.2,402.0 316.3,402.0 379.4,402.0 442.5,402.0 505.5,402.0 568.6,402.0 631.7,402.0 694.8,345.9 757.8,265.6 820.9,287.0 884.0,280.8"/>
+<text x="68" y="416" fill="#2563eb">unique cloners</text>
+<text x="64" y="430" fill="#6b7280">2026-11-28</text>
+<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-11</text>
+<text x="64" y="446" fill="#6b7280">Missing days are gaps. Today and yesterday are provisional.</text>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="454" viewBox="0 0 900 454" font-family="sans-serif" font-size="11">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="64" y="22" font-size="15" font-weight="bold">Repository page views</text>
+<text x="64" y="50" font-weight="bold">Views per day</text>
+<rect x="64" y="56" width="820" height="150" fill="none" stroke="#d1d5db"/>
+<text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
+<text x="58" y="141.8" text-anchor="end" fill="#6b7280">20</text>
+<text x="58" y="73.6" text-anchor="end" fill="#6b7280">41</text>
+<line x1="694.8" y1="56" x2="694.8" y2="206" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<text x="697.8" y="67" fill="#6b7280" font-size="10">v1.0.0 released</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 127.1,206.0 190.2,206.0 253.2,206.0 316.3,206.0 379.4,206.0 442.5,206.0 505.5,206.0 568.6,206.0 631.7,206.0 694.8,202.7 757.8,69.6 820.9,146.1 884.0,182.7"/>
+<text x="68" y="220" fill="#2563eb">views</text>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3" points="442.5,206.0 505.5,206.0 568.6,206.0 631.7,206.0 694.8,205.5 757.8,186.0 820.9,177.5 884.0,174.2"/>
+<text x="111" y="220" fill="#dc2626">7-day average</text>
+<text x="64" y="234" fill="#6b7280">2026-11-28</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-11</text>
+<text x="64" y="246" font-weight="bold">Unique visitors per day (not addable across days)</text>
+<rect x="64" y="252" width="820" height="150" fill="none" stroke="#d1d5db"/>
+<text x="58" y="406.0" text-anchor="end" fill="#6b7280">0</text>
+<text x="58" y="337.8" text-anchor="end" fill="#6b7280">5.5</text>
+<text x="58" y="269.6" text-anchor="end" fill="#6b7280">11</text>
+<line x1="694.8" y1="252" x2="694.8" y2="402" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 127.1,402.0 190.2,402.0 253.2,402.0 316.3,402.0 379.4,402.0 442.5,402.0 505.5,402.0 568.6,402.0 631.7,402.0 694.8,389.6 757.8,302.8 820.9,265.6 884.0,389.6"/>
+<text x="68" y="416" fill="#2563eb">unique visitors</text>
+<text x="64" y="430" fill="#6b7280">2026-11-28</text>
+<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-11</text>
+<text x="64" y="446" fill="#6b7280">Page views on github.com; they do not mean installations.</text>
+</svg>

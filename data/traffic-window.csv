@@ -1,0 +1,3 @@
+observed_at,metric,first_date,last_date,count,uniques
+2026-12-12T20:58:01Z,clones,2026-11-28,2026-12-11,2611,409
+2026-12-12T20:58:01Z,views,2026-11-28,2026-12-11,67,15

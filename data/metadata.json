@@ -1,0 +1,21 @@
+{
+  "collection_started": "2026-12-12T20:58:01Z",
+  "files": {
+    "observations.csv": "one row per observation: how many releases, assets and runs it listed, and whether those listings were complete",
+    "release-downloads.csv": "cumulative download counter per release asset ID, per observation",
+    "repository-daily.csv": "stars, forks, watchers, open issues (without pull requests), latest release",
+    "traffic-daily.csv": "clones, unique cloners, views, unique visitors per UTC day; each metric with the reading that set it and whether it is still provisional",
+    "traffic-window.csv": "GitHub's own 14-day totals and rolling unique counts, per observation",
+    "workflow-coverage.csv": "days a complete listing of runs covered (a covered day without rows had no runs)",
+    "workflow-daily.csv": "this repository's own workflow runs per UTC day (context for clone counts)"
+  },
+  "latest_observation": "2026-12-12T20:58:01Z",
+  "missing_clone_dates": [],
+  "missing_view_dates": [],
+  "observations": 1,
+  "repository": "Berman510/wintelefluxana",
+  "schema_version": 1,
+  "traffic_first_date": "2026-11-28",
+  "traffic_last_date": "2026-12-11",
+  "traffic_last_final_date": "2026-12-10"
+}
