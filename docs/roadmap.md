@@ -8,33 +8,28 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-11 (1.11.0).
+Last updated: 2026-12-12 (1.12.0).
 
 ## Next up
 
-1. **Choose what the uninstaller removes** (1.12.0). A list of the components this install added
-   (collector, tray, frame capture, local InfluxDB and Grafana, their data, HWiNFO if the installer
-   installed it), each kept or removed, with flags for the same. Anything that was on the PC
-   before (HWiNFO, PresentMon, an InfluxDB or Grafana) is never offered: the installer records
-   what it added.
-2. **A local install next to an existing InfluxDB or Grafana** (1.12.0). Find an InfluxDB or
+1. **A local install next to an existing InfluxDB or Grafana** (1.13.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
-   it instead of installing our own copies, as a remote install does on 127.0.0.1. Item 2 never
-   offers to remove it.
-3. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
+   it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
+   never offers to remove it.
+2. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
    `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, PresentMon, Gitleaks).
    A weekly workflow that compares each pin with its latest upstream release and opens a pull
    request (hash verified; CI decides).
-4. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+3. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-5. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+4. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
    rights, fail-closed impersonation) before any database action goes through it. It would also
    remove the UAC prompt for pausing.
-6. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+5. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -74,6 +69,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.12.0 | 2026-12-12 | **Choose what the uninstaller removes**: frame capture, the local InfluxDB and Grafana, their history, reports, and HWiNFO when the installer installed it, each kept or removed (a checklist in the menu; `-KeepFrameCapture`, `-KeepLocalStack`, `-KeepReports`, `-RemoveData`, `-RemoveHWiNFO`). What is kept is recorded: running the uninstaller again removes it, installing again takes it over. `-RemoveData` after an uninstall that kept the history works again. |
 | 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with this PC's measurements as CSV, the markers, the incident report, a README and a manifest (schema version, privacy mode, per-measurement status and limits, hashes). Shareable by default (an allowlist of hardware telemetry, checked for this PC's identifiers and the install's credentials before it is saved) or full; made in an admin-only store and copied by the tray. Incident reports of an install move to an admin-only folder. |
 | 1.10.5 | 2026-12-11 | When Grafana's home dashboard (the organization's) is still the shared dashboard that the per-PC dashboards replaced, an upgrade makes **All PCs** the home, so Grafana's home page shows the new dashboards. Without the Admin role it says where to change it. |
 | 1.10.4 | 2026-12-11 | The PowerShell window the tray opens for **Settings...** and **Rescan hardware...** closes by itself 15 seconds after the work is done (any key closes it sooner), and stays open until Enter when something failed or there is something to do. |
@@ -165,7 +161,7 @@ later, as its own decision).
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
 5. **Installer and wizard.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
-6. **Uninstall choices** (roadmap item 11 first): every component wintelefluxana installed, PawnIO included,
+6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
    PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM; installation and security guides;

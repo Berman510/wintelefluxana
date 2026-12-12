@@ -35,7 +35,7 @@ Modes (see docs/operations.md):
   -Validate      Checks connectivity, credentials and write (and, with read access, read-back) to
                  InfluxDB; changes nothing on this PC. Writes one marker point to InfluxDB.
   -WhatIf        Discovers hardware, generates files and prints every action an install would take.
-  Uninstall: uninstall.ps1 (add -RemoveData to delete local data).
+  Uninstall: uninstall.ps1 (run it without flags to choose what is kept; -RemoveData deletes local data).
 
 Exit codes: 0 success (telemetry delivery verified) | 10 installed, delivery NOT verified (no read
 access; check Grafana) | 2 invalid parameters / preflight failed | 3 InfluxDB unreachable or rejected
@@ -151,6 +151,7 @@ Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force      # Get-PcDashboardUid
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force        # New-WtfDashboardSet (also rescan-hardware.ps1)
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
+Import-Module (Join-Path $Scripts 'Uninstall.psm1') -Force           # what an earlier uninstall kept
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -181,6 +182,9 @@ try {
     $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
     $manifest = $null
     try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
+    # What an earlier uninstall kept (-KeepLocalStack, -KeepFrameCapture, history, reports): this install takes it over.
+    $keptRecord = $null
+    if (-not $manifest) { try { $keptRecord = Read-KeptRecord -Path (Get-KeptRecordPath -DataRoot (Split-Path -Parent $DataDir)) } catch { Fail 6 $_.Exception.Message } }
     # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
     $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
     if ($ChangeSettings) { $Interactive = [switch]$true }
@@ -400,6 +404,16 @@ try {
         }
         if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana no longer used (scheduled tasks, firewall rule, program folders); keep their data in $($oldStack.DataRoot)" }
         else { Planned 'keep the local InfluxDB and Grafana running (-KeepLocalStack); uninstall still removes them' }
+    }
+    # The local InfluxDB and Grafana an earlier uninstall kept: a -Local install takes them over (Install-LocalStack
+    # upgrades them in place, with their data); any other install records them again, still kept unless
+    # -KeepLocalStack:$false, so uninstall can remove them.
+    $keptStack = if ($keptRecord) { Get-KeptStack $keptRecord } else { $null }
+    if ($keptStack -and -not $Local -and -not $GenerateOnly -and -not $Validate) {
+        $oldStack = $keptStack
+        if ($PSBoundParameters.ContainsKey('KeepLocalStack')) { $oldStack.Remove = -not $KeepLocalStack }
+        if ($oldStack.Remove) { Planned "remove the local InfluxDB and Grafana an earlier uninstall kept; keep their data in $($oldStack.DataRoot)" }
+        else { Planned 'keep the local InfluxDB and Grafana an earlier uninstall kept (running); uninstall can still remove them' }
     }
     if (Test-InsecureTransport $InfluxUrl) {
         Write-Warning "$InfluxUrl is plain HTTP: InfluxDB credentials and metrics cross your network unencrypted. Use https:// if your InfluxDB supports it (see docs/security.md)."
@@ -808,6 +822,15 @@ try {
             if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
             $deps.influxdb = (Get-WtfDependency influxdb).version; $deps.grafana = (Get-WtfDependency grafana).version
         }
+        # HWiNFO that this installer installed (WinGet), kept across upgrades: only that copy can be offered for removal by uninstall.
+        $hwInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['hwinfoInstalled']) { $manifest.settings.hwinfoInstalled } else { $null }
+        $wingetInstall = { param($changes) [bool]@($changes | Where-Object { "$_" -like 'installed HWiNFO with WinGet*' }).Count }
+        # Installed by this run, or (manifests from before 1.12.0) by the run that wrote the previous manifest.
+        $prevChanges = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['hwinfoChanges']) { $manifest.settings.hwinfoChanges } else { @() }
+        if ((& $wingetInstall @(if ($hwinfoSetup) { $hwinfoSetup.Changes })) -or (-not $hwInstalled -and (& $wingetInstall $prevChanges))) {
+            $e = @(Get-HwinfoUninstallEntry | Where-Object { $_.InstallLocation }) | Select-Object -First 1
+            if ($e) { $hwInstalled = [ordered]@{ id = 'REALiX.HWiNFO'; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } }
+        }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
@@ -816,7 +839,7 @@ try {
             frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
-            hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
+            hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         if ($Tray) { $tasks = @($tasks) + $TrayTask }
@@ -839,6 +862,10 @@ try {
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
         Ok "Recorded the installation in $ManifestPath"
         $transaction.Committed = $true
+        if ($keptRecord) {
+            # Everything it recorded now belongs to this install (its manifest, or the folders uninstall finds again).
+            try { Remove-Item -LiteralPath (Get-KeptRecordPath -DataRoot $DataRoot) -Force; Info 'Took over what an earlier uninstall kept' } catch { Write-Warning "Could not delete the record of what an earlier uninstall kept: $_" }
+        }
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
         if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }

@@ -662,20 +662,46 @@ removes it, along with the setup folder. Or, in `C:\Program Files\wintelefluxana
 wherever you extracted the ZIP), run `.\uninstall.ps1` with no arguments to see what is installed
 and choose, or:
 
+wintelefluxana itself is always removed: the collector service, its program folder, its config (which
+holds the InfluxDB credentials), logs and backups, the tray and the installer copy it uses. Each
+optional part this install added is listed, checked to be removed or not, with a flag for the same:
+
+| Part | What it is | Default | Flag |
+|---|---|---|---|
+| Frame capture | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
+| Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
+| Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
+| Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
+| HWiNFO | only if the installer installed it (through WinGet) and it is still that install | kept | `-RemoveHWiNFO` |
+
 ```powershell
-.\uninstall.ps1               # remove what the manifest lists (keeps local InfluxDB/Grafana data)
-.\uninstall.ps1 -RemoveData   # ... and delete C:\ProgramData\wintelefluxana (all local history)
-.\uninstall.ps1 -KeepFiles    # remove services and tasks only
-.\uninstall.ps1 -WhatIf       # show what would be removed
+.\uninstall.ps1                               # the defaults above
+.\uninstall.ps1 -RemoveData                   # ... and the local history
+.\uninstall.ps1 -KeepLocalStack               # keep the local InfluxDB and Grafana running, with their data
+.\uninstall.ps1 -KeepReports -RemoveHWiNFO    # keep reports; remove the HWiNFO the installer added
+.\uninstall.ps1 -KeepFiles                    # remove services and tasks only
+.\uninstall.ps1 -WhatIf                       # show what would be removed
 ```
 
-Only what the manifest records is removed, and only if it still matches (a service is removed only
-if it still runs the recorded program). The Telegraf config with the credentials is always deleted.
-The frame-capture copy of PresentMon and the raw benchmark captures
-(`C:\ProgramData\wintelefluxana\captures`) are removed; the benchmark results stay in the sessions.
-A PresentMon or HWiNFO you installed yourself is not (HWiNFO is never removed).
-Data in a remote InfluxDB and dashboards in a remote Grafana are never touched.
+The local InfluxDB and Grafana cannot be kept without their data: `-KeepLocalStack -RemoveData`
+is refused before anything is changed. Benchmark results stay in the sessions when the raw
+captures go.
 
-HWiNFO is never uninstalled, even if the installer installed it: other programs (fan control,
-Rainmeter, RTSS) often use it too. Its settings, license and the INI backup stay as they are;
+What is kept of wintelefluxana's own parts is recorded in
+`C:\ProgramData\wintelefluxana\kept-components.json` (administrators only). Running
+`.\uninstall.ps1` again offers to remove it (`-RemoveData` included), and installing again takes
+it over: a `-Local` install upgrades the kept InfluxDB and Grafana in place with their data; a
+remote install keeps them running and records them, so a later uninstall can remove them
+(`-KeepLocalStack:$false` removes them during that install).
+
+Only what the manifest (or that record) lists is removed, and only if it still matches: a service
+is removed only if it still runs the recorded program, and every folder is checked before it is
+deleted. Anything that was on the PC before the install (HWiNFO, PresentMon, an InfluxDB or
+Grafana) is never listed. Data in a remote InfluxDB and dashboards in a remote Grafana are never
+touched.
+
+HWiNFO is kept by default, even when the installer installed it: other programs (fan control,
+Rainmeter, RTSS) often use it too. With `-RemoveHWiNFO` (or unchecked in the list), HWiNFO's own
+uninstaller opens through WinGet, last, after everything else; without WinGet, remove it in
+**Settings > Apps > Installed apps**. Its settings, license and the INI backup are never touched;
 the manifest lists any HWiNFO settings the installer changed, so you can change them back in HWiNFO.

@@ -380,10 +380,24 @@ Describe 'Installer and uninstaller boundaries' {
         $src | Should -Match '-ReadOnly:\$GenerateOnly'
         $src | Should -Match '-Plan:\$Plan'
     }
-    It 'uninstall.ps1 never removes HWiNFO, its settings or license' {
+    It 'uninstall.ps1 removes HWiNFO only on request, only through its own uninstaller, and never its settings or license' {
         $src = Get-Content (Join-Path $script:Repo 'src\uninstall.ps1') -Raw
-        $src | Should -Not -Match '(?i)winget'
+        $src | Should -Not -Match '(?i)winget\.exe|Invoke-HwinfoWinget'
         $src | Should -Not -Match '(?i)HWiNFO64\.(exe|INI)|HWiNFO64_KEY|unins000'
+        @([regex]::Matches($src, 'Uninstall-HwinfoPackage')).Count | Should -Be 1
+        $src | Should -Match "\`$choice\['hwinfo'\] -ne 'remove'"
+    }
+    It 'Uninstall-HwinfoPackage runs the official package''s own uninstaller, interactively' {
+        Mock -ModuleName $M Test-WingetAvailable { $true }
+        Mock -ModuleName $M Invoke-HwinfoWinget { 0 }
+        (Uninstall-HwinfoPackage).Ok | Should -BeTrue
+        Should -Invoke -ModuleName $M Invoke-HwinfoWinget -Times 1 -ParameterFilter { ($Arguments -join ' ') -eq 'uninstall --id REALiX.HWiNFO --exact --source winget --interactive' }
+        Mock -ModuleName $M Invoke-HwinfoWinget { -1 }
+        $r = Uninstall-HwinfoPackage
+        $r.Ok | Should -BeFalse
+        $r.Message | Should -Match 'not removed'
+        Mock -ModuleName $M Test-WingetAvailable { $false }
+        (Uninstall-HwinfoPackage).Message | Should -Match 'Settings > Apps'
     }
     It 'no HWiNFO binaries, installers or keys are tracked in the repository' {
         $files = @(git -C $script:Repo ls-files)

@@ -396,6 +396,19 @@ function Install-HwinfoPackage {
     }
 }
 
+function Uninstall-HwinfoPackage {
+    <#
+    Removes HWiNFO through WinGet, interactively: HWiNFO's own uninstaller opens (and asks to close
+    HWiNFO if it runs). Only for the copy wintelefluxana's installer installed (uninstall.ps1 checks).
+    #>
+    if (-not (Test-WingetAvailable)) {
+        return [pscustomobject]@{ Ok = $false; Message = 'WinGet (App Installer) is not available on this PC: remove HWiNFO in Settings > Apps > Installed apps.' }
+    }
+    $code = Invoke-HwinfoWinget -Arguments @('uninstall', '--id', $script:WingetId, '--exact', '--source', 'winget', '--interactive')
+    if ($code -eq 0) { return [pscustomobject]@{ Ok = $true; Message = 'HWiNFO removed through WinGet' } }
+    [pscustomobject]@{ Ok = $false; Message = "WinGet exited with code 0x$('{0:X8}' -f $code): HWiNFO was not removed (cancelled or failed). Remove it in Settings > Apps > Installed apps if you want." }
+}
+
 function Invoke-HwinfoWinget {
     <# Runs winget with its output on screen; returns the exit code. #>
     param([Parameter(Mandatory)][string[]]$Arguments)
@@ -539,5 +552,5 @@ function Invoke-HwinfoPrerequisite {
 
 Export-ModuleMember -Function Get-HwinfoUninstallEntry, Get-HwinfoProcess, Get-HwinfoFileInfo, Find-HwinfoInstallation, Read-HwinfoIni, Set-HwinfoIniValue,
     Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-SameAccount, Get-CommandExecutable, Get-HwinfoAutostartProblem, Get-HwinfoAutostart, Test-HwinfoAutostart, Get-HwinfoAutostartMessage, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
-    Get-HwinfoStateMessage, Get-HwinfoConfigChange, Install-HwinfoPackage, Invoke-HwinfoWinget, Start-HwinfoProcess, Wait-HwinfoReading, Wait-HwinfoExit,
+    Get-HwinfoStateMessage, Get-HwinfoConfigChange, Install-HwinfoPackage, Uninstall-HwinfoPackage, Invoke-HwinfoWinget, Start-HwinfoProcess, Wait-HwinfoReading, Wait-HwinfoExit,
     Invoke-HwinfoPrerequisite
