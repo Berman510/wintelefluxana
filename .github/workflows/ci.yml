@@ -70,6 +70,20 @@ jobs:
           $problems = @(Test-VersionBump -Version $version -BaseVersion $base -Tags @(git tag --list 'v*'))
           if ($problems.Count) { $problems | ForEach-Object { Write-Host "::error file=src/VERSION::$_" }; exit 1 }
           if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } else { Write-Host "VERSION ${base} -> ${version}: merging releases v${version}." }
+  # The traffic statistics collector (tools/traffic): synthetic data only, no token, no network.
+  traffic-tools:
+    name: Traffic statistics tools
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -W error -m unittest discover -s tools/traffic -v
+
   test:
     name: Unit tests and lint
     needs: changes
