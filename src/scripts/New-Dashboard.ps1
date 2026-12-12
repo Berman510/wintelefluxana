@@ -207,7 +207,7 @@ BarP 110 'Time spent limited / throttling (range)' 'Percent of the received samp
 GaugeP 111 'Peak VRAM used' 'Highest share of the GPU''s memory in use. Near 100% = VRAM exhaustion, which causes stutter and can crash games.' @(
     HV 'max' 'usage' $GPU '^GPU Memory Usage$' 'VRAM'
 ) 'percent' 0 100 'green:0,orange:80,red:95'
-GaugeP 112 'Peak commit charge' 'Highest Windows commit charge as % of the commit limit (RAM + page file). At ~100% Windows refuses new allocations and games crash with out-of-memory errors - enlarge the page file or close background apps.' @(
+GaugeP 112 'Peak commit charge' 'Highest Windows commit charge as % of the commit limit (RAM + page file). At ~100% Windows refuses new allocations, so a crash then is consistent with running out of memory (not proof of it: check the game''s own error). If so, enlarge the page file or close background apps.' @(
     HV 'max' 'other' $SYS '^Virtual Memory Load$' 'Commit'
 ) 'percent' 0 100 'green:0,orange:80,red:90'
 GaugeP 113 'Peak RAM used' 'Highest physical memory load in the range.' @(
@@ -363,7 +363,7 @@ StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal t
 ) 'THROTTLING'
 
 # ======================================================================== 5. MEMORY
-TS 501 'System memory pressure' 'Physical RAM load, commit charge (% of commit limit) and page-file usage. Commit charge near 100% is the classic cause of "out of memory" game crashes even when RAM looks free.' @(
+TS 501 'System memory pressure' 'Physical RAM load, commit charge (% of commit limit) and page-file usage. Commit charge near 100% can cause "out of memory" game crashes even when RAM looks free; a crash at that point is consistent with it, not proof.' @(
     HQ 'max' 'other' $SYS '^Physical Memory Load$|^Virtual Memory Load$|^Page File Usage$'
 ) 'percent' 0 100 'green:0,orange:85,red:95' @(
     (Ov 'byName' 'Virtual Memory Load' @{ 'displayName' = 'Commit charge (% of limit)' })

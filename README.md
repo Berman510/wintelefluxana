@@ -78,7 +78,8 @@ irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1
 
 This downloads the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest),
 checks its SHA-256 and extracts it to `C:\Program Files\wintelefluxana\setup`. Then the installer
-starts: it asks where your InfluxDB is, or installs one on this PC. HWiNFO64 supplies the sensor
+starts: it installs InfluxDB and Grafana on this PC (recommended for a first install), or sends
+to an InfluxDB and Grafana you already run elsewhere. HWiNFO64 supplies the sensor
 readings. If it isn't installed or set up, the installer offers to install it through WinGet and
 turn on **Shared Memory Support**, asking before every change
 ([details](docs/installation.md#hwinfo-setup-by-the-installer)). HWiNFO is separate software with
@@ -88,8 +89,8 @@ With options, which are the same as `install.ps1`'s:
 
 ```powershell
 $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
-& $get -InfluxUrl http://192.168.1.10:8086 -Username telegraf   # your InfluxDB server (recommended)
-& $get -Local                                                   # or: InfluxDB + Grafana on this PC
+& $get -Local                                                   # InfluxDB + Grafana on this PC (recommended for a first install)
+& $get -InfluxUrl https://influx.example.lan:8086 -Username telegraf   # or: an InfluxDB you already run elsewhere
 & $get -Upgrade -Tray                                           # add the tray icon (new installs have it)
 & $get -Upgrade                                                 # newest version, same settings
 & $get -Uninstall                                               # remove it again
@@ -157,7 +158,7 @@ flowchart LR
         TG -.-> ST["Health status file<br/>(no credentials)"]
         ST -.-> TRAY["Tray icon (default)<br/>runs as you"]
     end
-    subgraph SRV["Server (recommended) or this PC (-Local)"]
+    subgraph SRV["This PC (-Local) or a server you already run"]
         direction TB
         DB[("InfluxDB<br/>1.x / 2.x / 3.x")] --> GF["Grafana<br/>dashboards + optional alerts"]
     end
