@@ -589,8 +589,8 @@ Describe 'Gaps in the history: graph lines break where nothing was measured' {
         $ts.Count | Should -BeGreaterThan 20
         foreach ($p in $ts) {
             $span = $p.fieldConfig.defaults.custom.spanNulls
-            $span | Should -BeOfType [long] -Because "$($p.title) must not join across every gap"
-            $span | Should -BeIn @(120000, 15000) -Because $p.title
+            $span -is [bool] | Should -BeFalse -Because "$($p.title) must not join across every gap"
+            [long]$span | Should -BeIn @(120000, 15000) -Because $p.title     # [int] in Windows PowerShell's JSON, [long] in 7
             $p.fieldConfig.defaults.custom.insertNulls | Should -BeFalse -Because "$($p.title): only intervals with no sample break the line"
         }
         @($ts | Where-Object { $_.fieldConfig.defaults.custom.spanNulls -eq 15000 }).title | Should -Be @('FPS (per game, sampled)', 'Frame time & pacing (per game, worst per interval)', 'CPU-bound vs GPU-bound (per game)')
