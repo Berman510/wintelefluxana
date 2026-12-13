@@ -578,7 +578,7 @@ try {
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $PresentMon
-        Datasource = $GrafanaDatasource; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
+        Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
     if ($perPc) { $dashArgs.HostName = $pcHost }
     $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
     $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture)

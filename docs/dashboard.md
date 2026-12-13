@@ -38,7 +38,12 @@ sleep following the install or upgrade.
 ![GPU temperature and power from 17:40 to 19:20, with a shaded region from about 18:04 to 18:52 bounded by dashed lines, where the PC was off after an unexpected shutdown; the lines are drawn straight across the gap](images/pc-off-region.png)
 
 The shaded band is the time the PC was off: from the last reading before an unexpected shutdown to
-the restart. Grafana draws the lines straight across the gap; the band shows there was no data there.
+the restart. This picture is from 1.12.1, where the lines were drawn straight across the gap. From
+1.12.3 a line breaks wherever nothing was collected for more than three collection intervals (at least
+2 minutes): the PC off or asleep, collection paused, the collector stopped, or an outage longer than
+the buffer. A shorter hole, such as a missed sample, is still bridged, and a zero reading is drawn
+as zero. Dashboards from earlier versions keep the old behaviour until the next upgrade or
+`rescan-hardware.ps1`.
 
 The first row, **Legend & help** (collapsed: click it to open), explains these markers on the
 dashboard itself, with a short how-to and links to these guides.

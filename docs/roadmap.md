@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-12 (1.12.2).
+Last updated: 2026-12-12 (1.12.3).
 
 ## Next up
 
@@ -40,9 +40,6 @@ Agreed, not scheduled. Roughly in this order:
   `scripts\New-GrafanaAlerts.ps1` exist but are never installed; an optional contact point such as
   a Home Assistant webhook; "HWiNFO data stopped" left out with HWiNFO Free. Then the remaining
   proposed alerts (R2-8.3).
-- **Found while taking the website screenshots** (2026-12-12): the **Benchmark sessions** table
-  leaves **Start** empty for a short session (a 2-minute one on the real PC); graph lines are drawn
-  straight across off, asleep and paused regions instead of breaking there.
 - **A documented reset for a forgotten local Grafana `admin` password.** `-GrafanaAdminPassword`
   applies only at Grafana's first start; a tested procedure (or an installer switch) is missing.
 - **FPS impact of collection** measured on a real PC during a game (R2-13; overhead without a game
@@ -75,6 +72,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.12.3 | 2026-12-12 | Graph lines break where nothing was collected (PC off or asleep, collection paused, outages) instead of being drawn straight across; the gap follows the install's collection interval, which the telemetry coverage stat now uses too (it assumed 10 s). The benchmark table says `not recorded` for a start runs before 1.7.2 did not save. |
 | 1.12.2 | 2026-12-12 | The uninstaller removes only what it can show is wintelefluxana's: the manifest and the record of kept parts must be changeable by administrators only; a service must run exactly the recorded program; a scheduled task or firewall rule must point at a program inside that part's own folders; HWiNFO is offered for removal only while the uninstall entry its install added is unchanged (same entry, folder and version). `-RemoveData` removes only what an install creates in the data folder and keeps the rest. An interrupted uninstall can be run again to finish, and a failed HWiNFO removal is recorded so a later run can retry. Whatever fails a check is kept, with the reason shown. |
 | 1.12.1 | 2026-12-12 | The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install; an existing server is for people who already run InfluxDB and Grafana elsewhere. The server URL is no longer pre-filled with `http://`. The commit charge panels say a crash at ~100% is consistent with running out of memory, not proof of it. |
 | 1.12.0 | 2026-12-12 | **Choose what the uninstaller removes**: frame capture, the local InfluxDB and Grafana, their history, reports, and HWiNFO when the installer installed it, each kept or removed (a checklist in the menu; `-KeepFrameCapture`, `-KeepLocalStack`, `-KeepReports`, `-RemoveData`, `-RemoveHWiNFO`). What is kept is recorded: running the uninstaller again removes it, installing again takes it over. `-RemoveData` after an uninstall that kept the history works again. |

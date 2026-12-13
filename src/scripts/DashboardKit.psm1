@@ -2,13 +2,35 @@
 # queries that are dropped when no profiled machine has the readings they need, panel helpers,
 # the flow layout and the dashboard envelope. Used by New-Dashboard.ps1 and New-BenchmarkDashboard.ps1.
 
-$script:Ctx = @{ Readings = @(); NoPrune = $false; DsRef = [ordered]@{ type = 'influxdb'; uid = '${ds}' }; TF = '$timeFilter'; GB = 'GROUP BY time($__interval), "readingName" fill(null)' }
+$script:Ctx = @{ Readings = @(); NoPrune = $false; DsRef = [ordered]@{ type = 'influxdb'; uid = '${ds}' }; TF = '$timeFilter'; GB = 'GROUP BY time($__interval), "readingName" fill(null)'
+    GapMs = 120000 }
 $script:Panels = [ordered]@{}
 
 function Initialize-DashboardKit {
-    param([object[]]$Readings = @(), [switch]$NoPrune, [string]$TimeFilter = '$timeFilter AND "host" =~ /^$host$/')
+    <# -IntervalSeconds: the collection intervals of the data drawn (Telegraf's, HWiNFO's); they set where graph lines break. #>
+    param([object[]]$Readings = @(), [switch]$NoPrune, [string]$TimeFilter = '$timeFilter AND "host" =~ /^$host$/', [double[]]$IntervalSeconds = @())
     $script:Ctx.Readings = @($Readings); $script:Ctx.NoPrune = [bool]$NoPrune; $script:Ctx.TF = $TimeFilter
+    $script:Ctx.GapMs = Get-GraphGapMs -IntervalSeconds $IntervalSeconds
     $script:Panels = [ordered]@{}
+}
+function ConvertTo-IntervalSecond([string]$Interval) {
+    <# A Telegraf-style interval ('500ms', '10s', '2m') in seconds. #>
+    if ($Interval -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($Interval -match '^(\d+)s$') { [double]$Matches[1] }
+    elseif ($Interval -match '^(\d+)m$') { 60 * [double]$Matches[1] } else { throw "Not an interval: '$Interval'" }
+}
+function Get-GraphGapMs {
+    <#
+    Where a graph line breaks: a stretch with no data longer than this (milliseconds) is drawn as a gap, a
+    shorter one is bridged. Queries group by time with fill(null), so an interval without a sample is a null;
+    Grafana bridges nulls only when the points on either side are closer than this (spanNulls as a number).
+    Three collection intervals (a missed sample or two, or sampling slower than the zoom), and at least 2
+    minutes. A PC off or asleep, paused collection, a stopped collector or an outage leaves a gap longer
+    than that, so the line breaks there instead of implying values nobody measured. Zoomed out, where an
+    interval is longer than this, adjacent points are still joined: only an interval with no sample breaks.
+    #>
+    param([double[]]$IntervalSeconds = @())
+    $slowest = [double](@($IntervalSeconds) + @(0) | Measure-Object -Maximum).Maximum
+    [long]([math]::Max(120, 3 * $slowest) * 1000)
 }
 function Get-DashboardPanels { $script:Panels }
 function Get-DsRef { $script:Ctx.DsRef }
@@ -56,7 +78,7 @@ function Ov([string]$matcher, [string]$opt, [hashtable]$props) {
     $pl = @(); foreach ($k in $props.Keys) { $pl += [ordered]@{ id = $k; value = $props[$k] } }
     [ordered]@{ matcher = [ordered]@{ id = $matcher; options = $opt }; properties = $pl }
 }
-function TSCustom([string]$draw = 'line', [int]$fill = 10, [string]$stack = 'none', [object]$span = $true, [string]$points = 'never') {
+function TSCustom([string]$draw = 'line', [int]$fill = 10, [string]$stack = 'none', [object]$span = $script:Ctx.GapMs, [string]$points = 'never') {
     [ordered]@{ axisBorderShow = $false; axisCenteredZero = $false; axisColorMode = 'text'; axisLabel = ''; axisPlacement = 'auto'
         barAlignment = 0; drawStyle = $draw; fillOpacity = $fill; gradientMode = 'none'
         hideFrom = [ordered]@{ legend = $false; tooltip = $false; viz = $false }; insertNulls = $false; lineInterpolation = 'linear'
@@ -218,5 +240,5 @@ function New-PcDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
 }
 
-Export-ModuleMember -Function New-ConstantVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Q, HQ, HV, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Q, HQ, HV, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable
