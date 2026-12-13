@@ -92,6 +92,8 @@ jobs:
             dist/wintelefluxana.zip
             dist/get.ps1
             dist/wintelefluxana-*.sbom.cdx.json
+            dist/website-content-*.zip
+            dist/website-content-*.manifest.json
       - name: README quick start against the published latest release
         if: steps.publish.outputs.latest == 'true' && steps.publish.outputs.action != 'skip'
         shell: powershell
