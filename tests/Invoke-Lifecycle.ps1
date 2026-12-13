@@ -341,7 +341,7 @@ try {
         Remove-Item $mine, $x -Recurse -Force
         "shareable ZIP: $($have.Count) measurements with data, $(@($mf.files).Count) files; store admin-only; copy verified; future refused"
     }
-    Test-Step 'tray for every user: a task for the Users group; elevated actions act for the account whose tray asked, and only when that account approved; back to one user' {
+    Test-Step 'tray for every user: a task for the Users group; elevated actions act for the account whose tray asked, in its profile when it approved, else in its store; back to one user' {
         $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-Tray', '-TrayAllUsers', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-tray-all'))
         Assert ($code -in 0, 10) "exit $code (tray for every user)"
         Test-TrayInstalled -AllUsers
@@ -358,13 +358,26 @@ try {
         $other = ($me -replace '-\d+$', '-') + '999999'
         $name = "lifecycle all-users benchmark $(Get-Random)"
         $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
-        # No account named: refused. Another account named (this one approved the prompt): refused.
+        # No account named: refused.
         $code = & $run @('-Action', 'Start', '-Request', $req)
         $o = Get-Content $outcome -Raw | ConvertFrom-Json
         Assert ($code -eq 1 -and -not $o.ok -and $o.message -like '*which account asked*') "no account: exit $code, $($o.message)"
+        # Another account's tray (a standard account; this administrator approved the prompt): it runs, kept in that
+        # account's store, which only administrators can change and it can read; nothing is written in either profile.
+        $before = (Get-Item $outcome).LastWriteTimeUtc
+        $store = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid $other
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $other)
-        $o = Get-Content $outcome -Raw | ConvertFrom-Json
-        Assert ($code -eq 1 -and -not $o.ok -and $o.message -like '*different account*') "another account: exit $code, $($o.message)"
+        $o = Get-Content (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json
+        Assert ($code -eq 0 -and $o.ok) "another account: exit $code, $($o.message)"
+        $rec = Join-Path $store "benchmarks\$($o.session)\session.json"
+        Assert ((Get-Content $rec -Raw | ConvertFrom-Json).status -eq 'completed') 'store session not completed'
+        Assert ((Get-Item $outcome).LastWriteTimeUtc -eq $before) 'the outcome in this profile changed'
+        Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)"))) 'the session is in this profile'
+        $bad = @(Find-ServiceTrustProblem -Path $store -Ancestors) + @(Find-ServiceTrustProblem -Path $rec)
+        Assert (-not $bad.Count) "store not admin-only: $($bad | ForEach-Object { "$($_.Path): $($_.Problem)" })"
+        $reads = @((Get-Acl -LiteralPath $rec).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $other -and $_.AccessControlType -eq 'Allow' })
+        Assert ($reads.Count) 'the account cannot read its session'
+        Remove-Item -LiteralPath $store -Recurse -Force
         # This account's tray asked and this account approved: it runs, saved in this account's profile.
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $me)
         $o = Get-Content $outcome -Raw | ConvertFrom-Json
@@ -378,7 +391,7 @@ try {
         Test-TrayInstalled
         $m = Read-WtfManifest -Path $manifest
         Assert (-not $m.settings.trayAllUsers -and $m.settings.trayUser -eq $me) "manifest: trayAllUsers $($m.settings.trayAllUsers), trayUser '$($m.settings.trayUser)'"
-        'Users-group task at each sign-in, kept by an upgrade; refused without an account or for another one; ran for this one; back to one user'
+        'Users-group task at each sign-in, kept by an upgrade; refused without an account; another account''s run kept in its admin-only store; ran for this one; back to one user'
     }
     Test-Step 'rescan from the tray''s setup folder: new devices get panels with no flag, the collector is not touched' {
         $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'

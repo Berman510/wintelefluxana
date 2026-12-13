@@ -12,8 +12,10 @@ Lists benchmark sessions saved on this PC, shows one in detail, or exports them.
 param([string]$Id, [string]$Name, [switch]$Detail, [string]$OutFile)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
-$sessions = @(Get-BenchmarkSession -Id $Id -Name $Name)
-if (-not $sessions.Count) { Write-Host "No benchmark sessions found in $(Get-BenchmarkSessionRoot)."; return }
+# Also the sessions the tray kept for this account when an administrator approved its prompt (read-only).
+$roots = @((Get-BenchmarkSessionRoot); Get-BenchmarkStoreRoot)
+$sessions = @(Get-BenchmarkSession -Id $Id -Name $Name -Root $roots)
+if (-not $sessions.Count) { Write-Host "No benchmark sessions found in $(@($roots | Where-Object { $_ }) -join ' or ')."; return }
 
 function Get-Result($s, [string]$k) { if ($s.results -and $s.results.PSObject.Properties[$k]) { $s.results.$k } }
 $rows = foreach ($s in $sessions) {

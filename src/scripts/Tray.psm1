@@ -287,15 +287,15 @@ function Get-TrayBenchmarkSummary {
 
 function Get-TrayBenchmarkState {
     <#
-    The benchmark sessions saved for this user (the CLI and the tray share them): the running one, if
+    The benchmark sessions saved for this user (the CLI and the tray share them; -Root may also name the
+    store of Get-TrayUserStore, for sessions an administrator approved): the running one, if
     any, whether Windows restarted since it started (it was cut short: Stop-Benchmark.ps1 records it
     as interrupted), and the newest finished one. Reads at most the newest -MaxSessions records,
     each at most 2 MB; unreadable records are skipped.
     #>
-    param([string]$Root = (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'), $BootTime, [int]$MaxSessions = 20)
+    param([string[]]$Root = (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'), $BootTime, [int]$MaxSessions = 20)
     $out = [pscustomobject]@{ Running = $null; Interrupted = $false; Last = $null }
-    if (-not [IO.Directory]::Exists($Root)) { return $out }
-    $dirs = @([IO.Directory]::GetDirectories($Root) | Sort-Object { [IO.Path]::GetFileName($_) } -Descending | Select-Object -First $MaxSessions)
+    $dirs = @($Root | Where-Object { $_ -and [IO.Directory]::Exists($_) } | ForEach-Object { [IO.Directory]::GetDirectories($_) } | Sort-Object { [IO.Path]::GetFileName($_) } -Descending | Select-Object -First $MaxSessions)
     foreach ($d in $dirs) {
         $f = Join-Path $d 'session.json'
         try {
@@ -524,8 +524,8 @@ function Get-TrayAccount {
     <#
     The account an elevated tray action works for (whose profile gets the benchmark, who may read the export), as a
     SID: the one recorded at install, or with the tray for every user (-TrayAllUsers) the account whose tray asked.
-    The caller still checks that the account which approved the UAC prompt is this one: approving with another
-    administrator's credentials would put the result in that administrator's profile.
+    When the account which approved the UAC prompt is another one (a standard account's tray, approved with an
+    administrator's password), the caller keeps the result out of both profiles: in Get-TrayUserStore.
     #>
     param($Settings, [string]$Requester)
     if ($Settings -and $Settings.PSObject.Properties['trayAllUsers'] -and $Settings.trayAllUsers) {
@@ -537,7 +537,37 @@ function Get-TrayAccount {
     $recorded
 }
 
-Export-ModuleMember -Function Get-TrayAccount, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+function Get-TrayUserStore {
+    <#
+    Where an elevated tray action approved by another administrator keeps an account's benchmark sessions and
+    outcome: <data root>\users\<SID>, which only administrators can change and that account can read. The
+    elevated process never writes in the profile of an account other than its own (a junction there could
+    send the write anywhere).
+    #>
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidatePattern('^S-1-5-21-\d+(-\d+)+$')][string]$Sid)
+    Join-Path (Join-Path $DataRoot 'users') $Sid
+}
+
+function Initialize-TrayUserStore {
+    <# Creates the store of Get-TrayUserStore (elevated), checks it and returns its path. #>
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidatePattern('^S-1-5-21-\d+(-\d+)+$')][string]$Sid)
+    $users = Join-Path $DataRoot 'users'
+    $dir = Get-TrayUserStore -DataRoot $DataRoot -Sid $Sid
+    if (-not [IO.Directory]::Exists($users)) { New-DirectoryWithSecurity $users (New-AdminOnlySecurity -Directory) }
+    if (-not [IO.Directory]::Exists($dir)) {
+        $sec = New-AdminOnlySecurity -Directory
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $Sid),
+            'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        New-DirectoryWithSecurity $dir $sec
+    }
+    $link = Find-ReparsePointInPath -Path $dir
+    if ($link) { throw "$link is a link or junction." }
+    $bad = @(Find-ServiceTrustProblem -Path $dir -Ancestors)
+    if ($bad.Count) { throw "$($bad[0].Path) can be changed by non-administrators ($($bad[0].Problem))." }
+    $dir
+}
+
+Export-ModuleMember -Function Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

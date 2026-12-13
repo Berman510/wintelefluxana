@@ -11,7 +11,7 @@ the setup folder named in tray.json next to this script, and runs only if admini
 
 Nothing is written in the user's profile by this elevated process. The export is made, checked and kept in the
 admin-only %ProgramData%\wintelefluxana\diagnostics; this script then lets the tray's own account (and only it,
-checked by SID) read that one ZIP and the outcome record diagnostics\tray\<request id>.json. The tray, not
+checked by SID, also when another administrator approved the prompt for a standard account) read that one ZIP and the outcome record diagnostics\tray\<request id>.json. The tray, not
 elevated, copies the ZIP to its own %LOCALAPPDATA%\wintelefluxana\exports and checks its SHA-256.
 
 The window shows the progress and closes by itself when the export worked; on a failure it stays open until Enter.
@@ -75,12 +75,8 @@ try {
     $manifest = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $dataRoot)
     if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 
-    # ---- only for the tray's own account: it is the one that may read the result
+    # ---- for the tray's account, whichever administrator approved the prompt: it alone may read the result
     $tu = Get-TrayAccount -Settings $manifest.settings -Requester $User
-    if ($me.User.Value -ne $tu) {
-        throw ('The prompt was approved by a different account than the tray''s. ' +
-            'Run scripts\Export-Diagnostics.ps1 from an elevated PowerShell in that account instead.')
-    }
     Enable-Outcome $dataRoot $req.id $tu         # when a store from an earlier export is there: failures are recorded too
     $privacy = if ($req.privacy -eq 'full') { 'Full' } else { 'Shareable' }
     $r = & $export -Start ([datetime]::Parse($req.start, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)) `

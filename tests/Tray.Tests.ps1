@@ -370,9 +370,73 @@ Describe 'Whose tray asked (Get-TrayAccount)' {
         foreach ($f in 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1') {
             $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f"))
             $src | Should -Match 'Get-TrayAccount -Settings \$manifest\.settings -Requester \$User' -Because $f
-            $src | Should -Match '\$me\.User\.Value -ne \$(trayUser|tu)\b' -Because "$f still requires the approving account to be that account"
         }
         ([regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1')), '''-User'', \$script:mySid')).Count | Should -Be 2
+    }
+    It 'keeps a benchmark another administrator approved out of both profiles: in the account''s store' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Invoke-TrayBenchmark.ps1'))
+        $src | Should -Match '(?s)if \(\$me\.User\.Value -ne \$trayUser\) \{.*Initialize-TrayUserStore .*\$resultFile = .*\$env:WINTELEFLUXANA_BENCHMARK_ROOT = '
+        $src | Should -Not -Match 'different account'
+    }
+}
+
+Describe 'The store of an account whose tray an administrator approved' {
+    BeforeAll { $script:bob = 'S-1-5-21-1111111111-2222222222-3333333333-1002' }
+    It 'is a folder per account under the data root, for a person''s account only' {
+        Get-TrayUserStore -DataRoot 'C:\ProgramData\wintelefluxana' -Sid $bob | Should -Be "C:\ProgramData\wintelefluxana\users\$bob"
+        foreach ($s in 'S-1-5-18', 'S-1-5-32-544', '..\x', "$bob\..") { { Get-TrayUserStore -DataRoot 'C:\x' -Sid $s } | Should -Throw }
+    }
+    It 'is where the benchmark scripts keep sessions when the elevated tray action says so' {
+        $bm = Join-Path $PSScriptRoot '..\src\scripts\Benchmark.psm1'
+        try {
+            $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $TestDrive 'users\x\benchmarks'
+            Import-Module $bm -Force
+            Get-BenchmarkSessionRoot | Should -Be $env:WINTELEFLUXANA_BENCHMARK_ROOT
+        } finally {
+            Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue
+            Import-Module $bm -Force
+        }
+        Get-BenchmarkSessionRoot | Should -Be (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks')
+    }
+    It 'is listed by the benchmark scripts with this account''s profile, found from the installed tray.json' {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Benchmark.psm1') -Force
+        $data = Join-Path $TestDrive 'data'; $sid = 'S-1-5-21-1111111111-2222222222-3333333333-1002'
+        $store = Join-Path $data "users\$sid\benchmarks"; $prof = Join-Path $TestDrive 'profile-benchmarks'
+        $tj = Join-Path $TestDrive 'tray.json'
+        @{ statusFile = (Join-Path $data 'status\telegraf-status.json') } | ConvertTo-Json | Set-Content -LiteralPath $tj
+        Get-BenchmarkStoreRoot -TraySettings $tj -Sid $sid | Should -BeNullOrEmpty               # none yet
+        foreach ($s in @(@{ R = $prof; Id = '20261209-100000-mine' }, @{ R = $store; Id = '20261209-120000-approved' })) {
+            $d = Join-Path $s.R $s.Id; New-Item -ItemType Directory -Force -Path $d | Out-Null
+            @{ id = $s.Id; name = $s.Id; status = 'completed'; start = '2026-12-09T10:00:00Z' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $d 'session.json')
+        }
+        Get-BenchmarkStoreRoot -TraySettings $tj -Sid $sid | Should -Be $store
+        Get-BenchmarkStoreRoot -TraySettings $tj -Sid 'S-1-5-18' | Should -BeNullOrEmpty
+        @(Get-BenchmarkSession -Root @($prof, $store)).id | Should -Be @('20261209-120000-approved', '20261209-100000-mine')
+        (Get-BenchmarkSession -Root @($prof, $null) -Id latest).id | Should -Be '20261209-100000-mine'
+        foreach ($f in 'Get-Benchmark.ps1', 'Compare-Benchmark.ps1') {
+            [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f")) | Should -Match '\(Get-BenchmarkSessionRoot\); Get-BenchmarkStoreRoot\)' -Because $f
+        }
+        Remove-Module Benchmark -ErrorAction SilentlyContinue
+    }
+    It 'is made admin-only, readable by that account, and refused through a junction (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Wtf.Common.psm1')
+        $root = Join-Path $env:ProgramData ('wtf-store-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-DirectoryWithSecurity $root (New-AdminOnlySecurity -Directory)
+        try {
+            $d = Initialize-TrayUserStore -DataRoot $root -Sid $bob
+            $d | Should -Be (Get-TrayUserStore -DataRoot $root -Sid $bob)
+            Initialize-TrayUserStore -DataRoot $root -Sid $bob | Should -Be $d          # again: kept
+            @(Find-ServiceTrustProblem -Path $d -Ancestors).Count | Should -Be 0
+            $f = Join-Path $d 'tray-benchmark.json'; Write-Utf8File -Path $f -Content '{}'
+            $read = @((Get-Acl -LiteralPath $f).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $bob })
+            $read.Count | Should -BeGreaterThan 0
+            ($read | ForEach-Object { [int]$_.FileSystemRights }) | ForEach-Object { ($_ -band [int][Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, ChangePermissions, TakeOwnership') | Should -Be 0 }
+            Remove-Item -LiteralPath $d -Recurse -Force
+            $elsewhere = New-TestDirectory 'wtf-store-elsewhere'
+            $null = & cmd.exe /c mklink /J "$d" "$elsewhere"
+            { Initialize-TrayUserStore -DataRoot $root -Sid $bob } | Should -Throw '*link or junction*'
+            [IO.Directory]::Delete($d, $false); Remove-Item -LiteralPath $elsewhere -Recurse -Force
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force }
     }
 }
 
@@ -430,6 +494,15 @@ Describe 'Benchmarks from the tray' {
             $s = Get-TrayBenchmarkState -Root $script:root -BootTime ([datetime]'2026-12-09T12:30:00Z')
             $s.Running.Name | Should -Be 'run 20261209-120000-b'
             $s.Interrupted | Should -BeTrue
+        }
+        It 'reads the profile and the account''s store together' {
+            New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ fps_avg = 200; fps_1pct_low = 150 }
+            $profileRoot = $script:root
+            $script:root = Join-Path $TestDrive "store-$(Get-Random)"
+            New-Session '20261209-120000-b' 'running' '2026-12-09T12:00:00Z' $null
+            $s = Get-TrayBenchmarkState -Root @($profileRoot, $script:root, (Join-Path $TestDrive 'none'))
+            $s.Running.Id | Should -Be '20261209-120000-b'
+            $s.Last.Id | Should -Be '20261209-100000-a'
         }
         It 'skips unreadable and oversized records' {
             New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ fps_avg = 200; fps_1pct_low = 150 }

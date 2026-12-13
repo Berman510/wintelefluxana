@@ -674,9 +674,12 @@ is the action and one request (name, notes, game process name, length, delay) as
 nothing needs quoting; the elevated script decodes and validates it again with the same function
 the tray uses (`Test-TrayBenchmarkRequest`: lengths, one line of text, a bare process name, ranges).
 It runs the benchmark scripts from the setup folder recorded in `tray.json`, only if that folder
-passes the same admin-only check. The sessions live in the user's profile (shared with the CLI),
-so the elevated process must be the recorded tray user (an administrator approving a prompt for
-their own account), and it refuses links in `%LOCALAPPDATA%\wintelefluxana` before writing there.
+passes the same admin-only check. The sessions live in the user's profile (shared with the CLI)
+when the elevated process is the tray's account (an administrator approving a prompt for their own
+account); it refuses links in `%LOCALAPPDATA%\wintelefluxana` before writing there. When another
+administrator approved the prompt (a standard account's tray), it writes in no profile: the sessions
+and the outcome go to `%ProgramData%\wintelefluxana\users\<SID>` (`Initialize-TrayUserStore`: admin-only,
+read for that account, no links), which the tray reads beside the profile.
 Session state is the existing atomic session file, so the tray restores it after a tray restart,
 reboot or crash; a running session older than the last boot is offered for finishing as
 `interrupted`. A timed session keeps one elevated, hidden PowerShell waiting for its length; it

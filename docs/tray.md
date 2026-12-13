@@ -34,10 +34,10 @@ With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray start
 own sign-in, in their own session, not elevated: one scheduled task for the **Users** group
 instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
 and diagnostics exports. Each action that needs administrator rights still asks Windows for them,
-and acts for the account whose tray asked: a benchmark is saved in that person's profile, an
-export can be read by that person only. The account approving the prompt must be that same
-account, as for one user: a standard user's tray cannot borrow an administrator's approval to put
-results in their own profile. It needs nobody signed in at install time, so it also suits remote or
+and acts for the account whose tray asked: an export can be read by that person only, and a
+benchmark is kept for that person. A standard (non-administrator) account gets the same actions:
+someone types an administrator's password at the prompt (see [below](#benchmarks) for where its
+benchmarks are kept). It needs nobody signed in at install time, so it also suits remote or
 scripted installs. Upgrades keep the choice.
 
 ## What it shows
@@ -108,9 +108,14 @@ and `-Action Resume`.
 | **Notes** | what is being tested, for example a driver version |
 
 Windows then asks for administrator rights: the session reads the collector's InfluxDB credentials,
-as `Start-Benchmark.ps1` does in an elevated PowerShell. It must be the tray's own account approving
-the prompt (the sessions are saved in your profile); another administrator account is refused. With
-the tray for every user, that is the account whose tray started it.
+as `Start-Benchmark.ps1` does in an elevated PowerShell. When your own account approves the prompt
+(an administrator, with a click), the session is saved in your profile. When another account
+approves it (a standard account, with an administrator's password), the elevated process writes in
+neither profile: the session is kept in `%ProgramData%\wintelefluxana\users\<your SID>`, which only
+administrators can change and you can read. The tray, `Get-Benchmark.ps1` and `Compare-Benchmark.ps1`
+list sessions from both places. Uninstalling keeps that folder
+unless all local data is removed (`-RemoveData`). With the tray for every user,
+the session is for the account whose tray started it.
 
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by

@@ -15,7 +15,9 @@ Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1')
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
 
-$script:SessionRoot = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
+# Invoke-TrayBenchmark.ps1 sets WINTELEFLUXANA_BENCHMARK_ROOT (in its own process only) when an administrator
+# approved a standard account's tray: the sessions then go to that account's store (Get-TrayUserStore).
+$script:SessionRoot = if ($env:WINTELEFLUXANA_BENCHMARK_ROOT) { $env:WINTELEFLUXANA_BENCHMARK_ROOT } else { Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks' }
 
 function Get-Percentile([double[]]$Sorted, [double]$P) {
     # Linear interpolation between closest ranks; $Sorted ascending.
@@ -182,6 +184,25 @@ function Read-PresentMonCsv {
 
 function Get-BenchmarkSessionRoot { $script:SessionRoot }
 
+function Get-BenchmarkStoreRoot {
+    <#
+    The sessions the tray kept for this account when another administrator approved its prompt (a standard
+    account): <data root>\users\<SID>\benchmarks, read-only for it. The data root is the one in the installed
+    tray.json (two folders above this script's), else %ProgramData%\wintelefluxana. $null when there is none.
+    #>
+    param([string]$TraySettings = (Join-Path $PSScriptRoot '..\..\tray\tray.json'), [string]$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    if ($Sid -notmatch '^S-1-5-21-\d+(-\d+)+$') { return $null }
+    $dataRoot = Join-Path $env:ProgramData 'wintelefluxana'
+    try {
+        if ([IO.File]::Exists($TraySettings) -and (New-Object IO.FileInfo $TraySettings).Length -lt 64KB) {
+            $sf = "$(([IO.File]::ReadAllText($TraySettings) | ConvertFrom-Json).statusFile)"
+            if ($sf -and [IO.Path]::IsPathRooted($sf) -and $sf -notmatch '^\\\\') { $dataRoot = Split-Path -Parent (Split-Path -Parent $sf) }
+        }
+    } catch { Write-Verbose "tray.json: $_" }
+    $root = Join-Path $dataRoot "users\$Sid\benchmarks"
+    if ([IO.Directory]::Exists($root)) { $root } else { $null }
+}
+
 function ConvertTo-LocalTime($Value) {
     # Session times are ISO 8601 strings; PowerShell 7's ConvertFrom-Json already turns them into DateTime.
     if ($Value -is [datetime]) { return $Value.ToLocalTime() }
@@ -243,12 +264,17 @@ function Save-BenchmarkSession {
 }
 
 function Get-BenchmarkSession {
-    <# Sessions saved on this PC, newest first. -Id accepts an id, a unique id prefix, or 'latest'. #>
-    param([string]$Id, [string]$Name, [string]$Root = $script:SessionRoot, [switch]$Active)
-    if (-not (Test-Path -LiteralPath $Root)) { return @() }
+    <#
+    Sessions saved on this PC, newest first. -Id accepts an id, a unique id prefix, or 'latest'. -Root may name
+    several folders (the listing scripts add Get-BenchmarkStoreRoot); the scripts that write use one.
+    #>
+    param([string]$Id, [string]$Name, [string[]]$Root = $script:SessionRoot, [switch]$Active)
     # Only folders named by a valid id, reached through no link, whose session.json has that id.
-    $all = @(Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name -Descending | ForEach-Object {
-        $why = Find-BenchmarkSessionPathProblem -Id $_.Name -Root $Root
+    $dirs = foreach ($r in @($Root | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
+        foreach ($d in Get-ChildItem -LiteralPath $r -Directory) { [pscustomobject]@{ Name = $d.Name; FullName = $d.FullName; Root = $r } }
+    }
+    $all = @($dirs | Sort-Object Name -Descending | ForEach-Object {
+        $why = Find-BenchmarkSessionPathProblem -Id $_.Name -Root $_.Root
         $f = Join-Path $_.FullName 'session.json'
         if ($why) { Write-Verbose "Skipping $($_.FullName): $why" }
         elseif (Test-Path -LiteralPath $f) {
@@ -453,6 +479,6 @@ function Compare-BenchmarkResult {
     }
 }
 
-Export-ModuleMember -Function ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
+Export-ModuleMember -Function Get-BenchmarkStoreRoot, ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
     Get-BenchmarkSession, Get-BenchmarkTelemetry, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess
