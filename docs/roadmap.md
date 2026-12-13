@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-12 (1.12.1).
+Last updated: 2026-12-12 (1.12.2).
 
 ## Next up
 
@@ -74,6 +74,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.12.2 | 2026-12-12 | The uninstaller removes only what it can show is wintelefluxana's: the manifest and the record of kept parts must be changeable by administrators only; a service must run exactly the recorded program; a scheduled task or firewall rule must point at a program inside that part's own folders; HWiNFO is offered for removal only while the uninstall entry its install added is unchanged (same entry, folder and version). `-RemoveData` removes only what an install creates in the data folder and keeps the rest. An interrupted uninstall can be run again to finish, and a failed HWiNFO removal is recorded so a later run can retry. Whatever fails a check is kept, with the reason shown. |
 | 1.12.1 | 2026-12-12 | The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install; an existing server is for people who already run InfluxDB and Grafana elsewhere. The server URL is no longer pre-filled with `http://`. The commit charge panels say a crash at ~100% is consistent with running out of memory, not proof of it. |
 | 1.12.0 | 2026-12-12 | **Choose what the uninstaller removes**: frame capture, the local InfluxDB and Grafana, their history, reports, and HWiNFO when the installer installed it, each kept or removed (a checklist in the menu; `-KeepFrameCapture`, `-KeepLocalStack`, `-KeepReports`, `-RemoveData`, `-RemoveHWiNFO`). What is kept is recorded: running the uninstaller again removes it, installing again takes it over. `-RemoveData` after an uninstall that kept the history works again. |
 | 1.11.0 | 2026-12-11 | **Export diagnostics** in the tray: the last 30 minutes, the window around a crash event of the last 24 hours, or a range typed as you would say it ("yesterday at 10pm"), shown back in local time; one ZIP with this PC's measurements as CSV, the markers, the incident report, a README and a manifest (schema version, privacy mode, per-measurement status and limits, hashes). Shareable by default (an allowlist of hardware telemetry, checked for this PC's identifiers and the install's credentials before it is saved) or full; made in an admin-only store and copied by the tray. Incident reports of an install move to an admin-only folder. |
