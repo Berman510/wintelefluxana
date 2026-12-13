@@ -357,7 +357,7 @@ try {
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $other = ($me -replace '-\d+$', '-') + '999999'
         $name = "lifecycle all-users benchmark $(Get-Random)"
-        $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 3 }
+        $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
         # No account named: refused. Another account named (this one approved the prompt): refused.
         $code = & $run @('-Action', 'Start', '-Request', $req)
         $o = Get-Content $outcome -Raw | ConvertFrom-Json
