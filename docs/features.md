@@ -109,7 +109,7 @@ When HWiNFO publishes PresentMon readings:
 - List sessions, inspect detailed results/configuration, and export CSV/JSON.
 - Compare baseline and candidate sessions with absolute/relative metric changes, better/worse/within-noise classification, configurable noise threshold, configuration differences and comparability warnings. Export comparison as Markdown, CSV or JSON.
 
-Sampled FPS statistics are **not** exact whole-session frame percentiles. Exact capture is tested with fixtures, a synthetic capture through the whole pipeline in CI, and real frames on a real PC (GitHub's runners present none): see [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the optional tray icon (exact values too, with frame capture set up).
+Sampled FPS statistics are **not** exact whole-session frame percentiles. Exact capture is tested with fixtures, a synthetic capture through the whole pipeline in CI, and real frames on a real PC (GitHub's runners present none): see [Operations](operations.md#what-has-been-verified-and-how). Sessions can also be started and stopped from the tray icon (exact values too, with frame capture set up).
 
 See [Benchmarks](benchmarks.md) for commands, statistical definitions and interpretation.
 
@@ -239,13 +239,13 @@ See [Alerting](alerting.md) for evaluation windows, provisioning and notificatio
 - Five-second dashboard refresh and short recent history; Grafana kiosk/autofit URL options for full-screen display.
 - Kiosk link made by the installer: the case display fixed to this PC, shared as a Grafana public dashboard, so a kiosk screen needs no sign-in and nothing else in Grafana is exposed; locally and on a Grafana server (Home Assistant included). Anonymous viewing documented as the fallback.
 - Optional user-context logon task via `Register-CaseDisplay.ps1` to open Microsoft Edge kiosk mode on a selected Windows monitor (the kiosk link by default); manual position override and unregister option.
-- Dashboard shortcut from the optional tray when a URL is configured.
+- Dashboard shortcut from the tray when a URL is configured.
 
 The kiosk dashboard works on displays Windows recognizes as normal monitors, not every proprietary USB case LCD. Physical second-monitor autostart validation is still outstanding. See [Case display](dashboard.md#case-display).
 
 ## Windows notification-area application
 
-Optional, introduced in v1.4.0; pause/resume and the bar-chart icon added in v1.5.0.
+Installed by default since v1.8.1 (`-Tray:$false` leaves it out); introduced in v1.4.0, pause/resume and the bar-chart icon added in v1.5.0.
 
 - At-a-glance collector, HWiNFO and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a three-line tooltip, descriptive menu lines and warning notifications on transitions.
 - **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
@@ -299,7 +299,7 @@ All deployments still require the Windows PC to be running to collect live telem
   - Offers targeted configuration changes while HWiNFO is closed: shared memory, sensors-only mode, autostart, minimize at startup and minimize instead of closing. Backs up configuration and verifies settings; leaves unrelated settings and licensing alone.
   - Checks for autostart problems including disabled entries, incorrect paths/accounts and unsuitable task time limits.
   - Provides guidance for enabling HWiNFO PresentMon support separately.
-  - Never bundles HWiNFO, automatically upgrades a compatible installation, uninstalls it or circumvents its licensing limits.
+  - Never bundles HWiNFO, automatically upgrades a compatible installation or circumvents its licensing limits. It is removed only on request (`uninstall.ps1 -RemoveHWiNFO`), only when the installer itself installed it and that install is unchanged, through HWiNFO's own uninstaller.
 - InfluxDB version detection and credential validation via a test write (except generation-only mode).
 - `setup-influxdb.ps1` provisions supported database/bucket settings and credentials/tokens on an existing server, including InfluxDB 2.x's database-to-bucket mapping for InfluxQL. Supported scopes differ by server version.
 - Configurable database/bucket, organization, service name, directories, dashboard title/UID/datasource, collection intervals, buffer size, optional inputs and local retention.
@@ -319,14 +319,14 @@ See [Installation](installation.md) and [Docker Compose deployment](../deploy/RE
 - Bounded backup retention: latest three managed backups by default, with program files retained in the newest; older backups retain configuration/profile/scripts as documented.
 - Documented credential rotation, backup/restore and retention procedures. Local retention defaults to 30 days and can be set to another duration or indefinite history; remote retention depends on the server configuration.
 - Legacy service migration support (`-MigrateLegacy`), explicit keep/force choices and ownership checks. Legacy migration was exercised on a real PC (2026-12-10): see [Operations](operations.md#what-has-been-verified-and-how).
-- Manifest-guided uninstall with options to keep files or remove local data; stops/removes recorded resources and performs path safety checks. HWiNFO and its license are not removed. Coexistence with an unrelated Telegraf instance is intended, but the full second-service uninstall scenario remains an outstanding validation item.
+- Selective, manifest-guided uninstall: wintelefluxana itself always goes; frame capture, the local InfluxDB and Grafana, their history, reports and HWiNFO are listed with a choice each (history and HWiNFO kept by default), and what is kept is recorded for a later uninstall or install. A resource is removed only with evidence that this install made it (the program a service runs, the script a task starts, a firewall rule's program, HWiNFO's own uninstall entry); names or paths alone are not enough, and anything uncertain is kept with the reason. Only files and folders wintelefluxana creates are deleted from its data folder; anything else in it is kept. A record or manifest a non-administrator could have changed is refused before anything changes. HWiNFO's license and settings are never touched. Coexistence with an unrelated Telegraf instance is intended, but the full second-service uninstall scenario remains an outstanding validation item.
 - Structured installer exit codes distinguishing verified success, unverified success and failure/recovery categories; documented for automated deployments.
 
 See [Installation](installation.md), [Operations](operations.md) and [Troubleshooting](troubleshooting.md).
 
 ## Security and privacy
 
-- Standard collection is handled by the dedicated LocalSystem Telegraf service; the optional tray runs without elevation. No privileged tray broker is included; tray actions that need administrator rights (Settings, pause/resume) go through UAC.
+- Standard collection is handled by the dedicated LocalSystem Telegraf service; the tray runs without elevation. No privileged tray broker is included; tray actions that need administrator rights (Settings, pause/resume) go through UAC.
 - Installed collector configuration and credentials are restricted to SYSTEM/Administrators; generated Telegraf config uses placeholders, and the ownership manifest is designed not to contain credentials.
 - Protected configuration/backup creation, credential escaping for TOML and Telegraf environment expansion, SecureString handling and scrubbing of sensitive values in relevant error messages.
 - Credentials in InfluxDB URLs rejected; HTTPS with private CA support and certificate validation retained. Plain HTTP to a remote endpoint is supported but warned against because it is unencrypted.
@@ -338,7 +338,7 @@ See [Installation](installation.md), [Operations](operations.md) and [Troublesho
 - Checks owner/ACLs and rejects unsafe links in managed privileged trees; some ancestor permission problems in the collector installer are warnings rather than hard failures. See [Security](security.md) for the exact boundary and remaining limitations.
 - Tray status and settings files expose a deliberately limited set of non-secret values; health data is explicitly allowlisted and tested against the pinned Telegraf binary.
 - Hardware and performance data stays in the chosen InfluxDB deployment. Telemetry can include PC names, device identifiers, hardware serials and Windows event messages; use profile/report redaction and review outputs before sharing.
-- Local Grafana is configured with usage reporting and update checking disabled. The optional tray performs GitHub release checks; installation/downloads use external package sources. This is self-hosted software, not a claim that the entire stack makes no outbound requests.
+- Local Grafana is configured with usage reporting and update checking disabled. The tray performs GitHub release checks; installation/downloads use external package sources. This is self-hosted software, not a claim that the entire stack makes no outbound requests.
 - HWiNFO is proprietary and not redistributed. Assisted installation/configuration was confirmed permissible by the HWiNFO developer; users remain responsible for their licensing.
 
 See [Security](security.md), [Installation](installation.md) and [vulnerability reporting](../.github/SECURITY.md).
@@ -366,7 +366,7 @@ See [Customization](customization.md), [Development](development.md), and [Insta
 | InfluxDB | 1.x, 2.x and 3.x through InfluxQL for reads; integration tested against 1.13.2, 2.10.1 and 3.12.3 Core. Enterprise is a supported target in documentation, not the same as a separately tested Enterprise deployment. |
 | Grafana | Classic JSON dashboards, documented for Grafana 10+; current integration version 13.3.2. See the marker-rendering version note above. |
 | Telegraf | Pinned version 1.40.4; explicit override for other versions with signature checks, without implying equivalent integration coverage. |
-| Local stack | InfluxDB 1.13.2 and Grafana 13.3.2; optional tray, kiosk display and server-side Grafana alerts. |
+| Local stack | InfluxDB 1.13.2 and Grafana 13.3.2; tray (on by default), kiosk display and server-side Grafana alerts. |
 
 Performance is a design goal, not a universal guarantee. A documented 3.5-hour local-stack measurement on a Ryzen 9850X3D / RTX 5090 system recorded approximately 0.08% of whole-CPU utilization for Telegraf, InfluxDB and Grafana combined, excluding HWiNFO and its collector plugin. Their combined median working sets were approximately 460 MB. The optional PowerShell tray measured around 140 MB working set and under 0.01% of whole-CPU utilization over a short idle test. These measurements are machine- and workload-specific, and are not proof of zero gaming FPS or frame-time impact.
 

@@ -185,7 +185,8 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
 | [Operations](docs/operations.md) | Durability and buffering, supported setups, what is verified, known limitations, releases |
 | [Security](docs/security.md) | Privileges, credentials, downloads, privacy |
-| [Performance](docs/performance.md) | Measured overhead and how to measure it |
+| [Performance](docs/performance.md) | Measured overhead and how to measure it; the [gaming overhead protocol](docs/overhead-protocol.md) |
+| [Acceptance checklist](docs/acceptance-checklist.md) | Testing a release by hand on a clean Windows 10/11 install: what CI covers and what it cannot |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
 | [Development](docs/development.md) | Tests, linting, dependencies, releases; see also [CONTRIBUTING](.github/CONTRIBUTING.md) |
 | [Roadmap](docs/roadmap.md) | What is next and ideas for later |
