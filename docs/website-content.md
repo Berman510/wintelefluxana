@@ -155,7 +155,7 @@ schema 1). Sections:
 | `docs` | the docs the website may link to or render | tracked, allowed paths |
 
 Text in `roadmap` and `compatibility` is one line (no line breaks, control or direction characters),
-with inline `**bold**`, `` `code` `` and `[text](target)` only, where the target is
+with inline `**bold**`, `` `code` `` and Markdown links only, whose target is
 `docs/<name>.md#anchor`, `README.md#anchor` (the heading must exist) or
 `https://github.com/Berman510/wintelefluxana/...`. No raw HTML, no stray `*`, `` ` ``, `[` or `]`.
 Labels have no links. Links point to docs, never to website pages: the website maps them.
