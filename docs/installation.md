@@ -683,7 +683,7 @@ optional part this install added is listed, checked to be removed or not, with a
 | Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
 | Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
-| HWiNFO | only if the installer installed it (through WinGet) and it is still that install | kept | `-RemoveHWiNFO` |
+| HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |
 
 ```powershell
 .\uninstall.ps1                               # the defaults above
@@ -705,14 +705,37 @@ it over: a `-Local` install upgrades the kept InfluxDB and Grafana in place with
 remote install keeps them running and records them, so a later uninstall can remove them
 (`-KeepLocalStack:$false` removes them during that install).
 
-Only what the manifest (or that record) lists is removed, and only if it still matches: a service
-is removed only if it still runs the recorded program, and every folder is checked before it is
-deleted. Anything that was on the PC before the install (HWiNFO, PresentMon, an InfluxDB or
-Grafana) is never listed. Data in a remote InfluxDB and dashboards in a remote Grafana are never
-touched.
+Only what the manifest (or that record) lists is removed, and only if it can be shown to still be
+wintelefluxana's. A name, or a path that merely contains the right folder, is not enough:
+
+- the manifest and the record are used only if administrators alone can change them and their
+  folder, and they are not reached through a junction or link. Otherwise the uninstaller stops
+  with exit code 1 before changing anything (`-WhatIf` warns and only shows what they list);
+- a service is removed only if it runs exactly the recorded program;
+- a scheduled task only if every action runs a program (or a PowerShell script) inside that
+  part's own folders; a firewall rule only if it allows the local Grafana program and nothing else;
+- every folder is checked before it is deleted (no junctions or links, nothing outside the install
+  and data folders). A folder that also holds files wintelefluxana did not create keeps them;
+- `-RemoveData` removes only what an install creates in `C:\ProgramData\wintelefluxana`; any
+  other file or folder there is kept and listed;
+- the record of kept parts must name its own data folder, and the kept InfluxDB and Grafana must
+  be the `influxdb` and `grafana` folders of the install folder. Otherwise it is not used.
+
+Whatever fails a check is kept, with the reason shown. Anything that was on the PC before the
+install (HWiNFO, PresentMon, an InfluxDB or Grafana) is never listed. Data in a remote InfluxDB and
+dashboards in a remote Grafana are never touched.
+
+An interrupted uninstall can be run again: what is to be kept is recorded first, and the manifest
+is deleted last, so the next run finds the install and finishes. Running it once nothing is left
+reports that no installation was found and exits 0.
 
 HWiNFO is kept by default, even when the installer installed it: other programs (fan control,
-Rainmeter, RTSS) often use it too. With `-RemoveHWiNFO` (or unchecked in the list), HWiNFO's own
-uninstaller opens through WinGet, last, after everything else; without WinGet, remove it in
-**Settings > Apps > Installed apps**. Its settings, license and the INI backup are never touched;
+Rainmeter, RTSS) often use it too. The installer records the uninstall entry that appeared while it
+installed HWiNFO. HWiNFO is offered for removal only while that entry, its folder and its version
+are unchanged: once HWiNFO was updated, reinstalled or moved, or it was recorded by 1.12.0 or
+1.12.1 (which did not record the entry), it is not offered, and the uninstaller says why. With
+`-RemoveHWiNFO` (or unchecked in the list), HWiNFO's own uninstaller opens through WinGet, last,
+after everything else; if HWiNFO is still installed afterwards (cancelled or failed), the
+uninstaller exits 1 and records it, so running it again with `-RemoveHWiNFO` retries. Without
+WinGet, remove it in **Settings > Apps > Installed apps**. Its settings, license and the INI backup are never touched;
 the manifest lists any HWiNFO settings the installer changed, so you can change them back in HWiNFO.

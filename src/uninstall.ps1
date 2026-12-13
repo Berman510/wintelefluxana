@@ -69,8 +69,10 @@ try {
     $m = Read-WtfManifest -Path $manifestPath
     if (-not $m) { $kept = Read-KeptRecord -Path $keptPath }
 } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
-$hwEntries = @(if ($m -and $m.settings -and $m.settings.PSObject.Properties['hwinfoInstalled'] -and $m.settings.hwinfoInstalled) { Get-HwinfoUninstallEntry })
-$components = @(Get-UninstallComponent -Manifest $m -Kept $kept -HwinfoEntries $hwEntries)
+$hwRecord = if ($m -and $m.settings -and $m.settings.PSObject.Properties['hwinfoInstalled']) { $m.settings.hwinfoInstalled } elseif ($kept -and $kept.PSObject.Properties['hwinfo']) { $kept.hwinfo } else { $null }
+$hwEntries = @(if ($hwRecord) { Get-HwinfoUninstallEntry })
+$notes = New-Object System.Collections.Generic.List[string]
+$components = @(Get-UninstallComponent -Manifest $m -Kept $kept -HwinfoEntries $hwEntries -Notes $notes)
 
 # ---- choices: flags first; the menu (with -Interactive, or when run without any flag from a console) starts from them
 $choices = @{}
@@ -117,6 +119,16 @@ if ($Interactive -or ($PSBoundParameters.Count -eq 0 -and (Test-TuiAvailable))) 
 try { $choice = Resolve-UninstallChoice -Components $components -Choices $choices }
 catch { Write-Host "ERROR: $($_.Exception.Message) Nothing was changed." -ForegroundColor Red; exit 1 }
 
+# The manifest or record decides what is deleted, so it must be one only administrators could have written.
+$recordFile = if ($m) { $manifestPath } elseif ($kept) { $keptPath } else { $null }
+if ($recordFile) {
+    $why = Get-ProtectedFileProblem -Path $recordFile
+    if ($why) {
+        if (-not $WhatIfPreference) { Write-Host "ERROR: $why. It may not have been written by wintelefluxana's installer, so nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." -ForegroundColor Red; exit 1 }
+        Write-Warning "$why. A real run would refuse to use it; this only shows what it lists."
+    }
+}
+
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $WhatIfPreference) { Write-Host 'Run from an elevated PowerShell.' -ForegroundColor Red; exit 2 }
 
@@ -124,21 +136,26 @@ function Info([string]$m) { Write-Host "  $m" }
 function Remove-OwnedService([string]$name, [string]$binary) {
     $s = Get-ServiceInfo $name
     if (-not $s) { return }
-    if ($binary -and $s.PathName -notlike "*$binary*") { Write-Warning "Service '$name' no longer runs $binary ($($s.PathName)); left untouched."; return }
+    if ($binary -and -not (Test-OwnedServiceBinary -CommandLine $s.PathName -Binary $binary)) { Write-Warning "Service '$name' does not run $binary ($($s.PathName)); left untouched."; return }
     if ($PSCmdlet.ShouldProcess("service '$name'", 'Stop and remove')) {
         if ($s.State -ne 'Stopped') { Stop-Service -Name $name -Force }
         $null = Invoke-Native 'sc.exe' @('delete', $name) "Removing service $name"
         Info "Removed service '$name'"
     }
 }
-function Remove-OwnedTask([string]$name) {
+function Remove-OwnedTask([string]$name, [string[]]$roots) {
+    # Only a task that runs a program (or script) inside wintelefluxana's own folders: a name proves nothing.
+    $why = Get-TaskOwnershipProblem -Name $name -Roots $roots
+    if ($why) { Write-Warning "Kept $why."; return }
     if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess("scheduled task '$name'", 'Stop and remove')) {
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $name -Confirm:$false
         Info "Removed scheduled task '$name'"
     }
 }
-function Remove-OwnedFirewallRule([string]$name) {
+function Remove-OwnedFirewallRule([string]$name, [string[]]$roots) {
+    $why = Get-FirewallRuleOwnershipProblem -DisplayName $name -Roots $roots
+    if ($why) { Write-Warning "Kept $why."; return }
     Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | ForEach-Object {
         if ($PSCmdlet.ShouldProcess("firewall rule '$name'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Info "Removed firewall rule '$name'" }
     }
@@ -164,17 +181,18 @@ function Remove-Folder([string]$path, [string[]]$under, [string]$what, [string]$
         }
     }
     if (-not (Test-SafeRemovalPath -Path $path -Under $under)) { Write-Warning "Not deleting '$path': it is not a safe, project-owned folder."; return }
-    if ($PSCmdlet.ShouldProcess($path, "Delete folder ($what)")) { Remove-SafePath -Path $path -Under $under; Info "Deleted $path" }
+    $noun = if (Test-Path -LiteralPath $path -PathType Leaf) { 'file' } else { 'folder' }
+    if ($PSCmdlet.ShouldProcess($path, "Delete $noun ($what)")) { Remove-SafePath -Path $path -Under $under; Info "Deleted $path" }
 }
 function Get-Component([string]$id) { $components | Where-Object Id -eq $id | Select-Object -First 1 }
 function Remove-OptionalPart([string]$installRoot, [string]$dataRoot) {
     <# The optional components chosen for removal, except the local history and HWiNFO (done last). #>
     $ls = Get-Component 'localStack'
     if ($ls -and $choice['localStack'] -eq 'remove') {
-        foreach ($t in $ls.Tasks) { Remove-OwnedTask $t }
+        foreach ($t in $ls.Tasks) { Remove-OwnedTask $t $ls.Folders }
         Stop-ProcessesUnder $ls.Folders      # Grafana plugins run as separate processes
         if (-not $WhatIfPreference) { Start-Sleep -Seconds 2 }
-        foreach ($r in $ls.FirewallRules) { Remove-OwnedFirewallRule $r }
+        foreach ($r in $ls.FirewallRules) { Remove-OwnedFirewallRule $r $ls.Folders }
         if (-not $KeepFiles) { foreach ($f in $ls.Folders) { Remove-Folder $f @($installRoot) "local $(Split-Path -Leaf $f) program files" } }
     }
     if ($KeepFiles) { return }
@@ -183,35 +201,55 @@ function Remove-OptionalPart([string]$installRoot, [string]$dataRoot) {
     $rep = Get-Component 'reports'
     if ($rep -and $choice['reports'] -eq 'remove') { foreach ($f in $rep.Folders) { Remove-Folder $f @($dataRoot) "reports ($(Split-Path -Leaf $f))" } }
 }
-function Complete-OptionalPart([string]$installRoot, [string]$dataRoot, [string]$version) {
-    <# The local history, the record of what is kept, and the empty folders. #>
+function Save-KeptRecord($rec) {
+    <# Written before anything is deleted, so an interrupted uninstall still knows what is to be kept. #>
+    if (-not $rec -or -not $PSCmdlet.ShouldProcess($keptPath, 'Record what is kept')) { return }
+    Write-RestrictedFile -Path $keptPath -Content ($rec | ConvertTo-Json -Depth 5)
+}
+function Remove-LocalData([string]$dataRoot, $rec) {
+    <# The local history (only its folders while something is kept; otherwise every entry an install creates). #>
     $ld = Get-Component 'localData'
-    $rec = New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version $version
-    if ($ld -and $choice['localData'] -eq 'remove') {
-        if ($rec) { foreach ($f in $ld.Folders) { Remove-Folder $f @($dataRoot) "local history ($(Split-Path -Leaf $f))" } }
-        else { Remove-Folder $dataRoot $null 'all local data (InfluxDB history, Grafana settings)' }
-    } elseif (-not $ld -and $RemoveData -and -not $rec) { Remove-Folder $dataRoot $null 'all local data' }
-    if ($rec) {
-        if ($PSCmdlet.ShouldProcess($keptPath, 'Record what is kept')) {
-            Write-RestrictedFile -Path $keptPath -Content ($rec | ConvertTo-Json -Depth 5)
-            Info "Kept: $((@($components | Where-Object { $rec.kept -contains $_.Id }) | ForEach-Object { $_.Label }) -join ', ') (recorded in $keptPath; run the uninstaller again to remove them)"
-        }
-    } elseif ((Test-Path -LiteralPath $keptPath) -and $PSCmdlet.ShouldProcess($keptPath, 'Delete the record of kept parts')) { Remove-Item -LiteralPath $keptPath -Force }
+    $all = (-not $rec) -and (($ld -and $choice['localData'] -eq 'remove') -or (-not $ld -and $RemoveData))
+    if ($ld -and $choice['localData'] -eq 'remove' -and $rec) { foreach ($f in $ld.Folders) { Remove-Folder $f @($dataRoot) "local history ($(Split-Path -Leaf $f))" }; return }
+    if (-not $all) { return }
+    if (-not (Test-PathWithin -Path $dataRoot -Roots @($DataRoot)) -or -not (Test-PathWithin -Path $DataRoot -Roots @($dataRoot))) {
+        Write-Warning "Kept ${dataRoot}: it is not the data folder this uninstaller was run for ($DataRoot)."; return
+    }
+    $e = Get-DataRootEntry -DataRoot $dataRoot -Exclude @('install-manifest.json', 'install-manifest.json.previous', 'kept-components.json')
+    # The Telegraf data folder keeps what wintelefluxana did not create in it, as when it is removed on its own.
+    foreach ($f in $e.Owned) { if ((Split-Path -Leaf $f) -eq 'telegraf') { Remove-Folder $f @($dataRoot) 'local data' -Kind DataDir } else { Remove-Folder $f @($dataRoot) 'local data' } }
+    if ($e.Foreign.Count) { Write-Warning "Kept in ${dataRoot}: $(($e.Foreign | Select-Object -First 5) -join ', ') (not created by wintelefluxana)." }
+}
+function Complete-Uninstall([string]$installRoot, [string]$dataRoot, $rec) {
+    <# Last: the record (if nothing is kept any more) and the folders left empty. #>
+    if (-not $rec -and (Test-Path -LiteralPath $keptPath) -and $PSCmdlet.ShouldProcess($keptPath, 'Delete the record of kept parts')) { Remove-Item -LiteralPath $keptPath -Force }
     foreach ($root in $installRoot, $dataRoot) {
         if ($root -and (Test-Path -LiteralPath $root) -and -not (Get-ChildItem -LiteralPath $root -Force)) { Remove-Folder $root $null 'empty folder' }
     }
-    if (-not $rec -and -not $WhatIfPreference -and $dataRoot -and (Test-Path -LiteralPath $dataRoot)) {
+    if ($rec) { Info "Kept: $((@($components | Where-Object { $rec.kept -contains $_.Id }) | ForEach-Object { $_.Label }) -join ', ') (recorded in $keptPath; run the uninstaller again to remove them)" }
+    elseif (-not $WhatIfPreference -and $dataRoot -and (Test-Path -LiteralPath $dataRoot)) {
         $left = @(Get-ChildItem -LiteralPath $dataRoot -Force | ForEach-Object { $_.Name })
         Info "Left $dataRoot in place: it still holds $(($left | Select-Object -First 5) -join ', '). Delete it yourself if you no longer need it."
     }
 }
-function Remove-HwinfoIfChosen {
+function Remove-HwinfoIfChosen([string]$installRoot, [string]$dataRoot, [string]$version, $rec) {
+    <# HWiNFO last. Checked again after WinGet; if it is still there, the record keeps it so a later run can retry. #>
     $hw = Get-Component 'hwinfo'
     if (-not $hw -or $choice['hwinfo'] -ne 'remove') { return $true }
     if (-not $PSCmdlet.ShouldProcess("HWiNFO ($($hw.Hwinfo.installLocation))", 'Uninstall through WinGet (its uninstaller opens)')) { return $true }
     $r = Uninstall-HwinfoPackage
-    if ($r.Ok) { Info $r.Message; return $true }
-    Write-Host "  $($r.Message)" -ForegroundColor Yellow
+    $still = (Get-HwinfoOwnership -Record $hw.Hwinfo -Entries @(Get-HwinfoUninstallEntry)).Owned
+    if ($r.Ok -and -not $still) { Info $r.Message; return $true }
+    $msg = if ($r.Ok) { 'WinGet reported success, but HWiNFO is still installed.' } else { $r.Message }
+    Write-Host "  $msg" -ForegroundColor Yellow
+    if (-not $KeepFiles) {
+        $pending = New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version $version -HwinfoPending $hw.Hwinfo
+        if ($PSCmdlet.ShouldProcess($keptPath, 'Record HWiNFO for a later attempt')) {
+            if (-not (Test-Path -LiteralPath $dataRoot)) { New-RestrictedDirectory -Path $dataRoot | Out-Null }
+            Write-RestrictedFile -Path $keptPath -Content ($pending | ConvertTo-Json -Depth 5)
+            Info "Run the uninstaller again (-RemoveHWiNFO) to try again; recorded in $keptPath."
+        }
+    }
     $false
 }
 
@@ -221,9 +259,11 @@ try {
         Write-Host "Removing wintelefluxana $($m.version) ($($m.mode) install, recorded $($m.installedAt))" -ForegroundColor Cyan
         foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
         $installRoot = $m.paths.installRoot; $dataRoot = $m.paths.dataRoot
+        $rec = if ($KeepFiles) { $null } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($m.version)" }
+        Save-KeptRecord $rec
         $stackTasks = @(if (Get-Component 'localStack') { (Get-Component 'localStack').Tasks })
         foreach ($s in @($m.services)) { Remove-OwnedService $s.name $s.binary }
-        foreach ($t in @($m.scheduledTasks) | Where-Object { $_ -and $_ -notin $stackTasks }) { Remove-OwnedTask $t }
+        foreach ($t in @($m.scheduledTasks) | Where-Object { $_ -and $_ -notin $stackTasks }) { Remove-OwnedTask $t @($installRoot) }
         if ($m.paths.trayDir -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { Stop-TrayProcess -TrayDir $m.paths.trayDir }
         Remove-OptionalPart $installRoot $dataRoot
         if (-not $KeepFiles) {
@@ -238,20 +278,28 @@ try {
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir
+            Remove-LocalData $dataRoot $rec
+            # The manifest goes last: until then, running this again finds the install and finishes the job.
             if ($PSCmdlet.ShouldProcess($manifestPath, 'Delete install manifest')) {
-                # The manifest, the copy kept by the last upgrade, the record of an unfinished install, the install's Grafana token.
-                foreach ($p in $manifestPath, "$manifestPath.previous", (Join-Path $DataRoot 'install-transaction.json'), (Join-Path $DataRoot 'grafana-token.json')) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+                # The record of an unfinished install, the install's Grafana token, the copy kept by the last upgrade, the manifest.
+                foreach ($p in (Join-Path $DataRoot 'install-transaction.json'), (Join-Path $DataRoot 'grafana-token.json'), "$manifestPath.previous", $manifestPath) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
             }
-            Complete-OptionalPart $installRoot $dataRoot "$($m.version)"
+            Complete-Uninstall $installRoot $dataRoot $rec
         }
-        if (-not (Remove-HwinfoIfChosen)) { $failed = $true }
+        foreach ($n in $notes) { Info $n }
+        if (-not (Remove-HwinfoIfChosen $installRoot $dataRoot "$($m.version)" $rec)) { $failed = $true }
     } elseif ($kept) {
         # ---- what an earlier uninstall kept
         Write-Host "Removing what the uninstall of wintelefluxana $($kept.version) kept on $($kept.keptAt)" -ForegroundColor Cyan
         if (-not $components.Count) { Info 'None of it is still there.' }
         foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
-        Remove-OptionalPart "$($kept.installRoot)" "$($kept.dataRoot)"
-        if (-not $KeepFiles) { Complete-OptionalPart "$($kept.installRoot)" "$($kept.dataRoot)" "$($kept.version)" }
+        $installRoot = "$($kept.installRoot)"; $dataRoot = "$($kept.dataRoot)"
+        $rec = if ($KeepFiles) { $kept } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($kept.version)" }
+        if (-not $KeepFiles) { Save-KeptRecord $rec }
+        Remove-OptionalPart $installRoot $dataRoot
+        if (-not $KeepFiles) { Remove-LocalData $dataRoot $rec; Complete-Uninstall $installRoot $dataRoot $rec }
+        foreach ($n in $notes) { Info $n }
+        if (-not (Remove-HwinfoIfChosen $installRoot $dataRoot "$($kept.version)" $rec)) { $failed = $true }
     } else {
         # ---- installs from before the manifest existed
         $found = $false
@@ -270,18 +318,19 @@ try {
                 }
             } else { Write-Warning "Service 'telegraf' is not a wintelefluxana install ($($legacy.PathName)); left untouched." }
         }
+        $legacyHomes = @((Join-Path $LocalInstallRoot 'influxdb'), (Join-Path $LocalInstallRoot 'grafana'))
         foreach ($name in "$TaskPrefix Grafana", "$TaskPrefix InfluxDB") {
-            if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { $found = $true; Remove-OwnedTask $name }
+            if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { $found = $true; Remove-OwnedTask $name $legacyHomes }
         }
         if ($found -or $Local) {
-            Stop-ProcessesUnder @((Join-Path $LocalInstallRoot 'influxdb'), (Join-Path $LocalInstallRoot 'grafana'))
-            Get-NetFirewallRule -DisplayName "$TaskPrefix Grafana (TCP *)" -ErrorAction SilentlyContinue | ForEach-Object {
-                if ($PSCmdlet.ShouldProcess("firewall rule '$($_.DisplayName)'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Info "Removed firewall rule '$($_.DisplayName)'" }
+            Stop-ProcessesUnder $legacyHomes
+            foreach ($rule in @(Get-NetFirewallRule -DisplayName "$TaskPrefix Grafana (TCP *)" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName } | Select-Object -Unique)) {
+                Remove-OwnedFirewallRule $rule @(Join-Path $LocalInstallRoot 'grafana')
             }
             if (-not $KeepFiles) {
                 Remove-Folder (Join-Path $LocalInstallRoot 'influxdb') @($LocalInstallRoot) 'local InfluxDB program files'
                 Remove-Folder (Join-Path $LocalInstallRoot 'grafana') @($LocalInstallRoot) 'local Grafana program files'
-                if ($RemoveData) { Remove-Folder $DataRoot $null 'all local data' }
+                if ($RemoveData) { Remove-LocalData $DataRoot $null; Complete-Uninstall $null $DataRoot $null }
                 elseif (Test-Path -LiteralPath $DataRoot) { Info "Kept $DataRoot (collected data, Grafana settings). Re-run with -RemoveData to delete it." }
             }
         }

@@ -37,12 +37,16 @@ if (-not ('WTF.ConsoleSession' -as [type])) {
 
 # ------------------------------------------------------------------ discovery (read-only)
 function Get-HwinfoUninstallEntry {
-    <# HWiNFO entries in the uninstall registry (machine and user; no Win32_Product, which triggers MSI repairs). #>
+    <#
+    HWiNFO entries in the uninstall registry (machine and user; no Win32_Product, which triggers MSI repairs).
+    Key is the entry's registry key: what tells one install apart from another that has the same name.
+    #>
     $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
     foreach ($k in $keys) {
         Get-ItemProperty -Path $k -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and "$($_.DisplayName)" -match '^HWiNFO' } |
             ForEach-Object { [pscustomobject]@{ DisplayName = "$($_.DisplayName)"; Version = "$(if ($_.PSObject.Properties['DisplayVersion']) { $_.DisplayVersion })"
+                Key = "$($_.PSPath)" -replace '^Microsoft\.PowerShell\.Core\\Registry::', ''
                 InstallLocation = "$(if ($_.PSObject.Properties['InstallLocation']) { $_.InstallLocation })" } }
     }
 }
@@ -381,16 +385,20 @@ function Install-HwinfoPackage {
     Installs HWiNFO from the official WinGet package, interactively: HWiNFO's own installer opens so
     the user reviews and accepts its license (no --accept-package-agreements, no silent install).
     Refuses when any HWiNFO is already present: an existing copy is never upgraded or reinstalled.
+    Entry: the one uninstall entry that appeared during this install (what proves later that this copy
+    is the one wintelefluxana installed); $null when that cannot be told (none, or more than one).
     #>
     param([object[]]$Existing = @())
     if (@($Existing).Count) { throw "HWiNFO is already present ($(@($Existing)[0].Path)); wintelefluxana never upgrades or reinstalls it." }
     if (-not (Test-WingetAvailable)) {
         return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet (App Installer) is not available on this PC. Install HWiNFO from $script:DownloadUrl, then run the installer again." }
     }
+    $before = @(Get-HwinfoUninstallEntry | ForEach-Object { "$($_.Key)" })
     $code = Invoke-HwinfoWinget -Arguments @('install', '--id', $script:WingetId, '--exact', '--source', 'winget', '--interactive')
+    $added = { $new = @(Get-HwinfoUninstallEntry | Where-Object { $_.Key -and $_.InstallLocation -and "$($_.Key)" -notin $before }); if ($new.Count -eq 1) { $new[0] } else { $null } }
     switch ($code) {
-        0 { return [pscustomobject]@{ Ok = $true; RebootRequired = $false; Message = 'HWiNFO installed through WinGet' } }
-        { $_ -in 3010, 1641 } { return [pscustomobject]@{ Ok = $true; RebootRequired = $true; Message = 'HWiNFO installed; Windows asks for a restart to finish' } }
+        0 { return [pscustomobject]@{ Ok = $true; RebootRequired = $false; Message = 'HWiNFO installed through WinGet'; Entry = (& $added) } }
+        { $_ -in 3010, 1641 } { return [pscustomobject]@{ Ok = $true; RebootRequired = $true; Message = 'HWiNFO installed; Windows asks for a restart to finish'; Entry = (& $added) } }
         -1978335212 { return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet could not find the package $script:WingetId in the winget source (source unavailable or out of date: try 'winget source update'). Or install from $script:DownloadUrl." } }
         default { return [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = "WinGet exited with code 0x$('{0:X8}' -f $code): the install was cancelled or failed. Nothing else was changed. You can install from $script:DownloadUrl instead." } }
     }
@@ -445,7 +453,8 @@ function Wait-HwinfoExit {
 function Invoke-HwinfoPrerequisite {
     <#
     Makes sure HWiNFO publishes fresh readings, asking before every change. Returns
-    @{ Ok; State; Message; Planned (what -WhatIf would do); Changes (what was done); Backup; Status }.
+    @{ Ok; State; Message; Planned (what -WhatIf would do); Changes (what was done); Backup; Status;
+    Installed (the uninstall entry of the HWiNFO this run installed, when it can be told) }.
     -CanPrompt: a person answers (TUI). Without it, changes need -AllowInstall (WinGet install, still
     interactive) or -AllowConfigure (settings + starting HWiNFO). -Plan (-WhatIf) and -ReadOnly
     (-GenerateOnly) never install, start or change anything.
@@ -454,8 +463,8 @@ function Invoke-HwinfoPrerequisite {
           [int]$TimeoutSec = 90, [int]$FreshSeconds = 15, [int]$MaxRounds = 6)
     $planned = New-Object System.Collections.Generic.List[string]
     $changes = New-Object System.Collections.Generic.List[string]
-    $backup = $null
-    $done = { param($ok, $st, [string]$msg) [pscustomobject]@{ Ok = [bool]$ok; State = $st.State; Message = $msg; Planned = @($planned); Changes = @($changes); Backup = $backup; Status = $st } }
+    $backup = $null; $installed = $null
+    $done = { param($ok, $st, [string]$msg) [pscustomobject]@{ Ok = [bool]$ok; State = $st.State; Message = $msg; Planned = @($planned); Changes = @($changes); Backup = $backup; Status = $st; Installed = $installed } }
     $passive = $Plan -or $ReadOnly
     $st = $null
     for ($round = 1; $round -le $MaxRounds; $round++) {
@@ -487,6 +496,7 @@ function Invoke-HwinfoPrerequisite {
                         $r = Install-HwinfoPackage -Existing $st.Installations
                         if (-not $r.Ok) { if ($CanPrompt) { Write-Host "    $($r.Message)" -ForegroundColor Yellow; continue } else { return (& $done $false $st $r.Message) } }
                         $changes.Add("installed HWiNFO with WinGet ($script:WingetId)")
+                        if ($r.PSObject.Properties['Entry']) { $installed = $r.Entry }
                         if ($r.RebootRequired) { return (& $done $false $st "$($r.Message). Restart Windows, then run the installer again.") }
                     }
                     'locate' { $Path = Read-TuiText -Prompt 'Path of HWiNFO64.exe (or its folder)' -Validate { param($v) if (-not (Test-Path -LiteralPath $v)) { 'Not found.' } } }

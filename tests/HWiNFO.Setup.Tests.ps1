@@ -166,6 +166,25 @@ Describe 'WinGet install' {
             ($Arguments -join ' ') -eq 'install --id REALiX.HWiNFO --exact --source winget --interactive' -and -not ($Arguments -match 'accept|silent|--force')
         }
     }
+    It 'returns the one uninstall entry the install added, as evidence of what it installed' {
+        $script:afterInstall = $false
+        $other = [pscustomobject]@{ DisplayName = 'HWiNFO32'; Version = '6.0'; InstallLocation = 'C:\Old\HW32'; Key = 'HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\x\HWiNFO32_is1' }
+        $new = [pscustomobject]@{ DisplayName = 'HWiNFO64'; Version = '8.30'; InstallLocation = 'C:\Program Files\HWiNFO64\'; Key = 'HKEY_LOCAL_MACHINE\SOFTWARE\x\HWiNFO64_is1' }
+        Mock -ModuleName $M Get-HwinfoUninstallEntry { if ($script:afterInstall) { $other, $new } else { $other } }
+        Mock -ModuleName $M Invoke-HwinfoWinget { $script:afterInstall = $true; 0 }
+        (Install-HwinfoPackage).Entry.Key | Should -Be $new.Key
+    }
+    It 'returns no evidence when it cannot tell which entry the install added' {
+        $a = [pscustomobject]@{ DisplayName = 'HWiNFO64'; Version = '8.30'; InstallLocation = 'C:\A'; Key = 'HKLM\a' }
+        $b = [pscustomobject]@{ DisplayName = 'HWiNFO64'; Version = '8.30'; InstallLocation = 'C:\B'; Key = 'HKLM\b' }
+        $script:afterInstall = $false
+        Mock -ModuleName $M Get-HwinfoUninstallEntry { if ($script:afterInstall) { $a, $b } }
+        Mock -ModuleName $M Invoke-HwinfoWinget { $script:afterInstall = $true; 0 }
+        (Install-HwinfoPackage).Entry | Should -BeNullOrEmpty                          # two new entries
+        $script:afterInstall = $false
+        Mock -ModuleName $M Get-HwinfoUninstallEntry { }
+        (Install-HwinfoPackage).Entry | Should -BeNullOrEmpty                          # none (installed elsewhere, or not registered)
+    }
     It 'never upgrades or reinstalls an existing (older) HWiNFO' {
         Mock -ModuleName $M Invoke-HwinfoWinget { 0 }
         { Install-HwinfoPackage -Existing @(New-Inst 'C:\HW' '7.20-4000') } | Should -Throw '*never upgrades*'
@@ -261,6 +280,15 @@ Describe 'Installer prerequisite step' {
         $r.Changes[0] | Should -Match 'WinGet'
         (Read-HwinfoIni -Path $inst.IniPath)['SensorsSM'] | Should -Be '1'
         Should -Invoke -ModuleName $M Start-HwinfoProcess -Times 1
+        $r.Installed | Should -BeNullOrEmpty                 # the mocked install gave no entry: nothing to record
+    }
+    It 'passes on the uninstall entry the install added (what the manifest records)' {
+        $entry = [pscustomobject]@{ Key = 'HKEY_LOCAL_MACHINE\SOFTWARE\x\HWiNFO64_is1'; InstallLocation = 'C:\Program Files\HWiNFO64'; Version = '8.30' }
+        Mock -ModuleName $M Install-HwinfoPackage { [pscustomobject]@{ Ok = $true; RebootRequired = $false; Message = 'ok'; Entry = $entry } }
+        Set-StatusSequence @((New-Status 'missing'), (New-Status 'not-running' $inst), (New-Status 'healthy' $inst))
+        (Invoke-HwinfoPrerequisite -AllowInstall -AllowConfigure).Installed.Key | Should -Be $entry.Key
+        Set-StatusSequence @(New-Status 'healthy' $inst)
+        (Invoke-HwinfoPrerequisite -AllowInstall -AllowConfigure).Installed | Should -BeNullOrEmpty   # nothing installed by this run
     }
     It 'stops when winget fails (no console)' {
         Mock -ModuleName $M Install-HwinfoPackage { [pscustomobject]@{ Ok = $false; RebootRequired = $false; Message = 'WinGet exited with code 0x8A150006' } }

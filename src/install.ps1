@@ -184,7 +184,12 @@ try {
     try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
     # What an earlier uninstall kept (-KeepLocalStack, -KeepFrameCapture, history, reports): this install takes it over.
     $keptRecord = $null
-    if (-not $manifest) { try { $keptRecord = Read-KeptRecord -Path (Get-KeptRecordPath -DataRoot (Split-Path -Parent $DataDir)) } catch { Fail 6 $_.Exception.Message } }
+    if (-not $manifest) {
+        $keptFile = Get-KeptRecordPath -DataRoot (Split-Path -Parent $DataDir)
+        try { $keptRecord = Read-KeptRecord -Path $keptFile } catch { Fail 6 $_.Exception.Message }
+        # Taking it over registers its tasks again and keeps its folders: only from a record administrators alone could have written.
+        if ($keptRecord) { $why = Get-ProtectedFileProblem -Path $keptFile; if ($why) { Fail 6 "$why. It is not used; move it away (or make it and its folder administrators-only) and run the installer again." } }
+    }
     # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
     $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
     if ($ChangeSettings) { $Interactive = [switch]$true }
@@ -299,6 +304,8 @@ try {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $installing = -not ($GenerateOnly -or $Validate -or $Plan)
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
+    # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
+    if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
     $needHwinfo = -not $ProfilePath -and -not $Validate
     $hwinfoSetup = $null
     if ($needHwinfo) {
@@ -823,13 +830,14 @@ try {
             $deps.influxdb = (Get-WtfDependency influxdb).version; $deps.grafana = (Get-WtfDependency grafana).version
         }
         # HWiNFO that this installer installed (WinGet), kept across upgrades: only that copy can be offered for removal by uninstall.
-        $hwInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['hwinfoInstalled']) { $manifest.settings.hwinfoInstalled } else { $null }
-        $wingetInstall = { param($changes) [bool]@($changes | Where-Object { "$_" -like 'installed HWiNFO with WinGet*' }).Count }
-        # Installed by this run, or (manifests from before 1.12.0) by the run that wrote the previous manifest.
-        $prevChanges = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['hwinfoChanges']) { $manifest.settings.hwinfoChanges } else { @() }
-        if ((& $wingetInstall @(if ($hwinfoSetup) { $hwinfoSetup.Changes })) -or (-not $hwInstalled -and (& $wingetInstall $prevChanges))) {
-            $e = @(Get-HwinfoUninstallEntry | Where-Object { $_.InstallLocation }) | Select-Object -First 1
-            if ($e) { $hwInstalled = [ordered]@{ id = 'REALiX.HWiNFO'; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } }
+        # The evidence is the uninstall entry that appeared during the install (key, folder, version); the uninstaller offers
+        # removal only while all three are unchanged. Nothing is inferred from names or from what an earlier version logged.
+        $hwInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['hwinfoInstalled']) { $manifest.settings.hwinfoInstalled }
+                       elseif ($keptRecord -and $keptRecord.PSObject.Properties['hwinfo']) { $keptRecord.hwinfo } else { $null }     # an uninstall that could not remove it
+        if ($hwinfoSetup -and @($hwinfoSetup.Changes | Where-Object { "$_" -like 'installed HWiNFO with WinGet*' }).Count) {
+            $e = if ($hwinfoSetup.PSObject.Properties['Installed']) { $hwinfoSetup.Installed } else { $null }
+            $hwInstalled = if ($e) { [ordered]@{ id = 'REALiX.HWiNFO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } } else { $null }
+            if (-not $e) { Info 'Could not tell which uninstall entry the HWiNFO install added, so the uninstaller will not offer to remove HWiNFO (remove it in Settings > Apps if you want).' }
         }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)

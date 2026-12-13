@@ -579,19 +579,47 @@ try {
         'service, program files and manifest gone; frame capture and reports kept and recorded'
     }
     Test-Step 'a new install takes over what an uninstall kept' {
-        $code = Invoke-Installer ($base + @('-SkipVerify')) -WithPassword
+        # With the tray this time, so the ownership steps below have its task to check.
+        $code = Invoke-Installer (@($base | Select-Object -SkipLast 2) + @('-Tray', '-TrayUser', $env:USERNAME, '-SkipVerify')) -WithPassword
         Assert ($code -in 0, 10) "exit $code"
         Assert (-not (Test-Path $kept)) 'the record of kept parts is still there'
         Assert ((Get-Service $svc).Status -eq 'Running' -and (Read-WtfManifest -Path $manifest)) 'not installed'
         "exit $code; record gone"
     }
-    Test-Step 'uninstall keeping reports, then the uninstaller again removes them' {
-        $code = & $uninstall @('-KeepReports') 'uninstall-keep2.log'
-        Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
+    Test-Step 'a manifest that non-administrators can change is refused before anything is removed' {
+        $acl = Get-Acl -LiteralPath $manifest
+        $open = Get-Acl -LiteralPath $manifest
+        $open.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Modify', 'Allow')))
+        Set-Acl -LiteralPath $manifest -AclObject $open
+        try {
+            $code = & $uninstall @('-RemoveData') 'uninstall-unprotected.log'
+            $log = (Get-Content -LiteralPath (Join-Path $work 'uninstall-unprotected.log') -Raw) -replace '\s+', ' '
+            Assert ($code -eq 1 -and $log -match 'can be changed by non-administrators') "exit $code"
+            Assert ((Get-Service $svc).Status -eq 'Running' -and (Test-Path $installDir) -and (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'something was removed'
+        } finally { Set-Acl -LiteralPath $manifest -AclObject $acl }
+        Assert (Test-AdminOnlyAcl $manifest) 'the manifest ACL was not restored'
+        'refused with exit 1; service, program files and tray task still there'
+    }
+    Test-Step 'uninstall after an interrupted one, with a same-named task that runs another program: finishes, keeps that task; then the uninstaller again removes what was kept' {
+        # A task named like the tray's that now runs something else is not wintelefluxana's: kept, with the reason.
+        Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false
+        $other = New-ScheduledTask -Action (New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\notepad.exe')) -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18')
+        Register-ScheduledTask -TaskName $trayTask -InputObject $other | Out-Null
+        # An earlier uninstall stopped after removing the service: this run finds the manifest and finishes.
+        Stop-Service $svc -Force; & sc.exe delete $svc | Out-Null
+        try {
+            $code = & $uninstall @('-KeepReports') 'uninstall-keep2.log'
+            $log = (Get-Content -LiteralPath (Join-Path $work 'uninstall-keep2.log') -Raw) -replace '\s+', ' '
+            Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
+            Assert (-not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Test-Path $trayDir)) 'the interrupted uninstall was not finished'
+            Assert ((Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) -and $log -match "Kept scheduled task '$trayTask' runs .*notepad\.exe") 'the other program''s task was removed, or no reason given'
+        } finally { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false -ErrorAction SilentlyContinue }
         $code = & $uninstall @() 'uninstall-again.log'
         Assert ($code -eq 0) "second run: exit $code"
         Assert (-not (Test-Path $report) -and -not (Test-Path $kept)) 'the kept report or the record is still there'
-        'kept, then removed by a second run'
+        $code = & $uninstall @() 'uninstall-nothing.log'
+        Assert ($code -eq 0 -and (Get-Content -LiteralPath (Join-Path $work 'uninstall-nothing.log') -Raw) -match 'No wintelefluxana installation found') "third run (nothing left): exit $code"
+        'finished after the interruption; the other task kept with its reason; kept report removed by a second run; a third run finds nothing and exits 0'
     }
     Test-Step 'nothing of the install is left' {
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'

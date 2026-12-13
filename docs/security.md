@@ -49,8 +49,10 @@ URL, SHA-256 and license. Downloads fail closed:
 
 HWiNFO is proprietary software by REALiX ([licensing](../README.md#hwinfo-licensing)). This
 project never bundles or redistributes it, its installers or license keys; never reads or changes
-its license files; never upgrades or uninstalls it; and never works around the free version's
-12-hour shared-memory limit. The only third-party settings it can change are the HWiNFO64.INI keys
+its license files; never upgrades it; and never works around the free version's 12-hour
+shared-memory limit. The uninstaller removes HWiNFO only when asked (`-RemoveHWiNFO`), and only
+the copy the installer itself installed, while its uninstall entry, folder and version are unchanged
+([uninstall](installation.md#uninstall)); HWiNFO's own uninstaller then opens. The only third-party settings it can change are the HWiNFO64.INI keys
 listed in [installation](installation.md#hwinfo-setup-by-the-installer), after asking (backup first).
 
 Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
