@@ -249,7 +249,7 @@ Describe 'Website content export' {
         @($d.pinnedComponents.name) | Should -Be @($deps.dependencies.PSObject.Properties.Name)
         ($d.pinnedComponents | Where-Object name -eq 'grafana').version | Should -Be $deps.dependencies.grafana.version
     }
-    It 'records each screenshot with its provenance and pending owner review' {
+    It 'records each screenshot with its provenance and review status' {
         @($manifest.screenshots).Count | Should -Be @(Get-ChildItem (Join-Path $copy 'docs\images') -Filter *.png).Count
         foreach ($s in $manifest.screenshots) {
             $s.provenance.kind | Should -BeIn 'owner-live-dashboard', 'test-data-dashboard', 'terminal-capture'

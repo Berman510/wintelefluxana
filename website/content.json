@@ -929,7 +929,8 @@
           "notes": "Same bytes as the website's assets/img/live-bench-gaming.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -948,7 +949,8 @@
           "notes": "Same bytes as the website's assets/img/live-bench-table.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -967,7 +969,8 @@
           "notes": "Same bytes as the website's assets/img/live-case-display.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -986,7 +989,8 @@
           "notes": "Same bytes as the website's assets/img/collector-health.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1005,7 +1009,8 @@
           "notes": "Same bytes as the website's assets/img/live-cpu.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1024,7 +1029,8 @@
           "notes": "Same bytes as the website's assets/img/live-overview.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1043,7 +1049,8 @@
           "notes": "Same bytes as the website's assets/img/live-gaming.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1062,7 +1069,8 @@
           "notes": "Same bytes as the website's assets/img/live-fail-gpu.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1081,7 +1089,8 @@
           "notes": "Same bytes as the website's assets/img/live-fail-events.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1100,7 +1109,8 @@
           "notes": "Same bytes as the website's assets/img/live-fail-overview.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1120,7 +1130,8 @@
           "notes": "Same bytes as the website's assets/img/wizard-options.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1140,7 +1151,8 @@
           "notes": "Same bytes as the website's assets/img/wizard-ready.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1160,7 +1172,8 @@
           "notes": "Same bytes as the website's assets/img/wizard-local.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1179,7 +1192,8 @@
           "notes": "Same bytes as the website's assets/img/live-memory.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1198,7 +1212,8 @@
           "notes": "Same bytes as the website's assets/img/live-markers-off.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1217,7 +1232,8 @@
           "notes": "Same bytes as the website's assets/img/pcie-health.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     },
@@ -1236,7 +1252,8 @@
           "notes": "Same bytes as the website's assets/img/live-wireview.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     }

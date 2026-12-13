@@ -110,7 +110,8 @@ Shortened (most files and screenshots left out) from a local export of this bran
           "notes": "Same bytes as the website's assets/img/live-cpu.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-12"
         }
       }
     }
@@ -224,9 +225,9 @@ credentials or write access to it.
   `verification[].realHardware`: `tested`, `partial` or `not-tested`; show `not-tested` plainly
   rather than leaving the row out.
 - **Screenshots.** Use them only by their recorded hash, with their `alt` text. Show
-  `provenance.kind` where it matters (for example "staged test data"). `review.owner.status` is
-  `pending` for every screenshot today: do not describe one as approved by the owner until it says
-  `approved`.
+  `provenance.kind` where it matters (for example "staged test data"). Describe a screenshot as approved by the owner only when
+  `review.owner.status` is `approved` (all 17 were approved on 2026-12-12; a changed image goes back
+  to `pending`).
 - **Links.** Rewrite relative links in docs to `documentation.baseUrl` (`.../blob/vX.Y.Z/`) so they
   point to the documented release, not to `master`.
 - **Versions.** Show the version from `derived.json`; download links from `downloads`; the
