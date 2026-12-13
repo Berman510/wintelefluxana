@@ -1,0 +1,56 @@
+name: Security
+
+# Known vulnerabilities in the third-party components wintelefluxana pins (src/dependencies.json, CI's Gitleaks):
+#   - advisories for each pinned version (GitHub Advisory Database, the projects' own advisories, NVD, Bitnami and
+#     the Go vulnerability database), evaluated against the release; AFFECTED or UNKNOWN fails until fixed or
+#     reviewed (tools/security/vulnerability-exceptions.json, with an expiry);
+#   - every pinned download fetched again and compared with its pinned SHA-256;
+#   - govulncheck (binary mode) on each Go program: what is compiled in, listed first for what runs as SYSTEM
+#     (warnings: only an upstream build fixes them);
+#   - newer upstream releases (warnings).
+# Credential-free: only the read-only GITHUB_TOKEN (API rate limits); no secrets, no id-token. It never changes,
+# upgrades or merges anything: updates go through normal pull requests (docs/development.md#updating-a-dependency).
+# Not a required check: a failure shows here, and GitHub e-mails the repository owner. Process: docs/security-scanning.md.
+on:
+  schedule:
+    - cron: '17 6 * * 1' # Mondays
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/dependencies.json
+      - tools/security/**
+      - .github/workflows/security.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencies:
+    name: Known vulnerabilities in pinned components
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Install govulncheck (module version verified against the Go checksum database)
+        env:
+          GOBIN: ${{ runner.temp }}/gobin
+          GOFLAGS: -mod=mod
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - name: Advisories, pinned hashes, compiled-in code and upstream releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # read-only; sent to api.github.com only, for rate limits
+        run: >
+          python3 tools/security/check_dependencies.py
+          --download "$RUNNER_TEMP/pins"
+          --govulncheck "$RUNNER_TEMP/gobin/govulncheck"
+          --summary "$GITHUB_STEP_SUMMARY"
