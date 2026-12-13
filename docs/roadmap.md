@@ -12,25 +12,47 @@ Last updated: 2026-12-12 (1.12.3).
 
 ## Next up
 
-1. **A local install next to an existing InfluxDB or Grafana** (1.13.0). Find an InfluxDB or
+Correctness and lifecycle first (product readiness checkpoint, 2026-12-12): what an install,
+upgrade or uninstall does to someone's PC, and whether the history shows what was measured, comes
+before new features. Done so far: selective uninstall ownership (1.12.2), graph gaps and the
+benchmark Start column (1.12.3), and a weekly check of the pinned components for known
+vulnerabilities ([security scanning](security-scanning.md)).
+
+1. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
+   `-GrafanaAdminPassword` applies only at Grafana's first start. A documented procedure (Grafana's
+   `grafana cli admin reset-admin-password` against the install's data folder and config, run
+   elevated with Grafana stopped), or an installer option doing the same, with a lifecycle test that
+   resets it and signs in. The password never on a command line that other users can read.
+2. **Privileged file and manifest recovery review** (1.12.x). The partial review items R2-3.2
+   (manifest and journal edge cases), R2-3.3 (full service restore on rollback), R2-4.1 and R2-4.2
+   (links and ownership in privileged file operations), and an upgrade killed while swapping the
+   setup folder (recovery driven by the manifest, as the PresentMon copy is). Each with a
+   negative-path test.
+3. **Evidence from real machines** (owner, no release). The
+   [acceptance checklist](acceptance-checklist.md) on clean Windows 10 and Windows 11 VMs, and the
+   [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
+   [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
+   failures become items here.
+4. **A local install next to an existing InfluxDB or Grafana** (1.13.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
-   never offers to remove it.
-2. **Keep the pinned downloads current.** Dependabot reads only the Actions and Compose files, not
-   `src/dependencies.json` (Telegraf, InfluxDB, Grafana, the HWiNFO plugin, PresentMon, Gitleaks).
-   The weekly **Security** workflow already reports known vulnerabilities, changed downloads and
-   newer upstream releases ([security scanning](security-scanning.md)). Left: proposing an update
-   as a pull request (hash verified; never merged automatically).
-3. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+   never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
+5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
+   vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
+   releases. Left: a decision on the HWiNFO plugin (built with Go 1.19; see
+   [security scanning](security-scanning.md)), and proposing pin updates as pull requests (hash
+   verified, never merged automatically).
+6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-4. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
-   ([tray design](tray-design.md)) proven on real Windows (server authentication, explicit pipe
-   rights, fail-closed impersonation) before any database action goes through it. It would also
-   remove the UAC prompt for pausing.
-5. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+7. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+   ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
+   rights, fail-closed impersonation, and authorization of each request against the configured
+   tray user. Its scope does not grow (no database action, no settings change) until those are
+   proven by tests and a review. It would also remove the UAC prompt for pausing.
+8. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -40,21 +62,19 @@ Agreed, not scheduled. Roughly in this order:
   `scripts\New-GrafanaAlerts.ps1` exist but are never installed; an optional contact point such as
   a Home Assistant webhook; "HWiNFO data stopped" left out with HWiNFO Free. Then the remaining
   proposed alerts (R2-8.3).
-- **A documented reset for a forgotten local Grafana `admin` password.** `-GrafanaAdminPassword`
-  applies only at Grafana's first start; a tested procedure (or an installer switch) is missing.
-- **FPS impact of collection** measured on a real PC during a game (R2-13; overhead without a game
-  is in [performance](performance.md)).
 - **Several PCs on one dashboard** (R2-10): per-host intervals, thresholds and system drives; no
   dashboard regression when a host is added.
 - **Finish the partial review items** (details in [history](roadmap-history.md#second-review-2026-12-08)):
-  manifest and journal edge cases (R2-3.2), full service restore on rollback (R2-3.3), persisting
-  every option (R2-3.5), links and ownership checks in privileged file operations (R2-4.1, R2-4.2),
-  benchmarks on multi-GPU PCs (R2-6.2).
+  persisting every option (R2-3.5), benchmarks on multi-GPU PCs (R2-6.2). The privileged-file and
+  recovery items are in Next up.
+- **Low-risk independent fixes**, each its own small pull request: per-PC dashboard UIDs that
+  could collide (below); the public `setup\output\telegraf.conf` naming the InfluxDB address and
+  user (move it to the admin-only data folder); the **Telemetry coverage** stat across PCs with
+  different intervals.
 - **From the review of the diagnostics export** (2026-12-11; not reproduced, low severity):
   per-PC dashboard UIDs could collide for two PC names that differ only in characters outside
   a-z, 0-9 and `-` (check for a UID owned by another host before writing); an upgrade killed while
-  swapping the setup folder can leave a newer setup folder than the installed version (make its
-  recovery manifest-driven, as the PresentMon copy is); the public `setup\output\telegraf.conf`
+  swapping the setup folder (now in Next up, item 2); the public `setup\output\telegraf.conf`
   names the InfluxDB address and user name (no password).
 - **Exact ACL checks:** `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries
   as write access (their mask includes `Modify`): stricter than needed, not unsafe.

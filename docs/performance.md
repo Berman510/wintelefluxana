@@ -69,7 +69,7 @@ The event log input is event-driven: it costs nothing until an event arrives.
    ```
 
    Divide `% Processor Time` by the number of logical processors to get "% of the whole CPU".
-3. Repeat with the service stopped (`Stop-Service wintelefluxana-telegraf`) and compare the game's average and 1% low FPS from a [benchmark session](benchmarks.md) to see whether collection affects frame rates measurably. Use exact sessions ([frame capture](benchmarks.md#setting-up-frame-capture)): sampled FPS comes from HWiNFO through the service, so a sampled session has no FPS while it is stopped.
+3. Whether collection changes frame rates: follow the [gaming overhead protocol](overhead-protocol.md) (an independent frame capture, alternated runs with and without each part, warm-up and shader compilation accounted for). It has not been run yet, so no FPS impact, or absence of one, is claimed here.
 4. Buffer memory: stop InfluxDB (or block it with the firewall) for 5 minutes and watch Telegraf's private working set grow; the **Output buffer fill** panel shows how full the buffer is. Record working set at 0% and at the maximum fill reached.
 5. Note: Windows and HWiNFO versions, HWiNFO polling period, `-HwinfoInterval`, number of HWiNFO readings (`hardware-profile.json`), `-DiskBuffer`.
 
