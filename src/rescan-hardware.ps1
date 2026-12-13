@@ -88,7 +88,7 @@ try {
     $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $outputDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
         PresentMon = [bool](& $get 'presentMon' $false); FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
-        HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
+        Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
     if ($perPc) { $dashArgs.HostName = [Net.Dns]::GetHostName() }
     $files = New-WtfDashboardSet @dashArgs
     $update = if ($DashboardUpdate -eq 'Ask' -and -not (Test-TuiAvailable)) { 'Copy' } else { $DashboardUpdate }

@@ -40,7 +40,10 @@ a purple region on the dashboard from start to end.
 ![Benchmark sessions table: a 10-minute session named Benchmark with 136 FPS sampled average and 99.7 sampled 1% low, no frame capture, GPU max 75 degrees and 374 W average; and a 2-minute Span test](images/benchmark-sessions.png)
 
 The dashboard's **Benchmark sessions** table. Without frame capture the exact columns read
-`no capture`; the sampled ones come from HWiNFO.
+`no capture`; the sampled ones come from HWiNFO. **Start** reads `not recorded` for runs saved
+before 1.7.2 (the 2-minute run above, empty in this 1.12.1 picture): they stored only the end and
+the duration. `Stop-Benchmark.ps1 -Id <session> -Resync` sends a run's stored result again, with
+its start, if the session is still in the benchmark folder.
 
 ![Gaming row from 17:15 to 18:45 with two purple regions, a short test around 17:30 and the 10-minute session from 18:24 to 18:34, over the FPS, frame time and CPU-bound vs GPU-bound graphs](images/benchmark-regions.png)
 

@@ -19,12 +19,13 @@ param(
     [Parameter(Mandatory)][string]$OutFile,
     [string]$Title = 'wintelefluxana: All PCs',
     [string]$Uid = 'wintelefluxana-overview',
-    [string]$Datasource = 'PC Metrics'
+    [string]$Datasource = 'PC Metrics',
+    [double[]]$IntervalSeconds = @(10, 1)   # this install's Telegraf and HWiNFO intervals: where graph lines break
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
-Initialize-DashboardKit -NoPrune      # only readings every PC has: nothing to prune
+Initialize-DashboardKit -NoPrune -IntervalSeconds $IntervalSeconds     # only readings every PC has: nothing to prune
 
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF

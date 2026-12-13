@@ -524,3 +524,132 @@ Describe 'The organization''s home dashboard after the shared one is replaced' {
         Move-GrafanaHomeDashboard (New-TestConnection) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Gaps in the history: graph lines break where nothing was measured' {
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
+        $script:Fixture = Join-Path $script:Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'
+        function Get-AllPanel([string]$Path) {
+            @((Get-Content $Path -Raw | ConvertFrom-Json).panels | ForEach-Object { $_; if ($_.PSObject.Properties['panels']) { $_.panels } })
+        }
+        function New-TestDashboard([hashtable]$Arguments = @{}) {
+            $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-gap-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+            try {
+                & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:Fixture -OutFile "$dir\d.json" -PresentMon @Arguments 6>$null | Out-Null
+                Get-AllPanel "$dir\d.json"
+            } finally { Remove-Item $dir -Recurse -Force }
+        }
+        # Grafana's rule for spanNulls as a number (nullToUndefThreshold in @grafana/ui, the same in 10 to 13): a run of
+        # nulls is bridged only when the points on either side are less than the threshold apart. Ported here to show
+        # what the threshold does to the series InfluxDB returns for GROUP BY time(...) fill(null).
+        function Get-DrawnSegment([double[]]$Time, [object[]]$Value, [long]$ThresholdMs) {
+            $v = [object[]]$Value.Clone(); $prev = $null; $nullAt = $null
+            for ($i = 0; $i -lt $v.Count; $i++) {
+                if ($null -eq $v[$i]) { if ($null -eq $nullAt) { $nullAt = $i } }
+                else {
+                    if ($null -ne $nullAt -and $null -ne $prev -and ($Time[$i] - $prev) -lt $ThresholdMs) { for ($j = $nullAt; $j -lt $i; $j++) { $v[$j] = 'bridged' } }
+                    $nullAt = $null; $prev = $Time[$i]
+                }
+            }
+            # Segments: runs of points the line joins (a value, or a bridged null).
+            $segments = New-Object System.Collections.Generic.List[object]; $cur = $null
+            for ($i = 0; $i -lt $v.Count; $i++) {
+                if ($null -eq $v[$i]) { if ($cur) { $segments.Add($cur); $cur = $null } }
+                elseif ($v[$i] -ne 'bridged') { if (-not $cur) { $cur = [pscustomobject]@{ From = $Time[$i]; To = $Time[$i] } } else { $cur.To = $Time[$i] } }
+            }
+            if ($cur) { $segments.Add($cur) }
+            , $segments.ToArray()
+        }
+        # One hour of 10-second buckets (fill(null)), values 50, with the given stretches (seconds from the start) empty.
+        function New-Bucket([object[]]$Empty = @(), [int[]]$ZeroAt = @(), [int]$Step = 10, [int]$Length = 3600) {
+            $t = @(); $v = @()
+            for ($s = 0; $s -lt $Length; $s += $Step) {
+                $t += [double]($s * 1000)
+                $missing = @($Empty | Where-Object { $s -ge $_[0] -and $s -lt $_[1] }).Count
+                $v += $(if ($missing) { $null } elseif ($s -in $ZeroAt) { 0.0 } else { 50.0 })
+            }
+            [pscustomobject]@{ Time = [double[]]$t; Value = [object[]]$v }
+        }
+    }
+    It 'bridges up to three collection intervals, at least 2 minutes' {
+        Get-GraphGapMs | Should -Be 120000
+        Get-GraphGapMs -IntervalSeconds 10, 1 | Should -Be 120000
+        Get-GraphGapMs -IntervalSeconds 0.5 | Should -Be 120000
+        Get-GraphGapMs -IntervalSeconds 60, 1 | Should -Be 180000
+        Get-GraphGapMs -IntervalSeconds 10, 120 | Should -Be 360000 -Because 'the slowest interval decides'
+    }
+    It 'reads collection intervals as install.ps1 accepts them' {
+        ConvertTo-IntervalSecond '500ms' | Should -Be 0.5
+        ConvertTo-IntervalSecond '10s' | Should -Be 10
+        ConvertTo-IntervalSecond '2m' | Should -Be 120
+        { ConvertTo-IntervalSecond '1h' } | Should -Throw '*Not an interval*'
+    }
+    It 'gives every graph a gap threshold instead of joining across any gap (the default before 1.12.3)' {
+        $ts = @(New-TestDashboard | Where-Object type -eq 'timeseries')
+        $ts.Count | Should -BeGreaterThan 20
+        foreach ($p in $ts) {
+            $span = $p.fieldConfig.defaults.custom.spanNulls
+            $span -is [bool] | Should -BeFalse -Because "$($p.title) must not join across every gap"
+            [long]$span | Should -BeIn @(120000, 15000) -Because $p.title     # [int] in Windows PowerShell's JSON, [long] in 7
+            $p.fieldConfig.defaults.custom.insertNulls | Should -BeFalse -Because "$($p.title): only intervals with no sample break the line"
+        }
+        @($ts | Where-Object { $_.fieldConfig.defaults.custom.spanNulls -eq 15000 }).title | Should -Be @('FPS (per game, sampled)', 'Frame time & pacing (per game, worst per interval)', 'CPU-bound vs GPU-bound (per game)')
+    }
+    It 'follows the install''s collection intervals' {
+        $ts = @(New-TestDashboard @{ CollectionIntervalSeconds = 60; HwinfoInterval = '10s' } | Where-Object type -eq 'timeseries')
+        @($ts.fieldConfig.defaults.custom.spanNulls | Select-Object -Unique | Sort-Object) | Should -Be @(30000, 180000)
+    }
+    It 'never fills an interval with no sample with a value nobody measured' {
+        $q = @(New-TestDashboard | Where-Object type -eq 'timeseries' | ForEach-Object { $_.targets.query })
+        $q.Count | Should -BeGreaterThan 20
+        @($q | Where-Object { $_ -match 'fill\((none|previous|linear)\)' }) | Should -BeNullOrEmpty -Because 'fill(none) gives Grafana no null to break at, previous and linear invent values'
+        @($q | Where-Object { $_ -match 'fill\(\d' -and $_ -notmatch '^SELECT (count|sum)\(' }) | Should -BeNullOrEmpty -Because 'a 0 is only right for a count of what arrived'
+        @($q | Where-Object { $_ -match 'GROUP BY time\(' -and $_ -notmatch 'fill\(' }) | Should -BeNullOrEmpty -Because 'InfluxQL fills with null by default, but say so'
+    }
+    It 'passes the install''s interval to the dashboards, the overview and the coverage stat' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Dashboards.psm1') -Force
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-gapset-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        try {
+            $null = New-WtfDashboardSet -ProfilePath $script:Fixture -OutputDir $dir -HostName 'TEST-PC' -Interval '1m' -CaseDisplay None 6>$null
+            $main = Get-AllPanel "$dir\dashboard.json"
+            @($main | Where-Object type -eq 'timeseries' | ForEach-Object { $_.fieldConfig.defaults.custom.spanNulls } | Select-Object -Unique) | Should -Contain 180000
+            ($main | Where-Object id -eq 1003).targets[0].query | Should -Match 'count\("System_Up_Time"\) \* 60 \* 100000'
+            @(Get-AllPanel "$dir\overview.json" | Where-Object type -eq 'timeseries' | ForEach-Object { $_.fieldConfig.defaults.custom.spanNulls } | Select-Object -Unique) | Should -Be @(180000)
+        } finally { Remove-Item $dir -Recurse -Force }
+    }
+    It 'draws <Case> as the data says' -TestCases @(
+        @{ Case = 'a steady series as one line'; Empty = @(); Segments = 1 }
+        @{ Case = 'a zero reading as a measured value, not a gap'; Empty = @(); Zero = @(600, 610); Segments = 1 }
+        @{ Case = 'one or two missed samples bridged'; Empty = @(, @(600, 620)); Segments = 1 }
+        @{ Case = 'a sampling hiccup of 90 s bridged'; Empty = @(, @(600, 690)); Segments = 1 }
+        @{ Case = 'paused collection (5 min) as a gap'; Empty = @(, @(600, 900)); Segments = 2 }
+        @{ Case = 'the PC asleep (20 min) as a gap'; Empty = @(, @(1200, 2400)); Segments = 2 }
+        @{ Case = 'a restart (3 min without data) as a gap'; Empty = @(, @(1800, 1980)); Segments = 2 }
+        @{ Case = 'an InfluxDB outage beyond the buffer, then a pause'; Empty = @(@(600, 1500), @(2400, 2700)); Segments = 3 }
+    ) {
+        param($Case, $Empty, $Zero, $Segments)
+        $b = New-Bucket -Empty $Empty -ZeroAt $(if ($Zero) { $Zero } else { @() })
+        $drawn = Get-DrawnSegment $b.Time $b.Value (Get-GraphGapMs -IntervalSeconds 10, 1)
+        $drawn.Count | Should -Be $Segments
+        foreach ($e in $Empty) {
+            if (($e[1] - $e[0]) * 1000 + 10000 -ge 120000) {
+                @($drawn | Where-Object { $_.From -lt $e[0] * 1000 -and $_.To -ge $e[1] * 1000 }) | Should -BeNullOrEmpty -Because "nothing was measured from $($e[0]) s to $($e[1]) s"
+            }
+        }
+        if ($Zero) { $b.Value[60] | Should -Be 0 -Because 'a zero is a value' }
+    }
+    It 'joins every point when zoomed out, where an interval is longer than the threshold' {
+        # 30 days at 30-minute intervals (what Grafana asks for when zoomed out): every interval had samples.
+        $b = New-Bucket -Step 1800 -Length (30 * 86400)
+        (Get-DrawnSegment $b.Time $b.Value (Get-GraphGapMs -IntervalSeconds 10, 1)).Count | Should -Be 1
+        # A night off breaks it even at that zoom: whole intervals without a sample.
+        $b = New-Bucket -Step 1800 -Length (30 * 86400) -Empty @(, @(86400, 115200))
+        (Get-DrawnSegment $b.Time $b.Value (Get-GraphGapMs -IntervalSeconds 10, 1)).Count | Should -Be 2
+    }
+    It 'labels a benchmark start that was never recorded instead of leaving it empty' {
+        $t = New-TestDashboard | Where-Object id -eq 803
+        $start = $t.fieldConfig.overrides | Where-Object { $_.matcher.options -eq 'Start' }
+        ($start.properties | Where-Object id -eq 'noValue').value | Should -Be 'not recorded'
+        $t.description | Should -Match 'before 1\.7\.2'
+    }
+}

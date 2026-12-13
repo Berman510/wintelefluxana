@@ -39,14 +39,16 @@ param(
     [switch]$PresentMon,     # keep the gaming panels even if no profile has PresentMon data
     [switch]$FrameCapture,   # benchmarks capture every frame (install.ps1 -FrameCapture): add the exact FPS and frame-time columns
     [string]$Datasource = 'PC Metrics',   # Grafana datasource selected by default in the InfluxDB dropdown
-    [ValidateRange(1, 3600)][int]$CollectionIntervalSeconds = 10,   # Telegraf [agent] interval, for the telemetry-coverage stat
+    [ValidateRange(0.001, 3600)][double]$CollectionIntervalSeconds = 10,   # Telegraf [agent] interval (install.ps1 -Interval): telemetry coverage, where graph lines break
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s'  # HWiNFO polling interval (install.ps1 -HwinfoInterval): time played per game
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 $Profiles = @($ProfilePath | ForEach-Object { Read-HardwareProfile -Path $_ })
-Initialize-DashboardKit -Readings @($Profiles | ForEach-Object { $_.Readings }) -NoPrune:$NoPrune
+$hwiv = ConvertTo-IntervalSecond $HwinfoInterval
+# Graph lines break where no sample arrived for three collection intervals (PC off or asleep, paused, outages).
+Initialize-DashboardKit -Readings @($Profiles | ForEach-Object { $_.Readings }) -NoPrune:$NoPrune -IntervalSeconds $CollectionIntervalSeconds, $hwiv
 $Readings = @($Profiles | ForEach-Object { $_.Readings })
 function AnyProfile([scriptblock]$test) { $NoPrune -or [bool]($Profiles | Where-Object $test | Select-Object -First 1) }
 function Has($sel, [string]$rx, [string]$field) { Test-HasReading $sel $rx $field }
@@ -221,7 +223,6 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 ) 'amp' 'green:0,orange:8.5,red:9.2' 'lastNotNull' 'n/a'
 
 # ======================================================================== 2. GAMING
-$hwiv = if ($HwinfoInterval -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($HwinfoInterval -match '^(\d+)s$') { [double]$Matches[1] } else { 60 * [double]($HwinfoInterval -replace 'm$', '') }
 $fpsCol = { param($n) Ov 'byName' $n @{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } } }
 TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (an estimate: the number of samples times the interval, $HwinfoInterval; gaps in HWiNFO's data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
     Q "SELECT count(""other"") * $hwiv / 60 AS ""Played (est. min)"", mean(""other"") AS ""FPS avg"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
@@ -234,7 +235,9 @@ TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in t
     [ordered]@{ id = 'merge'; options = [ordered]@{} }
     [ordered]@{ id = 'organize'; options = [ordered]@{ excludeByName = [ordered]@{ Time = $true }; indexByName = [ordered]@{ sensorName = 0; 'Played (est. min)' = 1; 'FPS avg' = 2; '1% low FPS' = 3 } } }
     [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'Played (est. min)'; desc = $true }) } })
-$gameTs = TSCustom 'line' 10 'none' 15000 'auto'
+# Games: a line breaks after 15 s without frames (loading, menus, alt-tab), or three HWiNFO intervals if longer.
+$gameGap = [long][math]::Max(15000, 3000 * $hwiv)
+$gameTs = TSCustom 'line' 10 'none' $gameGap 'auto'
 TS 201 'FPS (per game, sampled)' 'HWiNFO PresentMon framerate per game (each point is HWiNFO''s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO''s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^Framerate Presented \(avg\)$|^Framerate Presented \(1% low\)$|^Framerate Presented \(0\.1% low\)$|^Framerate Displayed \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
 ) 'suffix: FPS' 0 $null 'green:0' @() $gameTs
@@ -243,7 +246,7 @@ TS 202 'Frame time & pacing (per game, worst per interval)' 'Frame time in ms (l
 ) 'ms' 0 $null 'green:0' @() $gameTs
 TS 203 'CPU-bound vs GPU-bound (per game)' 'PresentMon per-frame timings (averaged by HWiNFO). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^CPU Busy \(avg\)$|^GPU Busy \(avg\)$|^CPU Wait \(avg\)$|^GPU Wait \(avg\)$|^Frame Time Presented \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
-) 'ms' 0 $null 'green:0' @() (TSCustom 'line' 0 'none' 15000 'auto')
+) 'ms' 0 $null 'green:0' @() (TSCustom 'line' 0 'none' $gameGap 'auto')
 
 # ======================================================================== 3. GPU
 TS 301 'GPU temperatures' 'Core, hot spot and memory-junction temperature (peak per interval). Dashed red: the temperature at which the driver starts slowing the GPU (nvidia-smi), when reported. Hot spot more than ~20 C above core suggests poor paste/mount.' @(
@@ -507,6 +510,8 @@ $bmCols = @(
 $bmOv = @((Ov 'byRegexp' '.*' @{ 'custom.wrapHeaderText' = $true })) + @(foreach ($c in $bmCols) {
     $p = @{ 'custom.width' = $c[2] }
     if ($c[1] -in 'Start', 'End') { $p.unit = 'dateTimeAsIso'; $p['custom.align'] = 'left' }
+    # Results written before 1.7.2 have no start_ms: say so instead of leaving the cell empty (Duration still has it).
+    if ($c[1] -eq 'Start') { $p.noValue = 'not recorded' }
     if ($c[1] -eq 'Duration') { $p.unit = 's'; $p.decimals = 0 }
     if ($c.Count -ge 4) { $p.noValue = 'no capture' }
     Ov 'byName' $c[1] $p
@@ -516,7 +521,7 @@ $bmSelect = (@($bmCols | Where-Object { $_[0] } | ForEach-Object { """$($_[0])""
 $bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO, one per second. ' +
     $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
       else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
-    'Differences of 1-3% are normal run-to-run noise. Details and comparisons: Compare-Benchmark.ps1.'
+    'Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
 TableP 803 'Benchmark sessions' $bmDesc @(
     Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
 ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
