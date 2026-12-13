@@ -135,6 +135,25 @@ Describe 'Each check catches what it is for' {
         Edit-Content { param($c) $c.docs += [pscustomobject]@{ path = 'src/install.ps1'; title = 'x' } }
         Get-Problem | Should -Match 'docs: src/install\.ps1 is not an exportable tracked doc'
     }
+    It 'reports a website link to anything but the docs or this repository' {
+        Edit-Content { param($c) $c.roadmap.next[0].text = 'See [the site](/get-started.html#upgrade).' }
+        Get-Problem | Should -Match 'roadmap\.next\[0\]: link target /get-started\.html#upgrade is not a doc or this repository'
+    }
+    It 'reports a website link to a docs heading that does not exist' {
+        Edit-Content { param($c) $c.compatibility.pc[0].notes = 'See [setup](docs/installation.md#nowhere).' }
+        Get-Problem | Should -Match 'compatibility\.pc\[0\]\.notes: docs/installation\.md#nowhere has no heading'
+    }
+    It 'accepts bold, code and links to docs and this repository' {
+        Edit-Content { param($c) $c.roadmap.later[0].text = '**Bold** and `code`, [docs](docs/installation.md#uninstall) and [repo](https://github.com/Berman510/wintelefluxana/releases).' }
+        Get-Problem | Should -BeNullOrEmpty
+    }
+    It 'reports stray markup, line breaks and raw HTML in website text' {
+        Edit-Content { param($c) $c.roadmap.recent[0].text = 'Half **bold'; $c.roadmap.recent[1].text = "two`nlines"; $c.compatibility.stack[0].label = '<b>ok</b>' }
+        $p = Get-Problem
+        $p | Should -Match 'roadmap\.recent\[0\]: unbalanced or stray markup'
+        $p | Should -Match 'roadmap\.recent\[1\]: control or direction characters'
+        $p | Should -Match 'compatibility\.stack\[0\]\.label: raw HTML'
+    }
     It 'reports an id used twice' {
         Edit-Content { param($c) $c.commands[1].id = $c.commands[0].id }
         Get-Problem | Should -Match "commands: id 'one-liner' is used 2 times"
@@ -191,6 +210,7 @@ Describe 'Website content export' {
         $manifest.kind | Should -Be 'wintelefluxana-website-content'
         $manifest.appVersion | Should -Be '9.8.7'; $manifest.tag | Should -Be 'v9.8.7'
         $manifest.sourceCommit | Should -Be $commit
+        $manifest.contentRevision | Should -Be 0 -Because "a release tag is revision 0"
         $manifest.archive.name | Should -Be 'website-content-9.8.7.zip'
         $manifest.archive.sha256 | Should -Be $e1.Sha256
         $manifest.archive.bytes | Should -Be (Get-Item $e1.Zip).Length

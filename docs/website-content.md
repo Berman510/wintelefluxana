@@ -68,7 +68,7 @@ Shortened (most files and screenshots left out) from a local export of this bran
   "appVersion": "1.12.3",
   "tag": "v1.12.3",
   "sourceCommit": "fdd07ad2487bfd89325d34eaeccab2f6721a762c",
-  "contentRevision": 1,
+  "contentRevision": 0,
   "archive": {
     "name": "website-content-1.12.3.zip",
     "sha256": "b1e40c267f08368fb5f47b80a4ec902a6918f0ef502f5e1415d3e3291c7b0676",
@@ -148,8 +148,16 @@ schema 1). Sections:
 | `exitCodes` | installer exit codes worth explaining | quotes |
 | `capabilities` | feature cards: title, summary, `available` / `optional` / `planned`, docs link | quotes; links |
 | `verification` | what has been tested on real hardware and in CI | quotes of operations.md and performance.md |
+| `roadmap` | the website's roadmap lists: `recent`, `next` (priority order), `later`; one-line items `{text, source}` | quotes of roadmap.md; text rules below |
+| `compatibility` | the website's compatibility tables `pc`, `software`, `stack`: rows `{item, level, label, notes, source}`, `level` `ok` (tested), `partial` (automated tests, recorded or synthetic data) or `none` (untested or expected) | quotes of operations.md; text rules below |
 | `screenshots` | file, SHA-256, alt text, provenance, agent and owner review | the file's bytes hash to the recorded value |
 | `docs` | the docs the website may link to or render | tracked, allowed paths |
+
+Text in `roadmap` and `compatibility` is one line (no line breaks, control or direction characters),
+with inline `**bold**`, `` `code` `` and `[text](target)` only, where the target is
+`docs/<name>.md#anchor`, `README.md#anchor` (the heading must exist) or
+`https://github.com/Berman510/wintelefluxana/...`. No raw HTML, no stray `*`, `` ` ``, `[` or `]`.
+Labels have no links. Links point to docs, never to website pages: the website maps them.
 
 Every claim carries `source: { file, quote }`. The quote must appear in that file (whitespace and
 line wrapping aside), and the file must be a shipped doc or the code that implements it. A quote is
@@ -245,11 +253,14 @@ short CI jobs (including **Website content**) and reaches the website with the n
 Fixes that should not wait for a release are rare (a wrong requirement, a broken command); for
 them, release a PATCH version as usual.
 
-Phase 2 (proposed, needs agreement from the owner and the website repository): a manually started
-workflow publishes `website-vX.Y.Z-rN`, a content-only, non-latest release with the same three
-assets and `contentRevision` N, allowed only when nothing under `src/` differs from `vX.Y.Z`.
-The website would then accept the highest content revision for the current application version.
-The manifest's `contentRevision` field is already there for it, so the contract does not change.
+Phase 2 (proposed, needs the owner's agreement; the website repository already accepts it): a
+manually started job in the release workflow publishes `website-vX.Y.Z-rN` as a **prerelease**
+(so it never becomes latest) with the same three asset names (`website-content-X.Y.Z.*`),
+`appVersion` X.Y.Z, `tag` vX.Y.Z and `contentRevision` N. It is allowed only when nothing under
+`src/` differs from `vX.Y.Z` and the commit descends from `vX.Y.Z`. Its assets get the same build
+provenance attestation from `release.yml`, so the website's verification does not change. The
+website takes the highest N for the latest stable release. At a release tag `contentRevision` is 0
+(phase 1 exports set it to 0 too).
 
 ## Migration
 

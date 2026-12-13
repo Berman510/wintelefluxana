@@ -5,10 +5,17 @@
   "description": "Product facts the website shows, owned by the application repository. Every claim quotes the doc or code it comes from; tools/WebsiteContent.psm1 checks each quote, default, command, menu name and pinned version against the repository. Versions, download URLs and pinned components are not stored here: the export derives them (derived.json).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "product", "requirements", "thirdParty", "platforms", "installPaths", "commands", "defaults", "uninstallOptions", "trayMenu", "exitCodes", "capabilities", "verification", "screenshots", "docs"],
+  "required": ["schema", "product", "requirements", "thirdParty", "platforms", "installPaths", "commands", "defaults", "uninstallOptions", "trayMenu", "exitCodes", "capabilities", "verification", "roadmap", "compatibility", "screenshots", "docs"],
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "line": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "^[^\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$", "description": "One line of text: inline **bold**, `code` and [text](docs/x.md#anchor, README.md#anchor or https://github.com/Berman510/wintelefluxana/...) only." },
+    "roadmapList": { "type": "array", "minItems": 1, "maxItems": 40,
+      "items": { "type": "object", "additionalProperties": false, "required": ["text", "source"], "properties": { "text": { "$ref": "#/$defs/line" }, "source": { "$ref": "#/$defs/source" } } } },
+    "compatibilityList": { "type": "array", "minItems": 1, "maxItems": 60,
+      "items": { "type": "object", "additionalProperties": false, "required": ["item", "level", "label", "notes", "source"],
+        "properties": { "item": { "allOf": [ { "$ref": "#/$defs/line" }, { "maxLength": 200 } ] }, "level": { "enum": ["ok", "partial", "none"] },
+          "label": { "allOf": [ { "$ref": "#/$defs/line" }, { "maxLength": 60, "not": { "pattern": "\\]\\(" } } ] }, "notes": { "$ref": "#/$defs/line" }, "source": { "$ref": "#/$defs/source" } } } },
     "docLink": { "type": "string", "pattern": "^(README\\.md|docs/[A-Za-z0-9._-]+\\.md)(#[a-z0-9_-]+)?$" },
     "source": {
       "type": "object",
@@ -92,6 +99,16 @@
       "items": { "type": "object", "additionalProperties": false, "required": ["id", "claim", "realHardware", "ci", "source"],
         "properties": { "id": { "$ref": "#/$defs/id" }, "claim": { "type": "string" }, "realHardware": { "enum": ["tested", "partial", "not-tested"] }, "ci": { "type": "boolean" },
           "docs": { "$ref": "#/$defs/docLink" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "roadmap": {
+      "type": "object", "additionalProperties": false, "required": ["recent", "next", "later"],
+      "description": "Website roadmap lists: recently released, next up (priority order), later. Planned work says planned.",
+      "properties": { "recent": { "$ref": "#/$defs/roadmapList" }, "next": { "$ref": "#/$defs/roadmapList" }, "later": { "$ref": "#/$defs/roadmapList" } }
+    },
+    "compatibility": {
+      "type": "object", "additionalProperties": false, "required": ["pc", "software", "stack"],
+      "description": "Compatibility tables. level: ok = tested, partial = automated tests or recorded or synthetic data, none = untested or expected.",
+      "properties": { "pc": { "$ref": "#/$defs/compatibilityList" }, "software": { "$ref": "#/$defs/compatibilityList" }, "stack": { "$ref": "#/$defs/compatibilityList" } }
     },
     "screenshots": {
       "type": "array",

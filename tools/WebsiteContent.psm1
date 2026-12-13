@@ -16,6 +16,7 @@ $script:QuotableRx = '^(README\.md|docs/[^/]+\.md|src/[^/]+\.ps1|src/scripts/[^/
 $script:DocRx = '^(README\.md|LICENSE|docs/[^/]+\.md)$'
 $script:ImageRx = '^docs/images/[a-z0-9][a-z0-9-]*\.png$'
 $script:MaxFileBytes = 5MB
+$script:linkProblems = @()
 
 function Read-RepoText([string]$Repo, [string]$Path) {
     # Text with LF line ends, whatever the checkout's line-end setting: hashes do not depend on it.
@@ -139,6 +140,33 @@ function Test-WebsiteContent {
         if ($anchor -notin $anchors[$file]) { "docs link $ref`: no heading with that anchor" }
     }
 
+    # Website text (roadmap, compatibility): one line, balanced inline markup, links only to the released docs or this
+    # repository; docs links must reach a heading.
+    $lines = @()
+    foreach ($k in 'recent', 'next', 'later') { $i = 0; foreach ($r in @($c.roadmap.$k)) { $lines += , @("roadmap.$k[$i]", $r.text); $i++ } }
+    foreach ($k in 'pc', 'software', 'stack') { $i = 0; foreach ($r in @($c.compatibility.$k)) { foreach ($f in 'item', 'label', 'notes') { $lines += , @("compatibility.$k[$i].$f", $r.$f) }; $i++ } }
+    foreach ($l in $lines) {
+        $where, $text = $l
+        if ("$text" -match '[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]') { "${where}: control or direction characters"; continue }
+        if ("$text" -match '<[A-Za-z/!]') { "${where}: raw HTML is not rendered" }
+        $plain = [regex]::Replace("$text", '\[([^\[\]]+)\]\(([^()\s]+)\)', {
+                param($m)
+                $target = $m.Groups[2].Value
+                if ($target -match '^https://github\.com/Berman510/wintelefluxana(/|$)') { return $m.Groups[1].Value }
+                if ($target -notmatch '^(README\.md|docs/[A-Za-z0-9._-]+\.md)(#[a-z0-9_-]+)?$') { $script:linkProblems += "${where}: link target $target is not a doc or this repository" ; return '' }
+                $file, $anchor = $target.Split('#', 2)
+                if (-not $tracked.ContainsKey($file)) { $script:linkProblems += "${where}: link to missing $file"; return '' }
+                if ($anchor) {
+                    $heads = @((Read-RepoText $Repo $file).Split("`n") | Where-Object { $_ -match '^#{1,6} ' } | ForEach-Object { Get-GitHubAnchor ($_ -replace '^#{1,6} ', '') })
+                    if ($anchor -notin $heads) { $script:linkProblems += "${where}: $target has no heading with that anchor" }
+                }
+                $m.Groups[1].Value
+            })
+        $plain = ($plain -replace '\*\*[^*]+\*\*', '' -replace '`[^`]+`', '')
+        if ($plain -match '[*`\[\]]') { "${where}: unbalanced or stray markup (* ` [ ])" }
+    }
+    if ($script:linkProblems) { $script:linkProblems; $script:linkProblems = @() }
+
     # Defaults: the documented value is the parameter's default in the script.
     $params = @{}
     foreach ($d in @($c.defaults | Where-Object { $_ })) {
@@ -204,7 +232,7 @@ function Export-WebsiteContent {
     Refuses to export when Test-WebsiteContent finds a problem. Returns the paths.
     #>
     param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$OutDir, [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-        [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit, [ValidateRange(1, 999)][int]$ContentRevision = 1)
+        [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit, [ValidateRange(0, 999)][int]$ContentRevision = 0)
     $Repo = [IO.Path]::GetFullPath($Repo)
     $problems = @(Test-WebsiteContent -Repo $Repo)
     if ($problems.Count) { throw "Website content is inconsistent:`n - $($problems -join "`n - ")" }
