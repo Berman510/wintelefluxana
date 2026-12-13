@@ -44,7 +44,7 @@ jobs:
           fi
           files=$(git diff --name-only "$BASE" HEAD)
           echo "$files"
-          code=$(echo "$files" | grep -Ev '\.md$|^docs/images/[^/]+\.png$|^LICENSE$|^\.github/workflows/wiki\.yml$' | grep -c . || true)
+          code=$(echo "$files" | grep -Ev '\.md$|^docs/images/[^/]+\.png$|^website/[^/]+\.json$|^LICENSE$|^\.github/workflows/wiki\.yml$' | grep -c . || true)
           if [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; echo "Docs-only change: the long jobs are skipped"; fi
 
   version:
@@ -83,6 +83,26 @@ jobs:
           persist-credentials: false
       - name: Unit tests
         run: python3 -W error -m unittest discover -s tools/traffic -v
+
+  website-content:
+    name: Website content
+    # Always runs (also for docs-only changes): website/content.json quotes the docs, so a doc edit can break a claim.
+    # Checks the schema and every quote, default, command parameter, menu name, wizard choice, pinned version and
+    # screenshot hash against this tree (docs/website-content.md). No network, no credentials.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Content agrees with the docs and code
+        shell: pwsh
+        run: |
+          Import-Module ./tools/WebsiteContent.psm1
+          $p = @(Test-WebsiteContent -Repo . -Schema)
+          foreach ($x in $p) { Write-Output "::error file=website/content.json::$x" }
+          if ($p.Count) { exit 1 }
+          Write-Output 'website/content.json agrees with this tree.'
 
   security-inventory:
     name: Pinned components inventory
@@ -311,6 +331,7 @@ jobs:
           name: release-checksum
           path: |
             dist/wintelefluxana-*.zip.sha256
+            dist/website-content-*.zip.sha256
             dist/tested-tree.txt
           if-no-files-found: error
       - name: Keep the extracted package and generated config for the secret scan

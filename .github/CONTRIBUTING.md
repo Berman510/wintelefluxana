@@ -34,6 +34,7 @@ More in [docs/development.md](../docs/development.md).
 - Installer changes must keep `-WhatIf` side-effect free and never touch services, files or tasks the manifest doesn't record.
 - Dependency updates: see [updating a dependency](../docs/development.md#updating-a-dependency).
 - Update `docs/` and [docs/roadmap.md](../docs/roadmap.md) in the same PR.
+- A change users can see (a feature, default, parameter, menu name, requirement or compatibility claim) also updates [`website/content.json`](../website/content.json), the facts the project website shows, in the same PR: the **Website content** check fails when a claim no longer matches the docs or code. Internal fixes need no content change. See [website content](../docs/website-content.md).
 
 `master` only changes through pull requests with green CI (squash-merged). To release your change, bump `src/VERSION` in the PR ([semver](https://semver.org): PATCH for fixes, MINOR for features, MAJOR when existing setups need action); the merge then publishes that version. Without a bump the change ships with the next release. Details: [branches, pull requests and versions](../docs/development.md#branches-pull-requests-and-versions).
 

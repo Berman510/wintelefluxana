@@ -16,7 +16,9 @@ Correctness and lifecycle first (product readiness checkpoint, 2026-12-12): what
 upgrade or uninstall does to someone's PC, and whether the history shows what was measured, comes
 before new features. Done so far: selective uninstall ownership (1.12.2), graph gaps and the
 benchmark Start column (1.12.3), and a weekly check of the pinned components for known
-vulnerabilities ([security scanning](security-scanning.md)).
+vulnerabilities ([security scanning](security-scanning.md)). In review: the
+[website content](website-content.md) contract, so the website takes product facts from each
+release instead of a hand-kept copy (first published with 1.13.0).
 
 1. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
    `-GrafanaAdminPassword` applies only at Grafana's first start. A documented procedure (Grafana's
@@ -37,22 +39,26 @@ vulnerabilities ([security scanning](security-scanning.md)).
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
-5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
+5. **Tray for all users or only this user** (1.13.0, added 2026-12-12). Install and upgrade ask
+   whether the tray icon starts for everyone who signs in to this PC or only for the current user
+   (today's behaviour, the default). All users needs administrator rights, which setup already
+   has; uninstall removes whichever was chosen.
+6. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
    vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
    releases. Left: a decision on the HWiNFO plugin (built with Go 1.19; see
    [security scanning](security-scanning.md)), and proposing pin updates as pull requests (hash
    verified, never merged automatically).
-6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-7. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-8. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+9. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Berman510/wintelefluxana/website/content.schema.json",
+  "title": "wintelefluxana website content, schema 1",
+  "description": "Product facts the website shows, owned by the application repository. Every claim quotes the doc or code it comes from; tools/WebsiteContent.psm1 checks each quote, default, command, menu name and pinned version against the repository. Versions, download URLs and pinned components are not stored here: the export derives them (derived.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "product", "requirements", "thirdParty", "platforms", "installPaths", "commands", "defaults", "uninstallOptions", "trayMenu", "exitCodes", "capabilities", "verification", "roadmap", "compatibility", "screenshots", "docs"],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "line": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "^[^\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$", "description": "One line of text: inline **bold**, `code` and [text](docs/x.md#anchor, README.md#anchor or https://github.com/Berman510/wintelefluxana/...) only." },
+    "roadmapList": { "type": "array", "minItems": 1, "maxItems": 40,
+      "items": { "type": "object", "additionalProperties": false, "required": ["text", "source"], "properties": { "text": { "$ref": "#/$defs/line" }, "source": { "$ref": "#/$defs/source" } } } },
+    "compatibilityList": { "type": "array", "minItems": 1, "maxItems": 60,
+      "items": { "type": "object", "additionalProperties": false, "required": ["item", "level", "label", "notes", "source"],
+        "properties": { "item": { "allOf": [ { "$ref": "#/$defs/line" }, { "maxLength": 200 } ] }, "level": { "enum": ["ok", "partial", "none"] },
+          "label": { "allOf": [ { "$ref": "#/$defs/line" }, { "maxLength": 60, "not": { "pattern": "\\]\\(" } } ] }, "notes": { "$ref": "#/$defs/line" }, "source": { "$ref": "#/$defs/source" } } } },
+    "docLink": { "type": "string", "pattern": "^(README\\.md|docs/[A-Za-z0-9._-]+\\.md)(#[a-z0-9_-]+)?$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "quote"],
+      "properties": {
+        "file": { "type": "string" },
+        "quote": { "type": "string", "minLength": 3, "maxLength": 1000 }
+      }
+    }
+  },
+  "properties": {
+    "schema": { "const": 1 },
+    "product": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "packageName", "repository", "license", "tagline", "summary", "source"],
+      "properties": {
+        "name": { "type": "string" }, "packageName": { "type": "string" }, "repository": { "type": "string", "format": "uri" },
+        "license": { "type": "string" }, "tagline": { "$ref": "#/$defs/text" }, "summary": { "$ref": "#/$defs/text" }, "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "requirements": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "text", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "text": { "$ref": "#/$defs/text" }, "docs": { "$ref": "#/$defs/docLink" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "thirdParty": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "vendor", "required", "bundled", "licenseNote", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "name": { "type": "string" }, "vendor": { "type": "string" }, "required": { "type": "boolean" }, "bundled": { "type": "boolean" },
+          "freeLimitHours": { "type": "integer" }, "licenseNote": { "$ref": "#/$defs/text" }, "links": { "type": "array", "items": { "type": "string", "format": "uri" } }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "platforms": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "status", "text", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "name": { "type": "string" }, "status": { "enum": ["supported", "planned"] }, "text": { "$ref": "#/$defs/text" },
+          "pinned": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["dependency", "version"], "properties": { "dependency": { "type": "string" }, "version": { "type": "string" } } } },
+          "source": { "$ref": "#/$defs/source" } } }
+    },
+    "installPaths": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "wizardLabel", "wizardDescription", "recommended", "audience"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "wizardLabel": { "type": "string" }, "wizardDescription": { "type": "string" }, "recommended": { "type": "boolean" }, "audience": { "$ref": "#/$defs/text" } } }
+    },
+    "commands": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "purpose", "text", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "purpose": { "$ref": "#/$defs/text" }, "text": { "type": "string", "minLength": 1 }, "elevated": { "type": "boolean" },
+          "script": { "type": "string", "pattern": "^src/([a-z-]+|scripts/[A-Za-z-]+)\\.ps1$" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "defaults": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "setting", "value"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "setting": { "type": "string" }, "value": { "type": "string" },
+          "parameter": { "type": "string", "pattern": "^-[A-Za-z]+$" }, "script": { "type": "string" }, "source": { "$ref": "#/$defs/source" } },
+        "anyOf": [ { "required": ["parameter", "script"] }, { "required": ["source"] } ] }
+    },
+    "uninstallOptions": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "part", "default", "flag", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "part": { "type": "string" }, "default": { "enum": ["removed", "kept"] }, "flag": { "type": "string" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "trayMenu": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "label", "what"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "label": { "type": "string" }, "what": { "$ref": "#/$defs/text" }, "items": { "type": "array", "items": { "type": "string" } } } }
+    },
+    "exitCodes": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["code", "meaning", "source"],
+        "properties": { "code": { "type": "integer" }, "meaning": { "$ref": "#/$defs/text" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "capabilities": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "title", "summary", "status", "docs", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "title": { "type": "string" }, "summary": { "$ref": "#/$defs/text" }, "status": { "enum": ["available", "optional", "planned"] },
+          "docs": { "$ref": "#/$defs/docLink" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "verification": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "claim", "realHardware", "ci", "source"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "claim": { "type": "string" }, "realHardware": { "enum": ["tested", "partial", "not-tested"] }, "ci": { "type": "boolean" },
+          "docs": { "$ref": "#/$defs/docLink" }, "source": { "$ref": "#/$defs/source" } } }
+    },
+    "roadmap": {
+      "type": "object", "additionalProperties": false, "required": ["recent", "next", "later"],
+      "description": "Website roadmap lists: recently released, next up (priority order), later. Planned work says planned.",
+      "properties": { "recent": { "$ref": "#/$defs/roadmapList" }, "next": { "$ref": "#/$defs/roadmapList" }, "later": { "$ref": "#/$defs/roadmapList" } }
+    },
+    "compatibility": {
+      "type": "object", "additionalProperties": false, "required": ["pc", "software", "stack"],
+      "description": "Compatibility tables. level: ok = tested, partial = automated tests or recorded or synthetic data, none = untested or expected.",
+      "properties": { "pc": { "$ref": "#/$defs/compatibilityList" }, "software": { "$ref": "#/$defs/compatibilityList" }, "stack": { "$ref": "#/$defs/compatibilityList" } }
+    },
+    "screenshots": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["file", "sha256", "alt", "provenance", "review"],
+        "properties": {
+          "file": { "type": "string", "pattern": "^docs/images/[a-z0-9][a-z0-9-]*\\.png$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "alt": { "$ref": "#/$defs/text" },
+          "provenance": { "type": "object", "additionalProperties": false, "required": ["kind", "description"],
+            "properties": { "kind": { "enum": ["owner-live-dashboard", "test-data-dashboard", "terminal-capture"] }, "capturedWithVersion": { "type": "string" }, "description": { "$ref": "#/$defs/text" } } },
+          "review": { "type": "object", "additionalProperties": false, "required": ["agent", "owner"],
+            "properties": {
+              "agent": { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "enum": ["reviewed", "not-reviewed"] }, "date": { "type": "string" }, "notes": { "type": "string" } } },
+              "owner": { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "enum": ["approved", "pending"] }, "date": { "type": "string" } } } } } } }
+    },
+    "docs": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "additionalProperties": false, "required": ["path", "title"],
+        "properties": { "path": { "type": "string", "pattern": "^(README\\.md|LICENSE|docs/[A-Za-z0-9._-]+\\.md)$" }, "title": { "type": "string" } } }
+    }
+  }
+}

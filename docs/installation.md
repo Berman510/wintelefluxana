@@ -23,8 +23,9 @@
 
 ## Prerequisites
 
-HWiNFO is separate, proprietary software by REALiX and is never included in this project ([HWiNFO licensing](../README.md#hwinfo-licensing)); the installer can install and set it up for you, asking first ([how](#hwinfo-setup-by-the-installer)). InfluxDB and Grafana are best run on another machine,
-but `install.ps1 -Local` can install them on the PC itself.
+HWiNFO is separate, proprietary software by REALiX and is never included in this project ([HWiNFO licensing](../README.md#hwinfo-licensing)); the installer can install and set it up for you, asking first ([how](#hwinfo-setup-by-the-installer)). For a first install, let
+the installer put InfluxDB and Grafana on this PC (`install.ps1 -Local`, the wizard's recommended
+choice); if you already run them on another machine, send the data there instead.
 
 | Component | Requirement |
 |---|---|
@@ -734,7 +735,7 @@ Rainmeter, RTSS) often use it too. The installer records the uninstall entry tha
 installed HWiNFO. HWiNFO is offered for removal only while that entry, its folder and its version
 are unchanged: once HWiNFO was updated, reinstalled or moved, or it was recorded by 1.12.0 or
 1.12.1 (which did not record the entry), it is not offered, and the uninstaller says why. With
-`-RemoveHWiNFO` (or unchecked in the list), HWiNFO's own uninstaller opens through WinGet, last,
+`-RemoveHWiNFO` (or checked in the list), HWiNFO's own uninstaller opens through WinGet, last,
 after everything else; if HWiNFO is still installed afterwards (cancelled or failed), the
 uninstaller exits 1 and records it, so running it again with `-RemoveHWiNFO` retries. Without
 WinGet, remove it in **Settings > Apps > Installed apps**. Its settings, license and the INI backup are never touched;

@@ -114,16 +114,18 @@ if ($prev) { $b.PreviousTag = $prev.Tag }
 & (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
 $zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
 if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
-$names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json", 'get.ps1')
+$names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json", 'get.ps1',
+    "website-content-$version.zip", "website-content-$version.zip.sha256", "website-content-$version.manifest.json")
 $local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
 $zipHash = $local[$zip.Name]
+$webHash = $local["website-content-$version.zip"]
 
 # ------------------------------------------------------------------ 4. provenance: same bytes as the CI package job built and tested
 if (-not $SkipCiArtifactCheck) {
     $dl = Join-Path ([IO.Path]::GetTempPath()) "wtf-ci-$CiRunId"
     if (Test-Path $dl) { Remove-Item $dl -Recurse -Force }
     Invoke-Gh @('run', 'download', "$CiRunId", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
-    $bad = @(Test-ReleaseChecksum -ArtifactDir $dl -Version $version -ZipHash $zipHash)
+    $bad = @(Test-ReleaseChecksum -ArtifactDir $dl -Version $version -ZipHash $zipHash -WebsiteZipHash $webHash)
     if ($bad.Count) { throw "Not publishing: $($bad -join '; ')." }
     Write-Host "Rebuilt ZIP matches the CI-tested package: $zipHash"
 }

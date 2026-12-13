@@ -133,6 +133,14 @@ foreach ($k in @(@("`$ownVersion = ''", "`$ownVersion = '$Version'"), @("`$ownSh
 if ($get -match '[^\x00-\x7F]') { throw 'src\get.ps1 must be plain ASCII (it is run through irm | iex).' }
 [IO.File]::WriteAllText((Join-Path $OutDir 'get.ps1'), $get.Replace("`r`n", "`n"), $utf8)
 
+# ------------------------------------------------------------------ website content (docs/website-content.md)
+# website-content-<version>.zip: the product facts, docs and screenshots the website shows, checked against this
+# tree first (a claim that no longer matches the docs or code fails the build). Its bytes depend only on the tree
+# and version, like the package; its manifest names the commit, like the SBOM.
+Import-Module (Join-Path $PSScriptRoot 'WebsiteContent.psm1') -Force
+$web = Export-WebsiteContent -Repo $repo -OutDir $OutDir -Version $Version -Commit $commit
+Write-Host "Website content $(Split-Path -Leaf $web.Zip): SHA-256 $($web.Sha256)"
+
 # ------------------------------------------------------------------ SBOM (CycloneDX 1.5): third-party downloads
 # Dependency classes (CycloneDX scope + wintelefluxana:class): installed by every install (required),
 # only by -Local (optional), only by the tests (excluded: never on a user's PC), Docker Compose examples

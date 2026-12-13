@@ -37,7 +37,7 @@ function Get-ReleaseRequiredJob {
     @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
-        'Pinned components inventory')
+        'Pinned components inventory', 'Website content')
 }
 
 function Test-WorkflowPath([string]$Path, [string]$Expected) { $Path -eq $Expected -or $Path -like "$Expected@*" }
@@ -47,12 +47,19 @@ function Test-ReleaseChecksum {
     Compares the rebuilt ZIP's SHA-256 with the one in the CI run's release-checksum artifact (the
     package CI built and smoke-tested). Returns the problems; empty = the same bytes.
     #>
-    param([Parameter(Mandatory)][string]$ArtifactDir, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$ZipHash)
+    param([Parameter(Mandatory)][string]$ArtifactDir, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$ZipHash, [string]$WebsiteZipHash)
     $f = @(Get-ChildItem -LiteralPath $ArtifactDir -Filter "wintelefluxana-$Version.zip.sha256" -ErrorAction SilentlyContinue)
     if (-not $f.Count) { return "the CI run's release-checksum artifact has no wintelefluxana-$Version.zip.sha256 (version mismatch?)" }
     $ci = ([IO.File]::ReadAllText($f[0].FullName)).Trim().Split(' ')[0].ToLower()
     if ($ci -notmatch '^[0-9a-f]{64}$') { return "the CI checksum file is malformed" }
     if ($ci -ne $ZipHash.ToLower()) { return "rebuilt ZIP ($($ZipHash.ToLower())) differs from the one CI tested ($ci)" }
+    if ($WebsiteZipHash) {
+        # The website content is built in the same CI job (Build-Release.ps1): same tree, same bytes.
+        $w = @(Get-ChildItem -LiteralPath $ArtifactDir -Filter "website-content-$Version.zip.sha256" -ErrorAction SilentlyContinue)
+        if (-not $w.Count) { return "the CI run's release-checksum artifact has no website-content-$Version.zip.sha256" }
+        $wci = ([IO.File]::ReadAllText($w[0].FullName)).Trim().Split(' ')[0].ToLower()
+        if ($wci -ne $WebsiteZipHash.ToLower()) { return "rebuilt website content ($($WebsiteZipHash.ToLower())) differs from the one CI built ($wci)" }
+    }
 }
 
 function Test-PullRequestRunTrust {
