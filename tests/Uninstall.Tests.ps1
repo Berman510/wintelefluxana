@@ -145,8 +145,8 @@ Describe 'The files that say what was installed' {
     It 'are not trusted when a non-administrator owns them or can change them, or when they are missing' {
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $p = Join-Path $TestDrive 'planted.json'; Set-Content -LiteralPath $p -Value '{}'
-        # As if the account that wrote it were a standard user: owned by a non-administrator.
-        Get-ProtectedFileProblem -Path $p -AdminSid @('S-1-5-18', 'S-1-5-32-544') | Should -Match 'can be changed by non-administrators \(owned by'
+        # As if the account that wrote it were a standard user: it owns the file (or, elevated, has Full Control on it).
+        Get-ProtectedFileProblem -Path $p -AdminSid @('S-1-5-18', 'S-1-5-32-544') | Should -Match 'can be changed by non-administrators \((owned by|.* has )'
         # An administrator account owns it (installs before 1.1.1), but Users may change it.
         Grant-UsersWrite $p
         Get-ProtectedFileProblem -Path $p -AdminSid @('S-1-5-18', 'S-1-5-32-544', $me) | Should -Match 'can be changed by non-administrators \(.*Users has'
