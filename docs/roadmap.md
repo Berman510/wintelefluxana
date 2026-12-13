@@ -15,9 +15,9 @@ Last updated: 2026-12-12 (1.12.3).
 Correctness and lifecycle first (product readiness checkpoint, 2026-12-12): what an install,
 upgrade or uninstall does to someone's PC, and whether the history shows what was measured, comes
 before new features. Done so far: selective uninstall ownership (1.12.2), graph gaps and the
-benchmark Start column (1.12.3), and a weekly check of the pinned components for known
-vulnerabilities ([security scanning](security-scanning.md)). In review: the
-[website content](website-content.md) contract, so the website takes product facts from each
+benchmark Start column (1.12.3), a weekly check of the pinned components for known
+vulnerabilities ([security scanning](security-scanning.md)), the tray for every user (1.13.0), and
+the [website content](website-content.md) contract, so the website takes product facts from each
 release instead of a hand-kept copy (first published with 1.13.0).
 
 1. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
@@ -35,30 +35,26 @@ release instead of a hand-kept copy (first published with 1.13.0).
    [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
    [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
    failures become items here.
-4. **A local install next to an existing InfluxDB or Grafana** (1.13.0). Find an InfluxDB or
+4. **A local install next to an existing InfluxDB or Grafana** (1.14.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
-5. **Tray for all users or only this user** (1.13.0, added 2026-12-12). Install and upgrade ask
-   whether the tray icon starts for everyone who signs in to this PC or only for the current user
-   (today's behaviour, the default). All users needs administrator rights, which setup already
-   has; uninstall removes whichever was chosen.
-6. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
+5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
    vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
    releases. Left: a decision on the HWiNFO plugin (built with Go 1.19; see
    [security scanning](security-scanning.md)), and proposing pin updates as pull requests (hash
    verified, never merged automatically).
-7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+7. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-9. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+8. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
 
 ## Later
 
@@ -98,6 +94,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.13.0 | 2026-12-12 | **The tray for every user**: `-TrayAllUsers` (or **Tray icon for every user** in the wizard) starts the tray at each person's sign-in, in their own session and not elevated, with pausing, benchmarks and diagnostics exports for each; every action that needs administrator rights still asks, and acts only for the account whose tray asked. Works with nobody signed in (remote or scripted installs); upgrades keep it, `-TrayAllUsers:$false` goes back to one account. Each release now also publishes the [website content](website-content.md) (`website-content-1.13.0.*`, attested), checked against the docs and code. |
 | 1.12.3 | 2026-12-12 | Graph lines break where nothing was collected (PC off or asleep, collection paused, outages) instead of being drawn straight across; the gap follows the install's collection interval, which the telemetry coverage stat now uses too (it assumed 10 s). The benchmark table says `not recorded` for a start runs before 1.7.2 did not save. |
 | 1.12.2 | 2026-12-12 | The uninstaller removes only what it can show is wintelefluxana's: the manifest and the record of kept parts must be changeable by administrators only; a service must run exactly the recorded program; a scheduled task or firewall rule must point at a program inside that part's own folders; HWiNFO is offered for removal only while the uninstall entry its install added is unchanged (same entry, folder and version). `-RemoveData` removes only what an install creates in the data folder and keeps the rest. An interrupted uninstall can be run again to finish, and a failed HWiNFO removal is recorded so a later run can retry. Whatever fails a check is kept, with the reason shown. |
 | 1.12.1 | 2026-12-12 | The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install; an existing server is for people who already run InfluxDB and Grafana elsewhere. The server URL is no longer pre-filled with `http://`. The commit charge panels say a crash at ~100% is consistent with running out of memory, not proof of it. |

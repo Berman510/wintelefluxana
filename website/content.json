@@ -204,6 +204,17 @@
         "file": "docs/installation.md",
         "quote": "winget install --id REALiX.HWiNFO --exact --source winget --interactive"
       }
+    },
+    {
+      "id": "tray-all-users",
+      "purpose": "Give everyone who signs in to this PC the tray icon (run in the setup folder).",
+      "elevated": true,
+      "text": ".\\install.ps1 -Upgrade -TrayAllUsers",
+      "script": "src/install.ps1",
+      "source": {
+        "file": "docs/tray.md",
+        "quote": ".\\install.ps1 -Upgrade -TrayAllUsers              # for every account that signs in to this PC"
+      }
     }
   ],
   "defaults": [
@@ -247,7 +258,7 @@
     {
       "id": "tray",
       "setting": "Tray icon",
-      "value": "on for a new install when someone is signed in",
+      "value": "on for a new install, for the signed-in user; -TrayAllUsers for everyone who signs in",
       "source": {
         "file": "docs/tray.md",
         "quote": "A new install adds it unless you pass `-Tray:$false` or untick it in the wizard."
@@ -446,7 +457,7 @@
       "title": "Tray icon",
       "status": "available",
       "docs": "docs/tray.md",
-      "summary": "Health at a glance, pause/resume collection, start/stop benchmarks, diagnostics export; on by default.",
+      "summary": "Health at a glance, pause/resume collection, start/stop benchmarks, diagnostics export; on by default, for one user or everyone who signs in.",
       "source": {
         "file": "docs/tray.md",
         "quote": "A new install adds it unless you pass `-Tray:$false` or untick it in the wizard."
@@ -568,6 +579,13 @@
   "roadmap": {
     "recent": [
       {
+        "text": "**The tray for every user** (1.13.0): everyone who signs in to the PC can get the tray, with pausing, benchmarks and diagnostics exports for each; actions that need administrator rights still ask ([tray for every user](docs/tray.md#for-every-user)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**The tray for every user**: `-TrayAllUsers` (or **Tray icon for every user** in the wizard) starts the tray at each person's sign-in"
+        }
+      },
+      {
         "text": "**Graph lines break where nothing was collected** (1.12.3): PC off or asleep, collection paused, outages, instead of a straight line across. The benchmark table says `not recorded` for a start that older versions did not save ([dashboard guide](docs/dashboard.md)).",
         "source": {
           "file": "docs/roadmap.md",
@@ -587,13 +605,6 @@
           "file": "docs/roadmap.md",
           "quote": "The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install"
         }
-      },
-      {
-        "text": "**Choosing what the uninstaller removes** (1.12.0): frame capture, the local database and dashboard, their history, reports, and HWiNFO when the installer installed it, each kept or removed. What is kept is recorded, so running the uninstaller again removes it and installing again takes it over ([uninstall](docs/installation.md#uninstall)).",
-        "source": {
-          "file": "docs/roadmap.md",
-          "quote": "What is kept is recorded: running the uninstaller again removes it, installing again takes it over."
-        }
       }
     ],
     "next": [
@@ -612,17 +623,10 @@
         }
       },
       {
-        "text": "**A local install next to an existing InfluxDB or Grafana** (planned for 1.13.0). Find one already on the PC and offer to use it instead of installing another copy. The uninstaller never offers to remove it.",
+        "text": "**A local install next to an existing InfluxDB or Grafana** (planned for 1.14.0). Find one already on the PC and offer to use it instead of installing another copy. The uninstaller never offers to remove it.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "**A local install next to an existing InfluxDB or Grafana** (1.13.0)."
-        }
-      },
-      {
-        "text": "**Tray icon for all users or only you** (planned for 1.13.0): choose at install or upgrade whether the tray starts for everyone who signs in to the PC.",
-        "source": {
-          "file": "docs/roadmap.md",
-          "quote": "**Tray for all users or only this user** (1.13.0, added 2026-12-12)."
+          "quote": "**A local install next to an existing InfluxDB or Grafana** (1.14.0)."
         }
       },
       {
