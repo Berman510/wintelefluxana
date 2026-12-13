@@ -520,7 +520,24 @@ function Get-TrayCrashEvent {
     @($out | Sort-Object Time -Descending | Select-Object -First $Max)
 }
 
-Export-ModuleMember -Function Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+function Get-TrayAccount {
+    <#
+    The account an elevated tray action works for (whose profile gets the benchmark, who may read the export), as a
+    SID: the one recorded at install, or with the tray for every user (-TrayAllUsers) the account whose tray asked.
+    The caller still checks that the account which approved the UAC prompt is this one: approving with another
+    administrator's credentials would put the result in that administrator's profile.
+    #>
+    param($Settings, [string]$Requester)
+    if ($Settings -and $Settings.PSObject.Properties['trayAllUsers'] -and $Settings.trayAllUsers) {
+        if ($Requester -notmatch '^S-1-5-21-\d+(-\d+)+$') { throw 'The tray for every user must say which account asked (a person''s account SID): upgrade the tray.' }
+        return $Requester
+    }
+    $recorded = if ($Settings -and $Settings.PSObject.Properties['trayUser']) { "$($Settings.trayUser)" } else { '' }
+    if (-not $recorded) { throw 'The install records no tray user.' }
+    $recorded
+}
+
+Export-ModuleMember -Function Get-TrayAccount, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

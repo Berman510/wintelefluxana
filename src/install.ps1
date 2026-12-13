@@ -120,6 +120,7 @@ param(
     [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
+    [switch]$TrayAllUsers,                          # -Tray: for every account that signs in to this PC, with benchmarks, exports and pausing (each still asks for administrator approval); -TrayAllUsers:$false goes back to one account
     [switch]$GenerateOnly,
     [switch]$Validate,
     [switch]$Upgrade,
@@ -223,7 +224,7 @@ try {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
         }
-        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
+        foreach ($k in 'WireView', 'PresentMon', 'DiskBuffer', 'GrafanaLan', 'GrafanaAnonymous', 'NoConfigWatch', 'Tray', 'TrayAllUsers', 'ResumeAfterRestart', 'KeepLocalStack', 'NoKioskLink') {
             $prop = $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)]
             if (-not $PSBoundParameters.ContainsKey($k) -and $prop -and $prop.Value) { Set-Variable -Name $k -Value ([switch]$true) }
         }
@@ -238,9 +239,11 @@ try {
     # The tray is on by default for a new install, for whoever is signed in at the console (or -TrayUser); an upgrade
     # keeps what was chosen. With nobody signed in (a remote or scripted install) it is left out, saying how to add it.
     if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) {
-        if ($TrayUser -or "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)") { $Tray = [switch]$true }
-        else { Info 'Tray icon: not added, nobody is signed in at the console. Add it later: .\install.ps1 -Upgrade -Tray -TrayUser <account>' }
+        if ($TrayAllUsers -or $TrayUser -or "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)") { $Tray = [switch]$true }
+        else { Info 'Tray icon: not added, nobody is signed in at the console. Add it later: .\install.ps1 -Upgrade -Tray -TrayUser <account> (or -TrayAllUsers)' }
     }
+    if ($TrayAllUsers -and $PSBoundParameters.ContainsKey('TrayUser') -and $TrayUser) { Fail 2 'Use either -TrayAllUsers (every account) or -TrayUser (one account).' }
+    if ($TrayAllUsers -and $PSBoundParameters.ContainsKey('TrayAllUsers') -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) { $Tray = [switch]$true }   # the tray for every user is still the tray
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
     # A shared Grafana (remote): each PC gets its own dashboard, built from its own hardware, plus the shared All PCs
@@ -259,11 +262,17 @@ try {
     $StatusDir = Join-Path $DataRoot 'status'; $TrayDir = Join-Path $InstallRoot 'tray'; $TrayTask = 'wintelefluxana-tray'
     $wasTray = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['tray'] -and $manifest.settings.tray)
     $trayUserSid = $null; $trayUserName = $null
-    if ($Tray -and -not $GenerateOnly) {
+    # Every account: a task for the Users group (Windows starts it in each person's session at their sign-in).
+    $usersGroup = $null
+    if ($Tray -and $TrayAllUsers -and -not $GenerateOnly) {
+        $usersGroup = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value   # BUILTIN\Users, in any language
+        $trayUserName = 'every user who signs in'
+    }
+    elseif ($Tray -and -not $GenerateOnly) {
         # The account the tray starts for: given, recorded, or whoever is signed in at the console
         # (the installer may run elevated as another administrator, so never "the current user").
         $who = if ($TrayUser) { $TrayUser } else { "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)" }
-        if (-not $who) { Fail 2 '-Tray starts the tray for one Windows account, and nobody is signed in at the console: pass -TrayUser <account>.' }
+        if (-not $who) { Fail 2 '-Tray starts the tray for one Windows account, and nobody is signed in at the console: pass -TrayUser <account>, or -TrayAllUsers.' }
         try {
             $sid = if ($who -match '^S-1-5-21-[\d-]+$') { New-Object Security.Principal.SecurityIdentifier $who } else { (New-Object Security.Principal.NTAccount $who).Translate([Security.Principal.SecurityIdentifier]) }
             $trayUserSid = $sid.Value; $trayUserName = $sid.Translate([Security.Principal.NTAccount]).Value
@@ -606,7 +615,7 @@ try {
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
-    if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' at their sign-in (not elevated)" }
+    if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
     elseif ($wasTray) { Planned "remove the tray (task '$TrayTask', $TrayDir, $StatusDir)" }
     Planned "write the install manifest $ManifestPath"
     if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
@@ -763,12 +772,12 @@ try {
                           else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
             $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
                 -Action $trayAction `
-                -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $trayUserName) `
-                -Principal (New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited) `
+                -Trigger $(if ($usersGroup) { New-ScheduledTaskTrigger -AtLogOn } else { New-ScheduledTaskTrigger -AtLogOn -User $trayUserName }) `
+                -Principal $(if ($usersGroup) { New-ScheduledTaskPrincipal -GroupId $usersGroup -RunLevel Limited } else { New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited }) `
                 -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
             $transaction.TrayTaskTouched = $true
             Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
-            Ok "Tray prepared for $trayUserName (starts at their sign-in, not elevated); status in $StatusDir"
+            Ok "Tray prepared for $trayUserName (starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated); status in $StatusDir"
         }
 
         $tgExe = Join-Path $InstallDir 'telegraf.exe'
@@ -851,7 +860,7 @@ try {
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         if ($Tray) { $tasks = @($tasks) + $TrayTask }
-        $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
+        $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.trayAllUsers = [bool]($Tray -and $TrayAllUsers); $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
@@ -980,7 +989,7 @@ try {
         Stop-TrayProcess -TrayDir $TrayDir                 # an older tray keeps running old code otherwise
         if ($Tray) {
             try { Start-ScheduledTask -TaskName $TrayTask; Ok "Tray started for $trayUserName (look in the notification area)" }
-            catch { Info "The tray starts the next time $trayUserName signs in." }
+            catch { Info "The tray starts the next time $(if ($usersGroup) { 'each user' } else { $trayUserName }) signs in." }
         } else {
             if (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
             foreach ($x in @(@($TrayDir, $InstallRoot), @($StatusDir, $DataRoot))) { if (Test-Path -LiteralPath $x[0]) { Remove-SafePath -Path $x[0] -Under $x[1] } }

@@ -30,6 +30,7 @@ The outcome goes to tray-benchmark.json next to the sessions folder, for the tra
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Stop')][string]$Action,
     [ValidateLength(0, 4096)][string]$Request,
+    [ValidatePattern('^(S-1-5-21-\d+(-\d+)+)?$')][string]$User,      # the account whose tray asked (the tray for every user)
     [ValidateSet('aborted', 'interrupted')][string]$Status
 )
 $ErrorActionPreference = 'Stop'
@@ -67,8 +68,7 @@ try {
     if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 
     # ---- only for the tray's own account: the sessions live in its profile
-    $trayUser = "$($manifest.settings.trayUser)"
-    if (-not $trayUser) { throw 'The install records no tray user.' }
+    $trayUser = Get-TrayAccount -Settings $manifest.settings -Requester $User
     if ($me.User.Value -ne $trayUser) {
         throw ('Benchmarks from the tray run in the tray user''s own account, but the prompt was approved by a different account. ' +
             'Run Start-Benchmark.ps1 / Stop-Benchmark.ps1 from an elevated PowerShell in that account instead.')

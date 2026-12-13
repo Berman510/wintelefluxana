@@ -348,6 +348,34 @@ Describe 'Spans on the graphs: benchmark sessions and downtime' {
     }
 }
 
+Describe 'Whose tray asked (Get-TrayAccount)' {
+    BeforeAll { $script:alice = 'S-1-5-21-1111111111-2222222222-3333333333-1001'; $script:bob = 'S-1-5-21-1111111111-2222222222-3333333333-1002' }
+    It 'acts for the recorded account of a one-user tray, whatever the tray says' {
+        Get-TrayAccount -Settings ([pscustomobject]@{ trayUser = $alice }) -Requester $bob | Should -Be $alice
+        Get-TrayAccount -Settings ([pscustomobject]@{ trayUser = $alice; trayAllUsers = $false }) | Should -Be $alice
+    }
+    It 'acts for the account whose tray asked when the tray is for every user' {
+        Get-TrayAccount -Settings ([pscustomobject]@{ trayUser = $null; trayAllUsers = $true }) -Requester $bob | Should -Be $bob
+    }
+    It 'refuses a tray for every user that does not say who asked, or names no person' {
+        { Get-TrayAccount -Settings ([pscustomobject]@{ trayAllUsers = $true }) } | Should -Throw '*which account asked*'
+        { Get-TrayAccount -Settings ([pscustomobject]@{ trayAllUsers = $true }) -Requester 'S-1-5-18' } | Should -Throw '*which account asked*'
+        { Get-TrayAccount -Settings ([pscustomobject]@{ trayAllUsers = $true }) -Requester 'S-1-5-32-544' } | Should -Throw '*which account asked*'
+    }
+    It 'refuses an install that records no tray user' {
+        { Get-TrayAccount -Settings ([pscustomobject]@{ tray = $true }) -Requester $bob } | Should -Throw '*records no tray user*'
+        { Get-TrayAccount -Settings $null } | Should -Throw '*records no tray user*'
+    }
+    It 'is used by both elevated tray actions, which the tray tells who asked' {
+        foreach ($f in 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1') {
+            $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f"))
+            $src | Should -Match 'Get-TrayAccount -Settings \$manifest\.settings -Requester \$User' -Because $f
+            $src | Should -Match '\$me\.User\.Value -ne \$(trayUser|tu)\b' -Because "$f still requires the approving account to be that account"
+        }
+        ([regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1')), '''-User'', \$script:mySid')).Count | Should -Be 2
+    }
+}
+
 Describe 'Benchmarks from the tray' {
     It 'validates a start request and round-trips it through the base64 the elevated script receives' {
         $b64 = ConvertTo-TrayBenchmarkRequest -Request @{ name = '  Cyberpunk built-in, RT  '; game = 'Cyberpunk2077.exe'; durationSeconds = 70; delaySeconds = 10; notes = "after driver 621.47 'quoted' `"double`" & | ;" }

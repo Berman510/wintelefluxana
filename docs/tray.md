@@ -11,11 +11,13 @@ Design, security reasoning and the phases after this one: [tray-design.md](tray-
 
 A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
 in at the console (a remote or scripted install), it is left out and the installer says how to add
-it. To add it to an existing install, or remove it, from an elevated PowerShell:
+it, unless the install asks for [the tray for every user](#for-every-user). To add it to an existing install, or remove it, from an elevated PowerShell:
 
 ```powershell
 .\install.ps1 -Upgrade -Tray                      # for whoever is signed in at the console
 .\install.ps1 -Upgrade -Tray -TrayUser alice      # for another account on this PC
+.\install.ps1 -Upgrade -TrayAllUsers              # for every account that signs in to this PC
+.\install.ps1 -Upgrade -TrayAllUsers:$false       # back to one account (the one signed in, or -TrayUser)
 .\install.ps1 -Upgrade -Tray:$false               # remove it
 ```
 
@@ -25,6 +27,18 @@ The wizard (`.\install.ps1 -ChangeSettings`) has it under **Options**. Upgrades 
 an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
+
+### For every user
+
+With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray starts at each person's
+own sign-in, in their own session, not elevated: one scheduled task for the **Users** group
+instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
+and diagnostics exports. Each action that needs administrator rights still asks Windows for them,
+and acts for the account whose tray asked: a benchmark is saved in that person's profile, an
+export can be read by that person only. The account approving the prompt must be that same
+account, as for one user: a standard user's tray cannot borrow an administrator's approval to put
+results in their own profile. It needs nobody signed in at install time, so it also suits remote or
+scripted installs. Upgrades keep the choice.
 
 ## What it shows
 
@@ -95,7 +109,8 @@ and `-Action Resume`.
 
 Windows then asks for administrator rights: the session reads the collector's InfluxDB credentials,
 as `Start-Benchmark.ps1` does in an elevated PowerShell. It must be the tray's own account approving
-the prompt (the sessions are saved in your profile); another administrator account is refused.
+the prompt (the sessions are saved in your profile); another administrator account is refused. With
+the tray for every user, that is the account whose tray started it.
 
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
@@ -283,7 +298,8 @@ can run the installer yourself from an elevated PowerShell.
 ## Security
 
 - Runs as the signed-in user, not elevated (it refuses to run as administrator), one copy per
-  Windows session. There is no privileged helper in this phase.
+  Windows session. With `-TrayAllUsers`, the sign-in task is for the Users group: still one copy
+  per session, each as that session's user, never elevated. There is no privileged helper in this phase.
 - No console window: the sign-in task starts Windows PowerShell through Windows' own
   `conhost.exe --headless` (Windows 10 2004 and later), because `-WindowStyle Hidden` is ignored
   when Windows Terminal is the default terminal.

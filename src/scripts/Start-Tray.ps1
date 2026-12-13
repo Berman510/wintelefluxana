@@ -50,6 +50,7 @@ $script:settings = $null; $script:settingsError = $null
 try { $script:settings = Read-TraySettings -Path $SettingsPath } catch { $script:settingsError = $_.Exception.Message }
 $version = if ($script:settings -and $script:settings.Version) { $script:settings.Version } else { 'unknown version' }
 $stateDir = Join-Path $env:LOCALAPPDATA 'wintelefluxana'
+$script:mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $stateFile = Join-Path $stateDir 'tray-state.json'
 
 # ---------------------------------------------------------------- icons
@@ -431,6 +432,7 @@ function Invoke-BenchmarkAction([string]$Action, [string]$Status, $Request) {
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$benchScript`"", '-Action', $Action)
     if ($Request) { $argList += @('-Request', (ConvertTo-TrayBenchmarkRequest -Request $Request)) }   # base64: nothing to quote
     if ($Status) { $argList += @('-Status', $Status) }
+    $argList += @('-User', $script:mySid)      # whose tray asked: the tray for every user acts for this account
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     # A timed session's process waits for its length: allow for it before giving up on it.
@@ -557,7 +559,7 @@ function Invoke-ExportAction([string]$From, [string]$To, [string]$Label, [string
     $req = Show-ExportDialog -From $From -To $To -Label $Label -Title $Title
     if (-not $req) { return }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req))   # base64: nothing to quote
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req), '-User', $script:mySid)   # base64: nothing to quote
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     $script:exportProc = @{ Process = $p; Started = [DateTime]::UtcNow; Id = $req.id }

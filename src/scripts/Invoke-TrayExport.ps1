@@ -20,7 +20,10 @@ The window shows the progress and closes by itself when the export worked; on a 
 .\Invoke-TrayExport.ps1 -Request <base64>
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateLength(1, 1024)][string]$Request)
+param(
+    [Parameter(Mandatory)][ValidateLength(1, 1024)][string]$Request,
+    [ValidatePattern('^(S-1-5-21-\d+(-\d+)+)?$')][string]$User         # the account whose tray asked (the tray for every user)
+)
 $ErrorActionPreference = 'Stop'
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -73,8 +76,7 @@ try {
     if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 
     # ---- only for the tray's own account: it is the one that may read the result
-    $tu = "$($manifest.settings.trayUser)"
-    if (-not $tu) { throw 'The install records no tray user.' }
+    $tu = Get-TrayAccount -Settings $manifest.settings -Requester $User
     if ($me.User.Value -ne $tu) {
         throw ('The prompt was approved by a different account than the tray''s. ' +
             'Run scripts\Export-Diagnostics.ps1 from an elevated PowerShell in that account instead.')
