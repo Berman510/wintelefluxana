@@ -84,6 +84,24 @@ jobs:
       - name: Unit tests
         run: python3 -W error -m unittest discover -s tools/traffic -v
 
+  security-inventory:
+    name: Pinned components inventory
+    # No network: every pin in src/dependencies.json (and CI's Gitleaks) has an advisory source in
+    # tools/security/sources.json, pins are well formed, and every vulnerability exception is complete and in date.
+    # The advisory check itself runs in the Security workflow (weekly, and on pull requests that change pins).
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -W error -m unittest discover -s tools/security -v
+      - name: Inventory
+        run: python3 -W error tools/security/check_dependencies.py --inventory
+
   test:
     name: Unit tests and lint
     needs: changes

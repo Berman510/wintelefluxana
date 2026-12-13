@@ -1,0 +1,112 @@
+{
+  "_about": "Where known vulnerabilities are looked up for every pinned third-party component: each entry of src/dependencies.json, and the tools CI downloads. check_dependencies.py --inventory (CI, no network) fails when this file and the pins disagree. The weekly Security workflow checks each entry against current advisories. Process and limits: docs/security-scanning.md.",
+  "components": {
+    "telegraf": {
+      "role": "The collector. Runs as a LocalSystem service on every install, and runs the HWiNFO plugin.",
+      "privilege": "system-service",
+      "installed": "always",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/influxdata/telegraf" },
+      "go_vulndb": "github.com/influxdata/telegraf",
+      "bitnami": "telegraf",
+      "nvd_cpe": "influxdata:telegraf",
+      "repository_advisories": "influxdata/telegraf",
+      "upstream": { "repository": "influxdata/telegraf", "same_major": true },
+      "go_binary": "telegraf.exe"
+    },
+    "hwinfo-telegraf-plugin": {
+      "role": "Reads HWiNFO's shared memory. Started by Telegraf, so it runs as LocalSystem.",
+      "privilege": "system-service",
+      "installed": "always",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/zachstence/hwinfo-telegraf-plugin" },
+      "go_vulndb": "github.com/zachstence/hwinfo-telegraf-plugin",
+      "bitnami": null,
+      "nvd_cpe": null,
+      "repository_advisories": "zachstence/hwinfo-telegraf-plugin",
+      "upstream": { "repository": "zachstence/hwinfo-telegraf-plugin", "same_major": true },
+      "go_binary": "hwinfo-telegraf-plugin.exe",
+      "coverage_note": "A small project with no CPE in NVD: advisories would come from GitHub (global and repository) only. The code compiled into it (Go standard library and modules) is checked with govulncheck."
+    },
+    "influxdb": {
+      "role": "The local InfluxDB 1.x of -Local installs. Runs as SYSTEM from a scheduled task; listens on 127.0.0.1.",
+      "privilege": "system-task",
+      "installed": "-Local installs",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/influxdata/influxdb" },
+      "go_vulndb": "github.com/influxdata/influxdb",
+      "bitnami": "influxdb",
+      "nvd_cpe": "influxdata:influxdb",
+      "repository_advisories": "influxdata/influxdb",
+      "upstream": { "repository": "influxdata/influxdb", "same_major": true },
+      "go_binary": "influxd.exe"
+    },
+    "grafana": {
+      "role": "The local Grafana of -Local installs. Runs as SYSTEM from a scheduled task; listens on the network with -GrafanaLan (Private networks only).",
+      "privilege": "system-task-network",
+      "installed": "-Local installs",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/grafana/grafana" },
+      "go_vulndb": "github.com/grafana/grafana",
+      "bitnami": "grafana",
+      "nvd_cpe": "grafana:grafana",
+      "repository_advisories": "grafana/grafana",
+      "upstream": { "repository": "grafana/grafana", "same_major": true },
+      "go_binary": "bin/grafana.exe",
+      "coverage_note": "The Go vulnerability database lists most Grafana issues for every module version (Grafana releases are not Go module versions); those entries are decided through their GHSA or CVE aliases, never assumed."
+    },
+    "presentmon": {
+      "role": "Intel's frame capture tool. Optional (-FrameCapture); runs elevated during a benchmark.",
+      "privilege": "elevated-on-demand",
+      "installed": "-FrameCapture only",
+      "github_advisories": null,
+      "go_vulndb": null,
+      "bitnami": null,
+      "nvd_cpe": "intel:presentmon",
+      "repository_advisories": "GameTechDev/PresentMon",
+      "upstream": { "repository": "GameTechDev/PresentMon", "same_major": true },
+      "go_binary": null,
+      "coverage_note": "C++ with no package ecosystem: only NVD (by CPE) and the project's own GitHub security advisories are checked. Neither may list an issue that Intel publishes elsewhere (Intel security center): coverage is partial."
+    },
+    "influxdb2-test": {
+      "role": "InfluxDB 2 server for the integration tests on CI only; never installed.",
+      "privilege": "test-only",
+      "installed": "never (CI tests)",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/influxdata/influxdb/v2" },
+      "go_vulndb": "github.com/influxdata/influxdb/v2",
+      "bitnami": "influxdb",
+      "nvd_cpe": "influxdata:influxdb",
+      "repository_advisories": "influxdata/influxdb",
+      "upstream": { "repository": "influxdata/influxdb", "same_major": true },
+      "go_binary": "influxd.exe"
+    },
+    "influxdb3-test": {
+      "role": "InfluxDB 3 Core server for the integration tests on CI only; never installed.",
+      "privilege": "test-only",
+      "installed": "never (CI tests)",
+      "github_advisories": null,
+      "go_vulndb": null,
+      "bitnami": "influxdb",
+      "nvd_cpe": "influxdata:influxdb",
+      "repository_advisories": "influxdata/influxdb",
+      "upstream": { "repository": "influxdata/influxdb", "same_major": true },
+      "go_binary": null,
+      "coverage_note": "Rust, not published as a crate: only NVD (by CPE) and InfluxData's GitHub security advisories are checked. The Rust dependencies compiled into it are not checked."
+    },
+    "gitleaks": {
+      "role": "Secret scanner in CI. Never shipped.",
+      "privilege": "ci-only",
+      "installed": "never (CI)",
+      "pinned_in": ".github/workflows/ci.yml",
+      "version_pattern": "GL_VERSION: ([0-9][0-9.]*)",
+      "github_advisories": { "ecosystem": "go", "package": "github.com/zricethezav/gitleaks/v8" },
+      "go_vulndb": "github.com/zricethezav/gitleaks/v8",
+      "bitnami": null,
+      "nvd_cpe": null,
+      "repository_advisories": "gitleaks/gitleaks",
+      "upstream": { "repository": "gitleaks/gitleaks", "same_major": true },
+      "go_binary": null
+    }
+  },
+  "not_covered": [
+    "deploy/ Docker Compose images (containerImages in src/dependencies.json): pinned by digest and updated by Dependabot, but their operating system packages are not scanned.",
+    "HWiNFO: installed by the user (or through WinGet with their consent), never pinned or shipped by wintelefluxana.",
+    "GitHub Actions: pinned by commit SHA and updated by Dependabot; Dependabot alerts are off for this repository (see docs/security-scanning.md)."
+  ]
+}

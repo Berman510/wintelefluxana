@@ -235,6 +235,10 @@ SHA-256 (and, for Telegraf, Authenticode publisher) does not match.
 5. Run the unit tests (with the new `telegraf.exe` as `$env:WTF_TELEGRAF`) and
    `tests/Invoke-Integration.ps1`.
 6. Note the update in the commit message; it appears in the release notes and the SBOM.
+7. A new component also needs an entry in `tools/security/sources.json` (where its advisories are
+   looked up; CI's `Pinned components inventory` fails without one). The pull request runs the
+   **Security** workflow: advisories for the new version, the download hash again, and govulncheck
+   ([security scanning](security-scanning.md)).
 
 The HWiNFO plugin is not code-signed upstream, so its pinned SHA-256 is the only check. Review
 its source changes before bumping it.

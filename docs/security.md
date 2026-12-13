@@ -56,6 +56,9 @@ the copy the installer itself installed, while its uninstall entry, folder and v
 listed in [installation](installation.md#hwinfo-setup-by-the-installer), after asking (backup first).
 
 Updating a dependency is a reviewed change to `dependencies.json` ([process](development.md#updating-a-dependency)).
+Every pinned component is checked weekly for published vulnerabilities, its download compared with
+the pinned SHA-256 again, and the Go programs scanned for what is compiled into them
+([security scanning](security-scanning.md)).
 
 ### Checking where a release came from
 
