@@ -50,6 +50,7 @@ $script:settings = $null; $script:settingsError = $null
 try { $script:settings = Read-TraySettings -Path $SettingsPath } catch { $script:settingsError = $_.Exception.Message }
 $version = if ($script:settings -and $script:settings.Version) { $script:settings.Version } else { 'unknown version' }
 $stateDir = Join-Path $env:LOCALAPPDATA 'wintelefluxana'
+$script:mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $stateFile = Join-Path $stateDir 'tray-state.json'
 
 # ---------------------------------------------------------------- icons
@@ -359,12 +360,18 @@ function Complete-CollectionAction {
 }
 
 # ---------------------------------------------------------------- benchmarks: Invoke-TrayBenchmark.ps1, elevated
-# The sessions are files in this user's profile (shared with the CLI), so the menu always shows
+# The sessions are files in this user's profile (shared with the CLI), or, when an administrator approved
+# the prompt for this (standard) account, in its store %ProgramData%\wintelefluxana\users\<SID>, which it
+# can read but not change (Get-TrayUserStore). Both are read, so the menu always shows
 # what is on disk: a tray restart, a sign-out, a reboot or a crash loses nothing. A session that
 # was running when Windows restarted is shown as cut short and is finished as interrupted.
 $script:bench = $null; $script:benchProc = $null
 $script:bootTime = try { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime } catch { $null }
 $benchOutcome = Join-Path $stateDir 'tray-benchmark.json'
+$script:userStore = $null
+if ($script:settings -and $script:settings.StatusFile) {
+    try { $script:userStore = Get-TrayUserStore -DataRoot (Split-Path -Parent (Split-Path -Parent $script:settings.StatusFile)) -Sid $script:mySid } catch { Write-Verbose "$_" }
+}
 function Show-BenchmarkDialog {
     $st = Read-TrayState
     $f = New-Object Windows.Forms.Form
@@ -431,6 +438,7 @@ function Invoke-BenchmarkAction([string]$Action, [string]$Status, $Request) {
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$benchScript`"", '-Action', $Action)
     if ($Request) { $argList += @('-Request', (ConvertTo-TrayBenchmarkRequest -Request $Request)) }   # base64: nothing to quote
     if ($Status) { $argList += @('-Status', $Status) }
+    $argList += @('-User', $script:mySid)      # whose tray asked: the tray for every user acts for this account
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -WindowStyle Hidden -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     # A timed session's process waits for its length: allow for it before giving up on it.
@@ -439,13 +447,19 @@ function Invoke-BenchmarkAction([string]$Action, [string]$Status, $Request) {
     Update-Benchmark
 }
 function Read-BenchmarkOutcome([DateTime]$Since) {
-    try {
-        if (-not [IO.File]::Exists($benchOutcome) -or (New-Object IO.FileInfo $benchOutcome).Length -gt 64KB) { return $null }
-        $o = [IO.File]::ReadAllText($benchOutcome) | ConvertFrom-Json
-        $at = if ($o.at -is [datetime]) { $o.at.ToUniversalTime() } else { [DateTime]::Parse("$($o.at)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
-        if ($at -lt $Since.AddSeconds(-5)) { return $null }      # an older outcome
-        $o
-    } catch { $null }
+    # The newest outcome since the action started, from the profile or the store.
+    $files = @($benchOutcome; if ($script:userStore) { Join-Path $script:userStore 'tray-benchmark.json' })
+    $best = $null; $bestAt = $null
+    foreach ($f in $files) {
+        try {
+            if (-not [IO.File]::Exists($f) -or (New-Object IO.FileInfo $f).Length -gt 64KB) { continue }
+            $o = [IO.File]::ReadAllText($f) | ConvertFrom-Json
+            $at = if ($o.at -is [datetime]) { $o.at.ToUniversalTime() } else { [DateTime]::Parse("$($o.at)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+            if ($at -lt $Since.AddSeconds(-5)) { continue }      # an older outcome
+            if (-not $best -or $at -gt $bestAt) { $best = $o; $bestAt = $at }
+        } catch { Write-Verbose "$_" }
+    }
+    $best
 }
 function Complete-BenchmarkAction {
     $c = $script:benchProc; if (-not $c) { return }
@@ -463,7 +477,8 @@ function Complete-BenchmarkAction {
     Update-Benchmark
 }
 function Update-Benchmark {
-    try { $script:bench = Get-TrayBenchmarkState -BootTime $script:bootTime } catch { $script:bench = $null }
+    $roots = @((Join-Path $stateDir 'benchmarks'); if ($script:userStore) { Join-Path $script:userStore 'benchmarks' })
+    try { $script:bench = Get-TrayBenchmarkState -Root $roots -BootTime $script:bootTime } catch { $script:bench = $null }
     $b = $script:bench; $c = $script:benchProc
     $short = { param($s) if ($s.Length -gt 40) { $s.Substring(0, 39) + '...' } else { $s } }
     $miBenchCancel.Visible = $false; $miBench.Enabled = $true
@@ -557,7 +572,7 @@ function Invoke-ExportAction([string]$From, [string]$To, [string]$Label, [string
     $req = Show-ExportDialog -From $From -To $To -Label $Label -Title $Title
     if (-not $req) { return }
     $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req))   # base64: nothing to quote
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$exportScript`"", '-Request', (ConvertTo-TrayExportRequest -Request $req), '-User', $script:mySid)   # base64: nothing to quote
     try { $p = Start-Process -FilePath $winPs -Verb RunAs -ArgumentList $argList -PassThru }
     catch [ComponentModel.Win32Exception] { return }          # UAC prompt cancelled
     $script:exportProc = @{ Process = $p; Started = [DateTime]::UtcNow; Id = $req.id }

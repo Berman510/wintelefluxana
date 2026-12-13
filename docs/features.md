@@ -253,7 +253,7 @@ Installed by default since v1.8.1 (`-Tray:$false` leaves it out); introduced in 
 - Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the installer at "change the settings of this install", pre-filled with the installed settings.
 - GitHub release checks with cached results and a link to the release page; no automatic downloads or installation.
 - Settings launcher uses normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
-- Runs as a normal signed-in user, not elevated; one configured user per PC, with a per-session single-instance mutex.
+- Runs as a normal signed-in user, not elevated; one configured user per PC, or every user who signs in (`-TrayAllUsers`), with a per-session single-instance mutex.
 - Optional logon startup and immediate start when the configured user is signed in; upgrade restart handling and removal through the installer/uninstaller.
 - Headless console startup on supported Windows builds; suppresses warning balloons and scheduled update checks in detected full-screen/presentation states.
 - Exiting the tray does not stop collection or the local stack.

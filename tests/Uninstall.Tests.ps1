@@ -179,10 +179,10 @@ Describe 'The files that say what was installed' {
 Describe 'Removing all local data' {
     It 'removes only what an install creates in the data folder' {
         $d = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'pd-entries')
-        foreach ($n in 'influxdb', 'grafana', 'telegraf', 'status', 'incidents', 'staging-0123456789ab', 'my-notes', 'other-app') { New-Item -ItemType Directory -Path (Join-Path $d $n) | Out-Null }
+        foreach ($n in 'influxdb', 'grafana', 'telegraf', 'status', 'users', 'incidents', 'staging-0123456789ab', 'my-notes', 'other-app') { New-Item -ItemType Directory -Path (Join-Path $d $n) | Out-Null }
         foreach ($n in 'grafana-token.json', 'install-manifest.json', 'kept-components.json', 'export.csv') { Set-Content -LiteralPath (Join-Path $d $n) -Value 'x' }
         $e = Get-DataRootEntry -DataRoot $d.FullName -Exclude 'install-manifest.json', 'kept-components.json'
-        (@($e.Owned | ForEach-Object { Split-Path -Leaf $_ }) | Sort-Object) | Should -Be (@('grafana', 'grafana-token.json', 'influxdb', 'incidents', 'staging-0123456789ab', 'status', 'telegraf') | Sort-Object)
+        (@($e.Owned | ForEach-Object { Split-Path -Leaf $_ }) | Sort-Object) | Should -Be (@('grafana', 'grafana-token.json', 'influxdb', 'incidents', 'staging-0123456789ab', 'status', 'telegraf', 'users') | Sort-Object)
         ($e.Foreign | Sort-Object) | Should -Be @('export.csv', 'my-notes', 'other-app')
     }
 }

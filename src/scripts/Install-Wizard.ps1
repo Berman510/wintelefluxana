@@ -48,7 +48,7 @@ function Invoke-InstallWizard {
     $changing = $mode -eq 'change'
     if ($changing) {
         $Current = $Current.Clone(); $s = $Manifest.settings
-        foreach ($k in 'PresentMon', 'FrameCapture', 'WireView', 'DiskBuffer', 'Tray', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
+        foreach ($k in 'PresentMon', 'FrameCapture', 'WireView', 'DiskBuffer', 'Tray', 'TrayAllUsers', 'ResumeAfterRestart', 'GrafanaLan', 'GrafanaAnonymous', 'CaseDisplay', 'RetentionDays', 'GrafanaUrl', 'DashboardLink') {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
@@ -127,11 +127,12 @@ function Invoke-InstallWizard {
         @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
     )
     if ($mode -ne 'generate') {
-        $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume in the notification area, for the signed-in user' }
+        $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user' }
         # Shown as "stay paused" (on by default); recorded as its opposite, -ResumeAfterRestart.
         $optList += @{ Key = 'StayPaused'; Label = 'Stay paused after a restart'; Description = 'a pause from the tray lasts until you resume it, also across restarts' }
         # Last, so the positions of the options above stay as they were.
         $optList += @{ Key = 'FrameCapture'; Label = 'Exact benchmark FPS (frame capture)'; Description = "every frame with Intel PresentMon (MIT, signed): 1% lows, frame times, stutters; $(if ($Current.FrameCapture) { 'preselected: PresentMon is already on this PC' } else { 'downloads it (about 1 MB)' })" }
+        $optList += @{ Key = 'TrayAllUsers'; Label = 'Tray icon for every user'; Description = 'everyone who signs in to this PC gets the tray, with benchmarks and exports (administrator approval each time); unticked: only the signed-in user' }
     }
     $isOn = { param($o) if ($o.Key -eq 'StayPaused') { -not $Current.ResumeAfterRestart } else { [bool]$Current[$o.Key] } }
     $sel = Read-TuiMenu -Title 'Options' -Multi -Options $optList -Selected ([bool[]]@($optList | ForEach-Object { & $isOn $_ }))
@@ -139,6 +140,7 @@ function Invoke-InstallWizard {
     for ($k = 0; $k -lt $optList.Count; $k++) {
         if ($optList[$k].Key -eq 'StayPaused') { $r.ResumeAfterRestart = [switch](-not $sel[$k]) } else { $r[$optList[$k].Key] = [switch]$sel[$k] }
     }
+    if ($r.TrayAllUsers) { $r.Tray = [switch]$true }      # the tray for every user is still the tray
 
     # Small-screen dashboard next to the full one (docs/dashboard.md#case-display).
     $shapes = @('Wide', 'Tall', 'Small', 'None')

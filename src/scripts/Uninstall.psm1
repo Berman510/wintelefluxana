@@ -14,7 +14,7 @@ $script:TrayTask = 'wintelefluxana-tray'
 $script:ReportFolders = [ordered]@{ incidents = 'incident reports'; diagnostics = 'diagnostics exports'; captures = 'raw benchmark captures' }
 $script:ComponentIds = @('frameCapture', 'localStack', 'localData', 'reports', 'hwinfo')
 # What an install creates directly in its data folder. Removing "all local data" removes these and nothing else.
-$script:DataRootNames = '^(install-manifest\.json(\.previous)?|install-transaction\.json|grafana-token\.json|kept-components\.json|telegraf|status|influxdb|grafana|incidents|diagnostics|captures|staging-[0-9a-f]{8,32}|\..+\.tmp)$'
+$script:DataRootNames = '^(install-manifest\.json(\.previous)?|install-transaction\.json|grafana-token\.json|kept-components\.json|telegraf|status|influxdb|grafana|users|incidents|diagnostics|captures|staging-[0-9a-f]{8,32}|\..+\.tmp)$'
 
 function Get-KeptRecordPath { param([Parameter(Mandatory)][string]$DataRoot) Join-Path $DataRoot 'kept-components.json' }
 

@@ -11,11 +11,13 @@ Design, security reasoning and the phases after this one: [tray-design.md](tray-
 
 A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
 in at the console (a remote or scripted install), it is left out and the installer says how to add
-it. To add it to an existing install, or remove it, from an elevated PowerShell:
+it, unless the install asks for [the tray for every user](#for-every-user). To add it to an existing install, or remove it, from an elevated PowerShell:
 
 ```powershell
 .\install.ps1 -Upgrade -Tray                      # for whoever is signed in at the console
 .\install.ps1 -Upgrade -Tray -TrayUser alice      # for another account on this PC
+.\install.ps1 -Upgrade -TrayAllUsers              # for every account that signs in to this PC
+.\install.ps1 -Upgrade -TrayAllUsers:$false       # back to one account (the one signed in, or -TrayUser)
 .\install.ps1 -Upgrade -Tray:$false               # remove it
 ```
 
@@ -25,6 +27,18 @@ The wizard (`.\install.ps1 -ChangeSettings`) has it under **Options**. Upgrades 
 an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
+
+### For every user
+
+With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray starts at each person's
+own sign-in, in their own session, not elevated: one scheduled task for the **Users** group
+instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
+and diagnostics exports. Each action that needs administrator rights still asks Windows for them,
+and acts for the account whose tray asked: an export can be read by that person only, and a
+benchmark is kept for that person. A standard (non-administrator) account gets the same actions:
+someone types an administrator's password at the prompt (see [below](#benchmarks) for where its
+benchmarks are kept). It needs nobody signed in at install time, so it also suits remote or
+scripted installs. Upgrades keep the choice.
 
 ## What it shows
 
@@ -94,8 +108,14 @@ and `-Action Resume`.
 | **Notes** | what is being tested, for example a driver version |
 
 Windows then asks for administrator rights: the session reads the collector's InfluxDB credentials,
-as `Start-Benchmark.ps1` does in an elevated PowerShell. It must be the tray's own account approving
-the prompt (the sessions are saved in your profile); another administrator account is refused.
+as `Start-Benchmark.ps1` does in an elevated PowerShell. When your own account approves the prompt
+(an administrator, with a click), the session is saved in your profile. When another account
+approves it (a standard account, with an administrator's password), the elevated process writes in
+neither profile: the session is kept in `%ProgramData%\wintelefluxana\users\<your SID>`, which only
+administrators can change and you can read. The tray, `Get-Benchmark.ps1` and `Compare-Benchmark.ps1`
+list sessions from both places. Uninstalling keeps that folder
+unless all local data is removed (`-RemoveData`). With the tray for every user,
+the session is for the account whose tray started it.
 
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
@@ -283,7 +303,8 @@ can run the installer yourself from an elevated PowerShell.
 ## Security
 
 - Runs as the signed-in user, not elevated (it refuses to run as administrator), one copy per
-  Windows session. There is no privileged helper in this phase.
+  Windows session. With `-TrayAllUsers`, the sign-in task is for the Users group: still one copy
+  per session, each as that session's user, never elevated. There is no privileged helper in this phase.
 - No console window: the sign-in task starts Windows PowerShell through Windows' own
   `conhost.exe --headless` (Windows 10 2004 and later), because `-WindowStyle Hidden` is ignored
   when Windows Terminal is the default terminal.

@@ -96,6 +96,14 @@ Describe 'Find-ServiceTrustProblem (files the SYSTEM service uses, and the folde
         $p.Count | Should -Be 1
         $p[0].Path | Should -Be (Join-Path $t.App 'sub\run.ps1'); $p[0].Scope | Should -Be 'tree'; $p[0].Problem | Should -Match 'Modify'
     }
+    It 'accepts an entry that only lets Users read (the store an account may read), but not one that lets them write' {
+        $t = New-Tree; Add-Ace (Join-Path $t.App 'sub\run.ps1') 'ReadAndExecute'; Add-Ace $t.App 'Read'
+        @(Find-ServiceTrustProblem -Path $t.App -AdminSid $admins) | Should -BeNullOrEmpty
+        foreach ($r in 'WriteData', 'AppendData', 'WriteAttributes', 'Delete', 'ChangePermissions', 'TakeOwnership') {
+            $t = New-Tree; Add-Ace (Join-Path $t.App 'sub\run.ps1') "ReadAndExecute, $r"
+            @(Find-ServiceTrustProblem -Path $t.App -AdminSid $admins).Count | Should -Be 1 -Because $r
+        }
+    }
     It 'reports a junction instead of following it' {
         $t = New-Tree; $outside = New-TestDirectory; Add-Ace $outside 'FullControl'
         $null = cmd /c mklink /J (Join-Path $t.App 'link') $outside

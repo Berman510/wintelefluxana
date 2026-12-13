@@ -33,7 +33,9 @@ Each session stores:
   [change tracking](annotations.md));
 - its start and end times.
 
-Sessions are kept in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json`. They are also
+Sessions are kept in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json` (a standard
+account's sessions started from the [tray](tray.md#benchmarks) with an administrator's password are
+kept in `%ProgramData%\wintelefluxana\users\<SID>\benchmarks` instead, and listed with them). They are also
 written to InfluxDB (`wtf_benchmark`), and the session as one span (`wtf_benchmark_span`), drawn as
 a purple region on the dashboard from start to end.
 

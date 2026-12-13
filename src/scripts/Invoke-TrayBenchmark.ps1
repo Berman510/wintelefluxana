@@ -10,10 +10,11 @@ request (name, notes, game process, length, delay: base64 JSON from ConvertTo-Tr
 The benchmark scripts come from the setup folder named in tray.json next to this script, and run only
 if administrators alone can change that folder.
 
-Sessions are saved in the user's %LOCALAPPDATA%\wintelefluxana\benchmarks, where the tray and the CLI
-read them, so the account approving the prompt must be the tray's own account (an administrator
-whose prompts are approved with a click). A different administrator account is refused: use the
-scripts from an elevated PowerShell instead.
+When the tray's own account approves the prompt (an administrator, with a click), sessions are saved in
+its %LOCALAPPDATA%\wintelefluxana\benchmarks, where the tray and the CLI read them. When another
+account approves it (a standard account's tray, with an administrator's password), this process
+writes in neither profile: the sessions and the outcome go to %ProgramData%\wintelefluxana\users\<SID>
+(Get-TrayUserStore), which only administrators can change and the tray's account can read.
 
 With a length, this process waits for it and then stops the session, unless it was stopped
 meanwhile (from the tray or the CLI). If Windows restarts first, the session stays "running" on
@@ -30,6 +31,7 @@ The outcome goes to tray-benchmark.json next to the sessions folder, for the tra
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Stop')][string]$Action,
     [ValidateLength(0, 4096)][string]$Request,
+    [ValidatePattern('^(S-1-5-21-\d+(-\d+)+)?$')][string]$User,      # the account whose tray asked (the tray for every user)
     [ValidateSet('aborted', 'interrupted')][string]$Status
 )
 $ErrorActionPreference = 'Stop'
@@ -66,12 +68,13 @@ try {
     $manifest = if ($tray.StatusFile) { Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot (Split-Path -Parent (Split-Path -Parent $tray.StatusFile))) } else { $null }
     if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 
-    # ---- only for the tray's own account: the sessions live in its profile
-    $trayUser = "$($manifest.settings.trayUser)"
-    if (-not $trayUser) { throw 'The install records no tray user.' }
+    # ---- for the tray's account: in its profile when it approved the prompt, else in its store
+    $trayUser = Get-TrayAccount -Settings $manifest.settings -Requester $User
     if ($me.User.Value -ne $trayUser) {
-        throw ('Benchmarks from the tray run in the tray user''s own account, but the prompt was approved by a different account. ' +
-            'Run Start-Benchmark.ps1 / Stop-Benchmark.ps1 from an elevated PowerShell in that account instead.')
+        if (-not $tray.StatusFile) { throw 'tray.json names no status file.' }
+        $appDir = Initialize-TrayUserStore -DataRoot (Split-Path -Parent (Split-Path -Parent $tray.StatusFile)) -Sid $trayUser
+        $resultFile = Join-Path $appDir 'tray-benchmark.json'
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $appDir 'benchmarks'      # this process and the capture watcher it starts
     }
     # No link may redirect what this elevated process writes in the user's profile.
     foreach ($c in @($appDir, (Join-Path $appDir 'benchmarks'))) {
