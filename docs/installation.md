@@ -343,7 +343,7 @@ the suggested value):
 
 Later it asks for the options (Space ticks or unticks):
 
-![The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS](images/install-wizard-options.png)
+![The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS, and the tray icon for every user](images/install-wizard-options.png)
 
 and shows a summary before anything is changed:
 
@@ -359,7 +359,7 @@ and shows a summary before anything is changed:
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
-| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default), exact benchmark FPS (frame capture; off by default, ticked when PresentMon is already on the PC) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart`, `-FrameCapture` (unticked) |
+| **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default), exact benchmark FPS (frame capture; off by default, ticked when PresentMon is already on the PC), tray icon for every user (off by default: only the signed-in user gets the tray) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart`, `-FrameCapture` and `-TrayAllUsers` (the last two unticked by default) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
 | **Grafana dashboard**: send it now (URL, a token or a user name and password, datasource name; checked on the spot) or import it later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken` or `-GrafanaCredential`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |

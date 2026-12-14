@@ -1120,22 +1120,21 @@
     },
     {
       "file": "docs/images/install-wizard-options.png",
-      "sha256": "4b40d81bb30c84f6470a6ffc7994c69229d9a261cb9ce23b5ba3066dae2b5b0c",
-      "alt": "The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS",
+      "sha256": "c463d99612f9d03a932888d4c7e58b8d3c721f19009f7108fcf27e444a530dbc",
+      "alt": "The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS, and the tray icon for every user",
       "provenance": {
         "kind": "terminal-capture",
-        "capturedWithVersion": "1.12.1",
+        "capturedWithVersion": "1.13.0",
         "description": "The real install wizard in a console session, captured with the infrastructure repository's wizard-capture tool; not edited."
       },
       "review": {
         "agent": {
           "status": "reviewed",
-          "date": "2026-12-12",
-          "notes": "Same bytes as the website's assets/img/wizard-options.png, reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found). Shows hardware models, game names and dates."
+          "date": "2026-12-13",
+          "notes": "v1.13.0 options checklist (ends with tray icon for every user); same bytes as the website's assets/img/wizard-options.png, owner-approved in the infrastructure repository; reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found)."
         },
         "owner": {
-          "status": "approved",
-          "date": "2026-12-12"
+          "status": "pending"
         }
       }
     },
