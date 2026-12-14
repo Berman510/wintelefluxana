@@ -316,7 +316,8 @@ can run the installer yourself from an elevated PowerShell.
 
 ## Limits
 
-- One account per PC. Fast user switching to another account shows no icon there.
+- One account per PC by default. Fast user switching to another account shows no icon there, unless
+  you add [the tray for every user](#for-every-user).
 - An uninstall or upgrade ends the running tray abruptly; its icon stays until the pointer passes
   over it (a Windows behaviour).
 - Each pause, resume, benchmark start and stop asks for administrator rights (UAC). The privileged
