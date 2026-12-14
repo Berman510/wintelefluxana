@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="Wtf.Branding/Wtf.Branding.csproj" />
   <Project Path="Wtf.Collector/Wtf.Collector.csproj" />
   <Project Path="Wtf.Core/Wtf.Core.csproj" />
   <Project Path="Wtf.Tray/Wtf.Tray.csproj" />

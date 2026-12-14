@@ -2,42 +2,40 @@ namespace Wtf.Wizard;
 
 internal static class Program
 {
-    [STAThread]
-    private static void Main()
+    /// <summary>
+    /// Runs the wizard. With <c>--snapshot &lt;dir&gt;</c> it renders each step to a PNG without
+    /// showing a window (used to check the design); otherwise it opens the wizard normally.
+    /// </summary>
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new WizardForm());
-    }
-}
 
-/// <summary>
-/// Phase 1 skeleton: the wizard window's shape (title, message, OK/Cancel) without any of the
-/// installer's steps yet. The PowerShell scripts remain the engine until this replaces them
-/// (2.0 plan phase 5).
-/// </summary>
-internal sealed class WizardForm : Form
-{
-    public WizardForm()
-    {
-        Text = "wintelefluxana 2.0 setup (skeleton)";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(440, 150);
-
-        var message = new Label
+        if (args.Length >= 2 && args[0] == "--snapshot")
         {
-            Text = "This is the 2.0 installer wizard skeleton.\nIt makes no changes to this PC.",
-            AutoSize = false,
-            Bounds = new Rectangle(20, 20, 400, 60),
-            TextAlign = ContentAlignment.MiddleLeft,
-        };
-        var okButton = new Button { Text = "OK", DialogResult = DialogResult.OK, Bounds = new Rectangle(250, 100, 85, 30) };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(345, 100, 85, 30) };
+            Directory.CreateDirectory(args[1]);
+            using var form = new WizardForm();
+            // Drop the title bar so the capture is exactly the client area we design, and show
+            // off-screen so every child control is created and painted before capturing.
+            form.FormBorderStyle = FormBorderStyle.None;
+            form.ClientSize = new Size(700, 560);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-3200, -3200);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            for (var step = 0; step < WizardForm.StepCount; step++)
+            {
+                form.GoToStep(step);
+                Application.DoEvents();
+                using var bmp = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
+                form.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                bmp.Save(Path.Combine(args[1], $"step{step}.png"));
+            }
 
-        Controls.AddRange([message, okButton, cancelButton]);
-        AcceptButton = okButton;
-        CancelButton = cancelButton;
+            form.Close();
+            return;
+        }
+
+        Application.Run(new WizardForm());
     }
 }
