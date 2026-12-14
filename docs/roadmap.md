@@ -55,7 +55,7 @@ release instead of a hand-kept copy (first published with 1.13.0).
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-8. **2.0: no HWiNFO64 prerequisite**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan).
+8. **2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan); the compiled-app decision is recorded there (2026-12-14).
 
 ## Later
 
@@ -137,6 +137,16 @@ source. A major version because the measurements, the hardware profile and every
 outputs), InfluxDB as the history and Grafana for dashboards and alerts. They are why the data survives
 outages and can be read from anywhere; 2.0 changes where sensor readings come from, not that pipeline.
 
+**A compiled app (decided 2026-12-14, owner).** 2.0.0 turns wintelefluxana into a real app: the parts
+that are wintelefluxana's own — the collector, the tray, the installer wizard and their shared logic —
+move from the PowerShell scripts into a compiled application. Proposed as C# on .NET 10 (LTS): LHM
+builds for .NET 10, so a C# collector hosts it as a library; the tray and the wizard keep the WinForms
+surface they have today; the code-signing path is proven (a test signature verified 2026-12-14). The
+pipeline stays as above: Telegraf, InfluxDB and Grafana are the data plane, not the app. The scripts
+remain the shipping mechanism until each compiled replacement is proven on a real PC (phase 1's gate),
+and retire after that; nothing is removed on a promise. Phase 1 confirms the language, the runtime
+model (self-contained or framework-dependent) and the app's shape, and records the outcome.
+
 **Scope (decided 2026-12-09):** wintelefluxana captures and keeps the PC's telemetry and events as history,
 for observability that leads to successful troubleshooting. Every 2.0 item is judged by that. Not planned:
 in-game overlays, desktop widgets, per-app internet tracking or other live-only views (an overlay maybe much
@@ -172,7 +182,11 @@ weekly Security workflow.
    (with and without PawnIO), dump every sensor, and compare it reading by reading with HWiNFO: names, units,
    update rate, values under load. Measure the collector's CPU and memory against today's Telegraf + HWiNFO
    plugin ([performance](performance.md)). Decide: LHM as the default with HWiNFO kept as an option (expected),
-   or LHM alone.
+   or LHM alone. With the compiled-app decision (2026-12-14) it also stands up the app skeleton — one
+   .NET solution: the shared library, a collector hosting LHM, the tray and the wizard shells — and
+   confirms the proposal by building it: the language and runtime, self-contained or
+   framework-dependent, and how today's tray and wizard behaviour maps onto it. Nothing replaces a
+   script until the skeleton proves it on this PC.
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
@@ -192,16 +206,21 @@ weekly Security workflow.
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
    less self-contained). Either way: pinned, SHA-256 verified, admin-only folder, run as SYSTEM, and the same
    install transaction and rollback. A collector of our own is a compiled program: building and signing it
-   in CI is part of this phase (today the project ships no compiled code of its own).
+   in CI is part of this phase (today the project ships no compiled code of its own). The
+   compiled-app decision (2026-12-14) makes option (a) the expected path: the collector is the app's
+   core, written in the app's language (C# on .NET 10, proposed) and hosting LHM as a library; phase 1
+   confirms it.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
-5. **Installer and wizard.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
+5. **Installer, wizard and tray.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
-   The installer ships as a code-signed MSI wrapping the same scripts (WiX Toolset; the PowerShell
-   installer stays the engine — [graphical installer](#graphical-installer-and-tray-app)). Signing uses
-   Azure Artifact Signing (account and certificate profile set up 2026-12-14), the same signature the
-   phase 3 collector gets, so SmartScreen sees a trusted publisher instead of a warning.
+   The installer ships as a code-signed MSI (WiX Toolset). Under the compiled-app decision the wizard
+   and the tray are compiled parts of the app; until each is proven on a real PC the MSI wraps the same
+   scripts and the PowerShell installer stays the engine ([graphical installer](#graphical-installer-and-tray-app)).
+   Signing uses Azure Artifact Signing (account and certificate profile set up 2026-12-14; a test
+   signature verified the same day), the same signature the phase 3 collector gets, so SmartScreen sees
+   a trusted publisher instead of a warning.
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
@@ -287,9 +306,10 @@ Today the dashboard is generated from the hardware profile with a few switches (
 
 Status: the tray is released (1.4.0 onwards, [System tray app](#system-tray-app)); the MSI installer is
 planned for [2.0 plan](#phases) phase 5, code-signed with Azure Artifact Signing (decided 2026-12-14).
+The compiled-app decision (2026-12-14) moves the tray and the wizard into a compiled app ([2.0 plan](#20-plan)).
 
 - **Installer:** an MSI (WiX Toolset) wrapping the same scripts (an MSIX or winget package stays an
-  alternative). The PowerShell installer stays the engine, so silent installs keep working
+  alternative). The PowerShell installer stays the engine until the compiled wizard replaces it (phase 5), so silent installs keep working
   (`msiexec /i wintelefluxana.msi /qn INFLUXURL=... ` mapping to the same flags, and
   `install.ps1 -NonInteractive ...` as today). Needs code signing or SmartScreen warnings make it
   worse than the ZIP.
@@ -298,8 +318,10 @@ planned for [2.0 plan](#phases) phase 5, code-signed with Azure Artifact Signing
   `Get-HwinfoStatus` and the coverage queries), open dashboard, start/stop a benchmark session,
   write an annotation, run an incident report for "just now", change settings and the
   dashboard (the guided customization above), upgrade.
-- Technology to decide: .NET (WinForms/WPF, small, Windows-only) vs. a cross-platform shell
-  that could also serve the [Linux](#linux-support) idea. Must not add background CPU load on a
+- Technology (decided 2026-12-14 with the compiled-app decision; phase 1 confirms): .NET WinForms for
+  the Windows app — the tray and the wizard keep their WinForms surface, LHM is a .NET library, and the
+  signing path is proven; the cross-platform shell idea is set aside, since Linux ships as a separate
+  build with its own installer ([Linux support](#linux-support)). Must not add background CPU load on a
   gaming PC (poll rarely, nothing while a game runs fullscreen).
 
 ### Case display dashboard
@@ -410,4 +432,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 4 of [Next up](#next-up).
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 4 of [Next up](#next-up). The compiled-app decision (2026-12-14) moves the tray into the compiled app for 2.0 — the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.
