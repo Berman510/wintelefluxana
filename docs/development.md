@@ -121,6 +121,11 @@ with the version in a comment. To update one, take the new tag's commit:
 Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
 Pull requests are squash-merged, so each PR is one commit on `master`.
 
+2.0 work integrates on **`2.0-beta`**: feature branches and fixes for 2.0 open PRs against
+`2.0-beta` rather than `master`, which stays the 1.x release channel until 2.0 ships. Merging to
+`2.0-beta` never triggers a release — `release.yml` runs only for `master` and re-checks through
+the API — and 2.0 work leaves `src/VERSION` alone until it is ready to release.
+
 The version is the `src/VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
 should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
 need action (renamed parameters, data, dashboard or config changes that break them). The
