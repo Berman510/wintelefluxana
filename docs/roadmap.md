@@ -198,6 +198,10 @@ weekly Security workflow.
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
 5. **Installer and wizard.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
+   The installer ships as a code-signed MSI wrapping the same scripts (WiX Toolset; the PowerShell
+   installer stays the engine — [graphical installer](#graphical-installer-and-tray-app)). Signing uses
+   Azure Artifact Signing (account and certificate profile set up 2026-12-14), the same signature the
+   phase 3 collector gets, so SmartScreen sees a trusted publisher instead of a warning.
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
@@ -253,7 +257,7 @@ design here), kept only where they help troubleshooting from history:
 | Test on AMD and Intel GPUs and an Intel CPU | Patterns follow HWiNFO naming, never seen live. |
 | Locale-independent Windows counters (`UseWildcardsExpansion`/counter IDs) | Non-English Windows shows empty Windows-counter panels. |
 | Detect hardware/HWiNFO changes automatically and offer `-Upgrade` | Profiles go stale after a GPU swap or HWiNFO update. |
-| Sign the release ZIP / scripts (Authenticode) | Lets users verify origin, not only integrity. |
+| Sign the release binaries (MSI, collector) | A ZIP cannot carry an Authenticode signature and managed signing does not export keys for scripts; the MSI and the compiled collector are signed instead ([2.0 plan](#phases) phases 3 and 5). |
 | winget / Scoop package | Easier installs and updates. |
 | Flux / SQL variants of the dashboard | InfluxQL works everywhere today, but 3.x is SQL-first. |
 | Home Assistant sensors/alerts from the same data | Many users already run HA next to InfluxDB. |
@@ -281,11 +285,14 @@ Today the dashboard is generated from the hardware profile with a few switches (
 
 ### Graphical installer and tray app
 
-- **Installer:** an MSI (WiX Toolset) or an MSIX/winget package wrapping the same scripts. The
-  PowerShell installer stays the engine, so silent installs keep working
+Status: the tray is released (1.4.0 onwards, [System tray app](#system-tray-app)); the MSI installer is
+planned for [2.0 plan](#phases) phase 5, code-signed with Azure Artifact Signing (decided 2026-12-14).
+
+- **Installer:** an MSI (WiX Toolset) wrapping the same scripts (an MSIX or winget package stays an
+  alternative). The PowerShell installer stays the engine, so silent installs keep working
   (`msiexec /i wintelefluxana.msi /qn INFLUXURL=... ` mapping to the same flags, and
-  `install.ps1 -NonInteractive ...` as today). Needs code signing (see "Sign the release ZIP") or
-  SmartScreen warnings make it worse than the ZIP.
+  `install.ps1 -NonInteractive ...` as today). Needs code signing or SmartScreen warnings make it
+  worse than the ZIP.
 - **Tray app:** a small per-user app (no admin while running; asks for elevation only to apply
   changes): status (HWiNFO healthy / collector running / data arriving, from
   `Get-HwinfoStatus` and the coverage queries), open dashboard, start/stop a benchmark session,
