@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-12 (1.12.3).
+Last updated: 2026-12-13 (1.13.0).
 
 ## Next up
 
@@ -41,8 +41,9 @@ release instead of a hand-kept copy (first published with 1.13.0).
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
 5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
    vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
-   releases. Left: a decision on the HWiNFO plugin (built with Go 1.19; see
-   [security scanning](security-scanning.md)), and proposing pin updates as pull requests (hash
+   releases. The HWiNFO plugin decision is made (2026-12-13): the plugin is replaced as part of
+   the 2.0 plan rather than kept (it is built with Go 1.19; see
+   [security scanning](security-scanning.md)). Left: proposing pin updates as pull requests (hash
    verified, never merged automatically).
 6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
@@ -140,6 +141,13 @@ outages and can be read from anywhere; 2.0 changes where sensor readings come fr
 for observability that leads to successful troubleshooting. Every 2.0 item is judged by that. Not planned:
 in-game overlays, desktop widgets, per-app internet tracking or other live-only views (an overlay maybe much
 later, as its own decision).
+
+**HWiNFO plugin (decided 2026-12-13).** The Telegraf `execd` plugin that reads HWiNFO's shared memory is
+built with Go 1.19 and has no CPE, so the weekly Security workflow can only match GitHub advisories
+about it ([security scanning](security-scanning.md)). It is replaced rather than kept and patched,
+folded into this plan: phase 1 decides the replacement collector and phase 3 builds it, after which the
+new collector takes over the sensor readings. Until 2.0 ships the plugin stays as today, watched by the
+weekly Security workflow.
 
 ### What was checked (2026-12-09)
 
