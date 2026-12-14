@@ -630,10 +630,10 @@
         }
       },
       {
-        "text": "**Keeping the pinned downloads current:** a weekly check of the pinned components for known vulnerabilities and newer releases ([security scanning](docs/security-scanning.md)).",
+        "text": "**Keeping the pinned downloads current:** a weekly check of the pinned components for known vulnerabilities and newer releases ([security scanning](docs/security-scanning.md)). The HWiNFO plugin will be replaced as part of 2.0 rather than kept.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "The weekly **Security** workflow reports known vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream releases."
+          "quote": "The HWiNFO plugin decision is made (2026-12-13): the plugin is replaced as part of the 2.0 plan rather than kept"
         }
       },
       {
