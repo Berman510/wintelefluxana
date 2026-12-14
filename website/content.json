@@ -93,7 +93,7 @@
       "text": "Planned for 2.x, after the 2.0 release removes the HWiNFO64 prerequisite.",
       "source": {
         "file": "docs/roadmap.md",
-        "quote": "**2.0: no HWiNFO64 prerequisite**, then Linux in 2.x."
+        "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
       }
     }
   ],
@@ -493,7 +493,7 @@
       "summary": "Planned for 2.0: not available yet.",
       "source": {
         "file": "docs/roadmap.md",
-        "quote": "**2.0: no HWiNFO64 prerequisite**, then Linux in 2.x."
+        "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
       }
     }
   ],
@@ -654,7 +654,7 @@
         "text": "**WTFA 2.0** without HWiNFO as a requirement, then Linux in 2.x ([2.0 plan](docs/roadmap.md#20-plan)).",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "**2.0: no HWiNFO64 prerequisite**, then Linux in 2.x."
+          "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
         }
       }
     ],
