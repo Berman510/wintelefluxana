@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Wtf.Collector/Wtf.Collector.csproj" />
+  <Project Path="Wtf.Core/Wtf.Core.csproj" />
+  <Project Path="Wtf.Tray/Wtf.Tray.csproj" />
+  <Project Path="Wtf.Wizard/Wtf.Wizard.csproj" />
+</Solution>

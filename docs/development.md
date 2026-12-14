@@ -1,7 +1,10 @@
 # Development
 
-Everything is Windows PowerShell 5.1 (the version built into Windows), with no external modules
-at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release.
+The installer and scripts are Windows PowerShell 5.1 (the version built into Windows), with no
+external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`).
+The 2.0 app (`src/app/`) is the exception: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
+(needs the .NET 10 SDK) — it does not ship yet, the scripts remain the shipping mechanism until the
+app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)).
 
 ## Layout
 
@@ -18,6 +21,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/dependencies.json` | Every pinned third-party download and container image |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
+| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`, not yet shipped |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
 | `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
