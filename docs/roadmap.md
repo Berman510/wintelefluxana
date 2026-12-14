@@ -188,9 +188,33 @@ weekly Security workflow.
    framework-dependent, and how today's tray and wizard behaviour maps onto it. Nothing replaces a
    script until the skeleton proves it on this PC.
    Under way: the skeleton is in `src/app/` (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`)
-   and builds with the .NET 10 SDK; `Wtf.Collector` has dumped every sensor on the dev PC — 360
-   readings from 41 hardware items, no errors, not yet elevated. The reading-by-reading comparison
-   with HWiNFO, the elevated run and the PawnIO comparison are next.
+   and builds with the .NET 10 SDK. The elevated run is done (PawnIO installed and in use: 460
+   sensors from 45 hardware items, no errors, against 360 from 41 not elevated), and
+   `tools/Compare-SensorSources.ps1` has made the reading-by-reading comparison against HWiNFO on
+   the dev PC. Findings:
+   - Values agree where the two are sampled at the same moment: under a controlled load, GPU junction
+     temperature and D3D memory usage matched to the reading; the idle-time differences were
+     snapshot skew, not wrong values. Readings taken seconds apart (fans, voltages, per-core clocks)
+     drifted with load, which is why the comparison runs under load.
+   - Coverage: LHM carries the core telemetry (CPU clocks, loads, temperatures, power; GPU
+     temperature, fans, power, memory; board fans and voltages; DIMM temperatures and timings; SSD
+     temperature and health; the OCTO and WireView add-ons; network). HWiNFO alone has C-state
+     residency, PresentMon frame rates, WHEA entries, per-core CCD temperatures, GPU memory-chip
+     temperatures and hot spot, per-rail GPU power, PCIe lane error counters and DIMM PMIC voltages;
+     LHM alone has per-engine D3D loads, fan control and PCIe throughput. The comparison report lists
+     the gaps per component.
+   - The 2.0 data model must absorb the naming and unit differences: LHM's Super I/O sensors are
+     positional ("Temperature #3"), its system-memory sensors are in GB where HWiNFO reports MB,
+     some LHM GPU power readings arrive typed as load, and core indices are off by one between the
+     sources (HWiNFO 0-based, LHM 1-based). Phase 2's published mapping covers this.
+   - One value is wrong, not merely differently named: LHM reports AMD Zen 5 core VID at 0.28-0.31 V
+     where HWiNFO reads 1.28-1.32 V, under load and at idle alike. Investigate before VID becomes a
+     default metric.
+   - Cost is in the 1.x range: a 30-second elevated run under ~63% system CPU load used 2.1 s of CPU
+     over 35 s wall (including start-up) and ~116 MB working set, against HWiNFO64's 4% / 171 MB
+     baseline ([performance](performance.md)).
+   Decision: LHM as the default with HWiNFO kept as an option (the expected outcome), with the VID
+   caveat above and the HWiNFO-only readings documented as option-only until a later phase.
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
