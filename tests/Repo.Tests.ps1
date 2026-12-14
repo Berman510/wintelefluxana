@@ -3,7 +3,7 @@ BeforeDiscovery {
     $repo = Split-Path -Parent $PSScriptRoot
     $script:MdFiles = @(Get-ChildItem $repo -Recurse -Filter *.md -File | Where-Object FullName -notmatch '\\(output|\.git|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
-    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git|bin|obj)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
     $script:Profiles = @(Get-ChildItem (Join-Path $repo 'tests\fixtures\profiles') -Filter *.json | ForEach-Object { @{ Path = $_.FullName; Name = $_.Name } })
     $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |

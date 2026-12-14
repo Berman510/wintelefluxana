@@ -187,6 +187,10 @@ weekly Security workflow.
    confirms the proposal by building it: the language and runtime, self-contained or
    framework-dependent, and how today's tray and wizard behaviour maps onto it. Nothing replaces a
    script until the skeleton proves it on this PC.
+   Under way: the skeleton is in `src/app/` (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`)
+   and builds with the .NET 10 SDK; `Wtf.Collector` has dumped every sensor on the dev PC — 360
+   readings from 41 hardware items, no errors, not yet elevated. The reading-by-reading comparison
+   with HWiNFO, the elevated run and the PawnIO comparison are next.
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
