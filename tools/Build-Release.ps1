@@ -79,7 +79,9 @@ if (-not $Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not MAJOR.MINOR.PATCH." }
 }
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
-$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
+# src/app/ is the 2.0 app skeleton, a decided non-shipping tree for the 1.x releases: it ships with 2.0.0
+# in the signed MSI, which will add its own allowlist entries and signing. Known and deliberate, not silent.
+$unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notmatch '^src/app/' -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
 if ($unknown.Count) { throw "Tracked files not covered by the release allowlist (add them or move them): $($unknown -join ', ')" }
 foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'scripts/Wtf.Common.psm1', 'README.md', 'LICENSE') {
     if ($must -notin @($files | ForEach-Object { Get-PackagePath $_ })) { throw "$must is missing from the package." }
