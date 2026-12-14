@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Wtf.Branding\Wtf.Branding.csproj" />
     <ProjectReference Include="..\Wtf.Core\Wtf.Core.csproj" />
   </ItemGroup>
 
