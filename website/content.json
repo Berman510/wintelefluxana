@@ -1134,7 +1134,8 @@
           "notes": "v1.13.0 options checklist (ends with tray icon for every user); same bytes as the website's assets/img/wizard-options.png, owner-approved in the infrastructure repository; reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none found)."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-13"
         }
       }
     },
