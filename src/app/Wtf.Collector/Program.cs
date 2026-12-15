@@ -10,6 +10,40 @@ using Wtf.Core;
 // compared with HWiNFO's shared memory and the collector's cost measured against today's Telegraf.
 // It reads the machine and writes one file; it changes no settings and starts no services.
 
+// map-profile: the PC's transition map (docs/data-model.md) from its 1.x hardware profile, for the
+// dashboard generator. Reads one file and writes one; no hardware access.
+if (args.Length > 0 && args[0] == "map-profile")
+{
+    string? profilePath = null, mapPath = null;
+    for (int i = 1; i < args.Length; i++)
+    {
+        if (args[i] == "--profile" && i + 1 < args.Length)
+        {
+            profilePath = args[++i];
+        }
+        else if (args[i] == "--out" && i + 1 < args.Length)
+        {
+            mapPath = args[++i];
+        }
+        else
+        {
+            profilePath = null;
+            break;
+        }
+    }
+
+    if (profilePath is null || mapPath is null)
+    {
+        Console.Error.WriteLine("usage: Wtf.Collector map-profile --profile <hardware-profile.json> --out <transition-map.json>");
+        return 2;
+    }
+
+    var rows = TransitionMap.ReadProfile(File.ReadAllText(profilePath));
+    File.WriteAllText(mapPath, TransitionMap.ToJson(TransitionMap.Build(rows), Path.GetFileName(profilePath)), new System.Text.UTF8Encoding(false));
+    Console.WriteLine($"{rows.Count} profile rows mapped to {mapPath}");
+    return 0;
+}
+
 string outPath = Path.Combine(Path.GetTempPath(), "wtfa-lhm-dump.json");
 int settleSeconds = 5;
 for (int i = 0; i < args.Length; i++)

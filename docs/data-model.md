@@ -58,6 +58,36 @@ A measurement per component with a field per reading was considered: fewer lines
 instance tags differ between readings of one component, so the lines barely group, and every query
 across components (the transition dashboards, alerts) gets harder.
 
+## Transition: reading 1.x history
+
+After the upgrade, 1.x history stays in `hwinfo`, and the dashboards read it alongside `wtf_sensor`
+so a time range across the upgrade has no gap.
+
+- **The transition map** of a PC (`Wtf.Collector map-profile --profile <hardware-profile.json>
+  --out <transition-map.json>`; `Wtf.Core.TransitionMap`) lists each row of its 1.x hardware
+  profile (`sensorName`, `readingName`, field) with its 2.0 identity (`reading`, `sensor`, tags) and
+  the conversion into the 2.0 unit (`value * factor + offset`: MB to bytes, MB/s to bytes per
+  second, Fahrenheit to Celsius). `examples/transition-map.json` is the reference machine's; a test
+  keeps it in step with the mapper.
+- **One query per line** reads both measurements, as two subqueries:
+
+  ```sql
+  SELECT mean("v") FROM
+    (SELECT "value" AS "v" FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND "coreIndex" = '0' AND $timeFilter),
+    (SELECT "clock" * 1 + 0 AS "v" FROM "hwinfo" WHERE "host" =~ /^$host$/ AND "sensorName" = '...' AND "readingName" = 'Core 0 Clock (perf #1)' AND $timeFilter)
+  WHERE $timeFilter GROUP BY time($__interval) fill(none)
+  ```
+
+  InfluxDB 1, 2 and 3 all run it (checked 2026-12-15 on the pinned servers), but return one
+  series per measurement, so the query's line comes back in two parts with the same name.
+- **A Merge transformation per query** (filtered to that query) joins the two parts into one line.
+  Grafana applies transformations in the browser; checked with Grafana 13.3.2's own frames for
+  such a query and its own transformation code (`@grafana/data` 13.3.2): each query's two parts
+  become one line, sorted by time, its name kept, the queries kept apart.
+
+Once a PC has no 1.x data left in the range anyone looks at, its dashboards can be generated
+without the 1.x subqueries.
+
 ## Changing the schema
 
 A new instance tag, unit or component is a change to this contract: update this page, the mapping,

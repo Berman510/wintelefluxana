@@ -28,8 +28,8 @@ public class SensorMappingDocTests
 
     static string UnitLabel(CanonicalUnit u) => u switch
     {
-        CanonicalUnit.None => "–",
-        CanonicalUnit.Celsius => "°C",
+        CanonicalUnit.None => "\u2013",
+        CanonicalUnit.Celsius => "\u00b0C",
         CanonicalUnit.Volt => "V",
         CanonicalUnit.Ampere => "A",
         CanonicalUnit.Watt => "W",
@@ -91,7 +91,7 @@ public class SensorMappingDocTests
                         .Append(" | ").Append(source.Unit)
                         .Append(" | ").Append(mapped.Reading)
                         .Append(" | ").Append(UnitLabel(mapped.Unit))
-                        .Append(" | ").Append(tags.Count > 0 ? string.Join(", ", tags) : "–")
+                        .Append(" | ").Append(tags.Count > 0 ? string.Join(", ", tags) : "\u2013")
                         .Append(" |\n");
                 }
 
