@@ -1,0 +1,91 @@
+using Xunit;
+
+namespace Wtf.Core.Tests;
+
+/// <summary>LHM reading -> canonical schema. Exercises the normalisations the roadmap calls out:
+/// LHM carries no unit (sensor type decides), LHM counts cores 1-based, and some LHM GPU power
+/// readings arrive typed as Load.</summary>
+public class LhmMapperTests
+{
+    static CanonicalReading MapLhm(string hardware, string hwType, string sensorId, string sensorType, string name, double? value = 1) =>
+        LhmMapper.ToCanonical(new SensorReading(hardware, hwType, sensorId, sensorType, name, value));
+
+    [Fact]
+    public void Cpu_maps_to_cpu_with_instance_index()
+    {
+        var r = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/temperature/22", "Temperature", "CPU Package", 65);
+        Assert.Equal(ComponentKind.Cpu, r.Component);
+        Assert.Equal("cpu", r.Sensor);
+        Assert.Equal("0", r.Tags["cpuIndex"]);
+        Assert.Equal("cpu_package_temperature", r.Reading);
+    }
+
+    [Fact]
+    public void Lhm_core_index_is_one_based_and_normalised()
+    {
+        var r = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/clock/1", "Clock", "Core #1 Clock", 5400);
+        Assert.Equal(0, r.CoreIndex); // LHM "Core #1" is the 0-based core 0
+        Assert.Equal("cpu_core_clock", r.Reading);
+    }
+
+    [Fact]
+    public void Lhm_has_no_unit_so_sensor_type_decides()
+    {
+        Assert.Equal(CanonicalUnit.Celsius, MapLhm("x", "Cpu", "/amdcpu/0/temperature/1", "Temperature", "CPU").Unit);
+        Assert.Equal(CanonicalUnit.Percent, MapLhm("x", "Cpu", "/amdcpu/0/load/1", "Load", "CPU Total").Unit);
+        Assert.Equal(CanonicalUnit.Mhz, MapLhm("x", "Cpu", "/amdcpu/0/clock/1", "Clock", "Core Clock").Unit);
+    }
+
+    [Fact]
+    public void Gpu_maps_to_gpu_with_index_and_discrete_kind()
+    {
+        var r = MapLhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/nvidia/0/temp/1", "Temperature", "GPU Core", 45);
+        Assert.Equal(ComponentKind.Gpu, r.Component);
+        Assert.Equal("gpu[0]", r.Sensor);
+        Assert.Equal(0, r.GpuIndex);
+        Assert.Equal("discrete", r.Tags["gpuKind"]);
+        Assert.Equal("gpu_temperature", r.Reading);
+    }
+
+    [Fact]
+    public void Intel_gpu_is_integrated()
+    {
+        var r = MapLhm("Intel UHD Graphics 770", "GpuIntel", "/gpuintel/0/temp/1", "Temperature", "GPU Core", 40);
+        Assert.Equal("integrated", r.Tags["gpuKind"]);
+    }
+
+    [Fact]
+    public void Gpu_power_typed_as_load_is_reclassified_to_power_watt()
+    {
+        // Roadmap normalisation: some LHM GPU power readings are typed as Load.
+        var r = MapLhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/nvidia/0/load/5", "Load", "GPU Power", 300);
+        Assert.Equal(CanonicalUnit.Watt, r.Unit);
+        Assert.Equal("gpu_power", r.Reading);
+    }
+
+    [Fact]
+    public void Super_io_maps_to_board()
+    {
+        var r = MapLhm("Nuvoton NCT6701D", "SuperMarketIO", "/superio/0/temperature/1", "Temperature", "Temperature #3", 50);
+        Assert.Equal(ComponentKind.Board, r.Component);
+        Assert.Equal("board", r.Sensor);
+    }
+
+    [Fact]
+    public void Storage_maps_to_drive_with_model_id()
+    {
+        var r = MapLhm("Samsung SSD 980 PRO 2TB", "Ssd", "/ssd/0/temperature/1", "Temperature", "Temperature", 40);
+        Assert.Equal(ComponentKind.Drive, r.Component);
+        Assert.Equal("samsung_ssd_980_pro_2tb", r.DriveId);
+        Assert.StartsWith("drive[", r.Sensor);
+    }
+
+    [Fact]
+    public void Provenance_keeps_source_names()
+    {
+        var r = MapLhm("Nuvoton NCT6701D", "SuperMarketIO", "/superio/0/temperature/1", "Temperature", "Temperature #3", 50);
+        Assert.Equal(SensorSource.Lhm, r.Source);
+        Assert.Equal("Nuvoton NCT6701D", r.SourceSensorName);
+        Assert.Equal("Temperature #3", r.SourceReadingName);
+    }
+}

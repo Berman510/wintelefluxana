@@ -1,0 +1,121 @@
+namespace Wtf.Core;
+
+// The 2.0 source-neutral data model (docs/roadmap.md, 2.0 plan phase 2). Today the hardware profile,
+// the Telegraf measurement `hwinfo` and every dashboard query use HWiNFO's sensor and reading names.
+// 2.0 writes one schema of its own, mapped from LHM and from HWiNFO, so dashboards, alerts,
+// benchmarks and the case display do not care which source runs. These types are that schema; the
+// mappers (HwinfoMapper, LhmMapper) turn each source's readings into a CanonicalReading.
+
+/// <summary>Which hardware source produced a reading. Recorded on every reading and on benchmark
+/// results, so history can say where a value came from and a comparison across sources says so.</summary>
+public enum SensorSource
+{
+    Lhm,
+    Hwinfo,
+}
+
+/// <summary>The kind of component a reading belongs to. Source-neutral: every component LHM and
+/// HWiNFO report maps onto one of these (CPU, each GPU by index, the board's Super I/O, memory,
+/// each DIMM by slot, each drive by id, the system sensor, each network adapter, add-on devices).</summary>
+public enum ComponentKind
+{
+    Cpu,
+    Gpu,
+    Board,
+    Memory,
+    Dimm,
+    Drive,
+    System,
+    Network,
+    Addon,
+    Psu,
+    Battery,
+    Other,
+}
+
+/// <summary>The canonical unit of a reading. Where sources disagree about a unit for the same
+/// quantity, the mapper converts the value into the canonical one (memory reported in GB by one
+/// source and MB by another is normalised to <see cref="Bytes"/>), so values stay comparable.</summary>
+public enum CanonicalUnit
+{
+    None,
+    Celsius,
+    Volt,
+    Ampere,
+    Watt,
+    Rpm,
+    Mhz,
+    Percent,
+    Bytes,
+    BytesPerSecond,
+    Milliseconds,
+    Seconds,
+    FramesPerSecond,
+    Count,
+    Text,
+}
+
+/// <summary>One reading as HWiNFO publishes it through shared memory: the shape the 1.x reader
+/// (src/scripts/HWiNFO.psm1) returns and the hwinfo Telegraf plugin writes to the `hwinfo`
+/// measurement. <see cref="Type"/> is the reading family (none, temp, volt, fan, current, power,
+/// clock, usage, other) and is also the InfluxDB field name 1.x stores; <see cref="Unit"/> is the
+/// display unit ("°C", "V", "RPM", "MHz", "W", "%", "A", "MB", ...).</summary>
+public sealed record HwinfoReading(
+    string SensorName,
+    string ReadingName,
+    string Type,
+    string Unit,
+    double? Value);
+
+/// <summary>One sensor reading in the 2.0 source-neutral schema: a component, a sensor identity, a
+/// reading (the quantity), a unit, plus tags for the GPU index and the drive (and the other
+/// differentiators: core index, DIMM slot, adapter name). Both LHM and HWiNFO readings map onto
+/// this, so downstream consumers do not care which source runs. The original source names are kept
+/// for provenance and for the published 1.x-&gt;2.0 mapping.</summary>
+public sealed record CanonicalReading(
+    ComponentKind Component,
+    string Sensor,
+    string Reading,
+    CanonicalUnit Unit,
+    SensorSource Source,
+    double? Value,
+    string SourceSensorName,
+    string SourceReadingName,
+    IReadOnlyDictionary<string, string?> Tags)
+{
+    /// <summary>The GPU's index tag (HWiNFO "dGPU [#0]", LHM GPU-N); null when not a GPU reading.</summary>
+    public int? GpuIndex => TagInt("gpuIndex");
+
+    /// <summary>Normalised 0-based core index, or null when the reading is not per-core. HWiNFO
+    /// counts cores 0-based and LHM 1-based; the mappers normalise both to 0-based.</summary>
+    public int? CoreIndex => TagInt("coreIndex");
+
+    /// <summary>The drive's id tag (mount point or model); null when not a drive reading.</summary>
+    public string? DriveId => TagString("driveId");
+
+    /// <summary>A stable identity for the measured quantity, shared by every source that reports it:
+    /// the sensor, the reading and the differentiating tags. Two readings from different sources
+    /// that describe the same physical quantity produce the same key, which is what lets a
+    /// transition-period dashboard read 1.x data and 2.0 data as one series.</summary>
+    public string MetricKey
+    {
+        get
+        {
+            var parts = new List<string> { Sensor, Reading };
+            foreach (var key in Tags.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            {
+                var value = Tags[key];
+                if (!string.IsNullOrEmpty(value))
+                {
+                    parts.Add(key + "=" + value);
+                }
+            }
+
+            return string.Join("|", parts);
+        }
+    }
+
+    int? TagInt(string key) => Tags.TryGetValue(key, out var v) && int.TryParse(v, out var i) ? i : null;
+
+    string? TagString(string key) => Tags.TryGetValue(key, out var v) ? v : null;
+}
