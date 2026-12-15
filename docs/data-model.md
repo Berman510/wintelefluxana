@@ -25,7 +25,7 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
 | `unit` | `celsius`, `volt`, `ampere`, `watt`, `rpm`, `mhz`, `percent`, `bytes`, `bytes_per_second`, `ms`, `s`, `fps`, `count`, `none` | Fixed per reading; values are converted to it (MB and GB to bytes, MB/s to bytes per second). |
 | `source` | `lhm`, `hwinfo` | Which source measured it. |
-| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process` | Only where the reading has them; they tell instances of one quantity apart. |
+| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
 Tags are written sorted by key, and empty tags are left out. `Wtf.Core.LineProtocol` is the code;
 its tests check the reference machine's readings from both sources.
@@ -62,8 +62,8 @@ across components (the transition dashboards, alerts) gets harder.
 
 ## The collector
 
-`Wtf.Collector run` is a Telegraf `execd` input with `signal = "STDIN"`: each line Telegraf
-writes to it asks for one gather. A gather reads every sensor of the PC's source, maps the
+`Wtf.Collector run --source lhm|hwinfo` is a Telegraf `execd` input with `signal = "STDIN"`:
+each line Telegraf writes to it asks for one gather. A gather reads every sensor of the PC's source, maps the
 readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line, all
 stamped with the gather time; Telegraf adds `host`. Errors go to standard error, which Telegraf
 logs, each once per run; a hardware item that fails is reported and skipped, never the end of the
@@ -74,16 +74,26 @@ wtf_collector_health,source=lhm readings=452i,errors=0i,poll_ms=309 <time>
 ```
 
 `readings` is what the source reported, `errors` the hardware errors of that gather, `poll_ms` how
-long it took (about 300 ms on the reference machine after the first gathers; slow hardware buses
-dominate it).
+long it took (on the reference machine about 300 ms with LHM after the first gathers, slow hardware
+buses dominating it; about 10 ms with HWiNFO, which polls the hardware itself).
+
+**HWiNFO** is read from its shared memory (Settings > "Shared Memory Support"), copied in one piece
+while holding HWiNFO's mutex, every offset checked against the block. No lines are written, and the
+reason goes to the log once, when the block is missing, marked DEAD (HWiNFO closed, or the free
+version's 12-hour limit), or not updated for a minute (HWiNFO hung or paused): an old value written
+as current would draw a flat line where there should be a gap. A sensor can list two different
+readings under one name (an NVIDIA GPU's `GPU Core (NVVDD) Output Power`, a WireView's fault
+flags); 1.x stored one series for both, so one of them was lost. The one with the lowest HWiNFO id
+keeps the key, continuing its 1.x series, and each other gets `hwinfoReading=<id>`.
 
 With `--profile-out <file>` the collector also writes the PC's **2.0 profile**: every reading it
 writes (key, component, sensor, reading, unit, source, tags, and the source's own names), rewritten
 whole when the set changes. The dashboard generator reads it to decide which panels and lines a PC
 gets, as it reads the 1.x hardware profile today.
 
-Checked 2026-12-15 on the reference machine, elevated, under the pinned Telegraf (1.40.4): 452
-readings per gather, no errors, every line parsed.
+Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
+(1.40.4), 452 readings per gather, no errors, every line parsed; with HWiNFO, its 459 readings, the
+seven listed twice under one name told apart.
 
 ## Transition: reading 1.x history
 

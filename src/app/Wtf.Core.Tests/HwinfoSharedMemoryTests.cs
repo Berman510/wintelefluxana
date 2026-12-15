@@ -1,0 +1,181 @@
+using System.Text;
+using Xunit;
+
+namespace Wtf.Core.Tests;
+
+/// <summary>The HWiNFO shared-memory reader, on blocks built with HWiNFO's layout from the reference
+/// machine's profile (a dump of a real PC's block carries its drive serials, so none is committed).</summary>
+public class HwinfoSharedMemoryTests
+{
+    static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_765_000_000);
+
+    /// <summary>A block in HWiNFO's SM2 layout. <paramref name="sensorSize"/> and <paramref name="readingSize"/>
+    /// can be larger than the minimum, as newer HWiNFO versions make them.</summary>
+    internal static byte[] Block(
+        IReadOnlyList<HwinfoReading> readings,
+        DateTimeOffset pollTime,
+        uint sensorSize = 264,
+        uint readingSize = 316,
+        uint signature = 0x53695748,
+        Func<string, byte[]>? encode = null)
+    {
+        encode ??= s => Encoding.UTF8.GetBytes(s);
+        var sensors = readings.Select(r => r.SensorName).Distinct().ToList();
+        const int header = 44;
+        var sOff = (uint)header;
+        var rOff = sOff + (sensorSize * (uint)sensors.Count);
+        var b = new byte[rOff + (readingSize * (uint)readings.Count)];
+        void U32(int o, uint v) => BitConverter.GetBytes(v).CopyTo(b, o);
+        void Text(int o, int len, string s)
+        {
+            var bytes = encode(s);
+            Array.Copy(bytes, 0, b, o, Math.Min(bytes.Length, len - 1));
+        }
+
+        U32(0, signature);
+        U32(4, 2);
+        U32(8, 0);
+        BitConverter.GetBytes(pollTime.ToUnixTimeSeconds()).CopyTo(b, 12);
+        U32(20, sOff); U32(24, sensorSize); U32(28, (uint)sensors.Count);
+        U32(32, rOff); U32(36, readingSize); U32(40, (uint)readings.Count);
+        for (var i = 0; i < sensors.Count; i++)
+        {
+            var o = (int)(sOff + (i * sensorSize));
+            Text(o + 8, 128, "original " + sensors[i]);
+            Text(o + 136, 128, sensors[i]);
+        }
+
+        string[] types = ["none", "temp", "volt", "fan", "current", "power", "clock", "usage", "other"];
+        for (var i = 0; i < readings.Count; i++)
+        {
+            var r = readings[i];
+            var o = (int)(rOff + (i * readingSize));
+            BitConverter.GetBytes(Array.IndexOf(types, r.Type)).CopyTo(b, o);
+            U32(o + 4, (uint)sensors.IndexOf(r.SensorName));
+            U32(o + 8, r.ReadingId ?? (uint)(0x1000 + i));
+            Text(o + 12, 128, "original " + r.ReadingName);
+            Text(o + 140, 128, r.ReadingName);
+            Text(o + 268, 16, r.Unit);
+            BitConverter.GetBytes(r.Value ?? double.NaN).CopyTo(b, o + 284);
+        }
+
+        return b;
+    }
+
+    static List<HwinfoReading> Reference() =>
+        ReferenceData.Hwinfo.Select((r, i) => r with { Value = i + 0.5 }).ToList();
+
+    [Fact]
+    public void The_reference_machine_reads_back_as_its_profile()
+    {
+        var rows = Reference();
+        var snap = HwinfoSharedMemory.Parse(Block(rows, Now));
+
+        Assert.Equal(rows, snap.Readings.Select(r => r with { ReadingId = null }));
+        Assert.Equal(Enumerable.Range(0, rows.Count).Select(i => (uint?)(0x1000 + i)), snap.Readings.Select(r => r.ReadingId));
+        Assert.Equal(Now, snap.PollTime);
+        Assert.Equal((2u, 0u), (snap.Version, snap.Revision));
+    }
+
+    [Fact]
+    public void Larger_elements_of_newer_versions_are_read_by_their_stated_size()
+    {
+        var rows = Reference();
+        Assert.Equal(rows, HwinfoSharedMemory.Parse(Block(rows, Now, sensorSize: 392, readingSize: 460)).Readings.Select(r => r with { ReadingId = null }));
+    }
+
+    [Fact]
+    public void The_degree_sign_reads_in_utf8_and_in_ansi()
+    {
+        var row = new HwinfoReading("CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced", "CPU (Tctl/Tdie)", "temp", "°C", 55);
+        Assert.Equal("°C", HwinfoSharedMemory.Parse(Block([row], Now)).Readings[0].Unit);
+        Assert.Equal("°C", HwinfoSharedMemory.Parse(Block([row], Now, encode: s => Encoding.Latin1.GetBytes(s))).Readings[0].Unit);
+    }
+
+    [Theory]
+    [InlineData("dead", "marked DEAD")]
+    [InlineData("signature", "signature 0x12345678")]
+    [InlineData("short", "truncated")]
+    [InlineData("small-elements", "Unsupported HWiNFO shared memory layout")]
+    [InlineData("past-end", "past the end")]
+    [InlineData("counts", "Implausible")]
+    public void A_block_that_is_not_a_usable_table_fails_with_its_reason(string damage, string message)
+    {
+        var b = Block(Reference(), Now);
+        switch (damage)
+        {
+            case "dead": BitConverter.GetBytes(0x44414544u).CopyTo(b, 0); break;
+            case "signature": BitConverter.GetBytes(0x12345678u).CopyTo(b, 0); break;
+            case "short": b = b[..40]; break;
+            case "small-elements": BitConverter.GetBytes(200u).CopyTo(b, 36); break;
+            case "past-end": b = b[..^1]; break;
+            case "counts": BitConverter.GetBytes(70000u).CopyTo(b, 40); break;
+        }
+
+        var ex = Assert.Throws<InvalidDataException>(() => HwinfoSharedMemory.Parse(b));
+        Assert.Contains(message, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_reading_of_an_unknown_sensor_is_skipped_and_nan_has_no_value()
+    {
+        var rows = Reference().Take(3).ToList();
+        rows[2] = rows[2] with { Value = double.NaN };
+        var b = Block(rows, Now);
+        var rOff = BitConverter.ToUInt32(b, 32);
+        BitConverter.GetBytes(99u).CopyTo(b, (int)rOff + 4);   // the first reading points at sensor 99
+
+        var snap = HwinfoSharedMemory.Parse(b);
+        Assert.Equal(2, snap.Readings.Count);
+        Assert.Null(snap.Readings[1].Value);
+    }
+
+    [Fact]
+    public void The_source_maps_fresh_data_and_reports_stale_or_missing_data()
+    {
+        var block = Block(Reference(), Now);
+        var fresh = new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now.AddSeconds(5)).Poll();
+        Assert.Empty(fresh.Errors);
+        Assert.Equal(422, fresh.Readings.Count);
+        Assert.All(fresh.Readings, r => Assert.Equal(SensorSource.Hwinfo, r.Source));
+
+        var stale = new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now.AddMinutes(5)).Poll();
+        Assert.Empty(stale.Readings);
+        Assert.Contains("not been updated", Assert.Single(stale.Errors), StringComparison.Ordinal);
+
+        var missing = new HwinfoReadingSource(() => throw new FileNotFoundException(), TimeSpan.FromSeconds(60)).Poll();
+        Assert.Contains("Shared Memory Support", Assert.Single(missing.Errors), StringComparison.Ordinal);
+
+        var dead = Block(Reference(), Now, signature: 0x44414544);
+        Assert.Contains("DEAD", Assert.Single(new HwinfoReadingSource(() => dead, TimeSpan.FromSeconds(60)).Poll().Errors), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Readings_listed_twice_under_one_name_are_told_apart_by_their_id()
+    {
+        var a = new HwinfoReading("dGPU [#0]: NVIDIA GeForce RTX 5090", "GPU Core (NVVDD) Output Power", "power", "W", 6.29) { ReadingId = 0x7000021 };
+        var b = new HwinfoReading("dGPU [#0]: NVIDIA GeForce RTX 5090", "GPU Core (NVVDD) Output Power", "power", "W", 5.86) { ReadingId = 0x7000020 };
+        var mapped = HwinfoReadingSource.Distinguish([a, b]);
+
+        Assert.Equal(2, mapped.Select(r => r.MetricKey).Distinct().Count());
+        var plain = Assert.Single(mapped, r => !r.Tags.ContainsKey("hwinfoReading"));
+        Assert.Equal(5.86, plain.Value);                       // the lower id keeps the 1.x key
+        Assert.Equal(HwinfoMapper.ToCanonical(b).MetricKey, plain.MetricKey);
+        Assert.Equal("07000021", Assert.Single(mapped, r => r.Tags.ContainsKey("hwinfoReading")).Tags["hwinfoReading"]);
+    }
+
+    [Fact]
+    public void Through_the_collector_hwinfo_writes_one_line_per_series()
+    {
+        var block = Block(Reference(), Now);
+        var loop = new CollectorLoop([new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now)], new CollectorOptions(SensorSource.Hwinfo), () => Now);
+        var output = new StringWriter();
+        loop.Gather(output, new StringWriter());
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        // The profile's one duplicate row is two readings in shared memory: both are written.
+        Assert.Equal(422, lines.Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
+        Assert.Single(lines, l => l.Contains("hwinfoReading=", StringComparison.Ordinal));
+        Assert.Contains("wtf_collector_health,source=hwinfo readings=422i,errors=0i", output.ToString(), StringComparison.Ordinal);
+    }
+}
