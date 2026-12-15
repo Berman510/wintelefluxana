@@ -106,24 +106,43 @@ so a time range across the upgrade has no gap.
   the conversion into the 2.0 unit (`value * factor + offset`: MB to bytes, MB/s to bytes per
   second, Fahrenheit to Celsius). `examples/transition-map.json` is the reference machine's; a test
   keeps it in step with the mapper.
-- **One query per line** reads both measurements, as two subqueries:
+- **The PC's own dashboard with its map** (`New-Dashboard.ps1 -HostName <pc> -TransitionMapPath
+  <map>`): each sensor query of the 1.x dashboard becomes one query per 1.x reading of the PC,
+  named as in 1.x and in the 1.x unit, that reads both measurements as subqueries:
 
   ```sql
-  SELECT mean("v") FROM
-    (SELECT "value" AS "v" FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND "coreIndex" = '0' AND $timeFilter),
-    (SELECT "clock" * 1 + 0 AS "v" FROM "hwinfo" WHERE "host" =~ /^$host$/ AND "sensorName" = '...' AND "readingName" = 'Core 0 Clock (perf #1)' AND $timeFilter)
-  WHERE $timeFilter GROUP BY time($__interval) fill(none)
+  SELECT min("v") FROM
+    (SELECT "value" AS "v" FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/
+       AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "rail" = '12v' AND "hwinfoReading" = ''),
+    (SELECT "volt" AS "v" FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/
+       AND "sensorName" = '<board> (Nuvoton NCT6701D)' AND "readingName" = '+12V')
+  WHERE $timeFilter GROUP BY time($__interval) fill(null)
   ```
 
-  InfluxDB 1, 2 and 3 all run it (checked 2026-12-15 on the pinned servers), but return one
-  series per measurement, so the query's line comes back in two parts with the same name.
-- **A Merge transformation per query** (filtered to that query) joins the two parts into one line.
-  Grafana applies transformations in the browser; checked with Grafana 13.3.2's own frames for
-  such a query and its own transformation code (`@grafana/data` 13.3.2): each query's two parts
-  become one line, sorted by time, its name kept, the queries kept apart.
+  A 2.0 value is converted back into the 1.x unit (`("value" - offset) / factor`), so panels,
+  thresholds and legends stay as they were. `"hwinfoReading" = ''` leaves out a second reading
+  HWiNFO lists under the same name.
+- **InfluxDB returns one series per measurement**, so the line comes back in two parts. Each
+  query's panel joins them: a `joinByField` transformation (outer join on time, filtered to the
+  query) and a `calculateField` that keeps each row's first value under the query's name. That
+  keeps the gaps of `fill(null)` (PC off, collection paused) as gaps. A plain Merge does not: it
+  keeps both parts' rows, a null next to each value, which breaks the line when zoomed out. A
+  peak over the range (stat, gauge, bar) reads the higher of the two parts' peaks.
+- **The GPU dropdown** of a transition dashboard lists the PC's GPUs from its map, by index (the
+  `n` of HWiNFO's `GPU [#n]`, which 2.0 carries as `gpuIndex`). It does not depend on what the
+  database still holds, so it keeps working after 1.x data ages out.
+- **Checked by the integration test** on the pinned InfluxDB 1, 2 and 3 and Grafana: each
+  reading of the reference machine gets 10 minutes of 1.x points and then 10 minutes of 2.0
+  points; every transition query must read both, and only its own readings' values. Grafana's
+  own transformation code (`@grafana/data` at the shipped Grafana version, `tests/grafana-data`)
+  then applies each panel's transformations to Grafana's answer: one line per query, unbroken
+  across the upgrade.
 
-Once a PC has no 1.x data left in the range anyone looks at, its dashboards can be generated
-without the 1.x subqueries.
+So far the sensor queries built from the 1.x profile read both measurements (93 queries on the
+reference machine). The hand-written queries (throttling shares, PresentMon, drive health, the
+case display, alerts, benchmarks) still read only `hwinfo`; they follow. A transition dashboard
+reads the PC's 1.x names, so it is a bridge: once a PC has no 1.x data left in the range anyone
+looks at, it should get a 2.0 dashboard without the 1.x subqueries, before its 1.x retention runs out.
 
 ## Changing the schema
 

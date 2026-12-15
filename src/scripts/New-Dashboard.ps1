@@ -24,6 +24,10 @@ Variables:
   $host - the Telegraf host tag (every PC reporting HWiNFO data)
   $gpu  - the GPU of that host (HWiNFO "GPU [#n]" / "dGPU [#n]"), for PCs with more than one
 
+With -TransitionMapPath (a PC's own dashboard only), the sensor panels read the PC's 1.x history
+and its 2.0 data together (docs/data-model.md, "Transition: reading 1.x history"): one line per
+1.x reading of the PC, named as in 1.x, in the 1.x unit, so a range across the upgrade has no gap.
+
 Statistics labelled "sampled" are aggregates of HWiNFO's own short-window values (for example
 the 1% low FPS HWiNFO computes over its last few seconds), not exact whole-session values.
 #>
@@ -34,6 +38,7 @@ param(
     [string]$Title = 'Gaming PC Health & Performance',
     [string]$Uid   = 'wintelefluxana-gaming',
     [string]$HostName,       # this PC's own dashboard: the host fixed to this Telegraf host tag
+    [string]$TransitionMapPath,   # the PC's transition map (Wtf.Collector map-profile): read 1.x history and 2.0 data together
     [switch]$NoPrune,
     [switch]$WireView,       # keep the WireView panels even if no profile has seen one yet
     [switch]$PresentMon,     # keep the gaming panels even if no profile has PresentMon data
@@ -48,13 +53,22 @@ Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      
 $Profiles = @($ProfilePath | ForEach-Object { Read-HardwareProfile -Path $_ })
 $hwiv = ConvertTo-IntervalSecond $HwinfoInterval
 # Graph lines break where no sample arrived for three collection intervals (PC off or asleep, paused, outages).
-Initialize-DashboardKit -Readings @($Profiles | ForEach-Object { $_.Readings }) -NoPrune:$NoPrune -IntervalSeconds $CollectionIntervalSeconds, $hwiv
+$kit = @{ Readings = @($Profiles | ForEach-Object { $_.Readings }); NoPrune = $NoPrune; IntervalSeconds = @($CollectionIntervalSeconds, $hwiv) }
+if ($TransitionMapPath) {
+    if (-not $HostName) { throw '-TransitionMapPath needs -HostName: a transition map describes one PC' }
+    $map = [IO.File]::ReadAllText($TransitionMapPath) | ConvertFrom-Json
+    if ($map.schemaVersion -ne 1) { throw "Unsupported transition map schema version '$($map.schemaVersion)' in $TransitionMapPath" }
+    $kit.Transition = @($map.entries)
+}
+Initialize-DashboardKit @kit
 $Readings = @($Profiles | ForEach-Object { $_.Readings })
 function AnyProfile([scriptblock]$test) { $NoPrune -or [bool]($Profiles | Where-Object $test | Select-Object -First 1) }
 function Has($sel, [string]$rx, [string]$field) { Test-HasReading $sel $rx $field }
 
 # ------------------------------------------------------------------ generic sensor selectors
 $GPU   = New-Selector -Rx '^d?GPU \[#\d+\]: ' -Influx '"sensorName" =~ /^${gpu:regex}: /'   # the GPU picked in the $gpu dropdown
+# A transition dashboard's dropdown lists the PC's GPUs from its map, by index: 1.x names and 2.0 tags both carry it.
+if ($TransitionMapPath) { $GPU = New-Selector -Rx '^d?GPU \[#\d+\]: ' -Influx '"sensorName" =~ /^d?GPU \[#${gpu}\]: /' }
 $CPU   = New-Selector -Rx '^CPU \[#0\]: '
 $MB    = New-Selector -Rx '\((Nuvoton|ITE|Fintek|NCT\d|IT\d{4}|F\d{5})'   # motherboard Super I/O chip
 $SYS   = New-Selector -Rx '^System: '
@@ -74,6 +88,7 @@ $CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -e
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
 $GPUTAG = '("gpu" =~ /^${gpu:regex}: / OR "gpu" = '''')'      # gpu_pcie_health points; older points have no gpu tag
+if ($TransitionMapPath) { $GPUTAG = '("gpu" =~ /^d?GPU \[#${gpu}\]: / OR "gpu" = '''')' }
 $CRASHSRC = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
 $RIGHT_V = @{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' }
 $DASHED = [ordered]@{ fill = 'dash'; dash = @(10, 10) }
@@ -631,7 +646,15 @@ if ($HostName) {
 $variables = @(
     (New-DatasourceVariable $Datasource)
     $(if ($HostName) { New-ConstantVariable 'host' $HostName } else { New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "host"' })
-    (New-QueryVariable 'gpu' 'GPU' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "sensorName" WHERE "host" =~ /^$host$/ AND "sensorName" =~ /^d?GPU \[#[0-9]+\]: /' '/^(d?GPU \[#[0-9]+\]):/' -Refresh 2)
+    $(if ($TransitionMapPath) {
+        # The PC's GPUs from its transition map, not from the database: the list stays when 1.x data has aged out.
+        $gpus = @($kit.Transition | Where-Object { $_.sensorName -match '^d?GPU \[#(\d+)\]: (.*)$' } | ForEach-Object {
+                [pscustomobject]@{ Index = [int]$Matches[1]; Text = ('GPU ' + $Matches[1] + ' - ' + ($Matches[2] -replace '[,:]', ' ' -replace '\s+', ' ').Trim()) } } |
+            Sort-Object Index, { $_.Text.Length } | Group-Object Index | ForEach-Object { [pscustomobject]@{ Text = $_.Group[0].Text; Value = [string]$_.Name } })
+        New-CustomVariable 'gpu' 'GPU' $gpus
+    } else {
+        New-QueryVariable 'gpu' 'GPU' 'SHOW TAG VALUES FROM "hwinfo" WITH KEY = "sensorName" WHERE "host" =~ /^$host$/ AND "sensorName" =~ /^d?GPU \[#[0-9]+\]: /' '/^(d?GPU \[#[0-9]+\]):/' -Refresh 2
+    })
 )
 $dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $variables -Annotations $annotations -Tags $tags -Links $links `
     -Description ('Gaming PC health, performance and troubleshooting (HWiNFO64 + Telegraf + InfluxDB, wintelefluxana). Panels selected from profiles of: ' + (($Profiles | ForEach-Object { $_.ComputerName }) -join ', '))

@@ -1,0 +1,9 @@
+{
+  "name": "wintelefluxana-grafana-transformations",
+  "private": true,
+  "description": "Grafana's own data and transformation code, at the version wintelefluxana ships (src/dependencies.json), to check what panels draw from real query results (tests/Invoke-Integration.ps1).",
+  "license": "MIT",
+  "dependencies": {
+    "@grafana/data": "13.3.2"
+  }
+}

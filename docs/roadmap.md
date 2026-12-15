@@ -254,8 +254,12 @@ weekly Security workflow.
    collector resolves them (the mapping's Known limitations). The storage schema is decided
    (2026-12-15, [data model](data-model.md)): one measurement `wtf_sensor`, one field `value`, the
    reading's identity in tags (`Wtf.Core.LineProtocol`), chosen for series count, several PCs per
-   database and InfluxDB 3's table-per-measurement storage. Remaining in this phase: the
-   transition dashboards that read both. CI builds the app and runs these
+   database and InfluxDB 3's table-per-measurement storage. Transition dashboards (2026-12-15):
+   a PC's dashboard generated with its transition map reads 1.x history and 2.0 data as one line
+   per reading for the sensor queries ([data model](data-model.md#transition-reading-1x-history)),
+   checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
+   phase: the hand-written queries (throttling, PresentMon, drives, case display, alerts,
+   benchmarks), and the 2.0 dashboards a PC moves to once its 1.x data is gone. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and

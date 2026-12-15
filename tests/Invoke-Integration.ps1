@@ -143,6 +143,51 @@ function Expand-Query([string]$q, [string]$timeFilter, [long]$fromMs, [long]$toM
 # Panels that must return data with the fixture (a broken pattern there would otherwise pass silently).
 $mustHaveData = @(1001, 301, 401, 801, 802, 803, 5001, 5002, 5004, 5005, 5006, 5007, 6002, 6003, 6010, 6011, 6012, 6013, 6014, 6015)   # 500x: case display tiles, 60xx: All PCs
 
+# ------------------------------------------------------------------ transition dashboard (1.x history and 2.0 data together)
+# The reference machine's own dashboard with its transition map, for a PC of its own. Each 1.x reading of the map
+# gets 10 minutes of 1.x points, then 10 minutes of 2.0 points: the same constant in the 1.x unit (entry i: 10 + i),
+# written in the 2.0 unit. And a second 2.0 series under the same name (tag hwinfoReading), 1000 higher, which no
+# query may read. Every transition query must then read both halves, and only its readings' constants.
+$transHost = 'IT-TRANSITION-PC'
+$transMapPath = Join-Path $repo 'examples\transition-map.json'
+$transDashPath = Join-Path $WorkDir 'transition-dashboard.json'
+& (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath (Join-Path $repo 'examples\hardware-profile.json') -OutFile $transDashPath -HostName $transHost -TransitionMapPath $transMapPath | Out-Null
+$transDash = Get-Content -LiteralPath $transDashPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$transPanels = @(@($transDash.panels) + @($transDash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object { $_.PSObject.Properties['transformations'] })
+$transEntries = @(((Get-Content -LiteralPath $transMapPath -Raw -Encoding UTF8) | ConvertFrom-Json).entries | Where-Object { [double]$_.factor -ne 0 })
+$transConst = @{}; for ($i = 0; $i -lt $transEntries.Count; $i++) { $transConst["$($transEntries[$i].field)|$($transEntries[$i].sensorName)|$($transEntries[$i].readingName)"] = 10.0 + $i }
+Write-Host "Transition dashboard: $(@($transPanels | ForEach-Object { $_.targets }).Count) queries in $($transPanels.Count) panels, $($transEntries.Count) 1.x readings"
+function New-TransitionFixture([datetime]$End) {
+    for ($i = 0; $i -lt $transEntries.Count; $i++) {
+        $e = $transEntries[$i]; $c = 10.0 + $i
+        $new = [ordered]@{ host = $transHost; component = $e.component; sensor = $e.sensor; reading = $e.reading; unit = $e.unit; source = 'hwinfo' }
+        foreach ($p in $e.tags.PSObject.Properties) { $new[$p.Name] = [string]$p.Value }
+        $decoy = [ordered]@{}; foreach ($k in $new.Keys) { $decoy[$k] = $new[$k] }; $decoy.hwinfoReading = '0000beef'
+        for ($s = 0; $s -lt 60; $s++) {
+            $ts = $End.AddSeconds(-1200 + 20 * $s)
+            if ($s -lt 30) {
+                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = $e.sensorName; readingName = $e.readingName }) -Fields @{ $e.field = $c } -Timestamp $ts
+            } else {
+                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c * [double]$e.factor + [double]$e.offset } -Timestamp $ts
+                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $decoy -Fields @{ value = ($c + 1000) * [double]$e.factor + [double]$e.offset } -Timestamp $ts
+            }
+        }
+    }
+}
+function Expand-TransitionQuery([string]$q) {
+    # The dashboard variables, as the browser fills them in: the GPU dropdown's value is the index (the reference machine's "dGPU [#0]").
+    $q.Replace('${gpu}', '0') -replace '/\^\$host\$/', "/^$transHost$/"
+}
+function Get-TransitionConstant([string]$query) {
+    # The constants of the 1.x readings a transition query reads (from its hwinfo subqueries: field, sensor, reading).
+    foreach ($m in [regex]::Matches($query, 'SELECT "(\w+)" AS "v" FROM "hwinfo" WHERE [^'']*"sensorName" = ''((?:[^''\\]|\\.)*)'' AND "readingName" = ''((?:[^''\\]|\\.)*)''')) {
+        $k = $m.Groups[1].Value + '|' + ($m.Groups[2].Value -replace '\\(.)', '$1') + '|' + ($m.Groups[3].Value -replace '\\(.)', '$1')
+        if (-not $transConst.ContainsKey($k)) { throw "query reads a 1.x reading not in the map: $k" }
+        $transConst[$k]
+    }
+}
+function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
+
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
 foreach ($v in $Versions) {
@@ -230,6 +275,37 @@ foreach ($v in $Versions) {
         Assert (-not $noData.Count) "no data in panels $($noData -join ', ')"
         $n = @($withData.Values | Where-Object { $_ }).Count
         "$($targets.Count) queries, 0 errors, $n of $($withData.Count) panels with data"
+    }
+    $null = Test-Step "InfluxDB $v.x: transition queries read 1.x history and 2.0 data, in the 1.x unit" -If ($transPanels.Count -gt 0) -Body {
+        $tEnd = (Get-Date).AddSeconds(-30)
+        $tl = @(New-TransitionFixture -End $tEnd)
+        for ($i = 0; $i -lt $tl.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $tl[$i..([math]::Min($i + 4999, $tl.Count - 1))] }
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        $toMs = ([DateTimeOffset]$tEnd.AddMinutes(1)).ToUnixTimeMilliseconds(); $fromMs = $toMs - 25 * 60000
+        $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
+        $bad = @(); $n = 0
+        # Every other query of the transition dashboard runs too (its GPU dropdown's value is an index there).
+        $allTrans = @(@($transDash.panels) + @($transDash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | ForEach-Object { if ($_.PSObject.Properties['targets']) { $_.targets } } | Where-Object { $_.PSObject.Properties['query'] -and $_.query -notmatch '"wtf_sensor"' })
+        foreach ($t in $allTrans) {
+            try { $null = Invoke-WtfQuery -Connection $conn -Query (Expand-Query (Expand-TransitionQuery $t.query) $tf $fromMs $toMs) } catch { $bad += "query $($t.refId) '$($t.alias)': $(Get-HttpErrorText $_)" }
+        }
+        foreach ($p in $transPanels) {
+            foreach ($t in $p.targets) {
+                if ($t.query -notmatch '"wtf_sensor"') { continue }
+                $n++; $want = @(Get-TransitionConstant $t.query)
+                $r = Invoke-WtfQuery -Connection $conn -Query ((Expand-TransitionQuery $t.query).Replace('$timeFilter', $tf).Replace('$__interval', '30s'))
+                $series = @(if ($r.PSObject.Properties['series']) { $r.series })
+                $names = @($series | ForEach-Object { $_.name } | Sort-Object)
+                if (($names -join ',') -ne 'hwinfo,wtf_sensor') { $bad += "panel $($p.id) $($t.refId) '$($t.alias)': series $($names -join ',')"; continue }
+                foreach ($s in $series) {
+                    $vals = @($s.values | ForEach-Object { $_[1] } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+                    $off = @($vals | Where-Object { $x = $_; -not @($want | Where-Object { Test-Near $x $_ }).Count })
+                    if (-not $vals.Count -or $off.Count) { $bad += "panel $($p.id) $($t.refId) '$($t.alias)' $($s.name): $($vals.Count) values, $(@($off | Select-Object -First 3) -join ' ') not among $(@($want | Select-Object -First 5) -join ' ')" }
+                }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
+        "$n queries, both measurements, only their readings' values; $($allTrans.Count) other queries of the dashboard run"
     }
     $null = Test-Step "InfluxDB $v.x: telemetry coverage panel is exact (partial minutes, gaps, interval)" {
         # A host with one sample every 10 s (the dashboard's collection interval) over 20 min, except a 5-minute gap.
@@ -469,6 +545,44 @@ if ($Grafana -and $conns.ContainsKey('1')) {
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
+    $null = Test-Step 'Grafana: each transition query draws one line across the upgrade (@grafana/data, as the browser)' -If ($gImported -and $transPanels.Count -gt 0) -Body {
+        # The panel's own transformations, applied by Grafana's own code at the version shipped (tests/grafana-data) to
+        # Grafana's answer for the panel's queries: each query must become one line, named as in 1.x, with the 1.x
+        # half and the 2.0 half, and only its reading's value.
+        $gdata = Join-Path $PSScriptRoot 'grafana-data'
+        Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
+        $node = (Get-Command node -ErrorAction Stop).Source
+        $tEnd = (Get-Date)
+        $from = [string](([DateTimeOffset]$tEnd.AddMinutes(-26)).ToUnixTimeMilliseconds()); $to = [string](([DateTimeOffset]$tEnd).ToUnixTimeMilliseconds())
+        $bad = @(); $n = 0
+        foreach ($p in $transPanels) {
+            $qs = @(foreach ($t in $p.targets) { @{ refId = $t.refId; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = (Expand-TransitionQuery $t.query); rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
+            $req = @{ from = $from; to = $to; queries = $qs }
+            $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 10 -Compress)))
+            $in = Join-Path $WorkDir "transition-$($p.id).json"; $out = Join-Path $WorkDir "transition-$($p.id)-out.json"
+            [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($p.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
+            & $node (Join-Path $gdata 'transform.cjs') $in $out
+            Assert ($LASTEXITCODE -eq 0) "panel $($p.id): transform.cjs exited $LASTEXITCODE"
+            $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
+            foreach ($t in @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' })) {
+                $n++; $want = @(Get-TransitionConstant $t.query)
+                $lines = @($frames | ForEach-Object { $f = $_; @($f.fields | Where-Object { $_.type -eq 'number' -and $_.name -ceq "$($t.alias)" }) | ForEach-Object { [pscustomobject]@{ Frame = $f; Field = $_ } } })
+                if ($lines.Count -ne 1) { $bad += "panel $($p.id) $($t.refId) '$($t.alias)': $($lines.Count) lines"; continue }
+                $time = @($lines[0].Frame.fields | Where-Object type -eq 'time')[0].values
+                $vals = $lines[0].Field.values
+                $at = @(for ($i = 0; $i -lt $vals.Count; $i++) { if ($null -ne $vals[$i]) { [pscustomobject]@{ T = [double]$time[$i]; V = [double]$vals[$i] } } })
+                $off = @($at | Where-Object { $x = $_.V; -not @($want | Where-Object { Test-Near $x $_ }).Count })
+                if ($off.Count) { $bad += "panel $($p.id) '$($t.alias)': $($off[0].V) not among $(@($want | Select-Object -First 5) -join ' ')"; continue }
+                if ($t.query -match 'GROUP BY time') {
+                    # Both halves: points in the first and in the last five minutes of the 20, none missing in between.
+                    $span = ($at[-1].T - $at[0].T) / 60000
+                    if ($at.Count -lt 35 -or $span -lt 18) { $bad += "panel $($p.id) '$($t.alias)': $($at.Count) points over $([math]::Round($span, 1)) min" }
+                } elseif ($at.Count -lt 1) { $bad += "panel $($p.id) '$($t.alias)': no value" }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
+        "$n queries in $($transPanels.Count) panels: one line each, 1.x and 2.0 halves joined"
+    }
     $null = Test-Step 'Grafana: every marker becomes an annotation, spans as regions (as the InfluxDB plugin maps them)' -If $gImported -Body {
         # What the plugin does (grafana-influxdb-datasource, src/response_parser.ts, transformAnnotationResponse): it sends the
         # query with refId metricFindQuery, names a column after each returned frame ("<measurement>.<field>"), matches the
