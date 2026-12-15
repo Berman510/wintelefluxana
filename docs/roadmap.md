@@ -243,9 +243,12 @@ weekly Security workflow.
    slot, adapter), and its `MetricKey` is the identity shared across sources. The mappers absorb the
    differences listed above: positional Super I/O sensors group as board, data sizes convert to bytes
    (the GB-vs-MB memory case), core indices normalise to 0-based (HWiNFO 0-based, LHM 1-based), and
-   LHM GPU power typed as load is re-classified to power. Remaining in this phase: the published
-   1.x-to-2.0 mapping with the no-equivalent readings listed, the transition dashboards that read
-   both, and a `dotnet test` step in CI (compiled CI lands with phase 3's collector).
+   LHM GPU power typed as load is re-classified to power. The published 1.x-to-2.0 mapping is
+   [sensor mapping](sensor-mapping.md) (2026-12-14): every reading of the reference machine
+   mapped, the no-equivalent readings listed, and the MetricKey collisions that remain until
+   the quantity seeds are refined into the full equivalence table. Remaining in this phase:
+   that refinement, the transition dashboards that read both, and a `dotnet test` step in
+   CI (compiled CI lands with phase 3's collector).
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
