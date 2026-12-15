@@ -1,0 +1,10 @@
+<Project>
+  <!-- Every project of the 2.0 app: restore exactly the packages recorded in each packages.lock.json
+       (CI restores with locked mode, so a changed dependency must change a lock file in the same PR),
+       and treat compiler warnings as errors. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

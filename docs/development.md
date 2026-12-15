@@ -4,7 +4,10 @@ The installer and scripts are Windows PowerShell 5.1 (the version built into Win
 external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`).
 The 2.0 app (`src/app/`) is the exception: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
 (needs the .NET 10 SDK) — it does not ship yet, the scripts remain the shipping mechanism until the
-app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)).
+app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)). Its NuGet packages are pinned
+in each project's `packages.lock.json` (CI restores with `--locked-mode`): after changing a package,
+run `dotnet restore src\app\Wtf.slnx` and commit the lock files. Compiler warnings are errors
+(`src/app/Directory.Build.props`). CI's **App build and tests (.NET)** job builds and tests it.
 
 ## Layout
 
@@ -34,6 +37,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Command | What | Needs |
 |---|---|---|
 | `.\tests\Invoke-Tests.ps1 -Analyze` | Unit tests (Pester 5) and PSScriptAnalyzer | Pester 5.5+, PSScriptAnalyzer; `telegraf.exe` for the Telegraf-backed tests (`$env:WTF_TELEGRAF`) |
+| `dotnet test src\app\Wtf.slnx` | The 2.0 app's build and unit tests (xUnit) | The .NET 10 SDK (`src/app/global.json`) |
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |

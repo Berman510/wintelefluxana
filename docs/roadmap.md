@@ -247,8 +247,9 @@ weekly Security workflow.
    [sensor mapping](sensor-mapping.md) (2026-12-14): every reading of the reference machine
    mapped, the no-equivalent readings listed, and the MetricKey collisions that remain until
    the quantity seeds are refined into the full equivalence table. Remaining in this phase:
-   that refinement, the transition dashboards that read both, and a `dotnet test` step in
-   CI (compiled CI lands with phase 3's collector).
+   that refinement and the transition dashboards that read both. CI builds the app and runs these
+   tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
+   merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
