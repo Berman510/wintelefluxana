@@ -43,10 +43,10 @@ public class CrossSourceIdentityTests
     }
 
     [Fact]
-    public void Gpu_power_matches_despite_lhm_tying_it_as_load()
+    public void Gpu_power_in_watts_is_lhm_gpu_package()
     {
         var hw = Hwinfo("dGPU [#0]: NVIDIA GeForce RTX 5090", "GPU Power", "power", "W", 300);
-        var lhm = Lhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/nvidia/0/load/5", "Load", "GPU Power", 300);
+        var lhm = Lhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/gpu-nvidia/0/power/0", "Power", "GPU Package", 300);
 
         Assert.Equal(CanonicalUnit.Watt, hw.Unit);
         Assert.Equal(CanonicalUnit.Watt, lhm.Unit);

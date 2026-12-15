@@ -65,6 +65,9 @@ public static class SensorNormalizer
     /// <summary>True when the unit string names a plain data size (KB/MB/GB/TB), as opposed to a rate.</summary>
     public static bool IsDataSize(string? unit) => unit?.Trim() is "KB" or "MB" or "GB" or "TB";
 
+    /// <summary>True when the unit string names a data rate (KB/s, MB/s, GB/s).</summary>
+    public static bool IsDataRate(string? unit) => unit?.Trim() is "KB/s" or "MB/s" or "GB/s";
+
     /// <summary>Convert a data-size value into bytes so a quantity reported in one unit by one source
     /// and another unit by the other source compares equal (memory: LHM reports GB, HWiNFO MB).</summary>
     public static double? ToBytes(double? value, string? unit)
