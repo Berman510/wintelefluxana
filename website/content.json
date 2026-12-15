@@ -1328,6 +1328,10 @@
       "title": "Roadmap"
     },
     {
+      "path": "docs/sensor-mapping.md",
+      "title": "Sensor mapping (1.x to 2.0)"
+    },
+    {
       "path": "docs/acceptance-checklist.md",
       "title": "Acceptance checklist"
     },
