@@ -208,8 +208,15 @@ weekly Security workflow.
      some LHM GPU power readings arrive typed as load, and core indices are off by one between the
      sources (HWiNFO 0-based, LHM 1-based). Phase 2's published mapping covers this.
    - One value is wrong, not merely differently named: LHM reports AMD Zen 5 core VID at 0.28-0.31 V
-     where HWiNFO reads 1.28-1.32 V, under load and at idle alike. Investigate before VID becomes a
-     default metric.
+     where HWiNFO reads 1.28-1.32 V, under load and at idle alike. Investigated 2026-12-14: a known
+     LibreHardwareMonitor bug, not a hardware difference. LHM 0.9.6 decodes "Core #N VID" as
+     1.550 - 0.00625 x bits 21:14 of MSR C001_0293, a Zen 1-4 layout; on Family 1Ah (Zen 5) that
+     field no longer holds the VID, so LHM reads ~194-202 counts and reports 0.29-0.34 V where
+     HWiNFO's SVI3 TFN read gives 1.25-1.35 V (upstream issues #1684, #2084 and #1626, unfixed;
+     LHM also skips its own SVI TFN read-out on Ryzen 7000/9000, and a non-elevated run reports a
+     constant, equally wrong 1.55 V). Decision: VID stays out of the default metrics; the mapping
+     flags LHM AMD Zen 4/5 VID as untrusted, and any VID display must source it from HWiNFO until
+     upstream fixes the decode.
    - Cost is in the 1.x range: a 30-second elevated run under ~63% system CPU load used 2.1 s of CPU
      over 35 s wall (including start-up) and ~116 MB working set, against HWiNFO64's 4% / 171 MB
      baseline ([performance](performance.md)).
