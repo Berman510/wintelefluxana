@@ -229,6 +229,16 @@ weekly Security workflow.
    - benchmark sessions and their comparisons keep working across the change: results record which source
      measured them, and a comparison across sources says so;
    - tests: the same synthetic history queried through the 1.x and 2.0 dashboards gives the same values.
+   Under way (2026-12-14): the schema and both mappers are in `src/app/Wtf.Core`
+   (`CanonicalModel.cs`, `SensorNormalizer.cs`, `HwinfoMapper.cs`, `LhmMapper.cs`), covered by
+   `src/app/Wtf.Core.Tests` (`dotnet test`, 94 passing). One `CanonicalReading` carries component,
+   sensor, reading, unit, source and tags (GPU index and kind, drive, normalised core index, DIMM
+   slot, adapter), and its `MetricKey` is the identity shared across sources. The mappers absorb the
+   differences listed above: positional Super I/O sensors group as board, data sizes convert to bytes
+   (the GB-vs-MB memory case), core indices normalise to 0-based (HWiNFO 0-based, LHM 1-based), and
+   LHM GPU power typed as load is re-classified to power. Remaining in this phase: the published
+   1.x-to-2.0 mapping with the no-equivalent readings listed, the transition dashboards that read
+   both, and a `dotnet test` step in CI (compiled CI lands with phase 3's collector).
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
