@@ -251,7 +251,10 @@ weekly Security workflow.
    sources (HWiNFO's profile and an LHM dump): every reading has its own key, and 92 quantities
    share one key across the sources. The tables are generated and kept current by a test. Drives,
    positional board sensors, add-ons and CPU threads are not joined across sources yet; the
-   collector resolves them (the mapping's Known limitations). Remaining in this phase: the
+   collector resolves them (the mapping's Known limitations). The storage schema is decided
+   (2026-12-15, [data model](data-model.md)): one measurement `wtf_sensor`, one field `value`, the
+   reading's identity in tags (`Wtf.Core.LineProtocol`), chosen for series count, several PCs per
+   database and InfluxDB 3's table-per-measurement storage. Remaining in this phase: the
    transition dashboards that read both. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
