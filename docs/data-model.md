@@ -1,0 +1,58 @@
+# 2.0 data model: how readings are stored
+
+2.0 stores every hardware reading the same way, whichever source measured it (LibreHardwareMonitor
+or HWiNFO). This page is the storage contract: the collector writes it, and the dashboards, alerts,
+benchmarks and case display read it. Which 1.x reading becomes which 2.0 reading is in the
+[sensor mapping](sensor-mapping.md). The 1.x `hwinfo` measurement is never deleted or rewritten by
+an upgrade.
+
+## One measurement, one field
+
+```text
+wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock,sensor=cpu,source=lhm,unit=mhz value=5225.5 <time>
+```
+
+- **Measurement** `wtf_sensor`, for every hardware reading (next to the `wtf_*` measurements 1.x
+  already writes: annotations, benchmarks, downtime).
+- **Field** `value`, a float. Readings without a finite number (and text readings) are not written.
+- **Tags**, the reading's identity:
+
+| Tag | Values | Notes |
+|---|---|---|
+| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. |
+| `component` | `cpu`, `gpu`, `board`, `memory`, `dimm`, `drive`, `system`, `network`, `addon`, `psu`, `battery`, `other` | |
+| `sensor` | `cpu`, `gpu[0]`, `dimm[1]`, `drive[C:]`, `nic[ethernet]`, ... | One device; the index or id is in the name. |
+| `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
+| `unit` | `celsius`, `volt`, `ampere`, `watt`, `rpm`, `mhz`, `percent`, `bytes`, `bytes_per_second`, `ms`, `s`, `fps`, `count`, `none` | Fixed per reading; values are converted to it (MB and GB to bytes, MB/s to bytes per second). |
+| `source` | `lhm`, `hwinfo` | Which source measured it. |
+| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process` | Only where the reading has them; they tell instances of one quantity apart. |
+
+Tags are written sorted by key, and empty tags are left out. `Wtf.Core.LineProtocol` is the code;
+its tests check the reference machine's readings from both sources.
+
+## Why this shape
+
+- **Series count.** InfluxDB's cost is the number of series (measurement plus tag set). A series
+  here is one quantity on one PC, as in 1.x: the reference machine has about 420 per source, so
+  ten PCs are a few thousand series, small for InfluxDB 1, 2 and 3. Tags that never change within
+  a series (`unit`, `component`) add no series. A reading has the same series whatever its value.
+- **Several PCs.** `host` separates them, as in 1.x; a dashboard's PC list is
+  `SHOW TAG VALUES FROM "wtf_sensor" WITH KEY = "host"`.
+- **Queries.** A panel selects by `reading` (and `host`) and groups by the instance tags:
+  `SELECT mean("value") FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND $timeFilter GROUP BY time($__interval), "coreIndex"`.
+  InfluxDB 1 and 2 find those series through the tag index; InfluxDB 3 stores the measurement as
+  one table with a column per tag key, 28 on the reference machine (a test keeps them few).
+- **A change of source** (HWiNFO to LHM) starts new series that differ only in `source`; a panel
+  grouped by the instance tags draws them as one line.
+- **Size.** One line per reading, about 140 bytes before compression; a sample of the reference
+  machine is about 58 KB, the same order as 1.x's `hwinfo` lines.
+
+A measurement per component with a field per reading was considered: fewer lines, but the
+instance tags differ between readings of one component, so the lines barely group, and every query
+across components (the transition dashboards, alerts) gets harder.
+
+## Changing the schema
+
+A new instance tag, unit or component is a change to this contract: update this page, the mapping,
+and the tag-count test in `LineProtocolTests`, and keep existing tags and values unchanged so
+stored history keeps matching the dashboards.

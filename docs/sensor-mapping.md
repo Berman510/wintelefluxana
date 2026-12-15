@@ -5,7 +5,7 @@ the phase 2 deliverables of the [2.0 plan](roadmap.md). 1.x stores HWiNFO data i
 measurement `hwinfo`, keyed by the sensor and reading names HWiNFO reports, with the reading type
 as the field; 2.0 replaces those names with one schema (component, sensor, reading, unit, tags) so
 dashboards, alerts, benchmarks and the case display do not care which source runs. The schema is
-`src/app/Wtf.Core/CanonicalModel.cs`; the design rationale lives in the roadmap, not here.
+`src/app/Wtf.Core/CanonicalModel.cs`; how it is stored in InfluxDB is the [data model](data-model.md).
 
 Generated 2026-12-14 from `examples/hardware-profile.json`, the reference machine's profile
 ("MY-GAMING-PC": AMD Ryzen 7 9850X3D, an NVIDIA GeForce RTX 5090 plus an AMD Radeon iGPU, an ASUS
