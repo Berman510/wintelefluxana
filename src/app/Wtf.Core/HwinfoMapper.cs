@@ -54,6 +54,11 @@ public static class HwinfoMapper
             value = SensorNormalizer.ToBytes(value, reading.Unit?.Trim()[..^2]);
             unit = CanonicalUnit.BytesPerSecond;
         }
+        else if (unit == CanonicalUnit.Celsius && reading.Unit?.Trim() is "\u00b0F" or "F")
+        {
+            // HWiNFO can be set to show Fahrenheit; 1.x stored what it showed. 2.0 stores Celsius.
+            value = (value - 32) * 5 / 9;
+        }
 
         var quantity = CanonicalQuantity.Resolve(component, reading.Type?.Trim().ToLowerInvariant() ?? "other", reading.ReadingName);
         foreach (var (k, v) in quantity.Tags)

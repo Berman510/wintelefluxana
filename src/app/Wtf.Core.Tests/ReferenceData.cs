@@ -24,17 +24,7 @@ static class ReferenceData
     public static string RepoPath(params string[] parts) => Path.Combine([Root.Value, .. parts]);
 
     static readonly Lazy<IReadOnlyList<HwinfoReading>> HwinfoLazy = new(() =>
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(RepoPath("examples", "hardware-profile.json")));
-        return doc.RootElement.GetProperty("Readings").EnumerateArray()
-            .Select(r => new HwinfoReading(
-                r.GetProperty("Sensor").GetString() ?? "",
-                r.GetProperty("Reading").GetString() ?? "",
-                r.GetProperty("Field").GetString() ?? "",
-                (r.GetProperty("Unit").GetString() ?? "").Replace("Â°", "°", StringComparison.Ordinal),
-                null))
-            .ToList();
-    });
+        TransitionMap.ReadProfile(File.ReadAllText(RepoPath("examples", "hardware-profile.json"))));
 
     static readonly Lazy<IReadOnlyList<SensorReading>> LhmLazy = new(() =>
     {

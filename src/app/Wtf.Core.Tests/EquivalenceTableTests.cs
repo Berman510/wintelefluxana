@@ -204,7 +204,7 @@ public class EquivalenceTableTests
     [Fact]
     public void A_reading_no_rule_covers_keeps_its_name_and_family()
     {
-        var r = HwinfoMapper.ToCanonical(new HwinfoReading("CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced", "CPU IOD Hotspot", "temp", "°C", 50));
+        var r = HwinfoMapper.ToCanonical(new HwinfoReading("CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced", "CPU IOD Hotspot", "temp", "\u00b0C", 50));
         Assert.Equal("cpu_iod_hotspot_temperature", r.Reading);
         var same = HwinfoMapper.ToCanonical(new HwinfoReading("CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced", "Thermal Limit", "usage", "%", 50));
         Assert.Equal("thermal_limit_usage", same.Reading);

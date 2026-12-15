@@ -1,0 +1,6670 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "examples/hardware-profile.json",
+  "entries": [
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan 1",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_1_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_1_fan_speed|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan 3",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_3_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_3_fan_speed|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan 4",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_4_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_4_fan_speed|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan 5",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_5_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_5_fan_speed|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan 6",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_6_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_6_fan_speed|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 1",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_1_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_1_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 3",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_3_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_3_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 4",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_4_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_4_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 5",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_5_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_5_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 6",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_6_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_6_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Power 7",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_power_7_power",
+      "unit": "watt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_power_7_power|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 1",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_1_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_1_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 2",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_2_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_2_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 3",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_3_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_3_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 4",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_4_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_4_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 5",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_5_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_5_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 6",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_6_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_6_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 7",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_7_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_7_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Fan Voltage 8",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "fan_voltage_8_voltage",
+      "unit": "volt",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|fan_voltage_8_voltage|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Flow",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "flow",
+      "unit": "count",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|flow|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Soft. Temperature 1",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "soft_temperature_1_temperature",
+      "unit": "celsius",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|soft_temperature_1_temperature|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "Aqua Computer Octo",
+      "readingName": "Soft. Temperature 2",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "addon",
+      "sensor": "addon[aqua_computer_octo]",
+      "reading": "soft_temperature_2_temperature",
+      "unit": "celsius",
+      "tags": {
+        "addonVendor": "Aqua Computer"
+      },
+      "metricKey": "addon[aqua_computer_octo]|soft_temperature_2_temperature|addonVendor=Aqua Computer"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (AMD Chipset)",
+      "readingName": "Chipset 1 (xHCI)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "tags": {
+        "probe": "chipset_1_xhci"
+      },
+      "metricKey": "board|board_temperature|probe=chipset_1_xhci"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "+12V",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "12v"
+      },
+      "metricKey": "board|board_voltage|rail=12v"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "+5V",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "5v"
+      },
+      "metricKey": "board|board_voltage|rail=5v"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "1.8V Standby",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "1_8v_standby"
+      },
+      "metricKey": "board|board_voltage|rail=1_8v_standby"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "3VCC",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "3vcc"
+      },
+      "metricKey": "board|board_voltage|rail=3vcc"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "3VSB",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "3vsb"
+      },
+      "metricKey": "board|board_voltage|rail=3vsb"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "AVSB",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "avsb"
+      },
+      "metricKey": "board|board_voltage|rail=avsb"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "tags": {
+        "probe": "cpu"
+      },
+      "metricKey": "board|board_temperature|probe=cpu"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "header": "cpu"
+      },
+      "metricKey": "board|board_fan_speed|header=cpu"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU Package",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "tags": {
+        "probe": "cpu_package"
+      },
+      "metricKey": "board|board_temperature|probe=cpu_package"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU SOC",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "cpu_soc"
+      },
+      "metricKey": "board|board_voltage|rail=cpu_soc"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU VDDIO / MC",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "cpu_vddio_mc"
+      },
+      "metricKey": "board|board_voltage|rail=cpu_vddio_mc"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "CPU_OPT",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "header": "cpu_opt"
+      },
+      "metricKey": "board|board_fan_speed|header=cpu_opt"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "Motherboard",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "tags": {
+        "probe": "motherboard"
+      },
+      "metricKey": "board|board_temperature|probe=motherboard"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VBAT",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vbat"
+      },
+      "metricKey": "board|board_voltage|rail=vbat"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "Vcore",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vcore"
+      },
+      "metricKey": "board|board_voltage|rail=vcore"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VHIF",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vhif"
+      },
+      "metricKey": "board|board_voltage|rail=vhif"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN12",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin12"
+      },
+      "metricKey": "board|board_voltage|rail=vin12"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN13",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin13"
+      },
+      "metricKey": "board|board_voltage|rail=vin13"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN14",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin14"
+      },
+      "metricKey": "board|board_voltage|rail=vin14"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN3",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin3"
+      },
+      "metricKey": "board|board_voltage|rail=vin3"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN4",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin4"
+      },
+      "metricKey": "board|board_voltage|rail=vin4"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN7",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin7"
+      },
+      "metricKey": "board|board_voltage|rail=vin7"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN8",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin8"
+      },
+      "metricKey": "board|board_voltage|rail=vin8"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VIN9",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vin9"
+      },
+      "metricKey": "board|board_voltage|rail=vin9"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VMISC",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vmisc"
+      },
+      "metricKey": "board|board_voltage|rail=vmisc"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VRM",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_temperature",
+      "unit": "celsius",
+      "tags": {
+        "probe": "vrm"
+      },
+      "metricKey": "board|board_temperature|probe=vrm"
+    },
+    {
+      "sensorName": "ASUS ROG STRIX B850-F GAMING WIFI (Nuvoton NCT6701D)",
+      "readingName": "VTT",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "board",
+      "sensor": "board",
+      "reading": "board_voltage",
+      "unit": "volt",
+      "tags": {
+        "rail": "vtt"
+      },
+      "metricKey": "board|board_voltage|rail=vtt"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Average Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_average_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_average_effective_clock|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Bus Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_bus_clock",
+      "unit": "mhz",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_bus_clock|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 Clock (perf #2)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=0|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=0|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=0|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=0|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=0|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=0|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=0|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=0|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 0 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=0|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 Clock (perf #1)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=1|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=1|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=1|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=1|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=1|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=1|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 1 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 Clock (perf #5)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=2|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=2|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=2|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=2|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=2|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=2|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=2|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=2|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 2 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=2|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 Clock (perf #1)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=3|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=3|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=3|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=3|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=3|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=3|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=3|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=3|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 3 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=3|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 Clock (perf #3)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=4|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=4|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=4|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=4|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=4|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=4|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=4|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=4|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 4 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=4|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 Clock (perf #4)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=5|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=5|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=5|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=5|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=5|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=5|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=5|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=5|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 5 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=5|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 Clock (perf #7)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=6|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=6|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=6|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=6|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=6|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=6|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=6|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=6|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 6 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=6|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 Clock (perf #6)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_clock|coreIndex=7|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_ratio",
+      "unit": "count",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_ratio|coreIndex=7|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T0 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=7|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=7|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T0 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "0"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=7|cpuIndex=0|thread=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T1 Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_effective_clock|coreIndex=7|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_usage|coreIndex=7|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 T1 Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_thread_utility",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "thread": "1"
+      },
+      "metricKey": "cpu|cpu_thread_utility|coreIndex=7|cpuIndex=0|thread=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Core 7 VID",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_vid",
+      "unit": "volt",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_vid|coreIndex=7|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Max CPU/Thread Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_max_thread_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_max_thread_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Total CPU Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_total_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_total_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D",
+      "readingName": "Total CPU Utility",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_total_utility",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_total_utility|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 0 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=0|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 0 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=0|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 0 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=0|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 1 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=1|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 1 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=1|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 1 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=1|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 2 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=2|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 2 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=2|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 2 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=2|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 3 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=3|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 3 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=3|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 3 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=3|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 4 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=4|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 4 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=4|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 4 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=4|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 5 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=5|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 5 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=5|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 5 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=5|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 6 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=6|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 6 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=6|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 6 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=6|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 7 C0 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "cstate": "0"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=7|cpuIndex=0|cstate=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 7 C1 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "cstate": "1"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=7|cpuIndex=0|cstate=1"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Core 7 C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_core_cstate_residency|coreIndex=7|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: C-State Residency",
+      "readingName": "Package C6 Residency",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_package_cstate_residency",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0",
+        "cstate": "6"
+      },
+      "metricKey": "cpu|cpu_package_cstate_residency|cpuIndex=0|cstate=6"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Average Active Core Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "average_active_core_count",
+      "unit": "none",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|average_active_core_count|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 0 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "0",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=0|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 1 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 2 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "2",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=2|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 3 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "3",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=3|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 4 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "4",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=4|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 5 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "5",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=5|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 6 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "6",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=6|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core 7 Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "coreIndex": "7",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power|coreIndex=7|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core+SoC+MISC Power (SVI3 TFN)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "core_soc_misc_power_svi3_tfn_power",
+      "unit": "watt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|core_soc_misc_power_svi3_tfn_power|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core0 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "0",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=0|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core1 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core2 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "2",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=2|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core3 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "3",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=3|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core4 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "4",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=4|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core5 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "5",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=5|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core6 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "6",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=6|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Core7 (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "coreIndex": "7",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_temperature|ccd=1|coreIndex=7|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU (Tctl/Tdie)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_package_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_package_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU CCD1 (Tdie)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_ccd_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_ccd_temperature|ccd=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU Core Current (SVI3 TFN)",
+      "field": "current",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_current_svi3_tfn_current",
+      "unit": "ampere",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_current_svi3_tfn_current|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU Core Power (SVI3 TFN)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_power_svi3_tfn_power",
+      "unit": "watt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_core_power_svi3_tfn_power|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU Die (average)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_die_average_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_die_average_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU EDC",
+      "field": "current",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_edc_current",
+      "unit": "ampere",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_edc_current|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU EDC Limit",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_edc_limit_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_edc_limit_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU IOD Average",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_iod_average_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_iod_average_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU IOD Hotspot",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_iod_hotspot_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_iod_hotspot_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU Package Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_package_power",
+      "unit": "watt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_package_power|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU PPT",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_ppt_power",
+      "unit": "watt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_ppt_power|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU PPT FAST Limit",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_ppt_fast_limit_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_ppt_fast_limit_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU PPT Limit",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_ppt_limit_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_ppt_limit_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU SoC Power (SVI3 TFN)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_soc_power_svi3_tfn_power",
+      "unit": "watt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_soc_power_svi3_tfn_power|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU TDC",
+      "field": "current",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_tdc_current",
+      "unit": "ampere",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_tdc_current|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU TDC Limit",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_tdc_limit_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_tdc_limit_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDD_MISC Voltage (SVI3 TFN)",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vdd_misc_voltage_svi3_tfn_voltage",
+      "unit": "volt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vdd_misc_voltage_svi3_tfn_voltage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDD_MISC VRM (SVI3 TFN)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vdd_misc_vrm_svi3_tfn_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vdd_misc_vrm_svi3_tfn_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDDCR_SOC Voltage (SVI3 TFN)",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vddcr_soc_voltage_svi3_tfn_voltage",
+      "unit": "volt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vddcr_soc_voltage_svi3_tfn_voltage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDDCR_SOC VRM (SVI3 TFN)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vddcr_soc_vrm_svi3_tfn_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vddcr_soc_vrm_svi3_tfn_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDDCR_VDD Voltage (SVI3 TFN)",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vddcr_vdd_voltage_svi3_tfn_voltage",
+      "unit": "volt",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vddcr_vdd_voltage_svi3_tfn_voltage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "CPU VDDCR_VDD VRM (SVI3 TFN)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_vddcr_vdd_vrm_svi3_tfn_temperature",
+      "unit": "celsius",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_vddcr_vdd_vrm_svi3_tfn_temperature|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "DRAM Read Bandwidth",
+      "field": "other",
+      "factor": 1073741824,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "dram_read_bandwidth",
+      "unit": "bytes_per_second",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|dram_read_bandwidth|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "DRAM Write Bandwidth",
+      "field": "other",
+      "factor": 1073741824,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "dram_write_bandwidth",
+      "unit": "bytes_per_second",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|dram_write_bandwidth|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Frequency Limit - Global",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "frequency_limit_global_clock",
+      "unit": "mhz",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|frequency_limit_global_clock|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Infinity Fabric Clock (FCLK)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "infinity_fabric_clock_fclk_clock",
+      "unit": "mhz",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|infinity_fabric_clock_fclk_clock|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "L3 Cache (CCD1)",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_l3_temperature",
+      "unit": "celsius",
+      "tags": {
+        "ccd": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_l3_temperature|ccd=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "L3 Cache (CCD1)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_l3_clock",
+      "unit": "mhz",
+      "tags": {
+        "ccd": "1",
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|cpu_l3_clock|ccd=1|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Memory Controller Clock (UCLK)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "memory_controller_clock_uclk_clock",
+      "unit": "mhz",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|memory_controller_clock_uclk_clock|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "MISC Current (SVI3 TFN)",
+      "field": "current",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "misc_current_svi3_tfn_current",
+      "unit": "ampere",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|misc_current_svi3_tfn_current|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "SoC Current (SVI3 TFN)",
+      "field": "current",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "soc_current_svi3_tfn_current",
+      "unit": "ampere",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|soc_current_svi3_tfn_current|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Thermal Limit",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "thermal_limit_usage",
+      "unit": "percent",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|thermal_limit_usage|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Thermal Throttling (HTC)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "thermal_throttling_htc",
+      "unit": "count",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|thermal_throttling_htc|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Thermal Throttling (PROCHOT CPU)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "thermal_throttling_prochot_cpu",
+      "unit": "count",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|thermal_throttling_prochot_cpu|cpuIndex=0"
+    },
+    {
+      "sensorName": "CPU [#0]: AMD Ryzen 7 9850X3D: Enhanced",
+      "readingName": "Thermal Throttling (PROCHOT EXT)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "thermal_throttling_prochot_ext",
+      "unit": "count",
+      "tags": {
+        "cpuIndex": "0"
+      },
+      "metricKey": "cpu|thermal_throttling_prochot_ext|cpuIndex=0"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "1.0V VOUT Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "1_0v_vout"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=1_0v_vout"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "1.8V VOUT Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "1_8v_vout"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=1_8v_vout"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "PMIC High Temperature",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "pmic_high_temperature",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "metricKey": "dimm[1]|pmic_high_temperature|dimmSlot=1"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "PMIC Over Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "pmic_over_voltage",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "metricKey": "dimm[1]|pmic_over_voltage|dimmSlot=1"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "PMIC Under Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "pmic_under_voltage",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "metricKey": "dimm[1]|pmic_under_voltage|dimmSlot=1"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "SPD Hub Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_temperature",
+      "unit": "celsius",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "metricKey": "dimm[1]|dimm_temperature|dimmSlot=1"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "Total Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_power",
+      "unit": "watt",
+      "tags": {
+        "dimmSlot": "1"
+      },
+      "metricKey": "dimm[1]|dimm_power|dimmSlot=1"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "VDD (SWA) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "vdd"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=vdd"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "VDDQ (SWB) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "vddq"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=vddq"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "VIN Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "vin"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=vin"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#1]: G.Skill F5-6000J3636F16G (P0 CHANNEL A/DIMM 1)",
+      "readingName": "VPP (SWC) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[1]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "1",
+        "rail": "vpp"
+      },
+      "metricKey": "dimm[1]|dimm_voltage|dimmSlot=1|rail=vpp"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "1.0V VOUT Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "1_0v_vout"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=1_0v_vout"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "1.8V VOUT Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "1_8v_vout"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=1_8v_vout"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "PMIC High Temperature",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "pmic_high_temperature",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "metricKey": "dimm[3]|pmic_high_temperature|dimmSlot=3"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "PMIC Over Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "pmic_over_voltage",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "metricKey": "dimm[3]|pmic_over_voltage|dimmSlot=3"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "PMIC Under Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "pmic_under_voltage",
+      "unit": "count",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "metricKey": "dimm[3]|pmic_under_voltage|dimmSlot=3"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "SPD Hub Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_temperature",
+      "unit": "celsius",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "metricKey": "dimm[3]|dimm_temperature|dimmSlot=3"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "Total Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_power",
+      "unit": "watt",
+      "tags": {
+        "dimmSlot": "3"
+      },
+      "metricKey": "dimm[3]|dimm_power|dimmSlot=3"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "VDD (SWA) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "vdd"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=vdd"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "VDDQ (SWB) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "vddq"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=vddq"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "VIN Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "vin"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=vin"
+    },
+    {
+      "sensorName": "DDR5 DIMM [#3]: G.Skill F5-6000J3636F16G (P0 CHANNEL B/DIMM 1)",
+      "readingName": "VPP (SWC) Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "dimm",
+      "sensor": "dimm[3]",
+      "reading": "dimm_voltage",
+      "unit": "volt",
+      "tags": {
+        "dimmSlot": "3",
+        "rail": "vpp"
+      },
+      "metricKey": "dimm[3]|dimm_voltage|dimmSlot=3|rail=vpp"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Bad DLLP Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "bad_dllp_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|bad_dllp_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Bad TLP Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "bad_tlp_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|bad_tlp_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Correctable Error Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "correctable_error_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|correctable_error_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Fatal Error Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "fatal_error_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|fatal_error_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU 12VHPWR Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_12vhpwr_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_12vhpwr_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU 12VHPWR Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_12vhpwr_voltage",
+      "unit": "volt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_12vhpwr_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Bus Load",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_bus_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_bus_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_core_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Clock (measured)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_clock_measured_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_clock_measured_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Core (NVVDD) Input Power (sum)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_nvvdd_input_power_sum_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_core_nvvdd_input_power_sum_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Core (NVVDD) Output Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_nvvdd_output_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_core_nvvdd_output_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Core Load",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_core_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Core Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_core_voltage",
+      "unit": "volt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_core_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Crossbar Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_crossbar_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_crossbar_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Crossbar Clock (measured)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_crossbar_clock_measured_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_crossbar_clock_measured_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU D3D Memory Dedicated",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_d3d_dedicated_memory_used",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_d3d_dedicated_memory_used|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU D3D Memory Dynamic",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_d3d_shared_memory_used",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_d3d_shared_memory_used|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU D3D Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_d3d_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_d3d_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Effective Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_effective_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Fan1",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_duty",
+      "unit": "percent",
+      "tags": {
+        "fan": "1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_fan_duty|fan=1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Fan1",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "fan": "1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_fan_speed|fan=1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Fan2",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_duty",
+      "unit": "percent",
+      "tags": {
+        "fan": "2",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_fan_duty|fan=2|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Fan2",
+      "field": "fan",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_fan_speed",
+      "unit": "rpm",
+      "tags": {
+        "fan": "2",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_fan_speed|fan=2|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Hot Spot Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_hot_spot_temperature",
+      "unit": "celsius",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_hot_spot_temperature|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory A0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "A0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=A0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory A1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "A1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=A1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Allocated",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_used",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_used|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Available",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_free",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_free|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory B0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "B0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=B0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory B1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "B1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=B1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory C0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "C0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=C0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory C1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "C1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=C1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Clock (measured)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_clock_measured_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_clock_measured_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Controller Load",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_controller_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_controller_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory D0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "D0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=D0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory D1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "D1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=D1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory E0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "E0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=E0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory E1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "E1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=E1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory F0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "F0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=F0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory F1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "F1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=F1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory G0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "G0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=G0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory G1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "G1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=G1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory H0 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "H0",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=H0|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory H1 Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_chip_temperature",
+      "unit": "celsius",
+      "tags": {
+        "chip": "H1",
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_chip_temperature|chip=H1|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Junction Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_junction_temperature",
+      "unit": "celsius",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_junction_temperature|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Memory Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_memory_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_memory_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Misc0 Input Power (sum)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_misc0_input_power_sum_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_misc0_input_power_sum_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU MSVDD Input Power (sum)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_msvdd_input_power_sum_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_msvdd_input_power_sum_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU MSVDD Output Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_msvdd_output_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_msvdd_output_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU MSVDD Output Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_msvdd_output_voltage",
+      "unit": "volt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_msvdd_output_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU PCIe +12V Input Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_12v_input_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_12v_input_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU PCIe +12V Input Voltage",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_12v_input_voltage",
+      "unit": "volt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_12v_input_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Power",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Power Limit (max)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power_limit_max_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_power_limit_max_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Power Limit (rated)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power_limit_rated_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_power_limit_rated_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU System Domain Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_system_domain_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_system_domain_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_temperature",
+      "unit": "celsius",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_temperature|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Total Core Input Power (sum)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_total_core_input_power_sum_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_total_core_input_power_sum_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Total Core Output Power (sum)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_total_core_output_power_sum_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_total_core_output_power_sum_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_clock|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Decode 0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_decode_0_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_decode_0_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Decode 1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_decode_1_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_decode_1_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Encode 0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_encode_0_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_encode_0_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Encode 1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_encode_1_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_encode_1_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Encode 2 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_encode_2_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_encode_2_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU Video Engine Load",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_video_engine_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_video_engine_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "GPU VR Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_vr_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_vr_usage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "LCRC Error Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "lcrc_error_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|lcrc_error_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "NAKs Received Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "naks_received_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|naks_received_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "NAKs Sent Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "naks_sent_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|naks_sent_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Non-Fatal Error Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "non_fatal_error_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|non_fatal_error_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 0 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "0"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=0"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 1 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "1"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=1"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 10 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "10"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=10"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 11 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "11"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=11"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 12 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "12"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=12"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 13 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "13"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=13"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 14 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "14"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=14"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 15 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "15"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=15"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 2 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "2"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=2"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 3 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "3"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=3"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 4 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "4"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=4"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 5 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "5"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=5"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 6 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "6"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=6"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 7 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "7"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=7"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 8 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "8"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=8"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Lane 9 Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_pcie_lane_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete",
+        "lane": "9"
+      },
+      "metricKey": "gpu[0]|gpu_pcie_lane_errors|gpuIndex=0|gpuKind=discrete|lane=9"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "PCIe Link Speed",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "pcie_link_speed",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|pcie_link_speed|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - Max Operating Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_max_operating_voltage",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_max_operating_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - Power",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_power",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_power|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - Reliability Voltage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_reliability_voltage",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_reliability_voltage|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - SLI GPUBoost Sync",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_sli_gpuboost_sync",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_sli_gpuboost_sync|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - Thermal",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_thermal",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_thermal|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Performance Limit - Utilization",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "performance_limit_utilization",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|performance_limit_utilization|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Receiver Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "receiver_errors",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|receiver_errors|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Recovery Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "recovery_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|recovery_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Replay Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "replay_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|replay_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Replay Rollover Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "replay_rollover_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|replay_rollover_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Total GPU Power (normalized) [% of TDP]",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "total_gpu_power_normalized_of_tdp",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|total_gpu_power_normalized_of_tdp|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Total GPU Power [% of TDP]",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "gpu_power_percent_of_tdp",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|gpu_power_percent_of_tdp|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "dGPU [#0]: NVIDIA GeForce RTX 5090",
+      "readingName": "Unsupported Request Count",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[0]",
+      "reading": "unsupported_request_count",
+      "unit": "none",
+      "tags": {
+        "gpuIndex": "0",
+        "gpuKind": "discrete"
+      },
+      "metricKey": "gpu[0]|unsupported_request_count|gpuIndex=0|gpuKind=discrete"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Read Activity",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_activity",
+      "unit": "percent",
+      "tags": {
+        "driveId": "C:",
+        "op": "read"
+      },
+      "metricKey": "drive[C:]|drive_activity|driveId=C:|op=read"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Read Rate",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "driveId": "C:",
+        "op": "read"
+      },
+      "metricKey": "drive[C:]|drive_rate|driveId=C:|op=read"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Read Total",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "read_total",
+      "unit": "bytes",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|read_total|driveId=C:"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Total Activity",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_activity",
+      "unit": "percent",
+      "tags": {
+        "driveId": "C:",
+        "op": "total"
+      },
+      "metricKey": "drive[C:]|drive_activity|driveId=C:|op=total"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Write Activity",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_activity",
+      "unit": "percent",
+      "tags": {
+        "driveId": "C:",
+        "op": "write"
+      },
+      "metricKey": "drive[C:]|drive_activity|driveId=C:|op=write"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Write Rate",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "driveId": "C:",
+        "op": "write"
+      },
+      "metricKey": "drive[C:]|drive_rate|driveId=C:|op=write"
+    },
+    {
+      "sensorName": "Drive: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Write Total",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "write_total",
+      "unit": "bytes",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|write_total|driveId=C:"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_core_clock|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Clock (Effective)",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_effective_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_effective_clock|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Computing (Compute 0) Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_computing_compute_0_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_computing_compute_0_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Computing (Compute 1) Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_computing_compute_1_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_computing_compute_1_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Computing (High Priority Compute) Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_computing_high_priority_compute_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_computing_high_priority_compute_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Core Power (VDDCR_GFX)",
+      "field": "power",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_power",
+      "unit": "watt",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_core_power|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Core Voltage (VDDCR_GFX)",
+      "field": "volt",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_voltage",
+      "unit": "volt",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_core_voltage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU D3D Memory Dedicated",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_d3d_dedicated_memory_used",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_d3d_dedicated_memory_used|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU D3D Memory Dynamic",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_d3d_shared_memory_used",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_d3d_shared_memory_used|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU D3D Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_d3d_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_d3d_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Memory Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_memory_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_memory_clock|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Memory Usage",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_memory_usage",
+      "unit": "bytes",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_memory_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU SoC Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_soc_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_soc_clock|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_temperature",
+      "unit": "celsius",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_temperature|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Utilization",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_core_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_core_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU VCN Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_vcn_clock",
+      "unit": "mhz",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_vcn_clock|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Video Decode 0 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_video_decode_0_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_video_decode_0_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "GPU Video Decode 1 Usage",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "gpu_video_decode_1_usage",
+      "unit": "percent",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|gpu_video_decode_1_usage|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "PCIe Link Speed",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "pcie_link_speed",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|pcie_link_speed|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "Throttle Reason - Current",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "throttle_reason_current",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|throttle_reason_current|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "Throttle Reason - Power",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "throttle_reason_power",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|throttle_reason_power|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "iGPU [#1]: AMD Radeon",
+      "readingName": "Throttle Reason - Thermal",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "gpu",
+      "sensor": "gpu[1]",
+      "reading": "throttle_reason_thermal",
+      "unit": "count",
+      "tags": {
+        "gpuIndex": "1",
+        "gpuKind": "integrated"
+      },
+      "metricKey": "gpu[1]|throttle_reason_thermal|gpuIndex=1|gpuKind=integrated"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Command Rate",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "command_rate",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|command_rate"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Memory Clock",
+      "field": "clock",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "memory_clock",
+      "unit": "mhz",
+      "tags": {},
+      "metricKey": "memory|memory_clock"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Memory Clock Ratio",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "memory_clock_ratio",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|memory_clock_ratio"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Tcas",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "tcas",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|tcas"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Tras",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "tras",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|tras"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Trc",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "trc",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|trc"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Trcd",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "trcd",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|trcd"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Trfc",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "trfc",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|trfc"
+    },
+    {
+      "sensorName": "Memory Timings",
+      "readingName": "Trp",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "memory",
+      "sensor": "memory",
+      "reading": "trp",
+      "unit": "count",
+      "tags": {},
+      "metricKey": "memory|trp"
+    },
+    {
+      "sensorName": "Network: Intel Ethernet Controller I226-V (Raptor Lake PCH) - Ethernet",
+      "readingName": "Current DL rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[ethernet]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Ethernet",
+        "op": "download"
+      },
+      "metricKey": "nic[ethernet]|nic_rate|nicName=Ethernet|op=download"
+    },
+    {
+      "sensorName": "Network: Intel Ethernet Controller I226-V (Raptor Lake PCH) - Ethernet",
+      "readingName": "Current UP rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[ethernet]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Ethernet",
+        "op": "upload"
+      },
+      "metricKey": "nic[ethernet]|nic_rate|nicName=Ethernet|op=upload"
+    },
+    {
+      "sensorName": "Network: Intel Ethernet Controller I226-V (Raptor Lake PCH) - Ethernet",
+      "readingName": "Total DL",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[ethernet]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Ethernet",
+        "op": "download"
+      },
+      "metricKey": "nic[ethernet]|nic_data_total|nicName=Ethernet|op=download"
+    },
+    {
+      "sensorName": "Network: Intel Ethernet Controller I226-V (Raptor Lake PCH) - Ethernet",
+      "readingName": "Total UP",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[ethernet]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Ethernet",
+        "op": "upload"
+      },
+      "metricKey": "nic[ethernet]|nic_data_total|nicName=Ethernet|op=upload"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Local Area Connection* 2",
+      "readingName": "Current DL rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[local_area_connection_2]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Local Area Connection* 2",
+        "op": "download"
+      },
+      "metricKey": "nic[local_area_connection_2]|nic_rate|nicName=Local Area Connection* 2|op=download"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Local Area Connection* 2",
+      "readingName": "Current UP rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[local_area_connection_2]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Local Area Connection* 2",
+        "op": "upload"
+      },
+      "metricKey": "nic[local_area_connection_2]|nic_rate|nicName=Local Area Connection* 2|op=upload"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Local Area Connection* 2",
+      "readingName": "Total DL",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[local_area_connection_2]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Local Area Connection* 2",
+        "op": "download"
+      },
+      "metricKey": "nic[local_area_connection_2]|nic_data_total|nicName=Local Area Connection* 2|op=download"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Local Area Connection* 2",
+      "readingName": "Total UP",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[local_area_connection_2]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Local Area Connection* 2",
+        "op": "upload"
+      },
+      "metricKey": "nic[local_area_connection_2]|nic_data_total|nicName=Local Area Connection* 2|op=upload"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Wi-Fi",
+      "readingName": "Current DL rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[wi_fi]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Wi-Fi",
+        "op": "download"
+      },
+      "metricKey": "nic[wi_fi]|nic_rate|nicName=Wi-Fi|op=download"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Wi-Fi",
+      "readingName": "Current UP rate",
+      "field": "other",
+      "factor": 1024,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[wi_fi]",
+      "reading": "nic_rate",
+      "unit": "bytes_per_second",
+      "tags": {
+        "nicName": "Wi-Fi",
+        "op": "upload"
+      },
+      "metricKey": "nic[wi_fi]|nic_rate|nicName=Wi-Fi|op=upload"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Wi-Fi",
+      "readingName": "Total DL",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[wi_fi]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Wi-Fi",
+        "op": "download"
+      },
+      "metricKey": "nic[wi_fi]|nic_data_total|nicName=Wi-Fi|op=download"
+    },
+    {
+      "sensorName": "Network: MediaTek MT7925 Wi-Fi 7 Wireless LAN Card - Wi-Fi",
+      "readingName": "Total UP",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "network",
+      "sensor": "nic[wi_fi]",
+      "reading": "nic_data_total",
+      "unit": "bytes",
+      "tags": {
+        "nicName": "Wi-Fi",
+        "op": "upload"
+      },
+      "metricKey": "nic[wi_fi]|nic_data_total|nicName=Wi-Fi|op=upload"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Animation Error (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "animation_error_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|animation_error_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "CPU Busy (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "cpu_busy_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|cpu_busy_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "CPU Wait (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "cpu_wait_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|cpu_wait_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Displayed (0.1% high)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_displayed_0_1_high",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_displayed_0_1_high|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Displayed (1% high)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_displayed_1_high",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_displayed_1_high|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Presented (0.1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_presented_0_1",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_presented_0_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Presented (1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_presented_1",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_presented_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Presented (99%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_presented_99",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_presented_99|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Frame Time Presented (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "frame_time_presented_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|frame_time_presented_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (0.1% low)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_0_1_low",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_0_1_low|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (0.1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_0_1",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_0_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (1% low)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_1_low",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_1_low|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_1",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (99%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_99",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_99|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Displayed (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_displayed_avg",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_displayed_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (0.1% low)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_0_1_low",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_0_1_low|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (0.1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_0_1",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_0_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (1% low)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_1_low",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_1_low|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (1%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_1",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_1|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (99%)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_99",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_99|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "Framerate Presented (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "framerate_presented_avg",
+      "unit": "fps",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|framerate_presented_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "GPU Busy (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "gpu_busy_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|gpu_busy_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "PresentMon [dwm.exe]",
+      "readingName": "GPU Wait (avg)",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[presentmon_dwm_exe]",
+      "reading": "gpu_wait_avg",
+      "unit": "ms",
+      "tags": {
+        "process": "dwm.exe"
+      },
+      "metricKey": "other[presentmon_dwm_exe]|gpu_wait_avg|process=dwm.exe"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Available Spare",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_available_spare_usage",
+      "unit": "percent",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_available_spare_usage|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Failure",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_failure",
+      "unit": "count",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_failure|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Remaining Life",
+      "field": "usage",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_remaining_life_usage",
+      "unit": "percent",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_remaining_life_usage|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Temperature",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_temperature",
+      "unit": "celsius",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_temperature|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Temperature 2",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_temperature_2_temperature",
+      "unit": "celsius",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_temperature_2_temperature|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Temperature 3",
+      "field": "temp",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_temperature_3_temperature",
+      "unit": "celsius",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_temperature_3_temperature|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Drive Warning",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_warning",
+      "unit": "count",
+      "tags": {
+        "driveId": "C:"
+      },
+      "metricKey": "drive[C:]|drive_warning|driveId=C:"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Total Host Reads",
+      "field": "other",
+      "factor": 1073741824,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_host_data_total",
+      "unit": "bytes",
+      "tags": {
+        "driveId": "C:",
+        "op": "read"
+      },
+      "metricKey": "drive[C:]|drive_host_data_total|driveId=C:|op=read"
+    },
+    {
+      "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
+      "readingName": "Total Host Writes",
+      "field": "other",
+      "factor": 1073741824,
+      "offset": 0,
+      "component": "drive",
+      "sensor": "drive[C:]",
+      "reading": "drive_host_data_total",
+      "unit": "bytes",
+      "tags": {
+        "driveId": "C:",
+        "op": "write"
+      },
+      "metricKey": "drive[C:]|drive_host_data_total|driveId=C:|op=write"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Page File Total",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "page_file_total",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|page_file_total"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Page File Usage",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "page_file_usage",
+      "unit": "percent",
+      "tags": {},
+      "metricKey": "system|page_file_usage"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Page File Used",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "page_file_used",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|page_file_used"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Physical Memory Available",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_available",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|system_memory_available"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Physical Memory Load",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_load",
+      "unit": "percent",
+      "tags": {},
+      "metricKey": "system|system_memory_load"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Physical Memory Used",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_memory_used",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|system_memory_used"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Virtual Memory Available",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_virtual_memory_available",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|system_virtual_memory_available"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Virtual Memory Committed",
+      "field": "other",
+      "factor": 1048576,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_virtual_memory_used",
+      "unit": "bytes",
+      "tags": {},
+      "metricKey": "system|system_virtual_memory_used"
+    },
+    {
+      "sensorName": "System: ASUS ",
+      "readingName": "Virtual Memory Load",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "system",
+      "sensor": "system",
+      "reading": "system_virtual_memory_load",
+      "unit": "percent",
+      "tags": {},
+      "metricKey": "system|system_virtual_memory_load"
+    },
+    {
+      "sensorName": "Windows Hardware Errors (WHEA)",
+      "readingName": "Total Errors",
+      "field": "other",
+      "factor": 1,
+      "offset": 0,
+      "component": "other",
+      "sensor": "other[windows_hardware_errors_whea]",
+      "reading": "total_errors",
+      "unit": "none",
+      "tags": {},
+      "metricKey": "other[windows_hardware_errors_whea]|total_errors"
+    }
+  ]
+}

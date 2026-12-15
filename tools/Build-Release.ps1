@@ -49,7 +49,7 @@ $allow = @(
     '^README\.md$', '^LICENSE$', '^\.github/(SECURITY|CONTRIBUTING)\.md$'
     '^src/scripts/[^/]+\.(ps1|psm1|star|cs)$'
     '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'
-    '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json)$'
+    '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json|transition-map\.json)$'
     '^deploy/README\.md$'
     '^deploy/influxdb[123]/(docker-compose\.yml|\.env\.example)$'
     '^deploy/influxdb[123]/grafana/provisioning/(datasources|dashboards)/[^/]+\.yaml$'
