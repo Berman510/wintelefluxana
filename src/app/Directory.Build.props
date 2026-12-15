@@ -6,5 +6,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!-- Lets the Windows-targeted projects restore on Linux, as GitHub's automatic NuGet dependency
+         submission does (it only restores; nothing is built or run there). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 </Project>
