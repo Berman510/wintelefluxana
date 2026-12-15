@@ -44,6 +44,46 @@ if (args.Length > 0 && args[0] == "map-profile")
     return 0;
 }
 
+// run: the 2.0 collector, as a Telegraf execd input with signal = "STDIN" (docs/data-model.md). Each
+// line on standard input is one gather; wtf_sensor lines go to standard output. One source per PC.
+if (args.Length > 0 && args[0] == "run")
+{
+    string? profileOut = null;
+    var sourceName = "lhm";
+    for (int i = 1; i < args.Length; i++)
+    {
+        if (args[i] == "--profile-out" && i + 1 < args.Length)
+        {
+            profileOut = args[++i];
+        }
+        else if (args[i] == "--source" && i + 1 < args.Length)
+        {
+            sourceName = args[++i];
+        }
+        else
+        {
+            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm] [--profile-out <profile-2.json>]");
+            return 2;
+        }
+    }
+
+    if (sourceName != "lhm")
+    {
+        // The HWiNFO source (its shared memory) is the next phase 3 step; until then the 1.x plugin reads it.
+        Console.Error.WriteLine($"source '{sourceName}' is not available in this build (lhm only)");
+        return 2;
+    }
+
+    using var lhm = new LhmHardware();
+    var (vendor, family, model) = CpuIdentity();
+    var source = new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model));
+    var loop = new CollectorLoop([source], new CollectorOptions(SensorSource.Lhm, profileOut));
+    var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = false };
+    loop.Run(Console.In, stdout, Console.Error);
+    stdout.Flush();
+    return 0;
+}
+
 string outPath = Path.Combine(Path.GetTempPath(), "wtfa-lhm-dump.json");
 int settleSeconds = 5;
 for (int i = 0; i < args.Length; i++)
@@ -97,11 +137,11 @@ catch (Exception ex)
 
 try
 {
-    hardwareCount = EnumerateWithSubHardware(computer.Hardware).Count();
+    hardwareCount = LhmSensors.EnumerateWithSubHardware(computer.Hardware).Count();
     var deadline = Stopwatch.StartNew();
     while (deadline.Elapsed.TotalSeconds < settleSeconds)
     {
-        UpdateSensors(computer, readings, errors);
+        LhmSensors.UpdateSensors(computer, readings, errors);
         Thread.Sleep(1000);
     }
 }
@@ -154,46 +194,28 @@ if (errors.Count > 0)
 
 return 0;
 
-static void UpdateSensors(Computer computer, List<SensorReading> readings, HashSet<string> errors)
+// CPU vendor, family and model from CPUID (leaf 0 and 1), extended family and model folded in as the
+// AMD and Intel manuals define them. Used to decide whether LHM's core VID can be trusted.
+static (string Vendor, int Family, int Model) CpuIdentity()
 {
-    readings.Clear();
-    foreach (var hardware in EnumerateWithSubHardware(computer.Hardware))
+    if (!System.Runtime.Intrinsics.X86.X86Base.IsSupported)
     {
-        try
-        {
-            hardware.Update();
-            foreach (var sensor in hardware.Sensors)
-            {
-                double? value = sensor.Value;
-                if (value.HasValue && !double.IsFinite(value.Value))
-                {
-                    value = null; // NaN/Infinity: the sensor has no valid reading right now
-                }
-
-                readings.Add(new SensorReading(
-                    hardware.Name,
-                    hardware.HardwareType.ToString(),
-                    sensor.Identifier.ToString(),
-                    sensor.SensorType.ToString(),
-                    sensor.Name,
-                    value));
-            }
-        }
-        catch (Exception ex)
-        {
-            errors.Add($"{hardware.Name}: {ex.Message}");
-        }
+        return ("", 0, 0);
     }
-}
 
-static IEnumerable<IHardware> EnumerateWithSubHardware(IList<IHardware> hardware)
-{
-    foreach (var item in hardware)
+    var (_, ebx, ecx, edx) = System.Runtime.Intrinsics.X86.X86Base.CpuId(0, 0);
+    var vendor = string.Concat(
+        System.Text.Encoding.ASCII.GetString(BitConverter.GetBytes(ebx)),
+        System.Text.Encoding.ASCII.GetString(BitConverter.GetBytes(edx)),
+        System.Text.Encoding.ASCII.GetString(BitConverter.GetBytes(ecx)));
+    var eax = System.Runtime.Intrinsics.X86.X86Base.CpuId(1, 0).Eax;
+    var baseFamily = (eax >> 8) & 0xF;
+    var family = baseFamily == 0xF ? baseFamily + ((eax >> 20) & 0xFF) : baseFamily;
+    var model = (eax >> 4) & 0xF;
+    if (baseFamily is 0xF or 0x6)
     {
-        yield return item;
-        foreach (var sub in EnumerateWithSubHardware(item.SubHardware))
-        {
-            yield return sub;
-        }
+        model |= ((eax >> 16) & 0xF) << 4;
     }
+
+    return (vendor, family, model);
 }

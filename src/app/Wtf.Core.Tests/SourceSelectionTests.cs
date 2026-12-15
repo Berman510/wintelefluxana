@@ -2,8 +2,8 @@ using Xunit;
 
 namespace Wtf.Core.Tests;
 
-/// <summary>One source per reading per PC: with LHM and HWiNFO both running on the reference
-/// machine, no quantity is written twice.</summary>
+/// <summary>One source per PC, and the guard behind it: should LHM and HWiNFO both report on the
+/// reference machine, no quantity is written twice.</summary>
 public class SourceSelectionTests
 {
     static List<CanonicalReading> Both()
@@ -28,28 +28,43 @@ public class SourceSelectionTests
     }
 
     [Fact]
-    public void A_per_reading_preference_wins_over_the_primary()
+    public void A_reading_listed_twice_by_one_source_is_kept_once()
     {
-        var kept = SourceSelection.Pick(Both(), SensorSource.Lhm, r => SourceSelection.PreferHwinfoForAmdVid(r, amdZen4OrLater: true));
-
-        var vid = kept.Where(r => r.Reading == "cpu_core_vid").ToList();
-        Assert.Equal(8, vid.Count);
-        Assert.All(vid, r => Assert.Equal(SensorSource.Hwinfo, r.Source));
-        Assert.All(kept.Where(r => r.Reading == "cpu_core_clock"), r => Assert.Equal(SensorSource.Lhm, r.Source));
+        var hw = ReferenceData.Hwinfo.Select(r => HwinfoMapper.ToCanonical(r with { Value = 1 })).ToList();
+        Assert.Equal(422, hw.Count);
+        Assert.Equal(421, SourceSelection.Pick(hw, SensorSource.Hwinfo).Count);
     }
 
     [Fact]
-    public void Without_the_cpu_flag_lhm_vid_is_kept()
+    public void Lhm_vid_is_left_out_on_cpus_it_misreads()
     {
-        var kept = SourceSelection.Pick(Both(), SensorSource.Lhm, r => SourceSelection.PreferHwinfoForAmdVid(r, amdZen4OrLater: false));
-        Assert.All(kept.Where(r => r.Reading == "cpu_core_vid"), r => Assert.Equal(SensorSource.Lhm, r.Source));
+        var trusted = new LhmReadingSource(() => (ReferenceData.Lhm, [])).Poll().Readings;
+        var untrusted = new LhmReadingSource(() => (ReferenceData.Lhm, []), untrustedCoreVid: true).Poll().Readings;
+
+        Assert.Equal(8, trusted.Count(r => r.Reading == "cpu_core_vid"));
+        Assert.DoesNotContain(untrusted, r => r.Reading == "cpu_core_vid");
+        Assert.Equal(trusted.Count - 8, untrusted.Count);
+    }
+
+    [Theory]
+    [InlineData("AuthenticAMD", 0x1A, 0x44, true)]    // Zen 5 (Granite Ridge)
+    [InlineData("AuthenticAMD", 0x19, 0x61, true)]    // Zen 4 (Raphael)
+    [InlineData("AuthenticAMD", 0x19, 0x75, true)]    // Zen 4 (Phoenix / Hawk Point)
+    [InlineData("AuthenticAMD", 0x19, 0x11, true)]    // Zen 4 (Genoa)
+    [InlineData("AuthenticAMD", 0x19, 0x21, false)]   // Zen 3 (Vermeer)
+    [InlineData("AuthenticAMD", 0x19, 0x50, false)]   // Zen 3 (Cezanne)
+    [InlineData("AuthenticAMD", 0x17, 0x71, false)]   // Zen 2
+    [InlineData("GenuineIntel", 0x06, 0xB7, false)]
+    public void The_cpus_whose_lhm_vid_is_untrusted(string vendor, int family, int model, bool untrusted)
+    {
+        Assert.Equal(untrusted, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model));
     }
 
     [Fact]
-    public void A_preferred_source_that_did_not_report_falls_back()
+    public void A_primary_source_that_did_not_report_falls_back()
     {
         var lhmOnly = Both().Where(r => r.Source == SensorSource.Lhm).ToList();
-        var kept = SourceSelection.Pick(lhmOnly, SensorSource.Hwinfo, _ => SensorSource.Hwinfo);
+        var kept = SourceSelection.Pick(lhmOnly, SensorSource.Hwinfo);
         Assert.Equal(lhmOnly.Count, kept.Count);
     }
 }
