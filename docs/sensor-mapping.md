@@ -671,10 +671,10 @@ The `Core N VID` rows above (`cpu_core_vid`) come from HWiNFO and are trustworth
 not, on AMD Zen 4 and Zen 5: LHM 0.9.6 decodes MSR C001_0293 with the Zen 1–4 VID layout, and on
 Family 1Ah it reports 0.29–0.34 V where HWiNFO's SVI3 TFN read gives 1.25–1.35 V (the full
 investigation and the upstream issues are in the roadmap's 2.0 entry). The mapping therefore flags
-LHM AMD Zen 4/5 VID as untrusted rather than defaulting to it, and any VID display sources it from
-HWiNFO until upstream fixes the decode; VID stays out of the default metrics. Neither mapper can
-carry the flag itself — `LhmMapper` cannot know the CPU family — so the verdict lives here, in the
-published mapping, as the roadmap places it. The `CPU VDDCR_VDD`, `CPU VDDCR_SOC` and `CPU
+LHM AMD Zen 4/5 VID as untrusted rather than defaulting to it: with LHM as the source, the collector
+leaves `cpu_core_vid` out on those CPUs (it reads the CPU family with CPUID; `LhmMapper` alone cannot
+know it), so VID comes only from HWiNFO until upstream fixes the decode; VID stays out of the default
+metrics. The `CPU VDDCR_VDD`, `CPU VDDCR_SOC` and `CPU
 VDD_MISC Voltage (SVI3 TFN)` rows are HWiNFO's own SVI3 TFN read and are unaffected.
 
 ## Known limitations

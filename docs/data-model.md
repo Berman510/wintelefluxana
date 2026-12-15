@@ -42,13 +42,15 @@ its tests check the reference machine's readings from both sources.
   `SELECT mean("value") FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND $timeFilter GROUP BY time($__interval), "coreIndex"`.
   InfluxDB 1 and 2 find those series through the tag index; InfluxDB 3 stores the measurement as
   one table with a column per tag key, 28 on the reference machine (a test keeps them few).
-- **One source per reading per PC.** LHM and HWiNFO may both run (HWiNFO stays an option, and
-  AMD Zen 4/5 core VID is trusted only from HWiNFO), but each quantity is written from one of
-  them: the configured source, unless a rule names the other for that reading (VID), or the only
-  one that reports it. The collector applies this before writing (`Wtf.Core.SourceSelection`),
-  because a panel groups by the instance tags and ignores `source`: two sources of one quantity
-  at once would be blended into one line. Another program writing `wtf_sensor` for the same PC
-  breaks this rule.
+- **One source per PC.** A PC is set up for LHM (open source, lighter, no time limit; the
+  default) or HWiNFO (the most complete readings; freeware, its free version's shared memory stops
+  after 12 hours), and the collector reads that one. Running both would double the polling, put two
+  programs on the board's embedded controller and SMBus at once, and need a rule for which value
+  to keep. A panel groups by the instance tags and ignores `source`, so two sources of one quantity
+  would be blended into one line: should two ever report one quantity, the collector writes only
+  the PC's source (`Wtf.Core.SourceSelection`). Another program writing `wtf_sensor` for the same
+  PC breaks this rule. With LHM on AMD Zen 4 and Zen 5, core VID is left out: LHM misreads it
+  ([sensor mapping](sensor-mapping.md#core-vid)).
 - **A change of source** (HWiNFO to LHM) starts new series that differ only in `source`; as the
   two do not overlap in time, a panel grouped by the instance tags draws them as one line.
 - **Size.** One line per reading, about 140 bytes before compression; a sample of the reference
@@ -57,6 +59,31 @@ its tests check the reference machine's readings from both sources.
 A measurement per component with a field per reading was considered: fewer lines, but the
 instance tags differ between readings of one component, so the lines barely group, and every query
 across components (the transition dashboards, alerts) gets harder.
+
+## The collector
+
+`Wtf.Collector run` is a Telegraf `execd` input with `signal = "STDIN"`: each line Telegraf
+writes to it asks for one gather. A gather reads every sensor of the PC's source, maps the
+readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line, all
+stamped with the gather time; Telegraf adds `host`. Errors go to standard error, which Telegraf
+logs, each once per run; a hardware item that fails is reported and skipped, never the end of the
+run. It ends when Telegraf closes its input.
+
+```text
+wtf_collector_health,source=lhm readings=452i,errors=0i,poll_ms=309 <time>
+```
+
+`readings` is what the source reported, `errors` the hardware errors of that gather, `poll_ms` how
+long it took (about 300 ms on the reference machine after the first gathers; slow hardware buses
+dominate it).
+
+With `--profile-out <file>` the collector also writes the PC's **2.0 profile**: every reading it
+writes (key, component, sensor, reading, unit, source, tags, and the source's own names), rewritten
+whole when the set changes. The dashboard generator reads it to decide which panels and lines a PC
+gets, as it reads the 1.x hardware profile today.
+
+Checked 2026-12-15 on the reference machine, elevated, under the pinned Telegraf (1.40.4): 452
+readings per gather, no errors, every line parsed.
 
 ## Transition: reading 1.x history
 
