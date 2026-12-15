@@ -42,8 +42,15 @@ its tests check the reference machine's readings from both sources.
   `SELECT mean("value") FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND $timeFilter GROUP BY time($__interval), "coreIndex"`.
   InfluxDB 1 and 2 find those series through the tag index; InfluxDB 3 stores the measurement as
   one table with a column per tag key, 28 on the reference machine (a test keeps them few).
-- **A change of source** (HWiNFO to LHM) starts new series that differ only in `source`; a panel
-  grouped by the instance tags draws them as one line.
+- **One source per reading per PC.** LHM and HWiNFO may both run (HWiNFO stays an option, and
+  AMD Zen 4/5 core VID is trusted only from HWiNFO), but each quantity is written from one of
+  them: the configured source, unless a rule names the other for that reading (VID), or the only
+  one that reports it. The collector applies this before writing (`Wtf.Core.SourceSelection`),
+  because a panel groups by the instance tags and ignores `source`: two sources of one quantity
+  at once would be blended into one line. Another program writing `wtf_sensor` for the same PC
+  breaks this rule.
+- **A change of source** (HWiNFO to LHM) starts new series that differ only in `source`; as the
+  two do not overlap in time, a panel grouped by the instance tags draws them as one line.
 - **Size.** One line per reading, about 140 bytes before compression; a sample of the reference
   machine is about 58 KB, the same order as 1.x's `hwinfo` lines.
 
