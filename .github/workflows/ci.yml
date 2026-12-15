@@ -2,9 +2,11 @@ name: CI
 
 # Work happens on branches: CI runs for pull requests and for master (the merge). Merging a PR that
 # bumps VERSION releases that version (Release workflow); a merge without a bump releases nothing.
+# 2.0-beta (the 2.0 integration branch) is tested after each merge too; it never releases (the
+# Release workflow runs only for master).
 on:
   push:
-    branches: [master]
+    branches: [master, 2.0-beta]
   pull_request:
   workflow_dispatch:
 
@@ -192,6 +194,33 @@ jobs:
         with:
           name: test-results-pwsh
           path: test-results-pwsh.xml
+
+  app:
+    # The 2.0 app (src/app, C# on .NET 10): restore exactly the packages in the lock files, build with
+    # warnings as errors, run its tests. No network beyond the SDK and NuGet; no credentials.
+    name: App build and tests (.NET)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/app/global.json
+      - name: Restore (locked)
+        run: dotnet restore src/app/Wtf.slnx --locked-mode
+      - name: Build
+        run: dotnet build src/app/Wtf.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test src/app/Wtf.slnx -c Release --no-build --logger "trx;LogFileName=app-tests.trx" --results-directory app-test-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-test-results
+          path: app-test-results
 
   integration:
     name: Integration (InfluxDB 1/2/3, Grafana)
