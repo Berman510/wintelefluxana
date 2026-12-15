@@ -62,22 +62,35 @@ if (args.Length > 0 && args[0] == "run")
         }
         else
         {
-            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm] [--profile-out <profile-2.json>]");
+            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>]");
             return 2;
         }
     }
 
-    if (sourceName != "lhm")
+    CollectorLoop loop;
+    LhmHardware? lhm = null;
+    switch (sourceName)
     {
-        // The HWiNFO source (its shared memory) is the next phase 3 step; until then the 1.x plugin reads it.
-        Console.Error.WriteLine($"source '{sourceName}' is not available in this build (lhm only)");
-        return 2;
+        case "lhm":
+            lhm = new LhmHardware();
+            var (vendor, family, model) = CpuIdentity();
+            loop = new CollectorLoop(
+                [new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model))],
+                new CollectorOptions(SensorSource.Lhm, profileOut));
+            break;
+        case "hwinfo":
+            // HWiNFO updates its table every polling interval (1 s by default); a minute without an
+            // update means it is hung or paused, and its values are no longer current.
+            loop = new CollectorLoop(
+                [new HwinfoReadingSource(HwinfoBlock.Read, TimeSpan.FromSeconds(60))],
+                new CollectorOptions(SensorSource.Hwinfo, profileOut));
+            break;
+        default:
+            Console.Error.WriteLine($"unknown source '{sourceName}' (lhm or hwinfo)");
+            return 2;
     }
 
-    using var lhm = new LhmHardware();
-    var (vendor, family, model) = CpuIdentity();
-    var source = new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model));
-    var loop = new CollectorLoop([source], new CollectorOptions(SensorSource.Lhm, profileOut));
+    using var lhmScope = lhm;
     var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = false };
     loop.Run(Console.In, stdout, Console.Error);
     stdout.Flush();

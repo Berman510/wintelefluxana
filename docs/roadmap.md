@@ -270,9 +270,10 @@ weekly Security workflow.
    Under way (2026-12-15): `Wtf.Collector run` is the collector on LHM, a Telegraf `execd` input
    writing `wtf_sensor` and its own health, and the PC's 2.0 profile ([data model](data-model.md#the-collector));
    checked under the pinned Telegraf on the reference machine. One source per PC (decided
-   2026-12-15): the wizard offers LHM (the default) or HWiNFO, not both. Next: the HWiNFO source
-   (its shared memory, replacing the 1.x plugin), then the install (Telegraf config, the install
-   transaction, signing), then the transition dashboards on the 2.0 profile.
+   2026-12-15): the wizard offers LHM (the default) or HWiNFO, not both. The HWiNFO source reads its
+   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. Next: the install
+   (Telegraf config, the install transaction, signing), then the transition dashboards on the 2.0
+   profile.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.

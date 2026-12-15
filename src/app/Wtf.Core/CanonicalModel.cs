@@ -65,7 +65,13 @@ public sealed record HwinfoReading(
     string ReadingName,
     string Type,
     string Unit,
-    double? Value);
+    double? Value)
+{
+    /// <summary>HWiNFO's own id of the reading in its shared memory (stable for the same hardware);
+    /// null where the reading did not come from there (a 1.x profile row). It tells apart readings a
+    /// sensor lists twice under the same name.</summary>
+    public uint? ReadingId { get; init; }
+}
 
 /// <summary>One sensor reading in the 2.0 source-neutral schema: a component, a sensor identity, a
 /// reading (the quantity), a unit, plus tags for the GPU index and the drive (and the other
