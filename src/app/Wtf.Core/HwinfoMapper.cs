@@ -42,21 +42,29 @@ public static class HwinfoMapper
         var unit = SensorNormalizer.ClassifyUnit(reading.Type, reading.Unit);
         double? value = reading.Value;
 
-        // Data sizes: normalise to bytes so a quantity reported in one unit here and another unit by
-        // LHM compares equal (the roadmap's memory GB-vs-MB problem).
+        // Data sizes and rates: normalise to bytes (per second) so a quantity reported in one unit here
+        // and another unit by LHM compares equal (the roadmap's memory GB-vs-MB problem).
         if (SensorNormalizer.IsDataSize(reading.Unit))
         {
             value = SensorNormalizer.ToBytes(value, reading.Unit);
             unit = CanonicalUnit.Bytes;
         }
+        else if (SensorNormalizer.IsDataRate(reading.Unit))
+        {
+            value = SensorNormalizer.ToBytes(value, reading.Unit?.Trim()[..^2]);
+            unit = CanonicalUnit.BytesPerSecond;
+        }
 
-        var normalizedName = NormalizeName(reading.ReadingName);
-        var quantity = CanonicalQuantity.Resolve(component, reading.Type?.Trim().ToLowerInvariant() ?? "other", normalizedName, coreIndex is not null);
+        var quantity = CanonicalQuantity.Resolve(component, reading.Type?.Trim().ToLowerInvariant() ?? "other", reading.ReadingName);
+        foreach (var (k, v) in quantity.Tags)
+        {
+            tags[k] = v;
+        }
 
         return new CanonicalReading(
             Component: component,
             Sensor: sensor,
-            Reading: quantity,
+            Reading: quantity.Name,
             Unit: unit,
             Source: SensorSource.Hwinfo,
             Value: value,

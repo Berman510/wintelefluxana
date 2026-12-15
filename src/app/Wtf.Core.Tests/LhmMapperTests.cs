@@ -3,8 +3,8 @@ using Xunit;
 namespace Wtf.Core.Tests;
 
 /// <summary>LHM reading -> canonical schema. Exercises the normalisations the roadmap calls out:
-/// LHM carries no unit (sensor type decides), LHM counts cores 1-based, and some LHM GPU power
-/// readings arrive typed as Load.</summary>
+/// LHM carries no unit (sensor type decides), LHM counts cores 1-based, and its NVIDIA load "GPU Power"
+/// is a percentage, not watts.</summary>
 public class LhmMapperTests
 {
     static CanonicalReading MapLhm(string hardware, string hwType, string sensorId, string sensorType, string name, double? value = 1) =>
@@ -55,12 +55,15 @@ public class LhmMapperTests
     }
 
     [Fact]
-    public void Gpu_power_typed_as_load_is_reclassified_to_power_watt()
+    public void Gpu_power_typed_as_load_is_a_percentage_of_the_power_limit()
     {
-        // Roadmap normalisation: some LHM GPU power readings are typed as Load.
-        var r = MapLhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/nvidia/0/load/5", "Load", "GPU Power", 300);
-        Assert.Equal(CanonicalUnit.Watt, r.Unit);
-        Assert.Equal("gpu_power", r.Reading);
+        // LHM's NVIDIA load "GPU Power" is the share of the power limit; the watts are "GPU Package".
+        var r = MapLhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/gpu-nvidia/0/load/4", "Load", "GPU Power", 8.4);
+        Assert.Equal(CanonicalUnit.Percent, r.Unit);
+        Assert.Equal("gpu_power_percent_of_tdp", r.Reading);
+        var w = MapLhm("NVIDIA GeForce RTX 5090", "GpuNvidia", "/gpu-nvidia/0/power/0", "Power", "GPU Package", 47.7);
+        Assert.Equal(CanonicalUnit.Watt, w.Unit);
+        Assert.Equal("gpu_power", w.Reading);
     }
 
     [Fact]

@@ -3,101 +3,209 @@ using System.Text.RegularExpressions;
 
 namespace Wtf.Core;
 
+/// <summary>What the LHM mapper needs to know about the whole machine, not one reading: the GPU index
+/// each GPU gets. LHM numbers GPUs per vendor ("/gpu-nvidia/0", "/gpu-amd/0"), HWiNFO across the
+/// machine ("dGPU [#0]", "iGPU [#1]"), so the index is assigned once from every GPU LHM reports:
+/// discrete GPUs first, then integrated ones, each group in LHM's order. That is HWiNFO's numbering on
+/// the reference machine; a machine where it differs passes its own map.</summary>
+public sealed class LhmContext
+{
+    readonly Dictionary<string, int> _gpuIndex;
+
+    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByHardware) =>
+        _gpuIndex = new Dictionary<string, int>(gpuIndexByHardware, StringComparer.Ordinal);
+
+    /// <summary>The GPU index of an LHM hardware (by its name), or null when it is not a known GPU.</summary>
+    public int? GpuIndex(string? hardware) => hardware is not null && _gpuIndex.TryGetValue(hardware, out var i) ? i : null;
+
+    /// <summary>Assign GPU indices from every reading of one LHM snapshot.</summary>
+    public static LhmContext FromReadings(IEnumerable<SensorReading> readings)
+    {
+        ArgumentNullException.ThrowIfNull(readings);
+        var gpus = readings
+            .Where(r => LhmMapper.IsGpu(r.HardwareType))
+            .Select(r => (r.Hardware, Integrated: LhmMapper.IsIntegratedGpu(r.HardwareType, r.Hardware), Order: r.SensorId ?? ""))
+            .GroupBy(g => g.Hardware, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(g => g.Integrated)
+            .ThenBy(g => g.Order, StringComparer.Ordinal)
+            .Select((g, i) => (g.Hardware, i))
+            .ToDictionary(x => x.Hardware, x => x.i, StringComparer.Ordinal);
+        return new LhmContext(gpus);
+    }
+}
+
 /// <summary>Maps a LibreHardwareMonitor reading onto the 2.0 source-neutral schema, so the same
 /// dashboards and alerts work whether the source is LHM (the 2.0 default) or HWiNFO (the 1.x and
 /// optional source). LHM differs from HWiNFO in ways this mapper absorbs:
-/// - LHM carries no unit per sensor, so the sensor type decides the unit;
-/// - LHM labels cores 1-based ("Core #1"), normalised here to the 0-based index HWiNFO uses;
-/// - some LHM GPU power sensors are typed as Load, re-classified here to power/watt;
-/// - LHM's Super I/O sensors are positional ("Temperature #3"), grouped here as board sensors.</summary>
+/// - LHM carries no unit per sensor, so the sensor type decides the unit, and its data sizes (Data in
+///   GB, SmallData in MB) and rates convert to bytes;
+/// - LHM labels cores 1-based ("Core #1"), normalised here to the 0-based index HWiNFO uses, and its
+///   per-thread CPU loads ("CPU Core #1" to "#16" on 8 cores) are logical processors, not cores;
+/// - LHM's NVIDIA load "GPU Power" is a percentage of the power limit (the watts are "GPU Package");
+/// - LHM's Super I/O sensors are positional ("Temperature #3"), grouped here as board sensors;
+/// - DIMMs ("/memory/dimm/N"), system memory ("/ram", "/vram") and each network adapter get the
+///   component HWiNFO gives them (a DIMM slot, the system sensor, an adapter by its name).</summary>
 public static class LhmMapper
 {
     static readonly Regex CoreIndex = new(@"\bCore\s*#?\s*(?<n>\d+)\b", RegexOptions.IgnoreCase);
+    static readonly Regex LogicalCpu = new(@"^CPU Core #(?<n>\d+)$", RegexOptions.IgnoreCase);
+    static readonly Regex DimmId = new(@"^/memory/dimm/(?<slot>\d+)/", RegexOptions.IgnoreCase);
+    static readonly Regex IntegratedAmd = new(@"^AMD Radeon\(TM\)(?: \d+M)? Graphics$|Radeon\(TM\) Graphics$", RegexOptions.IgnoreCase);
 
-    /// <summary>Map one LHM reading onto the canonical schema.</summary>
-    public static CanonicalReading ToCanonical(SensorReading reading)
+    const double Mb = 1024d * 1024d;
+    const double Gb = Mb * 1024d;
+
+    /// <summary>Map one LHM reading onto the canonical schema. Pass the snapshot's
+    /// <see cref="LhmContext"/> so GPUs are numbered as HWiNFO numbers them; without it, a GPU's index is
+    /// LHM's own per-vendor one.</summary>
+    public static CanonicalReading ToCanonical(SensorReading reading, LhmContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
 
-        var component = ComponentFor(reading.HardwareType);
-        var tags = new Dictionary<string, string?>();
+        var id = reading.SensorId ?? "";
+        var hwType = reading.HardwareType?.Trim().ToLowerInvariant() ?? "";
         var name = reading.Name ?? "";
-
-        // Instance index from the LHM sensor id. LHM ids look like "/amdcpu/0/temperature/22" or
-        // "/nvidia/0/temp/1": the segment after the hardware identifier is the instance index.
-        var segments = (reading.SensorId ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var tags = new Dictionary<string, string?>();
+        var segments = id.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var instanceIndex = segments.Length > 1 ? segments[1] : null;
 
-        if (component == ComponentKind.Cpu && instanceIndex is not null)
+        var component = ComponentFor(hwType, id);
+        string sensor;
+        string resolveName = name;
+
+        switch (component)
         {
-            tags["cpuIndex"] = instanceIndex;
+            case ComponentKind.Cpu:
+                tags["cpuIndex"] = instanceIndex ?? "0";
+                sensor = "cpu";
+                break;
+            case ComponentKind.Gpu:
+                var gpuIndex = context?.GpuIndex(reading.Hardware)?.ToString(CultureInfo.InvariantCulture) ?? instanceIndex ?? "?";
+                tags["gpuIndex"] = gpuIndex;
+                tags["gpuKind"] = IsIntegratedGpu(reading.HardwareType, reading.Hardware) ? "integrated" : "discrete";
+                sensor = "gpu[" + gpuIndex + "]";
+                break;
+            case ComponentKind.Dimm:
+                var slot = DimmId.Match(id).Groups["slot"].Value;
+                tags["dimmSlot"] = slot;
+                sensor = "dimm[" + slot + "]";
+                break;
+            case ComponentKind.System:
+                // LHM's two memory hardware use the same reading names; HWiNFO's System sensor says which.
+                resolveName = (id.StartsWith("/vram/", StringComparison.OrdinalIgnoreCase) ? "Virtual " : "Physical ") + name;
+                sensor = "system";
+                break;
+            case ComponentKind.Drive:
+                tags["driveId"] = HwinfoMapper.NormalizeName(reading.Hardware);
+                sensor = "drive[" + tags["driveId"] + "]";
+                break;
+            case ComponentKind.Network:
+                tags["nicName"] = (reading.Hardware ?? "").Trim();
+                sensor = "nic[" + HwinfoMapper.NormalizeName(reading.Hardware) + "]";
+                break;
+            case ComponentKind.Board:
+                sensor = "board";
+                break;
+            case ComponentKind.Addon:
+                sensor = "addon[" + HwinfoMapper.NormalizeName(reading.Hardware) + "]";
+                break;
+            default:
+                sensor = "other[" + HwinfoMapper.NormalizeName(reading.Hardware) + "]";
+                break;
         }
 
-        if (component == ComponentKind.Gpu && instanceIndex is not null)
+        var family = FamilyFor(reading.SensorType);
+        var unit = SensorNormalizer.ClassifyLhmUnit(reading.SensorType);
+        double? value = reading.Value;
+        switch (reading.SensorType)
         {
-            tags["gpuIndex"] = instanceIndex;
-            // LHM does not say whether an AMD GPU is discrete or an APU's integrated one, so AMD is
-            // treated as discrete here; the published mapping refines this (known normalization gap).
-            var hw = reading.HardwareType?.ToLowerInvariant() ?? "";
-            tags["gpuKind"] = hw switch
-            {
-                var t when t.Contains("intel") => "integrated",
-                var t when t.Contains("nvidia") || t.Contains("amd") => "discrete",
-                _ => "other",
-            };
+            case "Data":
+                unit = CanonicalUnit.Bytes;
+                value = value * Gb;
+                break;
+            case "SmallData":
+                unit = CanonicalUnit.Bytes;
+                value = value * Mb;
+                break;
+            case "Factor":
+                unit = CanonicalUnit.Count;
+                break;
         }
 
-        if (component == ComponentKind.Drive)
+        var logical = component == ComponentKind.Cpu && family == "usage" ? LogicalCpu.Match(name) : Match.Empty;
+        if (logical.Success)
         {
-            tags["driveId"] = HwinfoMapper.NormalizeName(reading.Hardware);
+            // Per logical processor, 1-based: not a core index (16 of them on an 8-core SMT CPU).
+            var n = int.Parse(logical.Groups["n"].Value, CultureInfo.InvariantCulture);
+            tags["logicalIndex"] = (n - 1).ToString(CultureInfo.InvariantCulture);
+            resolveName = "Logical Processor " + (n - 1).ToString(CultureInfo.InvariantCulture);
         }
-
-        // Per-core readings: LHM counts cores 1-based, normalise to 0-based.
-        var core = CoreIndex.Match(name);
-        bool perCore = core.Success;
-        if (perCore)
+        else if (component == ComponentKind.Cpu && CoreIndex.Match(name) is { Success: true } core)
         {
             tags["coreIndex"] = SensorNormalizer.NormalizeCoreIndex(
                 int.Parse(core.Groups["n"].Value, CultureInfo.InvariantCulture), oneBased: true)
                 .ToString(CultureInfo.InvariantCulture);
         }
 
-        var family = FamilyFor(reading.SensorType);
-        var unit = SensorNormalizer.ClassifyLhmUnit(reading.SensorType);
-
-        // Roadmap normalisation: some LHM GPU power readings are typed as Load. Re-classify a GPU
-        // Load sensor whose name says "power" to power/watt so it matches HWiNFO's power typing.
-        if (component == ComponentKind.Gpu && family == "usage" && name.Contains("power", StringComparison.OrdinalIgnoreCase))
+        var quantity = CanonicalQuantity.Resolve(component, family, resolveName);
+        foreach (var (k, v) in quantity.Tags)
         {
-            family = "power";
-            unit = CanonicalUnit.Watt;
+            tags[k] = v;
         }
 
-        var normalizedName = HwinfoMapper.NormalizeName(name);
-        var quantity = CanonicalQuantity.Resolve(component, family, normalizedName, perCore);
+        // LHM repeats some names within one GPU ("D3D Copy" six times, one per engine): its sensor
+        // index tells them apart.
+        if (quantity.Name == "gpu_d3d_engine_usage" && segments.Length > 0)
+        {
+            tags["lhmSensor"] = segments[^1];
+        }
 
         return new CanonicalReading(
             Component: component,
-            Sensor: SensorIdentity(component, tags, reading),
-            Reading: quantity,
+            Sensor: sensor,
+            Reading: quantity.Name,
             Unit: unit,
             Source: SensorSource.Lhm,
-            Value: reading.Value,
-            SourceSensorName: reading.Hardware,
+            Value: value,
+            SourceSensorName: reading.Hardware ?? "",
             SourceReadingName: name,
             Tags: tags);
     }
 
-    static ComponentKind ComponentFor(string? hardwareType) => hardwareType?.Trim().ToLowerInvariant() switch
+    internal static bool IsGpu(string? hardwareType) =>
+        hardwareType?.Trim().ToLowerInvariant() is "gpunvidia" or "gpuamd" or "gpuintel" or "gpu";
+
+    internal static bool IsIntegratedGpu(string? hardwareType, string? hardware) => hardwareType?.Trim().ToLowerInvariant() switch
     {
-        "cpu" or "mobilecpu" => ComponentKind.Cpu,
-        "gpunvidia" or "gpuamd" or "gpuintel" or "gpu" => ComponentKind.Gpu,
-        "supermarketio" or "motherboard" or "superio" => ComponentKind.Board,
-        "ram" or "memory" => ComponentKind.Memory,
-        "hdd" or "ssd" or "hybrid" or "storage" => ComponentKind.Drive,
-        "network" => ComponentKind.Network,
-        _ => ComponentKind.Other,
+        "gpuintel" => true,
+        "gpuamd" => IntegratedAmd.IsMatch((hardware ?? "").Trim()),
+        _ => false,
     };
+
+    static ComponentKind ComponentFor(string hwType, string sensorId)
+    {
+        if (DimmId.IsMatch(sensorId))
+        {
+            return ComponentKind.Dimm;
+        }
+
+        return hwType switch
+        {
+            "cpu" or "mobilecpu" => ComponentKind.Cpu,
+            "gpunvidia" or "gpuamd" or "gpuintel" or "gpu" => ComponentKind.Gpu,
+            "superio" or "supermarketio" or "motherboard" or "embeddedcontroller" => ComponentKind.Board,
+            "memory" or "ram" when sensorId.StartsWith("/ram/", StringComparison.OrdinalIgnoreCase)
+                                || sensorId.StartsWith("/vram/", StringComparison.OrdinalIgnoreCase) => ComponentKind.System,
+            "memory" or "ram" => ComponentKind.Memory,
+            "hdd" or "ssd" or "hybrid" or "storage" => ComponentKind.Drive,
+            "network" => ComponentKind.Network,
+            "cooler" or "powermonitor" => ComponentKind.Addon,
+            "psu" => ComponentKind.Psu,
+            "battery" => ComponentKind.Battery,
+            _ => ComponentKind.Other,
+        };
+    }
 
     static string FamilyFor(string? sensorType) => sensorType switch
     {
@@ -108,17 +216,9 @@ public static class LhmMapper
         "Load" => "usage",
         "Power" => "power",
         "Current" => "current",
+        "Control" => "control",
+        "Throughput" => "throughput",
+        "Level" => "level",
         _ => "other",
-    };
-
-    static string SensorIdentity(ComponentKind component, Dictionary<string, string?> tags, SensorReading reading) => component switch
-    {
-        ComponentKind.Cpu => "cpu",
-        ComponentKind.Gpu => "gpu[" + (tags.GetValueOrDefault("gpuIndex") ?? "?") + "]",
-        ComponentKind.Board => "board",
-        ComponentKind.Memory => "memory",
-        ComponentKind.Drive => "drive[" + tags.GetValueOrDefault("driveId") + "]",
-        ComponentKind.Network => "network",
-        _ => "other[" + HwinfoMapper.NormalizeName(reading.Hardware) + "]",
     };
 }

@@ -205,8 +205,9 @@ weekly Security workflow.
      the gaps per component.
    - The 2.0 data model must absorb the naming and unit differences: LHM's Super I/O sensors are
      positional ("Temperature #3"), its system-memory sensors are in GB where HWiNFO reports MB,
-     some LHM GPU power readings arrive typed as load, and core indices are off by one between the
-     sources (HWiNFO 0-based, LHM 1-based). Phase 2's published mapping covers this.
+     LHM's NVIDIA load "GPU Power" is a percentage of the power limit (its watts are "GPU Package";
+     corrected 2026-12-15, it had been read as watts typed as load), and core indices are off by one
+     between the sources (HWiNFO 0-based, LHM 1-based). Phase 2's published mapping covers this.
    - One value is wrong, not merely differently named: LHM reports AMD Zen 5 core VID at 0.28-0.31 V
      where HWiNFO reads 1.28-1.32 V, under load and at idle alike. Investigated 2026-12-14: a known
      LibreHardwareMonitor bug, not a hardware difference. LHM 0.9.6 decodes "Core #N VID" as
@@ -238,16 +239,20 @@ weekly Security workflow.
    - tests: the same synthetic history queried through the 1.x and 2.0 dashboards gives the same values.
    Under way (2026-12-14): the schema and both mappers are in `src/app/Wtf.Core`
    (`CanonicalModel.cs`, `SensorNormalizer.cs`, `HwinfoMapper.cs`, `LhmMapper.cs`), covered by
-   `src/app/Wtf.Core.Tests` (`dotnet test`, 94 passing). One `CanonicalReading` carries component,
+   `src/app/Wtf.Core.Tests` (`dotnet test`). One `CanonicalReading` carries component,
    sensor, reading, unit, source and tags (GPU index and kind, drive, normalised core index, DIMM
    slot, adapter), and its `MetricKey` is the identity shared across sources. The mappers absorb the
    differences listed above: positional Super I/O sensors group as board, data sizes convert to bytes
-   (the GB-vs-MB memory case), core indices normalise to 0-based (HWiNFO 0-based, LHM 1-based), and
-   LHM GPU power typed as load is re-classified to power. The published 1.x-to-2.0 mapping is
-   [sensor mapping](sensor-mapping.md) (2026-12-14): every reading of the reference machine
-   mapped, the no-equivalent readings listed, and the MetricKey collisions that remain until
-   the quantity seeds are refined into the full equivalence table. Remaining in this phase:
-   that refinement and the transition dashboards that read both. CI builds the app and runs these
+   (the GB-vs-MB memory case), and core indices normalise to 0-based (HWiNFO 0-based, LHM 1-based).
+   The published 1.x-to-2.0 mapping is [sensor mapping](sensor-mapping.md): every reading of the
+   reference machine mapped, the no-equivalent readings listed. The equivalence table is done
+   (2026-12-15): name-aware rules plus the tags that tell instances apart (rail, memory chip,
+   engine, SMT thread, C-state, lane), checked on the reference machine's real readings from both
+   sources (HWiNFO's profile and an LHM dump): every reading has its own key, and 92 quantities
+   share one key across the sources. The tables are generated and kept current by a test. Drives,
+   positional board sensors, add-ons and CPU threads are not joined across sources yet; the
+   collector resolves them (the mapping's Known limitations). Remaining in this phase: the
+   transition dashboards that read both. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
