@@ -204,6 +204,54 @@ public class HwinfoSharedMemoryTests
     }
 
     [Fact]
+    public void A_repeated_table_is_skipped_and_a_newer_one_written_again()
+    {
+        var current = Block(Reference(), Now);
+        var now = Now;
+        var source = new HwinfoReadingSource(() => current, TimeSpan.FromSeconds(60), () => now);
+
+        var first = source.Poll();
+        Assert.Empty(first.Errors);
+        Assert.Equal(422, first.Readings.Count);
+        Assert.Equal(Now, first.ObservedAt);                    // the table's own poll time, not the gather time
+
+        var repeated = source.Poll();                           // the same table: HWiNFO has not updated it
+        Assert.Empty(repeated.Readings);
+        Assert.Null(repeated.ObservedAt);
+        Assert.Contains("has not advanced since the last poll", Assert.Single(repeated.Errors), StringComparison.Ordinal);
+
+        current = Block(Reference(), Now.AddSeconds(10));       // HWiNFO resumes with a newer table
+        now = Now.AddSeconds(10);
+        var resumed = source.Poll();
+        Assert.Empty(resumed.Errors);
+        Assert.Equal(422, resumed.Readings.Count);
+        Assert.Equal(Now.AddSeconds(10), resumed.ObservedAt);
+    }
+
+    [Fact]
+    public void A_clock_jump_reports_a_recent_table_either_stale_or_from_the_future()
+    {
+        var block = Block(Reference(), Now.AddSeconds(-10));
+
+        // The clock steps backwards an hour: the block, written 10 s ago, is now "from the future".
+        var backwards = new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now.AddHours(-1)).Poll();
+        Assert.Empty(backwards.Readings);
+        Assert.Contains("in the future", Assert.Single(backwards.Errors), StringComparison.Ordinal);
+        Assert.Null(backwards.ObservedAt);
+
+        // The clock steps forward an hour: the same block is stale, not current.
+        var forwards = new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now.AddHours(1)).Poll();
+        Assert.Empty(forwards.Readings);
+        Assert.Contains("not been updated", Assert.Single(forwards.Errors), StringComparison.Ordinal);
+        Assert.Null(forwards.ObservedAt);
+
+        // Before either jump the same block is fresh, and its observation time is the table's own.
+        var fresh = new HwinfoReadingSource(() => block, TimeSpan.FromSeconds(60), () => Now).Poll();
+        Assert.Empty(fresh.Errors);
+        Assert.Equal(Now.AddSeconds(-10), fresh.ObservedAt);
+    }
+
+    [Fact]
     public void The_source_maps_fresh_data_and_reports_stale_or_missing_data()
     {
         var block = Block(Reference(), Now);

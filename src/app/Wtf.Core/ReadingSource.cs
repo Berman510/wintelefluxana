@@ -1,8 +1,9 @@
 namespace Wtf.Core;
 
-/// <summary>What one poll of a hardware source gave: its readings in the 2.0 schema, and the errors
-/// it met (one hardware item failing does not stop the others).</summary>
-public sealed record SourcePoll(IReadOnlyList<CanonicalReading> Readings, IReadOnlyList<string> Errors);
+/// <summary>What one poll of a hardware source gave: its readings in the 2.0 schema, the errors it met
+/// (one hardware item failing does not stop the others), and when the data was observed. ObservedAt is
+/// null when the source reads live hardware (observed at gather time) or the poll failed.</summary>
+public sealed record SourcePoll(IReadOnlyList<CanonicalReading> Readings, IReadOnlyList<string> Errors, DateTimeOffset? ObservedAt = null);
 
 /// <summary>A hardware source the collector polls (LHM, HWiNFO). Each poll returns every reading the
 /// source has now, already mapped to the 2.0 schema.</summary>

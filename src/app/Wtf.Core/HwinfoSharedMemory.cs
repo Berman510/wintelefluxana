@@ -152,10 +152,16 @@ public static class HwinfoSharedMemory
 /// PC; a built block in tests), mapped by <see cref="HwinfoMapper"/>. Data HWiNFO stopped updating is
 /// reported and not written: a stale value written as current would look like a flat line, not a gap.
 /// A copy that cannot be taken safely (HWiNFO mid-write, a corrupt or unreadable mapping) is reported
-/// and skipped the same way.</summary>
+/// and skipped the same way. A table that has not advanced since the previous poll is reported too,
+/// and a poll time the system clock cannot explain (a clock jump, a corrupt header) fails the same way;
+/// a poll that gives data carries the table's own poll time as its observation time.</summary>
 public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func<DateTimeOffset>? clock = null) : IReadingSource
 {
     readonly Func<DateTimeOffset> clock = clock ?? (() => DateTimeOffset.UtcNow);
+
+    /// <summary>The poll time of the last snapshot written. A snapshot repeating it means HWiNFO has
+    /// not updated its table since the previous poll.</summary>
+    DateTimeOffset? lastPollTime;
 
     public SensorSource Source => SensorSource.Hwinfo;
 
@@ -188,12 +194,23 @@ public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func
         }
 
         var age = clock() - snapshot.PollTime;
+        if (age < -maxAge)
+        {
+            return new SourcePoll([], [$"HWiNFO shared memory was last updated {(-age).TotalSeconds:0} s in the future (the system clock moved backwards, or the header is corrupt)."]);
+        }
+
+        if (snapshot.PollTime == lastPollTime)
+        {
+            return new SourcePoll([], ["HWiNFO shared memory has not advanced since the last poll (HWiNFO paused or hung)."]);
+        }
+
         if (age > maxAge)
         {
             return new SourcePoll([], [$"HWiNFO shared memory has not been updated for more than {maxAge.TotalSeconds:0} s (HWiNFO hung or paused)."]);
         }
 
-        return new SourcePoll(Distinguish(snapshot.Readings), []);
+        lastPollTime = snapshot.PollTime;
+        return new SourcePoll(Distinguish(snapshot.Readings), [], snapshot.PollTime);
     }
 
     /// <summary>Maps the readings. A sensor can list two different readings under one name (an NVIDIA
