@@ -77,14 +77,23 @@ checks two separate things:
   the evidence must come from outside it. A package is trusted when the SHA-256 of its
   `collector-manifest.json` is pinned in `dependencies.json` (`collector.pinned`, a reviewed change
   like any pin), or when `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher
-  configured there (`collector.signature.publisher`, matched exactly against the certificate's CN or
-  O) and every other `.exe` and `.dll` in it carries a valid signature by that publisher or one of
-  `collector.signature.otherPublishers`. A signed executable alone is not enough: it loads the
-  package's other program files, which anyone writing a manifest could swap. The signature check
-  covers program files only; the runtime's JSON files are covered by the manifest, which only a
-  pin (or a future signed manifest) ties to a release. Otherwise the package installs only with
+  configured there (`collector.signature.publisher`, matched exactly, case included, against the
+  certificate's CN or O) and every other `.exe` and `.dll` in it carries a valid signature by that
+  publisher or one of `collector.signature.otherPublishers`; `Wtf.Collector.dll`, the project's own
+  code, only by the publisher itself, never by one of the others. A signed executable alone is not
+  enough: it loads the package's other program files, which anyone writing a manifest could swap.
+  **Signed mode requires a single-file build.** Authenticode covers program files only, and the
+  .NET host also reads `*.runtimeconfig.json` and `*.deps.json` to decide what is loaded (the
+  runtimeconfig's `configProperties` can name startup hooks: code outside the package, run as
+  SYSTEM). Those files cannot be signed and the manifest that lists them is vouched for by nothing
+  outside the package, so a package that lists any of them is never accepted as signed: the CI
+  signing job must publish a single-file executable (`PublishSingleFile`, nothing but the signed
+  program and `collector-manifest.json`). Such a package (a normal multi-file publish) needs a pin
+  or `-AllowUntrustedCollector`. Otherwise the package installs only with
   `-AllowUntrustedCollector`, for development builds: the installer warns, and the manifest records
-  the opt-in and the collector's trust (`untrusted`).
+  the opt-in and the collector's trust (`untrusted`). A pinned entry in `dependencies.json` whose
+  `manifestSha256` is not 64 hexadecimal digits pins nothing: the installer warns, naming the
+  entry, and ignores it.
 
 Today nothing is pinned and no collector build is signed (the signing workflow does not exist yet),
 so every collector package is a development build that needs `-AllowUntrustedCollector`.
@@ -94,12 +103,16 @@ one listed file at a time (never a wildcard copy, never more than the recorded s
 administrators-only folder with an unpredictable name in the install root, and checked there; that
 folder is then moved (renamed) into `<install folder>\collector` and checked once more. A package
 that fails any check stops the install before the service or any installed file is touched; only
-the staging folder is deleted. An upgrade that keeps the installed collector checks it again and
-requires the SHA-256 of its manifest to match the one the install manifest recorded.
+the staging folder is deleted (and staging folders an unfinished install left, which the message
+then mentions; one that cannot be deleted is left with a warning). A copy that fails for a file
+system reason (disk full, a locked file) is reported as that, not as a refused package. An upgrade
+that keeps the installed collector checks it again and requires the SHA-256 of its manifest to match
+the one the install manifest recorded.
 
 Replacing the collector is part of the install transaction: the previous folder is moved aside to
-`collector.previous` and deleted only after the commit; a rollback puts it back, removes a
-collector the failed run added, and leaves a reused one alone. After an interrupted run, the next
+`collector.previous` and deleted only after the commit; a rollback puts it back (and reports it, as
+an incomplete rollback, when the previous folder is no longer there or cannot be moved back),
+removes a collector the failed run added, and leaves a reused one alone. After an interrupted run, the next
 run decides from the folders' contents and the committed install manifest: it puts a working
 `collector.previous` back, deletes it only when the collector in place is the recorded one, and
 otherwise deletes nothing and says what to do. Only `<install folder>\collector`,

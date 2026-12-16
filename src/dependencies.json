@@ -89,7 +89,7 @@
     }
   },
   "collector": {
-    "_comment": "Which 2.0 collector packages install.ps1 -SensorSource -CollectorDir installs (Confirm-CollectorPackage in scripts/Wtf.Common.psm1). The collector is built by this project, not downloaded, so it is not in 'dependencies'. A package is accepted when the SHA-256 of its collector-manifest.json is one of 'pinned' (a release this file vouches for: { \"version\", \"commit\", \"manifestSha256\" }), or when Wtf.Collector.exe and every other .exe/.dll in it carry a valid Authenticode signature by 'signature.publisher' (the others may instead be signed by one of 'signature.otherPublishers'), or with the explicit -AllowUntrustedCollector opt-in for development builds. Empty for now: no collector release is pinned and no collector build is signed yet.",
+    "_comment": "Which 2.0 collector packages install.ps1 -SensorSource -CollectorDir installs (Confirm-CollectorPackage in scripts/Wtf.Common.psm1). The collector is built by this project, not downloaded, so it is not in 'dependencies'. A package is accepted when the SHA-256 of its collector-manifest.json is one of 'pinned' (a release this file vouches for: { \"version\", \"commit\", \"manifestSha256\" }), or when it is a single-file build (listing no *.runtimeconfig.json or *.deps.json) whose Wtf.Collector.exe and every other .exe/.dll carry a valid Authenticode signature by 'signature.publisher' (the others may instead be signed by one of 'signature.otherPublishers'), or with the explicit -AllowUntrustedCollector opt-in for development builds. Empty for now: no collector release is pinned and no collector build is signed yet.",
     "pinned": [],
     "signature": { "publisher": null, "otherPublishers": ["Microsoft Corporation"] }
   },

@@ -677,6 +677,43 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
         Mock Get-AuthenticodeSignature -ModuleName Wtf.Common -ParameterFilter { $LiteralPath -like '*Helper.dll' } { New-Signature 'CN=Microsoft Corporation, O=Microsoft Corporation' }
         (Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')) -Policy $script:signed).Trust | Should -Be 'signed'
     }
+    It 'refuses signed trust for a package that lists a file the .NET host reads to decide what loads (runtimeconfig, deps): single-file publish only' {
+        # Unsigned and vouched for only by the (unpinned) manifest: configProperties can name STARTUP_HOOKS, i.e. outside code run as SYSTEM.
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub)" }
+        foreach ($name in 'Wtf.Collector.runtimeconfig.json', 'Wtf.Collector.deps.json', 'lib/Other.DEPS.JSON', 'Wtf.Collector.runtimeconfig.dev.json') {
+            $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg') -ExtraFile @{ $name = '{ "configProperties": { "STARTUP_HOOKS": "C:\\evil.dll" } }' }
+            $r = Confirm-CollectorPackage -Path $p -Policy $script:signed
+            $r.Problem | Should -BeLike '*not a signed build*' -Because $name
+            $r.Problem | Should -BeLike '*single-file*' -Because $name
+            $r.Trust | Should -BeNullOrEmpty
+            # Development builds and pinned releases are not affected: only signed trust needs a single-file publish.
+            (Confirm-CollectorPackage -Path $p -Policy $script:signed -AllowUntrusted).Trust | Should -Be 'untrusted'
+            $pin = [pscustomobject]@{ Pinned = @([pscustomobject]@{ manifestSha256 = (Get-TestManifestSha256 $p) }); Publisher = $script:pub; OtherPublishers = @() }
+            (Confirm-CollectorPackage -Path $p -Policy $pin).Trust | Should -Be 'pinned'
+        }
+        # A file merely named like one is not one.
+        $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg') -ExtraFile @{ 'notes-deps.json.txt' = 'x' }
+        (Confirm-CollectorPackage -Path $p -Policy $script:signed).Trust | Should -Be 'signed'
+    }
+    It 'requires Wtf.Collector.dll to be signed by the main publisher, not by one of the other publishers' {
+        $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg') -ExtraFile @{ 'Wtf.Collector.dll' = 'own code' }
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub)" }
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common -ParameterFilter { $LiteralPath -like '*Wtf.Collector.dll' } { New-Signature 'CN=Microsoft Corporation, O=Microsoft Corporation' }
+        $r = Confirm-CollectorPackage -Path $p -Policy $script:signed
+        $r.Problem | Should -BeLike "*'Wtf.Collector.dll' is signed by 'CN=Microsoft Corporation, O=Microsoft Corporation', not by $($script:pub)*"
+        $r.Trust | Should -BeNullOrEmpty
+        # Signed by the main publisher it passes; the runtime's other files may still be signed by another publisher.
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common -ParameterFilter { $LiteralPath -like '*Wtf.Collector.dll' } { New-Signature "CN=$($script:pub)" }
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common -ParameterFilter { $LiteralPath -like '*Helper.dll' } { New-Signature 'CN=Microsoft Corporation' }
+        (Confirm-CollectorPackage -Path $p -Policy $script:signed).Trust | Should -Be 'signed'
+    }
+    It 'matches the publisher name exactly, case included: a signature by a differently cased name is not the publisher''s' {
+        $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub.ToLowerInvariant()), O=Someone" }
+        $r = Confirm-CollectorPackage -Path $p -Policy $script:signed
+        $r.Problem | Should -BeLike "*not a signed build*is signed by*not by $($script:pub)*"
+        $r.Trust | Should -BeNullOrEmpty
+    }
     It 'keeps the installed collector the install manifest records, with the trust it was installed with; any other is checked anew' {
         $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')
         $rec = [pscustomobject]@{ manifestSha256 = (Get-TestManifestSha256 $p); trust = 'pinned' }
@@ -691,6 +728,36 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
         Test-CertificateSubjectName -Subject 'CN=Other, O="Example Org", C=US' -Name 'Example Org' | Should -BeTrue
         Test-CertificateSubjectName -Subject 'CN=Example Evil, O=Example Evil' -Name 'Example' | Should -BeFalse
         Test-CertificateSubjectName -Subject '' -Name 'Example' | Should -BeFalse
+    }
+    It 'Test-CertificateSubjectName is case-sensitive: exactly means the same characters' {
+        Test-CertificateSubjectName -Subject 'CN=example, O=example org' -Name 'Example' | Should -BeFalse
+        Test-CertificateSubjectName -Subject 'CN=EXAMPLE' -Name 'Example' | Should -BeFalse
+        Test-CertificateSubjectName -Subject 'CN=Example' -Name 'Example' | Should -BeTrue
+    }
+    Context 'Get-CollectorTrustPolicy (pinned entries)' {
+        It 'warns, naming the entry, about a pinned entry whose manifestSha256 is malformed or missing, and keeps the valid ones' {
+            $good = 'ab' * 32
+            $f = Join-Path (New-TestDirectory 'deps') 'dependencies.json'
+            $json = [ordered]@{ collector = [ordered]@{ pinned = @(
+                [ordered]@{ version = '1.0.0'; manifestSha256 = $good },
+                [ordered]@{ version = '1.1.0'; manifestSha256 = 'not-a-sha' },
+                [ordered]@{ commit = 'abc123' },
+                [ordered]@{ version = '1.2.0'; manifestSha256 = ('CD' * 32) }) } } | ConvertTo-Json -Depth 5
+            [IO.File]::WriteAllText($f, $json)
+            $out = @(Get-CollectorTrustPolicy -Path $f 3>&1)
+            $w = @($out | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+            $policy = @($out | Where-Object { $_ -isnot [Management.Automation.WarningRecord] })[0]
+            @($policy.Pinned | ForEach-Object { $_.version }) | Should -Be @('1.0.0', '1.2.0')
+            @($w).Count | Should -Be 2
+            "$($w[0])" | Should -BeLike '*entry 2 (version 1.1.0)*manifestSha256*'
+            "$($w[1])" | Should -BeLike '*entry 3 (commit abc123)*manifestSha256*'
+        }
+        It 'warns about nothing when every pinned entry is valid (and the empty list in dependencies.json today)' {
+            $f = Join-Path (New-TestDirectory 'deps') 'dependencies.json'
+            [IO.File]::WriteAllText($f, (@{ collector = @{ pinned = @(@{ version = '1'; manifestSha256 = ('0' * 64) }) } } | ConvertTo-Json -Depth 5))
+            @(Get-CollectorTrustPolicy -Path $f 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count | Should -Be 0
+            @(Get-CollectorTrustPolicy 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count | Should -Be 0
+        }
     }
 }
 
@@ -747,6 +814,53 @@ Describe 'Collector staging: the checked copy is the installed copy (Copy-Collec
         New-Item -ItemType Directory -Path (Join-Path $root 'collector.staging-keep'), (Join-Path $root 'telegraf\collector') | Out-Null
         @(Remove-CollectorStagingLeftover -InstallRoot $root | Sort-Object) | Should -Be @(@($a, $b) | Sort-Object)
         @(Get-ChildItem -LiteralPath $root -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('collector.staging-keep', 'telegraf')
+    }
+    It 'warns and goes on when a staging leftover cannot be deleted (a locked file), and deletes the others' {
+        $root = New-TestDirectory 'iroot'
+        $stuck = Join-Path $root ('collector.staging-' + ('a' * 32)); $gone = Join-Path $root ('collector.staging-' + ('b' * 32))
+        New-Item -ItemType Directory -Path $stuck, $gone | Out-Null
+        Set-Content -LiteralPath (Join-Path $stuck 'Wtf.Collector.exe') -Value x; Set-Content -LiteralPath (Join-Path $gone 'x.dll') -Value x
+        $lock = New-Object IO.FileStream((Join-Path $stuck 'Wtf.Collector.exe'), 'Open', 'Read', 'Read')
+        try {
+            $out = @(Remove-CollectorStagingLeftover -InstallRoot $root 3>&1)
+            $w = @($out | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+            @($out | Where-Object { $_ -isnot [Management.Automation.WarningRecord] }) | Should -Be @($gone)       # only what was deleted
+            $w | Should -HaveCount 1
+            "$($w[0])" | Should -BeLike "*Could not delete $stuck*left in place*"
+            Test-Path $stuck | Should -BeTrue
+            Test-Path $gone | Should -BeFalse
+            # A new staging folder (a fresh random name) is not in its way.
+            Split-Path -Leaf (New-CollectorStagingDirectory -InstallRoot $root -SkipAcl) | Should -Not -Be (Split-Path -Leaf $stuck)
+        } finally { $lock.Dispose() }
+        @(Remove-CollectorStagingLeftover -InstallRoot $root | ForEach-Object { Split-Path -Leaf $_ }) | Should -Contain (Split-Path -Leaf $stuck)     # once nothing locks it, the next run deletes it
+        Test-Path $stuck | Should -BeFalse
+    }
+    It 'tells a refused package from a failure to copy it, and does not claim "Nothing was changed" after deleting leftovers' {
+        $src = New-TestCollectorPackage -Dir (New-TestDirectory 'src')
+        Set-Content -LiteralPath (Join-Path $src 'extra.dll') -Value x
+        $refused = try { Copy-CollectorPackage -Source $src -Destination (New-TestDirectory 'stage') } catch { $_ }
+        $m = Get-CollectorStagingFailureMessage -Source $src -ErrorRecord $refused
+        $m | Should -BeLike "The collector package in '$src' was not accepted: *does not list (extra.dll)*Nothing was changed.*"
+        # The same refusal after two leftovers were deleted: what was changed is said.
+        $m = Get-CollectorStagingFailureMessage -Source $src -ErrorRecord $refused -LeftoversRemoved 2
+        $m | Should -BeLike '*was not accepted*'
+        $m | Should -Not -BeLike '*Nothing was changed.*'
+        $m | Should -BeLike '*only 2 collector staging folder(s) left by an unfinished install were deleted*'
+        # A source file another process holds open: copying fails, nothing is known about the package.
+        $src2 = New-TestCollectorPackage -Dir (New-TestDirectory 'src')
+        $lock = New-Object IO.FileStream((Join-Path $src2 'lib\Helper.dll'), 'Open', 'Read', 'None')
+        try { $io = try { Copy-CollectorPackage -Source $src2 -Destination (New-TestDirectory 'stage') } catch { $_ } } finally { $lock.Dispose() }
+        $io | Should -Not -BeNullOrEmpty
+        $m = Get-CollectorStagingFailureMessage -Source $src2 -ErrorRecord $io
+        $m | Should -BeLike "The collector package in '$src2' could not be copied for checking: *"
+        $m | Should -BeLike '*not a verdict on the package*Nothing was changed.*'
+        $m | Should -Not -BeLike '*was not accepted*'
+    }
+    It 'install.ps1 reports staging failures through Get-CollectorStagingFailureMessage and keeps the step an interrupted move carries' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\install.ps1'))
+        $src | Should -Match 'Fail 2 \(Get-CollectorStagingFailureMessage -Source \$collectorSource -ErrorRecord \$_ -LeftoversRemoved \$leftovers\.Count\)'
+        $src | Should -Not -Match 'was not accepted: \$\("\$\(\$_\.Exception\.Message\)"'
+        $src | Should -Match "Exception\.Data\['CollectorStep'\]"
     }
     It 'creates the staging folder administrators-only (elevated runs)' {
         if (-not (Test-WtfElevated)) { Set-ItResult -Skipped -Because 'needs an elevated run (the folder would lock this account out)'; return }
@@ -817,6 +931,51 @@ Describe 'Collector folder transaction: reuse, install, replace, rollback and re
         Get-TestManifestSha256 $script:cdir | Should -Be $old
         Test-Path $script:prev | Should -BeFalse
         Test-Path $staged | Should -BeTrue
+    }
+    It 'a rollback that finds the previous collector folder missing fails loudly: it is not "undone", and the new collector is not deleted' {
+        New-TestCollectorPackage -Dir $script:cdir -Tag 'old' | Out-Null
+        $staged = New-TestCollectorPackage -Dir (Join-Path (Split-Path -Parent $script:inst) 'collector.staging-test') -Tag 'new'
+        $step = Update-CollectorFolder -InstallDir $script:inst -Staged $staged
+        $step.State | Should -Be 'replaced'
+        Remove-Item -LiteralPath $script:prev -Recurse -Force                               # whatever happened to it
+        { Undo-CollectorUpdate -Step $step } | Should -Throw '*Cannot restore the previous collector folder*is missing*'
+        $step.State | Should -Be 'replaced'                                                 # not reported as undone
+        (Read-CollectorManifest -Path $script:cdir).commit | Should -Be 'new'              # nothing was deleted
+        { Undo-CollectorUpdate -Step $step } | Should -Throw '*Cannot restore*'             # and it says so every time
+    }
+    It 'a failed move that cannot be compensated keeps the original error, hands over the step, and a rollback (or the next run) puts the previous folder back' {
+        New-TestCollectorPackage -Dir $script:cdir -Tag 'old' | Out-Null
+        $old = Get-TestManifestSha256 $script:cdir
+        $staged = New-TestCollectorPackage -Dir (Join-Path (Split-Path -Parent $script:inst) 'collector.staging-test') -Tag 'new'
+        Mock Move-CollectorFolder -ModuleName Wtf.Common { [IO.Directory]::Move($From, $To) }
+        Mock Move-CollectorFolder -ModuleName Wtf.Common -ParameterFilter { $From -like '*collector.staging-test' } { throw (New-Object IO.IOException 'staged move failed') }
+        Mock Move-CollectorFolder -ModuleName Wtf.Common -ParameterFilter { $From -like '*collector.previous' } { throw (New-Object IO.IOException 'put back failed') }
+        $err = $null
+        try { $null = Update-CollectorFolder -InstallDir $script:inst -Staged $staged } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        $err.Exception.Message | Should -BeLike '*staged move failed*'                      # the original failure...
+        $err.Exception.Message | Should -BeLike '*put back failed*'                         # ...and the second one
+        $err.Exception.GetBaseException().Message | Should -Be 'staged move failed'
+        Test-Path $script:cdir | Should -BeFalse                                            # the state is what it is: the collector is in collector.previous
+        Get-TestManifestSha256 $script:prev | Should -Be $old
+        $step = $err.Exception.Data['CollectorStep']
+        $step | Should -Not -BeNullOrEmpty
+        $step.State | Should -Be 'replaced'                                                 # never 'reused' or 'undone'
+        # The rollback has what it needs: the previous folder comes back.
+        Undo-CollectorUpdate -Step $step
+        Get-TestManifestSha256 $script:cdir | Should -Be $old
+        Test-Path $script:prev | Should -BeFalse
+        Test-Path $staged | Should -BeTrue
+    }
+    It 'a failed move that cannot be compensated is recovered by the next run when no rollback happens' {
+        New-TestCollectorPackage -Dir $script:cdir -Tag 'old' | Out-Null
+        $old = Get-TestManifestSha256 $script:cdir
+        $staged = New-TestCollectorPackage -Dir (Join-Path (Split-Path -Parent $script:inst) 'collector.staging-test') -Tag 'new'
+        Mock Move-CollectorFolder -ModuleName Wtf.Common { [IO.Directory]::Move($From, $To) }
+        Mock Move-CollectorFolder -ModuleName Wtf.Common -ParameterFilter { $From -like '*collector.staging-test' } { throw (New-Object IO.IOException 'staged move failed') }
+        Mock Move-CollectorFolder -ModuleName Wtf.Common -ParameterFilter { $From -like '*collector.previous' } { throw (New-Object IO.IOException 'put back failed') }
+        { Update-CollectorFolder -InstallDir $script:inst -Staged $staged } | Should -Throw '*staged move failed*'
+        (Get-CollectorRecovery -InstallDir $script:inst -RecordedSha256 $old).Action | Should -Be 'restore-previous'
     }
     It 'interrupted run (collector.previous intact, collector partial): recovered by putting the previous one back; recovery twice is safe' {
         New-TestCollectorPackage -Dir $script:prev -Tag 'old' | Out-Null

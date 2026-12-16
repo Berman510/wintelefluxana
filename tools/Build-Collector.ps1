@@ -17,7 +17,8 @@ The manifest is the install contract: install.ps1 checks every listed file's siz
 fails closed on a mismatch, a missing or extra file, an unsafe path or an unknown schema. That is
 integrity only: neither the manifest nor the ZIP's .sha256 (which travels with the ZIP) says who
 built the package. install.ps1 trusts a package only when the SHA-256 of its collector-manifest.json
-is pinned in src/dependencies.json ("collector"), or when it is a signed build, or with
+is pinned in src/dependencies.json ("collector"), or when it is a signed single-file build (a package
+listing *.runtimeconfig.json or *.deps.json is never accepted as signed), or with
 -AllowUntrustedCollector (docs/security.md#the-20-collector-package). Builds from this script are
 neither, so they install with -AllowUntrustedCollector.
 

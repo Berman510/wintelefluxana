@@ -662,7 +662,16 @@ function Get-CollectorTrustPolicy {
     $c = if ($all.PSObject.Properties['collector']) { $all.collector } else { $null }
     $pins = @(); $pub = $null; $others = @()
     if ($c) {
-        if ($c.PSObject.Properties['pinned']) { $pins = @(@($c.pinned) | Where-Object { $_ -and "$($_.manifestSha256)" -match '^[0-9a-fA-F]{64}$' }) }
+        if ($c.PSObject.Properties['pinned']) {
+            # A pin without a valid SHA-256 pins nothing: say which one, so a typo is not mistaken for a pin that works.
+            $i = 0
+            $pins = @(foreach ($e in @($c.pinned)) {
+                $i++
+                if ($e -and $e.PSObject.Properties['manifestSha256'] -and "$($e.manifestSha256)" -match '^[0-9a-fA-F]{64}$') { $e; continue }
+                $label = if ($e -and $e.PSObject.Properties['version'] -and "$($e.version)") { "version $($e.version)" } elseif ($e -and $e.PSObject.Properties['commit'] -and "$($e.commit)") { "commit $($e.commit)" } else { 'no version or commit' }
+                Write-Warning "dependencies.json: collector.pinned entry $i ($label) has no valid manifestSha256 (64 hexadecimal digits): it pins nothing and is ignored."
+            })
+        }
         if ($c.PSObject.Properties['signature'] -and $c.signature) {
             if ("$($c.signature.publisher)") { $pub = "$($c.signature.publisher)" }
             if ($c.signature.PSObject.Properties['otherPublishers']) { $others = @(@($c.signature.otherPublishers) | Where-Object { "$_" } | ForEach-Object { "$_" }) }
@@ -672,7 +681,7 @@ function Get-CollectorTrustPolicy {
 }
 
 function Test-CertificateSubjectName {
-    <# True when a certificate subject's CN or O is exactly $Name (not merely a subject containing it). #>
+    <# True when a certificate subject's CN or O is exactly $Name: the same characters, case included (not merely a subject containing it). #>
     param([AllowEmptyString()][string]$Subject, [Parameter(Mandatory)][string]$Name)
     if (-not $Subject) { return $false }
     $lines = try { (New-Object Security.Cryptography.X509Certificates.X500DistinguishedName $Subject).Decode([Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split "`r?`n" } catch { @() }
@@ -680,7 +689,7 @@ function Test-CertificateSubjectName {
         if ($l -match '^\s*(CN|O)=(.*)$') {
             $v = $Matches[2].Trim()
             if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2) }
-            if ($v -eq $Name) { return $true }
+            if ($v -ceq $Name) { return $true }
         }
     }
     $false
@@ -690,12 +699,22 @@ function Get-CollectorSignatureProblem {
     <#
     Why a package does not pass as a signed build ($null when it does): Wtf.Collector.exe carries a
     valid Authenticode signature by -Publisher (Test-FileSignature, then the subject's CN or O exactly),
-    and so does every other program file (.exe, .dll) in it, by -Publisher or one of -OtherPublishers.
-    A signed executable alone would not do: it loads the package's other program files, which a
-    manifest written by anyone could swap.
+    and so does every other program file (.exe, .dll) in it, by -Publisher or one of -OtherPublishers
+    (Wtf.Collector.dll, the project's own code, by -Publisher only). A signed executable alone would
+    not do: it loads the package's other program files, which a manifest written by anyone could swap.
+    Signature covers program files only, and the .NET host also reads *.runtimeconfig.json and
+    *.deps.json to decide what is loaded (the runtimeconfig's configProperties can name startup hooks:
+    outside code, run as SYSTEM). Those cannot be signed, and the manifest that lists them is not tied to
+    a release by anything outside the package, so a package that lists any is not accepted as signed:
+    signed trust needs a single-file publish. Such a package needs a pin or -AllowUntrustedCollector.
     #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Publisher, [string[]]$OtherPublishers = @())
     $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    foreach ($f in @($Manifest.files)) {
+        if ((Split-Path -Leaf ($f.path.Replace('/', '\'))) -match '\.(runtimeconfig|runtimeconfig\.dev|deps)\.json$') {
+            return "'$($f.path)' is listed: the .NET host reads it to decide what loads, and it cannot be signed (signed trust needs a single-file publish)"
+        }
+    }
     $exe = Join-Path $root $script:CollectorExecutable
     $subject = try { Test-FileSignature -Path $exe -Publisher $Publisher } catch { return "$($script:CollectorExecutable) is not signed by $Publisher ($($_.Exception.Message))" }
     if (-not (Test-CertificateSubjectName -Subject "$subject" -Name $Publisher)) { return "$($script:CollectorExecutable) is signed by '$subject', not by $Publisher" }
@@ -703,10 +722,13 @@ function Get-CollectorSignatureProblem {
     foreach ($f in @($Manifest.files)) {
         $rel = $f.path.Replace('/', '\')
         if ($rel -ieq $script:CollectorExecutable -or [IO.Path]::GetExtension($rel) -notin '.exe', '.dll') { continue }
+        # The project's own code is signed by the project's publisher, never by one of the others (Microsoft's runtime files).
+        $ownCode = (Split-Path -Leaf $rel) -ieq 'Wtf.Collector.dll'
+        $accept = if ($ownCode) { @($Publisher) } else { $allowed }
         $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $root $rel)
         $subj = if ($sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' }
         if ("$($sig.Status)" -ne 'Valid') { return "'$($f.path)' carries no valid signature (status $($sig.Status))" }
-        if (-not @($allowed | Where-Object { Test-CertificateSubjectName -Subject $subj -Name $_ }).Count) { return "'$($f.path)' is signed by '$subj', not by $($allowed -join ' or ')" }
+        if (-not @($accept | Where-Object { Test-CertificateSubjectName -Subject $subj -Name $_ }).Count) { return "'$($f.path)' is signed by '$subj', not by $($accept -join ' or ')" }
     }
     $null
 }
@@ -774,14 +796,37 @@ function New-CollectorStagingDirectory {
 }
 
 function Remove-CollectorStagingLeftover {
-    <# Staging folders an interrupted install left in <InstallRoot> (collector.staging-<32 hex>, not links): deleted. Returns their paths. #>
+    <#
+    Staging folders an interrupted install left in <InstallRoot> (collector.staging-<32 hex>, not links):
+    deleted. Returns the paths of those that were deleted. One that cannot be deleted (a file in it is
+    locked) is reported with a warning and left: the new staging folder has a new random name, so it is
+    in nobody's way, and the next run tries again.
+    #>
     param([Parameter(Mandatory)][string]$InstallRoot)
     if (-not [IO.Directory]::Exists($InstallRoot)) { return }
     foreach ($d in @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -match '^collector\.staging-[0-9a-f]{32}$' })) {
         if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Warning "Left $($d.FullName) in place: it is a link or junction, not a folder the installer made."; continue }
-        Remove-SafePath -Path $d.FullName -Under @($InstallRoot)
+        try { Remove-SafePath -Path $d.FullName -Under @($InstallRoot) }
+        catch { Write-Warning "Could not delete $($d.FullName), left by an unfinished install ($($_.Exception.Message)): it was left in place and the install goes on; delete it yourself when nothing uses it."; continue }
         $d.FullName
     }
+}
+
+function Get-CollectorStagingFailureMessage {
+    <#
+    The message for a Copy-CollectorPackage failure in install.ps1, saying which kind it was: the package was
+    refused (a link, an unlisted file, a bad manifest, a file larger than recorded: the exception is a plain
+    error text), or copying failed (an I/O error: disk full, access denied, a locked file: the package was not
+    judged). -LeftoversRemoved is how many staging folders of an unfinished install were deleted before:
+    then "Nothing was changed" would not be true, and the message says what was.
+    #>
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)]$ErrorRecord, [int]$LeftoversRemoved = 0)
+    $base = $ErrorRecord.Exception.GetBaseException()
+    $text = "$($ErrorRecord.Exception.Message)".TrimEnd('.')
+    $io = $base -is [IO.IOException] -or $base -is [UnauthorizedAccessException] -or $base -is [Security.SecurityException]
+    $changed = if ($LeftoversRemoved) { "Nothing else was changed (only $LeftoversRemoved collector staging folder(s) left by an unfinished install were deleted)." } else { 'Nothing was changed.' }
+    if ($io) { "The collector package in '$Source' could not be copied for checking: $("$($base.Message)".TrimEnd('.')). This is a file system problem, not a verdict on the package: check disk space, permissions and that nothing locks the files, then run the installer again. $changed" }
+    else { "The collector package in '$Source' was not accepted: $text. $changed" }
 }
 
 function Copy-CollectorPackage {
@@ -914,6 +959,12 @@ function Repair-CollectorFolder {
     $plan.Message
 }
 
+function Move-CollectorFolder {
+    <# One rename of a collector folder (a seam: the tests make a rename fail). #>
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
+    [IO.Directory]::Move($From, $To)
+}
+
 function Update-CollectorFolder {
     <#
     Brings <InstallDir>\collector to what this install wants, as one step of the install transaction.
@@ -923,7 +974,10 @@ function Update-CollectorFolder {
        moved aside to collector.previous (State 'replaced'; else 'installed') and the staged folder is
        moved into place - a rename, so the checked bytes are the installed ones.
     Undo-CollectorUpdate restores exactly what was there; Complete-CollectorUpdate deletes what was
-    kept for that after the commit. A failure inside this step undoes the step before it is reported.
+    kept for that after the commit. A failure inside this step undoes the step before it is reported;
+    if that cannot be done either (the previous folder stays in collector.previous), the error keeps the
+    original failure, adds the second, and carries the step (Exception.Data['CollectorStep'], State
+    'replaced') so the caller's rollback can put the folder back; the next run recovers it otherwise.
     Returns the step: Directory, PreviousDirectory, InstallDir, State, Message.
     #>
     param([Parameter(Mandatory)][string]$InstallDir, [string]$Staged, [string]$RecordedSha256)
@@ -937,10 +991,25 @@ function Update-CollectorFolder {
     if ($existed -and ((Find-ReparsePointInPath -Path $p.Directory) -or -not [IO.Directory]::Exists($p.Directory))) { throw "$($p.Directory) is a link, a junction or a file, not a folder the installer made: not replaced." }
     $moved = $false
     try {
-        if ($existed) { [IO.Directory]::Move($p.Directory, $p.Previous); $moved = $true }
-        [IO.Directory]::Move($Staged, $p.Directory)
+        if ($existed) { Move-CollectorFolder -From $p.Directory -To $p.Previous; $moved = $true }
+        Move-CollectorFolder -From $Staged -To $p.Directory
     } catch {
-        if ($moved -and -not (Test-Path -LiteralPath $p.Directory)) { [IO.Directory]::Move($p.Previous, $p.Directory) }
+        $first = $_
+        if ($moved -and -not (Test-Path -LiteralPath $p.Directory)) {
+            try { Move-CollectorFolder -From $p.Previous -To $p.Directory }
+            catch {
+                # Neither the new folder is in place nor the previous one is back. Report the original failure
+                # (the second one is added to it, not instead of it), and hand the caller the step: the previous
+                # folder is in collector.previous, which Undo-CollectorUpdate (a rollback) puts back; if that fails
+                # too, the next run recovers it (Repair-CollectorFolder). The state is never reported as clean.
+                $back = $_
+                $step.State = 'replaced'
+                $err = New-Object InvalidOperationException ("$($first.Exception.Message) The previous collector folder could not be put back either ($($back.Exception.Message)): it is in $($p.Previous), and $($p.Directory) is missing. " +
+                    'A rollback or the next install puts it back; if neither does, rename it to ' + $p.Directory + '.'), $first.Exception
+                $err.Data['CollectorStep'] = $step
+                throw $err
+            }
+        }
         throw
     }
     $step.State = if ($existed) { 'replaced' } else { 'installed' }
@@ -952,10 +1021,12 @@ function Undo-CollectorUpdate {
     param([Parameter(Mandatory)]$Step)
     switch ($Step.State) {
         'replaced' {
-            if (Test-Path -LiteralPath $Step.PreviousDirectory) {
-                if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($Step.InstallDir) }
-                [IO.Directory]::Move($Step.PreviousDirectory, $Step.Directory)
+            # Nothing is deleted when there is nothing to put back: it is not 'undone', and the caller must say so.
+            if (-not (Test-Path -LiteralPath $Step.PreviousDirectory)) {
+                throw "Cannot restore the previous collector folder: $($Step.PreviousDirectory) is missing. $(if (Test-Path -LiteralPath $Step.Directory) { "$($Step.Directory) was left as it is (it is the new collector)" } else { "There is no collector in $($Step.Directory)" }); run the installer again with -CollectorDir."
             }
+            if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($Step.InstallDir) }
+            [IO.Directory]::Move($Step.PreviousDirectory, $Step.Directory)
         }
         'installed' { if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($Step.InstallDir) } }
     }
@@ -1524,4 +1595,4 @@ Export-ModuleMember -Function Get-WtfVersion, New-DirectoryWithSecurity, Initial
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Test-CertificateSubjectName, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
-    New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Complete-CollectorUpdate
+    New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Complete-CollectorUpdate

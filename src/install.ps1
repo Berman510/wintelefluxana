@@ -691,15 +691,18 @@ try {
         if ($collectorSource) {
             # The package is copied (its manifest's file list, one file at a time) into a new admin-only folder in the
             # install root, and checked there again: integrity and trust of exactly the bytes that are moved into place.
-            foreach ($left in @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)) { Info "Deleted $left (left by an unfinished install)" }
+            $leftovers = @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)
+            foreach ($left in $leftovers) { Info "Deleted $left (left by an unfinished install)" }
+            # What a refusal below says was changed: only these deleted leftovers, if any.
+            $nothingChanged = if ($leftovers.Count) { "Nothing else was changed (only $($leftovers.Count) collector staging folder(s) left by an unfinished install were deleted)." } else { 'Nothing was changed.' }
             $collectorStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
             try { $null = Copy-CollectorPackage -Source $collectorSource -Destination $collectorStaged }
-            catch { Fail 2 "The collector package in '$collectorSource' was not accepted: $("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed." }
+            catch { Fail 2 (Get-CollectorStagingFailureMessage -Source $collectorSource -ErrorRecord $_ -LeftoversRemoved $leftovers.Count) }
             $why = Protect-ServiceTree -Path $collectorStaged
             if ($why) { Fail 4 "$collectorStaged cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
             $staged = Confirm-CollectorPackage -Path $collectorStaged -AllowUntrusted:$AllowUntrustedCollector
-            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). Nothing was changed." }
-            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. Nothing was changed; run the installer again." }
+            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). $nothingChanged" }
+            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. $nothingChanged Run the installer again." }
             $collectorCheck = $staged; $collectorInfo = $staged.Manifest
             Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
         }
@@ -777,7 +780,13 @@ try {
         # alone, also by a rollback. Only <InstallDir>\collector and collector.previous are ever moved or deleted.
         $collectorDir = (Get-CollectorFolderPath -InstallDir $InstallDir).Directory
         if ($SensorSource) {
-            $transaction.Collector = Update-CollectorFolder -InstallDir $InstallDir -Staged $collectorStaged -RecordedSha256 $collectorRecordedSha
+            try { $transaction.Collector = Update-CollectorFolder -InstallDir $InstallDir -Staged $collectorStaged -RecordedSha256 $collectorRecordedSha }
+            catch {
+                # Moving the new folder in failed and the previous one could not be put back either: the rollback must know
+                # (it moves collector.previous back, or reports that it could not), so it gets the step the error carries.
+                if ($_.Exception.Data['CollectorStep']) { $transaction.Collector = $_.Exception.Data['CollectorStep'] }
+                throw
+            }
             if ($transaction.Collector.Message) { Info "Collector: $($transaction.Collector.Message)" }
             if ($collectorStaged) {
                 $collectorStaged = $null        # moved into place: it is the collector folder now

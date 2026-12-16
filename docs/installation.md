@@ -636,8 +636,10 @@ only when it is both intact and trusted:
   and the folder holds nothing else and no links or junctions.
 - **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
   SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
-  (`collector.pinned`), or `Wtf.Collector.exe` and every other program file in it carry a valid
-  Authenticode signature by the publisher configured there, or you pass `-AllowUntrustedCollector`.
+  (`collector.pinned`), or the package is a single-file build whose `Wtf.Collector.exe` and every
+  other program file in it carry a valid Authenticode signature by the publisher configured there
+  (a package listing `*.runtimeconfig.json` or `*.deps.json` is never accepted as signed), or you
+  pass `-AllowUntrustedCollector`.
   Nothing is pinned or signed yet, so every package, including the CI artifact, currently needs
   `-AllowUntrustedCollector`: the installer prints a warning and records the opt-in and the
   package's trust (`untrusted`) in the manifest.

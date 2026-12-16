@@ -72,9 +72,10 @@ function New-TestCollectorPackage {
     A collector package shaped like what tools/Build-Collector.ps1 writes, with small stand-in files (no
     .NET build): Wtf.Collector.exe and lib\Helper.dll, and collector-manifest.json listing both. -Tag
     changes the bytes, so two packages differ (and so do their manifests' SHA-256). -Entries replaces the
-    manifest's file list (for manifests that must be refused). Returns the folder.
+    manifest's file list (for manifests that must be refused). -ExtraFile (relative path -> text) adds
+    files to the package and its manifest, such as Wtf.Collector.runtimeconfig.json. Returns the folder.
     #>
-    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries)
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries, [hashtable]$ExtraFile = @{})
     [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'lib'))
     $exe = Join-Path $Dir 'Wtf.Collector.exe'; [IO.File]::WriteAllText($exe, "exe $Tag")
     $dll = Join-Path $Dir 'lib\Helper.dll'; [IO.File]::WriteAllText($dll, "dll $Tag")
@@ -82,6 +83,10 @@ function New-TestCollectorPackage {
         $Entries = @(foreach ($f in @(@('Wtf.Collector.exe', $exe), @('lib/Helper.dll', $dll))) {
             [pscustomobject]@{ path = $f[0]; sha256 = (Get-FileHash -LiteralPath $f[1] -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f[1]).Length }
         })
+    }
+    foreach ($k in $ExtraFile.Keys) {
+        $f = Join-Path $Dir $k.Replace('/', '\'); [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f)); [IO.File]::WriteAllText($f, [string]$ExtraFile[$k])
+        $Entries = @($Entries) + [pscustomobject]@{ path = $k; sha256 = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f).Length }
     }
     $m = [ordered]@{ schemaVersion = 1; name = 'wtf-collector'; version = '1.13.0'; commit = $Tag; executable = 'Wtf.Collector.exe'; files = @($Entries) }
     [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), (ConvertTo-Json -InputObject $m -Depth 5))
