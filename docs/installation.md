@@ -15,6 +15,7 @@
 - [Local install: InfluxDB and Grafana on the PC](#local-install-influxdb-and-grafana-on-the-pc)
 - [What the installer does](#what-the-installer-does)
 - [Modes, parameters and exit codes](#modes-parameters-and-exit-codes)
+- [2.0 pre-release: the collector](#20-pre-release-the-collector)
 - [Upgrade, repair and rollback](#upgrade-repair-and-rollback)
 - [Moving an older install (legacy `telegraf` service)](#moving-an-older-install-legacy-telegraf-service)
 - [Credential rotation](#credential-rotation)
@@ -595,12 +596,48 @@ Other useful parameters:
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
+| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin ([details](#20-pre-release-the-collector)). |
+| `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs; its manifest and every file are SHA-256 verified before anything is touched. |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
 the credentials, `4` install failed and was rolled back, `5` install failed and the rollback was
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `1` anything else.
+
+## 2.0 pre-release: the collector
+
+`2.0-beta` can run the project's own [collector](data-model.md#the-collector) instead of the 1.x
+HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, it is not code-signed
+yet, and the wizard does not offer it yet.
+
+The collector arrives as a package: a self-contained Windows x64 build with a manifest listing
+every file and its SHA-256. Take the `wtf-collector-*.zip` of a `2.0-beta` CI run (the **App build
+and tests (.NET)** job's `wtf-collector` artifact), or build it from the checkout:
+
+```powershell
+.\tools\Build-Collector.ps1      # writes output\collector\wtf-collector-<version>-<commit>.zip (+ .sha256)
+```
+
+Install it like any install (elevated, in the setup folder); this example upgrades an existing
+1.x install:
+
+```powershell
+.\install.ps1 -Upgrade -SensorSource lhm -CollectorDir <unzipped package folder>
+```
+
+`-SensorSource` is `lhm` (LibreHardwareMonitor) or `hwinfo` (HWiNFO's shared memory, the data
+source the 1.x plugin uses). `-CollectorDir` names the unzipped package: the installer verifies the
+manifest and every file's SHA-256 before touching anything and refuses the install (exit `2`) when
+the package does not check out. From there it is the normal transaction: the collector lands in an
+admin-only `C:\Program Files\wintelefluxana\telegraf\collector`, the 1.x plugin is removed, and any
+failure rolls back to the 1.x install. The choice is recorded in the manifest, so a plain
+`-Upgrade` keeps collector mode; `-GenerateOnly` and `-Validate` do not resolve the package. With
+`-SensorSource lhm` the HWiNFO preflight and auto-start are skipped.
+
+Two things change for the user: lines arrive about every ten seconds (the collection interval)
+instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
+item does not apply yet — it watches the 1.x plugin's alias ([details](data-model.md#the-collector)).
 
 ## Upgrade, repair and rollback
 

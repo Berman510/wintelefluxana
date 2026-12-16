@@ -16,6 +16,11 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 5. uninstall: service, program folder, tray and manifest gone; frame capture and reports kept on request,
    recorded, taken over by a new install, and removed by running the uninstaller again;
 6. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
+7. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built): a
+   package the installer does not accept is refused before anything is touched; -Upgrade
+   -SensorSource lhm -CollectorDir replaces the 1.x plugin with the collector, which runs under
+   execd and its health lines reach InfluxDB; a plain -Upgrade keeps collector mode (the manifest
+   records the choice).
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -24,7 +29,7 @@ Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a 
 under C:\Program Files\wintelefluxana.
 #>
 [CmdletBinding()]
-param([switch]$AllowOnThisMachine, [string]$ResultPath)
+param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage)
 $ErrorActionPreference = 'Stop'
 # Scope-wide: an error outside the test steps still shows up as a CI annotation.
 trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
@@ -615,6 +620,71 @@ try {
             Assert ($rec.source -eq (Join-Path $onPath 'PresentMon.exe') -and $rec.sha256 -eq (Get-FileHash $pmExe).Hash) "record: $($rec | ConvertTo-Json -Compress)"
         } finally { $env:PATH = $oldPath }
         'stayed off; on again from the copy on PATH (recorded as its source)'
+    }
+    if ($CollectorPackage) {
+        # ---- 2.0 pre-release: the collector (-SensorSource), on the real 1.x install above ----
+        Test-Step '2.0: a collector package the installer does not accept is refused before anything is touched' {
+            $bad = Join-Path $work 'collector-bad'
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'collector-manifest.json') -Value '{"schemaVersion":1,"name":"wtf-collector"}'
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $bad, '-NonInteractive', '-ProfilePath', $profilePath, '-SkipVerify', '-OutputDir', (Join-Path $work 'out-c20-bad')) -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'the refused package stopped the service'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'the refused package changed the manifest'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
+            'refused before anything was touched: exit 2, service still running, manifest and plugin unchanged'
+        }
+        Test-Step '2.0: -Upgrade -SensorSource lhm replaces the 1.x plugin with the collector, which runs under execd and delivers its health lines' {
+            $pkg = Join-Path $work 'collector-pkg'
+            $ProgressPreference = 'SilentlyContinue'      # Expand-Archive is many times slower with the progress bar in 5.1
+            Expand-Archive -LiteralPath $CollectorPackage -DestinationPath $pkg
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-NonInteractive', '-ProfilePath', $profilePath, '-SkipVerify', '-OutputDir', (Join-Path $work 'out-c20'))
+            Assert ($code -in 0, 10) "exit $code"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the collector upgrade'
+            $cdir = Join-Path $installDir 'collector'
+            Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'the collector is not installed'
+            Assert (-not (Test-Path "$cdir.previous")) 'the folder kept for the rollback was left behind'
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'the 1.x plugin is still installed'
+            $trust = @(Find-ServiceTrustProblem -Path $cdir | Where-Object { $_.Scope -eq 'tree' })
+            Assert (-not $trust.Count) "the collector is not admin-only: $(($trust | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')"
+            # TOML strings escape backslashes, so the config shows \\ where the path has \.
+            # (-replace replacement strings are literal except $: '\\' here means two backslashes.)
+            $exe = (Join-Path $cdir 'Wtf.Collector.exe') -replace '\\', '\\'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'the config does not run the collector as execd'
+            Assert ($cfg -match [regex]::Escape($exe)) 'the config does not point at the installed collector'
+            Assert ($cfg -match 'alias = "wtf"') 'the execd input does not carry the alias the delivery check queries'
+            Assert ($cfg -notmatch 'hwinfo-telegraf-plugin') 'the config still mentions the 1.x plugin'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.sensorSource -eq 'lhm') "manifest records sensorSource '$($m.settings.sensorSource)'"
+            Assert ($m.dependencies.'wtf-collector') 'the manifest does not record the collector package'
+            Assert (@($m.managedFiles) -contains $cdir) 'the collector folder is not a managed file'
+            # The collector really runs under the service: its health lines reach InfluxDB. A runner
+            # without sensor drivers still reports health (the open failure is recorded, not fatal).
+            $deadline = (Get-Date).AddSeconds(150); $n = 0
+            while ((Get-Date) -lt $deadline -and -not $n) {
+                Start-Sleep -Seconds 5
+                $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query 'SELECT count("readings") FROM "wtf_collector_health" WHERE "source" = ''lhm'''
+                $n = if ($r.series) { $r.series[0].values[0][1] } else { 0 }
+            }
+            Assert ($n -gt 0) 'no collector health lines in InfluxDB within 150 s'
+            "the 1.x plugin is gone; the collector runs under execd and delivered $n health points"
+        }
+        Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
+            $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-c20-keep'))
+            Assert ($code -in 0, 10) "exit $code"
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
+            Assert (Test-Path (Join-Path $installDir 'collector\Wtf.Collector.exe')) 'a plain upgrade lost the collector'
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'a plain upgrade brought the 1.x plugin back'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'a plain upgrade did not keep the execd config'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the plain upgrade'
+            'the manifest choice survives: collector mode kept, plugin gone, service running'
+        }
+    } else {
+        Write-Host 'The 2.0 collector steps did not run: pass -CollectorPackage with a wtf-collector-*.zip.'
     }
     $uninstall = {
         param([string[]]$Arguments = @(), [string]$Log)

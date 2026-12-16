@@ -14,6 +14,13 @@ Buffering: the HWiNFO plugin sends every reading once per -HwinfoInterval (defau
 independently of Telegraf's -Interval, so a PC with ~400 readings produces ~400 metrics a
 second. -BufferLimit 0 (default) sizes Telegraf's in-memory buffer to ride out about
 -OutageMinutes of InfluxDB/network outage; see docs/operations.md.
+
+2.0 collector mode (-SensorSource lhm|hwinfo): the 1.x HWiNFO plugin is replaced by the
+2.0 collector (Wtf.Collector, docs/data-model.md), run as a Telegraf execd input with
+signal = "STDIN". It gathers once per -Interval (the [agent] interval, default 10 s), so
+the sensor rate is the reading count per interval, and -HwinfoInterval does not apply.
+The collector is installed by install.ps1 -SensorSource <source> -CollectorDir <package>;
+this script only writes the config that runs it.
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +43,10 @@ param(
     [string]$CaCertificate,                           # PEM file of a private CA for https:// InfluxDB (TLS validation stays on)
     [string]$StatusFile,                              # tray: also write Telegraf's own health counters (allow-listed) to this file
     [switch]$SkipEventLog,
-    [switch]$NoConfigWatch                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
+    [switch]$NoConfigWatch,                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',   # '' = 1.x HWiNFO plugin; lhm/hwinfo = 2.0 collector (docs/data-model.md)
+    [string]$CollectorExe,                            # 2.0 collector mode: default $InstallDir\collector\Wtf.Collector.exe
+    [string]$CollectorProfileOut                      # 2.0 collector mode: default $DataDir\collector-profile.json
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
@@ -48,10 +58,21 @@ function Seconds([string]$d) { if ($d -match '^(\d+)ms$') { [double]$Matches[1] 
 
 $pluginExe = Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'
 $logFile   = Join-Path $DataDir 'logs\telegraf.log'
+if ($SensorSource) {
+    # 2.0 collector mode: the collector gathers once per [agent] interval (Telegraf signals it over
+    # stdin, signal = "STDIN"), so -HwinfoInterval does not apply and sensor + system metrics share
+    # the agent rate.
+    if (-not $CollectorExe) { $CollectorExe = Join-Path $InstallDir 'collector\Wtf.Collector.exe' }
+    if (-not $CollectorProfileOut) { $CollectorProfileOut = Join-Path $DataDir 'collector-profile.json' }
+}
 # Metrics per second: HWiNFO readings at the plugin rate + ~1 metric per CPU thread/disk/NIC/etc. per interval.
 $hwReadings = [math]::Max(@($P.Readings).Count, 100)
 $otherPerInterval = 120 + 2 * [math]::Max(@($P.Readings | Where-Object { $_.Reading -match '^Core \d+ T\d+ Usage$|^P-core \d+ T\d Usage$|^E-core \d+ (T\d )?Usage$' }).Count, 16)
-$rate = $hwReadings / (Seconds $HwinfoInterval) + $otherPerInterval / (Seconds $Interval)
+if ($SensorSource) {
+    $rate = ($hwReadings + $otherPerInterval) / (Seconds $Interval)
+} else {
+    $rate = $hwReadings / (Seconds $HwinfoInterval) + $otherPerInterval / (Seconds $Interval)
+}
 $autoLimit = [int]([math]::Ceiling($rate * 60 * $OutageMinutes / 10000) * 10000)
 $effLimit = if ($BufferLimit -gt 0) { $BufferLimit } else { [math]::Min([math]::Max($autoLimit, 20000), 1000000) }
 $coverMin = [math]::Round($effLimit / $rate / 60, 1)
@@ -123,7 +144,14 @@ if ($StatusFile) {
 }
 
 $gpuWithPcie = @($P.Readings | Where-Object { $_.Sensor -match '^d?GPU \[#\d+\]: ' -and $_.Reading -eq 'Recovery Count' })
-if ($gpuWithPcie.Count) {
+if ($gpuWithPcie.Count -and $SensorSource) {
+    # Not generated in 2.0 collector mode: the classifier reads the 1.x "hwinfo" measurement and its
+    # readingName tags; collector data is wtf_sensor with the 2.0 tag set (docs/data-model.md). The
+    # 2.0 dashboards phase re-implements it for wtf_sensor (docs/roadmap.md, phase 3).
+    W '# GPU PCIe link-recovery classifier: skipped in 2.0 collector mode (the 1.x pcie_health.star reads'
+    W '# the hwinfo measurement); returns with the 2.0 dashboards (docs/roadmap.md, phase 3).'
+    W
+} elseif ($gpuWithPcie.Count) {
     $star = Get-Content (Join-Path $PSScriptRoot 'pcie_health.star') -Raw
     if ($star.Contains("'''")) { throw "pcie_health.star must not contain ''' (it is embedded in a TOML literal string)." }
     W '###############################################################################'
@@ -277,14 +305,16 @@ if ($P.Gpu.NvidiaSmi) {
     W '  timeout = "5s"'
     W
 }
-W '###############################################################################'
-W '#              HWiNFO64 (zachstence/hwinfo-telegraf-plugin v1.2.0)            #'
-W '###############################################################################'
-W '# Emits the "hwinfo" measurement from HWiNFO64 shared memory. HWiNFO must be'
-W '# running with Shared Memory Support enabled. Telegraf starts this once and'
-W '# restarts it if it exits. The plugin sends every reading each poll_interval,'
-W '# independently of [agent] interval; HWiNFO''s own polling period (Settings >'
-W '# Scan interval, default 2000 ms) limits how often the values actually change.'
+if (-not $SensorSource) {
+    W '###############################################################################'
+    W '#              HWiNFO64 (zachstence/hwinfo-telegraf-plugin v1.2.0)            #'
+    W '###############################################################################'
+    W '# Emits the "hwinfo" measurement from HWiNFO64 shared memory. HWiNFO must be'
+    W '# running with Shared Memory Support enabled. Telegraf starts this once and'
+    W '# restarts it if it exits. The plugin sends every reading each poll_interval,'
+    W '# independently of [agent] interval; HWiNFO''s own polling period (Settings >'
+    W '# Scan interval, default 2000 ms) limits how often the values actually change.'
+}
 if ($StatusFile) {
     $cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Get-CollectionEvent.ps1'),
         '-StatePath', (Join-Path (Split-Path -Parent $StatusFile) 'collection.json'))
@@ -322,14 +352,31 @@ W '  interval = "1m"'
 W '  timeout = "30s"'
 W '  data_format = "influx"'
 W ''
-W '[[inputs.execd]]'
-W '  alias = "hwinfo"          # names it in internal_gather (the "HWiNFO data stopped" alert)'
-W "  command = [$(TomlStr $pluginExe), ""-poll_interval"", $(TomlStr $HwinfoInterval)]"
-W '  signal = "none"'
-W '  restart_delay = "10s"'
-W '  data_format = "influx"'
-W '  # Every HWiNFO sensor is sent, including add-on devices such as a Thermal Grizzly'
-W '  # WireView Pro II: nothing to configure here when you add one.'
+if ($SensorSource) {
+    W '###############################################################################'
+    W "#            2.0 collector (Wtf.Collector, sensor source: $SensorSource)"
+    W '###############################################################################'
+    W '# Reads this PC''s sensors with the 2.0 collector (docs/data-model.md) instead of the 1.x'
+    W '# HWiNFO plugin. Telegraf starts it once, signals one gather per [agent] interval by'
+    W '# writing a newline to its standard input (signal = "STDIN"), and restarts it if it exits.'
+    W '# Each gather writes wtf_sensor points (identity in the tags) and one wtf_collector_health'
+    W '# point; --profile-out keeps the PC''s 2.0 hardware profile up to date automatically.'
+    W '[[inputs.execd]]'
+    W '  alias = "wtf"             # names it in internal_gather; wtf_collector_health is the health signal'
+    W "  command = [$(TomlStr $CollectorExe), ""run"", ""--source"", $(TomlStr $SensorSource), ""--profile-out"", $(TomlStr $CollectorProfileOut)]"
+    W '  signal = "STDIN"'
+    W '  restart_delay = "10s"'
+    W '  data_format = "influx"'
+} else {
+    W '[[inputs.execd]]'
+    W '  alias = "hwinfo"          # names it in internal_gather (the "HWiNFO data stopped" alert)'
+    W "  command = [$(TomlStr $pluginExe), ""-poll_interval"", $(TomlStr $HwinfoInterval)]"
+    W '  signal = "none"'
+    W '  restart_delay = "10s"'
+    W '  data_format = "influx"'
+    W '  # Every HWiNFO sensor is sent, including add-on devices such as a Thermal Grizzly'
+    W '  # WireView Pro II: nothing to configure here when you add one.'
+}
 
 Write-Utf8File -Path $OutFile -Content $sb.ToString()
 Write-Host "Telegraf config written to $OutFile (buffer $effLimit metrics = ~$coverMin min of outage at ~$([int]$rate) metrics/s)"

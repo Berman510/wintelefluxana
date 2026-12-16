@@ -8,7 +8,8 @@ function Get-RepoRoot { $script:Repo }
 function Get-TestTelegraf {
     <# Path to a telegraf.exe for tests that run the real binary, or $null (those tests are skipped). #>
     foreach ($c in @($env:WTF_TELEGRAF, (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf\telegraf.exe'), (Join-Path $env:ProgramFiles 'Telegraf\telegraf.exe'))) {
-        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+        # A protected install (the product's normal state) denies a non-elevated run's Test-Path: that is "not here", not a failure.
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { return $c }
     }
     $null
 }

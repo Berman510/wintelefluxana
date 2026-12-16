@@ -96,6 +96,8 @@ param(
     [string]$OutputDir,                             # default: .\output next to this script
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
+    [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); required with -SensorSource on a new install, and on upgrades that change the collector
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
     [int]$BufferLimit = 0,                          # 0 = sized for -OutageMinutes of outage
@@ -219,7 +221,8 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl'; DashboardLink = 'dashboardLink' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl'; DashboardLink = 'dashboardLink'
+            SensorSource = 'sensorSource' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
@@ -315,7 +318,30 @@ try {
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
     # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
     if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
-    $needHwinfo = -not $ProfilePath -and -not $Validate
+    # 2.0 pre-release: the collector (-SensorSource), resolved and verified here, before anything is touched:
+    # the SYSTEM service runs what is installed from this folder, so a package that is not exactly what the
+    # build made (manifest, SHA-256 per file) stops the install. An upgrade without -CollectorDir keeps the
+    # collector already installed - verified again, so a crashed install's partial copy cannot be reused.
+    $collectorSource = $null; $collectorInfo = $null
+    if ($SensorSource) {
+        $collectorInstalled = Join-Path $InstallDir 'collector'
+        if (-not ($GenerateOnly -or $Validate)) {
+            if ($CollectorDir) {
+                $CollectorDir = [IO.Path]::GetFullPath($CollectorDir)
+                $why = Test-CollectorPackage -Path $CollectorDir
+                if ($why) { Fail 2 "The collector package in '$CollectorDir' was not accepted: $why Nothing was changed." }
+                $collectorSource = $CollectorDir
+            } elseif (Test-Path -LiteralPath (Join-Path $collectorInstalled 'Wtf.Collector.exe') -PathType Leaf) {
+                $why = Test-CollectorPackage -Path $collectorInstalled
+                if ($why) { Fail 2 "The collector already installed in $collectorInstalled was not accepted: $why Nothing was changed. Pass -CollectorDir with a fresh wtf-collector package." }
+            } else {
+                Fail 2 "-SensorSource $SensorSource needs -CollectorDir: the folder from the wtf-collector-*.zip (its contents, with collector-manifest.json). Nothing was changed."
+            }
+            $collectorInfo = Read-CollectorManifest -Path $(if ($collectorSource) { $collectorSource } else { $collectorInstalled })
+            if (-not $collectorInfo -or -not $collectorInfo.executable) { Fail 2 'The collector package holds no readable collector-manifest.json with an executable. Nothing was changed.' }
+        }
+    }
+    $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
     $hwinfoSetup = $null
     if ($needHwinfo) {
         # Found, running and publishing fresh readings; otherwise offers (asks before) install, settings and start.
@@ -331,7 +357,7 @@ try {
         if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
         if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
-    if ($installing -or $Plan) {
+    if (($installing -or $Plan) -and $SensorSource -ne 'lhm') {
         # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
         $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
         $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
@@ -573,6 +599,7 @@ try {
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+    if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
     & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
@@ -604,16 +631,17 @@ try {
     # ============================================================== plan (-WhatIf)
     $installedConf = Join-Path $DataDir 'telegraf.conf'
     Step 'Planned actions'
-    Planned "download Telegraf $TelegrafVersion and hwinfo-telegraf-plugin $((Get-WtfDependency 'hwinfo-telegraf-plugin').version), verify SHA-256 / signature"
+    Planned "$(if ($SensorSource) { "download Telegraf $TelegrafVersion, verify SHA-256 / signature" } else { "download Telegraf $TelegrafVersion and hwinfo-telegraf-plugin $((Get-WtfDependency 'hwinfo-telegraf-plugin').version), verify SHA-256 / signature" })"
     Planned "stage binaries and $installedConf (with credentials, SYSTEM/Administrators only) and validate them with telegraf --test"
     if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
     if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
     Planned "copy binaries to $InstallDir and the config to $installedConf"
+    if ($SensorSource) { Planned "$(if ($collectorSource) { "install the verified collector package from $collectorSource" } else { 'keep the collector already installed' }) in $InstallDir\collector (an existing one is moved aside and restored if this install fails)" }
     if ($useCapture) {
         Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
     } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
-    if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
+    if (-not $SkipVerify) { Planned "$(if ($SensorSource) { 'verify that new collector data arrives in InfluxDB' } else { 'verify that new HWiNFO data arrives in InfluxDB' }); roll back on failure" }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
     if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
     elseif ($wasTray) { Planned "remove the tray (task '$TrayTask', $TrayDir, $StatusDir)" }
@@ -630,11 +658,14 @@ try {
     try {
         $tg = Save-WtfDependency -Name 'telegraf' -Directory (Join-Path $stage 'dl') -Version $TelegrafVersion -AllowUnpinned:$AllowUnpinnedTelegraf
         Ok "Telegraf $($tg.Version): $(if ($tg.Pinned) { 'SHA-256 verified, ' })signed by InfluxData"
-        $plug = Save-WtfDependency -Name 'hwinfo-telegraf-plugin' -Directory (Join-Path $stage 'dl')
-        Ok "hwinfo-telegraf-plugin $($plug.Version): SHA-256 verified"
+        $plug = $null
+        if (-not $SensorSource) {
+            $plug = Save-WtfDependency -Name 'hwinfo-telegraf-plugin' -Directory (Join-Path $stage 'dl')
+            Ok "hwinfo-telegraf-plugin $($plug.Version): SHA-256 verified"
+        }
         $bin = Join-Path $stage 'bin'; [void][IO.Directory]::CreateDirectory($bin)
         Copy-Item -LiteralPath $tg.Executable (Join-Path $bin 'telegraf.exe')
-        Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe')
+        if ($plug) { Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe') }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $Scripts $sf) (Join-Path $bin $sf) }
 
         $conf = Get-Content -LiteralPath $genConf -Raw
@@ -661,7 +692,8 @@ try {
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
             InstallRootExisted = (Test-Path -LiteralPath $InstallRoot); StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
-            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null }
+            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null
+            CollectorInstalled = $false; CollectorPrevious = $null }
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
@@ -676,7 +708,8 @@ try {
         Write-RestrictedFile -Path $journalPath -Content (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
             startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
             installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted
-            frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous" }))   # put back by the next run if this one dies
+            frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous"
+            collectorPrevious = $(if ($SensorSource) { Join-Path $InstallDir 'collector.previous' } else { $null }) }))   # put back by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
@@ -686,13 +719,37 @@ try {
         $why = New-ProtectedInstallDirectory -Path $InstallDir -Repair:$ours
         if ($why) { Fail 4 "$InstallDir can be modified by non-administrators ($why); the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
         Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
-        Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
+        if (-not $SensorSource) { Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
+        # The 2.0 collector is part of the transaction, like the frame capture folder: the previous one is
+        # moved aside until the commit (deleted then, put back on a rollback). Verified at the preflight,
+        # copied, then made administrators-only with Administrators as owner: the SYSTEM service runs it.
+        $collectorDir = Join-Path $InstallDir 'collector'
+        if ($collectorSource) {
+            if (Test-Path -LiteralPath $collectorDir) {
+                if (Test-Path -LiteralPath "$collectorDir.previous") { Remove-SafePath -Path "$collectorDir.previous" -Under $InstallRoot }
+                Move-Item -LiteralPath $collectorDir "$collectorDir.previous"
+                $transaction.CollectorPrevious = "$collectorDir.previous"
+            }
+            $transaction.CollectorInstalled = $true
+            [void][IO.Directory]::CreateDirectory($collectorDir)
+            Copy-Item -Path (Join-Path $collectorSource '*') -Destination $collectorDir -Recurse -Force
+            $why = Protect-ServiceTree -Path $collectorDir
+            if ($why) { Fail 4 "$collectorDir cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+            Ok "Installed the collector ($($collectorInfo.version)+$($collectorInfo.commit)) in $collectorDir"
+        } elseif ($SensorSource) {
+            $transaction.CollectorInstalled = $true      # the collector already there is kept: nothing new to restore
+            Info "Keeping the collector already installed in $collectorDir"
+        }
+        if ($SensorSource -and (Test-Path -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'))) {
+            Remove-Item -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force   # backed up above: a rollback puts it back
+            Info 'Removed hwinfo-telegraf-plugin.exe (the collector replaces it)'
+        }
         # Copied files are owned by whoever copied them: give them the admin-only ACL and owner.
-        Protect-ServiceFile -Path (@(@('telegraf.exe', 'hwinfo-telegraf-plugin.exe') + $ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($CaCertificate) { $caInstalled }))
+        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($CaCertificate) { $caInstalled }))
         # Every file the SYSTEM service runs or reads, and the folders above them: a non-administrator
         # who can change any of them can get code run as SYSTEM.
         $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
@@ -788,7 +845,7 @@ try {
         } else {
             $null = Invoke-Native 'sc.exe' @('config', $ServiceName, 'binPath=', $binPath, 'start=', 'delayed-auto', 'obj=', 'LocalSystem') "Updating the $ServiceName service"
         }
-        $null = Invoke-Native 'sc.exe' @('description', $ServiceName, 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).') 'Setting the service description'
+        $null = Invoke-Native 'sc.exe' @('description', $ServiceName, $(if ($SensorSource) { 'wintelefluxana: Windows / NVIDIA metrics to InfluxDB (Telegraf + Wtf.Collector).' } else { 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).' })) 'Setting the service description'
         $null = Invoke-Native 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
         $startedAt = [DateTime]::UtcNow
         # If Telegraf will not start, say why: its own errors from this start, not just "see the log".
@@ -812,14 +869,15 @@ try {
                 $since = [int]([DateTime]::UtcNow - $startedAt).TotalSeconds + 1
                 if ($canRead) {
                     try {
-                        # Counts only when THIS service's own statistics (wtf_collector tag) show its HWiNFO plugin
-                        # gathering and arrived in InfluxDB: another collector on this PC cannot satisfy the check.
-                        $q = Get-DeliveryCheckQuery -HostName $env:COMPUTERNAME -Seconds $since
+                        # Counts only when THIS service's own statistics (internal_gather, tagged wtf_collector by the
+                        # generated config) show its sensor source gathering and arrived in InfluxDB: another collector
+                        # on this PC cannot satisfy the check.
+                        $q = Get-DeliveryCheckQuery -HostName $env:COMPUTERNAME -Seconds $since -Source $(if ($SensorSource) { 'wtf' } else { 'hwinfo' })
                         $mk = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Marker
                         $gathered = 0; if ($mk.series -and $null -ne $mk.series[0].values[0][1]) { $gathered = [double]$mk.series[0].values[0][1] }
                         $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Data
                         $n = 0; if ($r.series) { $n = (@($r.series[0].values[0]) | Select-Object -Skip 1 | Where-Object { $_ } | Measure-Object -Sum).Sum }
-                        if ($gathered -gt 0 -and $n -gt 0) { $delivery = 'verified'; Ok "This service's HWiNFO plugin gathered $gathered readings, and $n new HWiNFO values from $env:COMPUTERNAME are in InfluxDB"; break }
+                        if ($gathered -gt 0 -and $n -gt 0) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $env:COMPUTERNAME are in InfluxDB"; break }
                     } catch { Write-Verbose "Verification query failed (will retry): $_" }
                 }
                 # Only this start's errors: the log survives upgrades, and old write errors must not roll back a working install.
@@ -827,12 +885,14 @@ try {
                 if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
                 if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
             }
-            if ($canRead -and $delivery -ne 'verified') { Fail 4 "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." }
+            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource -eq 'lhm') { "No new sensor data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check the collector's health lines in $log (and that the collector folder holds Wtf.Collector.exe)." } elseif ($SensorSource) { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." } else { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
             if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
         }
         # The ownership record is part of the transaction: if it cannot be written, the install rolls back.
         $svcList = @([ordered]@{ name = $ServiceName; binary = (Join-Path $InstallDir 'telegraf.exe') })
-        $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion; 'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
+        $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion }
+        if ($SensorSource) { if ($collectorInfo) { $deps.'wtf-collector' = "$($collectorInfo.version)+$($collectorInfo.commit)" } }   # verified at the preflight; what this install put in place (or kept)
+        else { $deps.'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
         if ($stack) {
             $tasks = @($stack.InfluxTask, $stack.GrafanaTask)
             if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
@@ -850,6 +910,7 @@ try {
         }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
+            sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
             frameCapture = $pmRecord   # the PresentMon copy benchmarks capture with: path, version, sha256, source ('download' or the copy on this PC); $null: none
@@ -873,7 +934,7 @@ try {
             $paths.localInfluxDb = $oldStack.InfluxHome; $paths.localGrafana = $oldStack.GrafanaHome; $paths.localData = $oldStack.DataRoot
         }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
-            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
+            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), $(if ($SensorSource) { $collectorDir } else { (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') }), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
             -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
         $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
@@ -886,6 +947,7 @@ try {
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
         if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
+        if ($transaction.CollectorPrevious) { try { Remove-SafePath -Path $transaction.CollectorPrevious -Under $InstallRoot } catch { Write-Warning "Could not remove the previous collector folder kept for a rollback: $_ It is still in place; delete it when you no longer need it." } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
             # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
@@ -920,6 +982,17 @@ try {
             } catch { $rbErrors += "service: $_" }
             try { if ($transaction.SetupFolder) { Undo-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot; Info 'Restored the setup folder' } } catch { $rbErrors += "setup folder: $_" }
             try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
+            try {
+                if ($transaction.CollectorPrevious) {
+                    if (Test-Path -LiteralPath $transaction.CollectorPrevious) {
+                        if (Test-Path -LiteralPath (Join-Path $InstallDir 'collector')) { Remove-SafePath -Path (Join-Path $InstallDir 'collector') -Under $InstallRoot }
+                        [IO.Directory]::Move($transaction.CollectorPrevious, (Join-Path $InstallDir 'collector'))
+                        Info 'Restored the collector folder'
+                    }
+                } elseif ($transaction.CollectorInstalled -and (Test-Path -LiteralPath (Join-Path $InstallDir 'collector'))) {
+                    Remove-SafePath -Path (Join-Path $InstallDir 'collector') -Under $InstallRoot   # a folder this run created
+                }
+            } catch { $rbErrors += "collector: $_" }
             try {
                 if ($transaction.Backup) {
                     foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {

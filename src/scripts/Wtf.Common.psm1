@@ -445,6 +445,85 @@ function Protect-ServiceFile {
     foreach ($p in $Path) { if (Test-Path -LiteralPath $p -PathType Leaf) { Set-Acl -LiteralPath $p -AclObject (New-AdminOnlySecurity) } }
 }
 
+function Protect-ServiceTree {
+    <#
+    Gives a folder and everything in it (files and subfolders) the admin-only ACL with Administrators
+    as owner: what a copied tree needs before the SYSTEM service runs from it (the 2.0 collector
+    package). Refuses links, like the other protection functions. Returns $null on success, else the
+    reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if (-not (Test-Path -LiteralPath $full)) { return "no such folder: $full" }
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
+    # Everything is enumerated first: protecting a folder cuts a non-elevated caller out of listing
+    # it, and a streamed enumeration would only get that far. Links are refused before anything is
+    # protected, so a refused tree is left untouched. Protected deepest first: everything inside a
+    # folder is protected before the folder itself, so no protected folder blocks a path below it.
+    $items = @(Get-ChildItem -LiteralPath $full -Recurse -Force)
+    foreach ($c in $items) {
+        if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" }
+    }
+    foreach ($c in ($items | Sort-Object { $_.FullName.Split('\').Count } -Descending)) {
+        Set-Acl -LiteralPath $c.FullName -AclObject (New-AdminOnlySecurity -Directory:$c.PSIsContainer)
+    }
+    Set-Acl -LiteralPath $full -AclObject (New-AdminOnlySecurity -Directory)
+    $null
+}
+
+function Read-CollectorManifest {
+    <# The collector-manifest.json of a package folder ($null when the folder holds none). tools/
+    Build-Collector.ps1 writes it; install.ps1 verifies a package with Test-CollectorPackage before
+    it installs any of it. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $file = Join-Path $Path 'collector-manifest.json'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+    Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Test-CollectorPackage {
+    <#
+    The collector package the way install.ps1 installs it (-SensorSource): collector-manifest.json
+    present and known, the executable present, every listed file present with the recorded SHA-256
+    and size, and nothing in the folder the manifest does not list (the manifest itself is expected;
+    the folder must hold nothing else - a file nobody checked is a file that must not run as SYSTEM).
+    Returns $null when the package is good; else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return "no such folder: $Path" }
+    $link = Find-ReparsePointInPath -Path $Path
+    if ($link) { return "$link is a link or junction" }
+    $m = Read-CollectorManifest -Path $Path
+    if (-not $m) { return 'collector-manifest.json is missing (the folder is not a collector package)' }
+    if ("$($m.schemaVersion)" -ne '1') { return "unknown collector manifest schemaVersion '$($m.schemaVersion)' (expected 1)" }
+    if ("$($m.name)" -ne 'wtf-collector') { return "collector manifest name '$($m.name)' (expected wtf-collector)" }
+    if (-not $m.executable) { return 'the collector manifest lists no executable' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Path "$($m.executable)") -PathType Leaf)) { return "the collector executable '$($m.executable)' is missing" }
+    $root = (Resolve-Path -LiteralPath $Path).Path
+    $listed = @{}
+    foreach ($f in @($m.files)) {
+        if (-not $f.path -or -not $f.sha256 -or $null -eq $f.bytes) { return 'a collector manifest entry has no path, SHA-256 or size' }
+        $rel = "$($f.path)" -replace '/', '\'
+        $listed[$rel.ToLower()] = $true
+        $fp = Join-Path $Path $rel
+        if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { return "the listed file '$($f.path)' is missing" }
+        if ((Get-Item -LiteralPath $fp).Length -ne [long]$f.bytes) { return "the listed file '$($f.path)' does not have its recorded size" }
+        if ((Get-FileHash -LiteralPath $fp -Algorithm SHA256).Hash.ToLower() -ne "$($f.sha256)".ToLower()) { return "the listed file '$($f.path)' does not match its SHA-256" }
+    }
+    # Nothing in the folder the manifest does not list (the manifest itself is expected), and no link
+    # or junction anywhere in it: through one, the folder can really be somewhere else.
+    $extra = @(); $linkFound = $null
+    foreach ($c in Get-ChildItem -LiteralPath $Path -Recurse -Force) {
+        $rel = $c.FullName.Substring($root.Length + 1)
+        if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { $linkFound = $c.FullName; break }
+        if (-not $c.PSIsContainer -and -not $listed.ContainsKey($rel.ToLower()) -and $rel -ne 'collector-manifest.json') { $extra += $rel }
+    }
+    if ($linkFound) { return "$linkFound is a link or junction" }
+    if ($extra.Count) { return "the collector folder holds $($extra.Count) file(s) the manifest does not list ($(($extra | Select-Object -First 3) -join ', '))" }
+    $null
+}
+
 function New-ProtectedInstallDirectory {
     <#
     Creates $Path and any missing parents with the admin-only ACL (never inheriting, e.g. the
@@ -646,8 +725,8 @@ function Remove-TreeNoFollow {
 
 # Names wintelefluxana creates in its folders. Anything else there is not ours to delete.
 $script:OwnedNames = @{
-    InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|Sync-EventLog\.ps1|EventLog\.psm1|Get-CollectionEvent\.ps1|Get-DowntimeEvent\.ps1|\..+\.tmp)$'
-    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|downtime-state\.json|logs|backups|buffer|\..+\.tmp)$'
+    InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|Sync-EventLog\.ps1|EventLog\.psm1|Get-CollectionEvent\.ps1|Get-DowntimeEvent\.ps1|collector|\..+\.tmp)$'
+    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|collector-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|downtime-state\.json|logs|backups|buffer|\..+\.tmp)$'
 }
 
 function Get-UnownedEntry {
@@ -761,15 +840,19 @@ function Get-DeliveryCheckQuery {
     <#
     InfluxQL for install verification. Data alone could come from another collector on the same PC
     (an existing Telegraf), so delivery counts only when THIS collector's internal statistics -
-    tagged wtf_collector by the generated config - show its HWiNFO plugin gathering, and arrived
+    tagged wtf_collector by the generated config - show its sensor source gathering, and arrived
     through the same output. Returns @{ Marker; Data } queries for the last -Seconds.
+    -Source 'hwinfo' (default): the 1.x hwinfo-telegraf-plugin (alias "hwinfo", measurement "hwinfo").
+    -Source 'wtf': the 2.0 collector (alias "wtf", measurement "wtf_sensor"; docs/data-model.md).
     #>
-    param([Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][int]$Seconds, [string]$Collector = 'wintelefluxana')
+    param([Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][int]$Seconds, [string]$Collector = 'wintelefluxana',
+        [ValidateSet('hwinfo', 'wtf')][string]$Source = 'hwinfo')
     $hostRx = ('^' + [regex]::Escape($HostName) + '$') -replace '/', '\/'
     $w = """host"" =~ /(?i)$hostRx/ AND time > now() - ${Seconds}s"
+    $measurement = if ($Source -eq 'wtf') { 'wtf_sensor' } else { 'hwinfo' }
     @{
-        Marker = "SELECT max(""metrics_gathered"") FROM ""internal_gather"" WHERE $w AND ""wtf_collector"" = '$($Collector.Replace("'", "\'"))' AND ""alias"" = 'hwinfo'"
-        Data   = "SELECT count(*) FROM ""hwinfo"" WHERE $w"
+        Marker = "SELECT max(""metrics_gathered"") FROM ""internal_gather"" WHERE $w AND ""wtf_collector"" = '$($Collector.Replace("'", "\'"))' AND ""alias"" = '$Source'"
+        Data   = "SELECT count(*) FROM ""$measurement"" WHERE $w"
     }
 }
 
@@ -994,4 +1077,4 @@ Export-ModuleMember -Function Get-WtfVersion, New-DirectoryWithSecurity, Initial
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
-    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile
+    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage

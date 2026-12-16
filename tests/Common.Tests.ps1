@@ -201,6 +201,11 @@ Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)
         $q.Marker | Should -Match '/\(\?i\)\^PC\\/1\$/ AND time > now\(\) - 95s'
         $q.Data | Should -Match '^SELECT count\(\*\) FROM "hwinfo"'
     }
+    It 'checks the 2.0 collector under -Source wtf (alias "wtf", measurement wtf_sensor)' {
+        $q = Get-DeliveryCheckQuery -HostName 'PC/1' -Seconds 30 -Source wtf
+        $q.Marker | Should -Match '"alias" = ''wtf'''
+        $q.Data | Should -Match '^SELECT count\(\*\) FROM "wtf_sensor"'
+    }
 }
 
 Describe 'Native command lines (Invoke-Native quoting)' {
@@ -451,6 +456,152 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         $i = Join-Path $TestDrive 'bin-svc'; New-Item -ItemType Directory -Path $i | Out-Null
         foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $i $n) -Value x }
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -HaveCount 0
+    }
+    It 'owns the 2.0 collector folder and its profile, and nothing that merely looks like them' {
+        $i = Join-Path $TestDrive 'bin-c20'
+        New-Item -ItemType Directory -Path (Join-Path $i 'collector'), (Join-Path $i 'collectors') | Out-Null
+        Set-Content -LiteralPath (Join-Path $i 'collector\Wtf.Collector.exe') -Value x
+        @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -Be @('collectors')   # the anchored names match, look-alikes do not
+        $d = Join-Path $TestDrive 'data-c20'
+        New-Item -ItemType Directory -Path $d | Out-Null
+        foreach ($n in 'collector-profile.json', 'telegraf.conf', 'hardware-profile.json') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        @(Get-UnownedEntry -Path $d -Kind DataDir) | Should -HaveCount 0
+    }
+}
+
+Describe 'Collector package verification (Test-CollectorPackage)' {
+    BeforeAll {
+        # A package shaped like what tools/Build-Collector.ps1 writes: a manifest listing every file,
+        # nothing in the folder the manifest does not list. Small stand-in files, no .NET build.
+        function New-FakeCollectorPackage([string]$Dir) {
+            [void][IO.Directory]::CreateDirectory($Dir)
+            $exe = Join-Path $Dir 'Wtf.Collector.exe'; [IO.File]::WriteAllBytes($exe, [byte[]](1, 2, 3))
+            $lib = Join-Path $Dir 'lib'; [void][IO.Directory]::CreateDirectory($lib)
+            $dll = Join-Path $lib 'Newtonsoft.Json.dll'; [IO.File]::WriteAllBytes($dll, [byte[]](4, 5))
+            $files = @(
+                [pscustomobject]@{ path = 'Wtf.Collector.exe'; sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash; bytes = 3 },
+                [pscustomobject]@{ path = 'lib/Newtonsoft.Json.dll'; sha256 = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash; bytes = 2 })
+            $m = [ordered]@{ schemaVersion = 1; name = 'wtf-collector'; version = '1.13.0'; commit = 'abc1234'; executable = 'Wtf.Collector.exe'; files = $files }
+            [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), ($m | ConvertTo-Json -Depth 5))
+            $Dir
+        }
+        function Read-FakeManifest([string]$Dir) { Get-Content -LiteralPath (Join-Path $Dir 'collector-manifest.json') -Raw | ConvertFrom-Json }
+        function Write-FakeManifest([string]$Dir, $Manifest) { [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), ($Manifest | ConvertTo-Json -Depth 5)) }
+    }
+    It 'accepts a good package (nothing back, install.ps1 takes that as "verified")' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        Test-CollectorPackage -Path $p | Should -BeNullOrEmpty
+    }
+    It 'rejects a folder that is not a package' {
+        $d = New-TestDirectory 'notpkg'; Set-Content -LiteralPath (Join-Path $d 'readme.txt') -Value x
+        Test-CollectorPackage -Path $d | Should -BeLike '*collector-manifest.json is missing*'
+        Test-CollectorPackage -Path (Join-Path $d 'nope') | Should -BeLike 'no such folder*'
+    }
+    It 'rejects a manifest it does not know' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        $m = Read-FakeManifest $p; $m.schemaVersion = 2; Write-FakeManifest $p $m
+        Test-CollectorPackage -Path $p | Should -BeLike '*unknown collector manifest schemaVersion*'
+        $m = Read-FakeManifest $p; $m.schemaVersion = 1; $m.name = 'something-else'; Write-FakeManifest $p $m
+        Test-CollectorPackage -Path $p | Should -BeLike "*collector manifest name 'something-else'*"
+        $m = Read-FakeManifest $p; $m.name = 'wtf-collector'; $m.executable = ''; Write-FakeManifest $p $m
+        Test-CollectorPackage -Path $p | Should -BeLike '*lists no executable*'
+    }
+    It 'rejects a package whose files do not match the manifest' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        Remove-Item -LiteralPath (Join-Path $p 'Wtf.Collector.exe') -Force
+        Test-CollectorPackage -Path $p | Should -BeLike "*the collector executable 'Wtf.Collector.exe' is missing*"
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        Remove-Item -LiteralPath (Join-Path $p 'lib\Newtonsoft.Json.dll') -Force
+        Test-CollectorPackage -Path $p | Should -BeLike "*the listed file 'lib/Newtonsoft.Json.dll' is missing*"
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')      # same size, different bytes: the hash must catch it
+        [IO.File]::WriteAllBytes((Join-Path $p 'Wtf.Collector.exe'), [byte[]](9, 9, 9))
+        Test-CollectorPackage -Path $p | Should -BeLike '*does not match its SHA-256*'
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')      # right bytes, wrong recorded size
+        $m = Read-FakeManifest $p; $m.files[0].bytes = 99; Write-FakeManifest $p $m
+        Test-CollectorPackage -Path $p | Should -BeLike '*does not have its recorded size*'
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        $m = Read-FakeManifest $p; $m.files[0].sha256 = $null; Write-FakeManifest $p $m
+        Test-CollectorPackage -Path $p | Should -BeLike '*no path, SHA-256 or size*'
+    }
+    It 'rejects a folder holding a file the manifest does not list' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        Set-Content -LiteralPath (Join-Path $p 'extra.dll') -Value x
+        Test-CollectorPackage -Path $p | Should -BeLike '*1 file(s) the manifest does not list*'
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        Set-Content -LiteralPath (Join-Path $p 'lib\extra.dll') -Value x      # an extra file inside a listed folder too
+        Test-CollectorPackage -Path $p | Should -BeLike '*extra.dll*'
+    }
+    It 'rejects a package reached through, or holding, a link or junction' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        $outside = New-TestDirectory 'link-target'; Set-Content -LiteralPath (Join-Path $outside 'evil.dll') -Value x
+        $link = Join-Path $p 'link'
+        try { New-Item -ItemType Junction -Path $link -Target $outside -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because 'creating junctions is not permitted here'; return }
+        Test-CollectorPackage -Path $p | Should -BeLike '*is a link or junction*'
+    }
+    It 'Read-CollectorManifest reads the manifest and nothing else' {
+        $p = New-FakeCollectorPackage (New-TestDirectory 'pkg')
+        $m = Read-CollectorManifest -Path $p
+        $m.version | Should -Be '1.13.0'; $m.commit | Should -Be 'abc1234'; $m.executable | Should -Be 'Wtf.Collector.exe'
+        Read-CollectorManifest -Path (New-TestDirectory 'empty') | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Protect-ServiceTree (the collector package the SYSTEM service runs)' {
+    BeforeAll {
+        $script:me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $script:root = Join-Path ([IO.Path]::GetTempPath()) ('wtf-tree-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+    }
+    AfterAll {
+        # Admin-only folders made without elevation: as owner, take access back before deleting.
+        & icacls.exe $script:root /grant "*$($script:me):(OI)(CI)F" /T /C /Q | Out-Null
+        Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    BeforeEach {
+        $script:tree = Join-Path $script:root ('collector-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path (Join-Path $script:tree 'lib') | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:tree 'Wtf.Collector.exe') -Value x
+        Set-Content -LiteralPath (Join-Path $script:tree 'lib\Newtonsoft.Json.dll') -Value y
+    }
+    It 'gives the folder, its files and its subfolders the admin-only ACL' {
+        Protect-ServiceTree -Path $script:tree | Should -BeNullOrEmpty
+        if (Test-WtfElevated) {
+            foreach ($p in @($script:tree, (Join-Path $script:tree 'Wtf.Collector.exe'), (Join-Path $script:tree 'lib'), (Join-Path $script:tree 'lib\Newtonsoft.Json.dll'))) {
+                Test-AdminOnlyAcl -Path $p | Should -BeTrue -Because $p
+            }
+            return
+        }
+        # Not elevated: as the creator, the owner may still read each security descriptor - but only
+        # while the path to it stays open, so a folder is checked before its access is taken back and
+        # the paths below it can be checked.
+        $readSids = {
+            param([string]$p, [bool]$Directory)
+            $acl = if ($Directory) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]$p) } else { [IO.Directory]::GetAccessControl($p) }
+            } else {
+                if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]$p) } else { [IO.File]::GetAccessControl($p) }
+            }
+            $acl.AreAccessRulesProtected | Should -BeTrue -Because "no inherited entries on $p"
+            @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique) -join ','
+        }
+        $adminOnly = 'S-1-5-18,S-1-5-32-544'
+        $exe = Join-Path $script:tree 'Wtf.Collector.exe'; $lib = Join-Path $script:tree 'lib'; $dll = Join-Path $lib 'Newtonsoft.Json.dll'
+        (& $readSids $script:tree $true) | Should -Be $adminOnly -Because 'SYSTEM and Administrators only on the collector folder'
+        & icacls.exe $script:tree /grant "*$($script:me):F" /Q | Out-Null    # as owner: take the folder back so what is inside stays checkable
+        (& $readSids $exe $false) | Should -Be $adminOnly -Because 'SYSTEM and Administrators only on the executable'
+        (& $readSids $lib $true) | Should -Be $adminOnly -Because 'SYSTEM and Administrators only on the subfolder'
+        & icacls.exe $lib /grant "*$($script:me):F" /Q | Out-Null
+        (& $readSids $dll $false) | Should -Be $adminOnly -Because 'SYSTEM and Administrators only on the file inside'
+        foreach ($p in @($script:tree, $exe, $lib, $dll)) { & icacls.exe $p /grant "*$($script:me):F" /Q | Out-Null }   # leave the tree deletable
+    }
+    It 'refuses a missing folder and a tree holding a link or junction' {
+        Protect-ServiceTree -Path (Join-Path $script:root 'gone') | Should -BeLike 'no such folder*'
+        $outside = New-TestDirectory 'link-target'; Set-Content -LiteralPath (Join-Path $outside 'evil.dll') -Value x
+        $link = Join-Path $script:tree 'link'
+        try { New-Item -ItemType Junction -Path $link -Target $outside -ErrorAction Stop | Out-Null }
+        catch { Set-ItResult -Skipped -Because 'creating junctions is not permitted here'; return }
+        Protect-ServiceTree -Path $script:tree | Should -BeLike '*is a link or junction*'
     }
 }
 
