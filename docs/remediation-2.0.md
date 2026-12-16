@@ -22,7 +22,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-005 | P0 | done | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
 | WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
 | WTFA-007 | P1 | open | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
-| WTFA-008 | P1 | open | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
+| WTFA-008 | P1 | done | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
 | WTFA-009 | P1 | open | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
 | WTFA-010 | P1 | open | #75 | Transition map validation and query constraints |
 | WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
@@ -48,6 +48,13 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 - Evidence: unit 240/240 (3 consecutive runs). Live, read-only on the reference PC (HWiNFO 2.1, 459 readings):
   gathers at 0 / 0.3 / 1.8 s gave `ok` (459 written), `repeated` (0 written, no error), `ok`; line times are
   HWiNFO's whole-second poll times; poll 2-4 ms.
+
+### WTFA-008 (done, fix/2.0-review)
+- `MetricKey` escapes `\`, `|` and `=` in names, tag keys and tag values; `SourceSelection.Pick` sorts keys,
+  duplicates (by source names, then value) and collisions, so the result is independent of input order.
+- Tests: `CrossSourceIdentityTests.An_equals_sign_in_a_tag_cannot_forge_a_tag_boundary`,
+  `SourceSelectionTests.The_selection_does_not_depend_on_the_order_readings_come_in` (both fail on the
+  previous code, checked). `examples/transition-map.json` unchanged (its consistency test passes). Unit 242/242.
 
 ### WTFA-011 (partial)
 - Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),

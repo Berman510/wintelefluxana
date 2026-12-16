@@ -100,4 +100,17 @@ public class CrossSourceIdentityTests
         Assert.NotEqual(Reading("a|b", "temp").MetricKey, Reading("a", "b|temp").MetricKey);
         Assert.NotEqual(Reading("a\\|b", "temp").MetricKey, Reading("a", "\\b|temp").MetricKey);
     }
+
+    [Fact]
+    public void An_equals_sign_in_a_tag_cannot_forge_a_tag_boundary()
+    {
+        static string Key(params (string Key, string? Value)[] tags) =>
+            new CanonicalReading(ComponentKind.Drive, "Drive", "temp", CanonicalUnit.Celsius, SensorSource.Lhm, 1, "", "",
+                tags.ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal)).MetricKey;
+
+        Assert.NotEqual(Key(("driveId", "a=b")), Key(("driveId=a", "b")));
+        Assert.NotEqual(Key(("driveId", "a|x=b")), Key(("driveId", "a"), ("x", "b")));
+        Assert.NotEqual(Key(("driveId", "a\\"), ("x", "b")), Key(("driveId", "a\\|x=b")));
+        Assert.Equal(Key(("driveId", "a"), ("x", "")), Key(("driveId", "a")));   // empty is absent, as in the stored line
+    }
 }

@@ -25,30 +25,36 @@ public static class SourceSelection
     /// <summary>Keeps, for each <see cref="CanonicalReading.MetricKey"/>, one reading: the primary
     /// source's when it reports the quantity with a value that can be written, else whichever source
     /// does, else the first. A reading whose value is not a finite number (unavailable, or a value
-    /// the line protocol cannot store) does not mask a valid one from another source. The first
-    /// reading when one source lists an identity more than once; the others are reported as
-    /// collisions, never dropped silently.</summary>
+    /// the line protocol cannot store) does not mask a valid one from another source. When one source
+    /// lists an identity more than once, the others are reported as collisions, never dropped
+    /// silently. The result does not depend on the order the readings come in: the kept readings are
+    /// ordered by key, and among one source's duplicates the one kept is the first by its source
+    /// names, then its value.</summary>
     public static Selection Pick(IEnumerable<CanonicalReading> readings, SensorSource primary)
     {
         ArgumentNullException.ThrowIfNull(readings);
         var kept = new List<CanonicalReading>();
         var collisions = new List<Collision>();
-        foreach (var group in readings.GroupBy(r => r.MetricKey, StringComparer.Ordinal))
+        foreach (var group in readings.GroupBy(r => r.MetricKey, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             // A reading that cannot be written (no value, or not a finite number) must not mask a
             // valid one: prefer the writable readings, the primary source among them.
-            var pool = group.Where(Writeable).ToList();
+            var ordered = group.OrderBy(r => r.SourceSensorName, StringComparer.Ordinal)
+                .ThenBy(r => r.SourceReadingName, StringComparer.Ordinal)
+                .ThenBy(r => r.Value ?? double.NaN)
+                .ToList();
+            var pool = ordered.Where(Writeable).ToList();
             if (pool.Count == 0)
             {
-                pool = group.ToList();
+                pool = ordered;
             }
 
-            var wanted = pool.Any(r => r.Source == primary) ? primary : pool.First().Source;
+            var wanted = pool.Any(r => r.Source == primary) ? primary : pool.Min(r => r.Source);
             kept.Add(pool.First(r => r.Source == wanted));
 
             // One source listing one identity more than once: the identity cannot tell its sensors
             // apart. Report it; only the first reading of each source is written.
-            foreach (var listed in group.GroupBy(r => r.Source).Where(g => g.Count() > 1))
+            foreach (var listed in ordered.GroupBy(r => r.Source).Where(g => g.Count() > 1).OrderBy(g => g.Key))
             {
                 collisions.Add(new Collision(group.Key, listed.Key, listed.Count(),
                     listed.Select(r => r.Value).Distinct().Count() > 1));

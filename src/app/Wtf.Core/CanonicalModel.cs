@@ -103,9 +103,10 @@ public sealed record CanonicalReading(
     /// the component, the sensor, the reading, the unit and the differentiating tags. Two readings
     /// from different sources that describe the same physical quantity produce the same key, which is
     /// what lets a transition-period dashboard read 1.x data and 2.0 data as one series. Readings
-    /// that differ in component or unit are different quantities and never share a key; the parts are
-    /// joined with "|" and the delimiter is escaped in every part, so a sensor or tag value that
-    /// contains it cannot make two identities collide.</summary>
+    /// that differ in component or unit are different quantities and never share a key. The parts are
+    /// joined with "|", a tag part is <c>key=value</c>, and "\\", "|" and "=" are escaped in every name,
+    /// tag key and tag value, so no name or tag can forge a part or tag boundary: distinct identities
+    /// always give distinct keys. An empty tag value counts as absent, as it does in the stored line.</summary>
     public string MetricKey
     {
         get
@@ -116,11 +117,11 @@ public sealed record CanonicalReading(
                 var value = Tags[key];
                 if (!string.IsNullOrEmpty(value))
                 {
-                    parts.Add(key + "=" + value);
+                    parts.Add(EscapeKeyPart(key) + "=" + EscapeKeyPart(value));
                 }
             }
 
-            return string.Join("|", parts.Select(EscapeKeyPart));
+            return string.Join("|", parts.Take(4).Select(EscapeKeyPart).Concat(parts.Skip(4)));
         }
     }
 
@@ -128,8 +129,8 @@ public sealed record CanonicalReading(
 
     string? TagString(string key) => Tags.TryGetValue(key, out var v) ? v : null;
 
-    /// <summary>Escapes the key delimiter so a name or tag value containing it cannot forge a part
-    /// boundary: the backslash first, then the pipe.</summary>
+    /// <summary>Escapes the delimiters so a name, tag key or tag value containing them cannot forge a
+    /// boundary: the backslash first, then the pipe and the equals sign.</summary>
     static string EscapeKeyPart(string part) =>
-        part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal);
+        part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal).Replace("=", "\\=", StringComparison.Ordinal);
 }

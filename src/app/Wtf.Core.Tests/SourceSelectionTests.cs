@@ -121,4 +121,28 @@ public class SourceSelectionTests
         Assert.Null(Assert.Single(unavailable.Kept).Value);
         Assert.Single(unavailable.Collisions);
     }
+
+    [Fact]
+    public void The_selection_does_not_depend_on_the_order_readings_come_in()
+    {
+        static CanonicalReading Reading(string sourceName, SensorSource source, double? value) =>
+            new(ComponentKind.Gpu, "GPU", "gpu_power", CanonicalUnit.Watt, source, value, sourceName, sourceName,
+                new Dictionary<string, string?>(StringComparer.Ordinal));
+
+        var all = ReferenceData.Hwinfo.Take(60).Select(HwinfoMapper.ToCanonical)
+            .Concat([Reading("b", SensorSource.Lhm, 20), Reading("a", SensorSource.Lhm, 10), Reading("c", SensorSource.Hwinfo, 30), Reading("d", SensorSource.Hwinfo, double.NaN)])
+            .ToList();
+        var expected = SourceSelection.Pick(all, SensorSource.Hwinfo);
+        var random = new Random(7);
+        for (var i = 0; i < 20; i++)
+        {
+            var shuffled = all.OrderBy(_ => random.Next()).ToList();
+            var got = SourceSelection.Pick(shuffled, SensorSource.Hwinfo);
+            Assert.Equal(expected.Kept, got.Kept);
+            Assert.Equal(expected.Collisions, got.Collisions);
+        }
+
+        Assert.Equal(30d, expected.Kept.Single(r => r.Sensor == "GPU").Value);          // the primary's valid reading
+        Assert.Equal(10d, SourceSelection.Pick(all, SensorSource.Lhm).Kept.Single(r => r.Sensor == "GPU").Value);   // "a" before "b"
+    }
 }
