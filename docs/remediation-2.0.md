@@ -15,12 +15,12 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 
 | ID | Sev | Status | Branch | Summary |
 |----|-----|--------|--------|---------|
-| WTFA-001 | P0 | open | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
-| WTFA-002 | P0 | open | #74 | Package trust: hashes come from the package itself; wildcard copy from a user folder; staged bytes not re-verified |
+| WTFA-001 | P0 | done (CI lifecycle pending) | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
+| WTFA-002 | P0 | partial | #74 | Package trust: hashes come from the package itself; wildcard copy from a user folder; staged bytes not re-verified |
 | WTFA-003 | P0 | done | #75 | Profile writes: predictable `.tmp` name, no path/ACL/reparse checks |
 | WTFA-004 | P0 | done | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
 | WTFA-005 | P0 | done | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
-| WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
+| WTFA-006 | P1 | blocked (decision) | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
 | WTFA-007 | P1 | partial | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
 | WTFA-008 | P1 | done | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
 | WTFA-009 | P1 | done | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
@@ -32,6 +32,29 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-015 | P2 | done | #75 | Windows UI (tray, wizard) review |
 
 ## Details
+
+### WTFA-001 / WTFA-002 (feat/collector-install: 388335a, d7c9439, ca745cf)
+- Transaction records reused / installed / replaced; rollback keeps a reused collector, removes only a folder
+  the run created, restores a replaced one; interrupted runs recovered from the folders plus the committed
+  manifest's collector hash (never deletes the only intact copy; refuses with "Nothing was deleted");
+  only `collector`, `collector.previous` and `collector.staging-<hex>` are touched, never through links.
+- Trust: integrity, then pinned manifest SHA-256 (`dependencies.json` `collector.pinned`, empty today) or a
+  signed build (exe and every .exe/.dll by the configured publisher, exact CN/O) or `-AllowUntrustedCollector`
+  (warned, recorded as `untrusted`, not carried into a plain upgrade). Staged into an admin-only
+  `collector.staging-<random>` from the staged manifest's file list only, re-verified there, renamed in.
+- Evidence: Pester 951 passed / 0 failed / 3 skipped, 0 analyzer findings (Windows PowerShell 5.1, rerun
+  by the coordinator); the 55 new tests fail on the previous module. Combined #75+#74: Pester 957/0/3,
+  .NET 293/293, collector package builds and smoke-tests; locked restore works there.
+- Left: no release pinned and no publisher configured until the CI signing job exists, so every package
+  needs `-AllowUntrustedCollector` today; non-program files are covered by the pinned manifest hash only;
+  lifecycle steps added but run only in CI. After #75 merges, #74 `Build-Collector.ps1` restores
+  `--locked-mode` (patch verified on the combined state).
+
+### WTFA-006 (blocked on a decision)
+- Confirmed: `-SensorSource lhm` without `-ProfilePath` still runs `Get-HardwareProfile.ps1`, which needs
+  HWiNFO, so a fresh LHM-only install stops (before any change) with an HWiNFO error. The 1.x dashboard
+  is built from HWiNFO names; a native install needs either a 2.0 dashboard from the collector profile or
+  an explicit "no sensor panels yet" mode. Owner decision needed.
 
 ### WTFA-003 (done, fix/2.0-review)
 - `Wtf.Core/ProfileFile.cs` replaces `CollectorProfile.WriteAtomically` (fixed `<path>.tmp`): absolute path
