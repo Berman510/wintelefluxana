@@ -658,7 +658,10 @@ try {
             Assert ($cfg -notmatch 'hwinfo-telegraf-plugin') 'the config still mentions the 1.x plugin'
             $m = Read-WtfManifest -Path $manifest
             Assert ($m.settings.sensorSource -eq 'lhm') "manifest records sensorSource '$($m.settings.sensorSource)'"
-            Assert ($m.dependencies.'wtf-collector') 'the manifest does not record the collector package'
+            $pkgInfo = Read-CollectorManifest -Path $pkg
+            $wantDep = "$($pkgInfo.version)+$($pkgInfo.commit)"
+            $gotDep = $m.dependencies.'wtf-collector'
+            Assert ($gotDep -eq $wantDep) "the manifest records $gotDep for the collector, expected $wantDep"
             Assert (@($m.managedFiles) -contains $cdir) 'the collector folder is not a managed file'
             # The collector really runs under the service: its health lines reach InfluxDB. A runner
             # without sensor drivers still reports health (the open failure is recorded, not fatal).
