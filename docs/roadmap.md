@@ -282,8 +282,13 @@ weekly Security workflow.
    touching anything — in the normal transaction, replacing the 1.x plugin; the manifest records the
    source, so a plain `-Upgrade` keeps it
    ([installation](installation.md#20-pre-release-the-collector)). CI builds the package on every
-   code run, and the elevated lifecycle run drives the 1.x to 2.0 upgrade end to end. Remaining in
-   this phase: signing the collector, the tray's collector health and the wizard's source choice.
+   code run, and the elevated lifecycle run drives the 1.x to 2.0 upgrade end to end. The installer
+   accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
+   `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
+   release is pinned or signed, `-AllowUntrustedCollector` installs development builds
+   ([security](security.md#the-20-collector-package)). Remaining in this phase: signing the collector
+   in CI (then pinning or trusting its builds), the tray's collector health and the wizard's source
+   choice.
    Next: the first install on a real PC without 1.x.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and

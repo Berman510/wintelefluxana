@@ -43,6 +43,7 @@ URL, SHA-256 and license. Downloads fail closed:
 |---|---|
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
 | hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
+| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies` or the SBOM; see [the 2.0 collector package](#the-20-collector-package) |
 | PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
@@ -59,6 +60,51 @@ Updating a dependency is a reviewed change to `dependencies.json` ([process](dev
 Every pinned component is checked weekly for published vulnerabilities, its download compared with
 the pinned SHA-256 again, and the Go programs scanned for what is compiled into them
 ([security scanning](security-scanning.md)).
+
+### The 2.0 collector package
+
+The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#20-pre-release-the-collector))
+is a folder: `Wtf.Collector.exe`, the files it needs and `collector-manifest.json`, which lists
+every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, so the installer
+checks two separate things:
+
+- **Integrity** (the files are the ones the manifest lists): every entry is a relative path that
+  stays inside the package (no drive, `:`, `..`, empty segment, device or short 8.3 name, no path
+  listed twice ignoring case), at most 4096 entries, the program is `Wtf.Collector.exe` and is
+  listed, every file has its recorded size and SHA-256, and the folder holds no other file and no
+  link or junction.
+- **Provenance** (who made it): a manifest inside the package proves nothing about who built it, so
+  the evidence must come from outside it. A package is trusted when the SHA-256 of its
+  `collector-manifest.json` is pinned in `dependencies.json` (`collector.pinned`, a reviewed change
+  like any pin), or when `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher
+  configured there (`collector.signature.publisher`, matched exactly against the certificate's CN or
+  O) and every other `.exe` and `.dll` in it carries a valid signature by that publisher or one of
+  `collector.signature.otherPublishers`. A signed executable alone is not enough: it loads the
+  package's other program files, which anyone writing a manifest could swap. The signature check
+  covers program files only; the runtime's JSON files are covered by the manifest, which only a
+  pin (or a future signed manifest) ties to a release. Otherwise the package installs only with
+  `-AllowUntrustedCollector`, for development builds: the installer warns, and the manifest records
+  the opt-in and the collector's trust (`untrusted`).
+
+Today nothing is pinned and no collector build is signed (the signing workflow does not exist yet),
+so every collector package is a development build that needs `-AllowUntrustedCollector`.
+
+The checks run on the bytes that are installed: the package is copied from the folder you name,
+one listed file at a time (never a wildcard copy, never more than the recorded size), into a new
+administrators-only folder with an unpredictable name in the install root, and checked there; that
+folder is then moved (renamed) into `<install folder>\collector` and checked once more. A package
+that fails any check stops the install before the service or any installed file is touched; only
+the staging folder is deleted. An upgrade that keeps the installed collector checks it again and
+requires the SHA-256 of its manifest to match the one the install manifest recorded.
+
+Replacing the collector is part of the install transaction: the previous folder is moved aside to
+`collector.previous` and deleted only after the commit; a rollback puts it back, removes a
+collector the failed run added, and leaves a reused one alone. After an interrupted run, the next
+run decides from the folders' contents and the committed install manifest: it puts a working
+`collector.previous` back, deletes it only when the collector in place is the recorded one, and
+otherwise deletes nothing and says what to do. Only `<install folder>\collector`,
+`collector.previous` and staging folders named `collector.staging-<random>` in the install root
+are ever moved or deleted, and never through a link or junction.
 
 ### Checking where a release came from
 

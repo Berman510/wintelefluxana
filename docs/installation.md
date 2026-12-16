@@ -597,7 +597,8 @@ Other useful parameters:
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
 | `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin ([details](#20-pre-release-the-collector)). |
-| `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs; its manifest and every file are SHA-256 verified before anything is touched. |
+| `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
+| `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
@@ -623,17 +624,38 @@ Install it like any install (elevated, in the setup folder); this example upgrad
 1.x install:
 
 ```powershell
-.\install.ps1 -Upgrade -SensorSource lhm -CollectorDir <unzipped package folder>
+.\install.ps1 -Upgrade -SensorSource lhm -CollectorDir <unzipped package folder> -AllowUntrustedCollector
 ```
 
 `-SensorSource` is `lhm` (LibreHardwareMonitor) or `hwinfo` (HWiNFO's shared memory, the data
-source the 1.x plugin uses). `-CollectorDir` names the unzipped package: the installer verifies the
-manifest and every file's SHA-256 before touching anything and refuses the install (exit `2`) when
-the package does not check out. From there it is the normal transaction: the collector lands in an
-admin-only `C:\Program Files\wintelefluxana\telegraf\collector`, the 1.x plugin is removed, and any
-failure rolls back to the 1.x install. The choice is recorded in the manifest, so a plain
-`-Upgrade` keeps collector mode; `-GenerateOnly` and `-Validate` do not resolve the package. With
-`-SensorSource lhm` the HWiNFO preflight and auto-start are skipped.
+source the 1.x plugin uses). `-CollectorDir` names the unzipped package. The installer accepts it
+only when it is both intact and trusted:
+
+- **Intact:** the manifest is well formed (relative file names inside the package only, each listed
+  once, `Wtf.Collector.exe` as the program), every listed file has its recorded size and SHA-256,
+  and the folder holds nothing else and no links or junctions.
+- **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
+  SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
+  (`collector.pinned`), or `Wtf.Collector.exe` and every other program file in it carry a valid
+  Authenticode signature by the publisher configured there, or you pass `-AllowUntrustedCollector`.
+  Nothing is pinned or signed yet, so every package, including the CI artifact, currently needs
+  `-AllowUntrustedCollector`: the installer prints a warning and records the opt-in and the
+  package's trust (`untrusted`) in the manifest.
+
+A package that is not accepted stops the install before anything is touched (exit `2`). An accepted
+package is copied, file by file as its manifest lists them, into a new administrators-only folder
+in `C:\Program Files\wintelefluxana`, and checked again there; that checked copy is what is moved
+into place. From there it is the normal transaction: the collector lands in an admin-only
+`C:\Program Files\wintelefluxana\telegraf\collector`, the 1.x plugin is removed, and any failure
+rolls back: a collector this run added is removed, one it replaced is put back, and after a failed
+switch from 1.x the 1.x plugin returns. The choice is recorded in the manifest, so a plain
+`-Upgrade` keeps collector mode and the installed collector, which must still match the manifest's
+recorded SHA-256; a failed plain upgrade leaves that collector as it was. If an install is
+interrupted (power loss, closed window) after it moved the previous collector aside, the next run
+puts that copy back, or deletes it once the new one is the recorded one; it never deletes the only
+working copy, and refuses (exit `2`) when neither copy can be shown to work. `-GenerateOnly` and
+`-Validate` do not resolve the package. With `-SensorSource lhm` the HWiNFO preflight and
+auto-start are skipped. [Security](security.md#the-20-collector-package) has the details.
 
 Two things change for the user: lines arrive about every ten seconds (the collection interval)
 instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health

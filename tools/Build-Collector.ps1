@@ -13,9 +13,13 @@ The package (a folder, or the ZIP's content) is what install.ps1 -CollectorDir e
     Wtf.Collector.exe + the .NET 10 runtime files (self-contained; no trimming, LHM loads its
     hardware providers by reflection) and collector-manifest.json:
     { schemaVersion, name, version, commit, builtUtc, runtime, executable, files[] }
-The manifest is the install contract: install.ps1 checks every listed file's SHA-256 before it
-stages anything and fails closed on a mismatch, a missing file or an unknown schema. The ZIP's
-.sha256 is the package's own provenance (the manifest cannot certify itself).
+The manifest is the install contract: install.ps1 checks every listed file's size and SHA-256 and
+fails closed on a mismatch, a missing or extra file, an unsafe path or an unknown schema. That is
+integrity only: neither the manifest nor the ZIP's .sha256 (which travels with the ZIP) says who
+built the package. install.ps1 trusts a package only when the SHA-256 of its collector-manifest.json
+is pinned in src/dependencies.json ("collector"), or when it is a signed build, or with
+-AllowUntrustedCollector (docs/security.md#the-20-collector-package). Builds from this script are
+neither, so they install with -AllowUntrustedCollector.
 
 The smoke test runs the published collector the way Telegraf will - execd with signal = "STDIN",
 one newline per gather - and requires exit code 0 and one wtf_collector_health line per gather.
