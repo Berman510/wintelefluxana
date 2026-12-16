@@ -15,7 +15,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 
 | ID | Sev | Status | Branch | Summary |
 |----|-----|--------|--------|---------|
-| WTFA-001 | P0 | done (CI lifecycle pending) | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
+| WTFA-001 | P0 | done | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
 | WTFA-002 | P0 | partial | #74 | Package trust: hashes come from the package itself; wildcard copy from a user folder; staged bytes not re-verified |
 | WTFA-003 | P0 | done | #75 | Profile writes: predictable `.tmp` name, no path/ACL/reparse checks |
 | WTFA-004 | P0 | done | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
@@ -212,4 +212,15 @@ Left, needing a decision or more work:
   seam or an elevated test). Wtf.Collector (LhmHardware, Privileged) has no test project.
 - #74 recovery decides from folders and the recorded hash, not the journal; affects only PCs that ran
   the unmerged feat/collector-install build.
+
+## CI evidence (2026-12-16)
+- feat/collector-install: the first CI run caught `Get-CollectorFolderPath` not exported (every install
+  exit 4); fixed in 142471f with a repository test that every module function a script calls is exported.
+  Lifecycle then 31/31 on windows-latest, including all eight 2.0 collector steps (refusal before any
+  change, untrusted opt-in, rollback of install / reuse / replace, recovery after a killed move).
+- Docker Compose examples failed once on both branches with Docker Hub `429 Too Many Requests`; a re-run
+  passed (no code change).
+- The transition integration check queried a window ending at the step's own time; on a slow runner it
+  cut off the fixture's first minutes. Anchored to the fixture's end (01946bb / 9050224); assertion
+  unchanged.
 
