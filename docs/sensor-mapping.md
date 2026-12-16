@@ -700,7 +700,9 @@ can tell which reading is which:
   processor is which core's thread depends on the CPU's topology, so they stay separate.
 - **GPU numbering.** LHM numbers GPUs per vendor. The LHM mapper numbers discrete GPUs first, then
   integrated ones (`LhmContext`), which matches HWiNFO's `dGPU [#0]`, `iGPU [#1]` on the reference
-  machine; a machine where HWiNFO numbers them otherwise needs the collector's own map.
+  machine; a machine where HWiNFO numbers them otherwise needs the collector's own map. Two
+  identical GPUs each get their own index: the instance number in LHM's sensor id
+  (`/gpu-nvidia/0` against `/gpu-nvidia/1`) tells the cards apart, so both keep their readings.
 
 **Corrected in the LHM mapper.** The NVIDIA load reading `GPU Power` is a percentage of the power
 limit (8.4 in the reference dump, while `GPU Package` drew 47.7 W), not watts typed as a load: it

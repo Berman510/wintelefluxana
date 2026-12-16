@@ -91,4 +91,36 @@ public class LhmMapperTests
         Assert.Equal("Nuvoton NCT6701D", r.SourceSensorName);
         Assert.Equal("Temperature #3", r.SourceReadingName);
     }
+
+    [Fact]
+    public void Two_identical_gpus_get_distinct_indices()
+    {
+        // Two RTX 4090s: LHM tells them apart only by the instance number in their sensor ids.
+        var readings = new[]
+        {
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/0/temperature/1", "Temperature", "GPU Core", 45),
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/1/temperature/1", "Temperature", "GPU Core", 52),
+        };
+        var context = LhmContext.FromReadings(readings);
+        Assert.Equal(0, context.GpuIndex("NVIDIA GeForce RTX 4090", "/gpu-nvidia/0/temperature/1"));
+        Assert.Equal(1, context.GpuIndex("NVIDIA GeForce RTX 4090", "/gpu-nvidia/1/temperature/1"));
+        Assert.Null(context.GpuIndex("NVIDIA GeForce RTX 4090")); // ambiguous by name alone
+    }
+
+    [Fact]
+    public void Two_identical_gpus_keep_distinct_identities_and_both_survive_selection()
+    {
+        var readings = new[]
+        {
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/0/temperature/1", "Temperature", "GPU Core", 45),
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/1/temperature/1", "Temperature", "GPU Core", 52),
+        };
+        var context = LhmContext.FromReadings(readings);
+        var mapped = readings.Select(r => LhmMapper.ToCanonical(r, context)).ToList();
+        Assert.Equal(new[] { "gpu[0]", "gpu[1]" }, mapped.Select(r => r.Sensor).OrderBy(s => s, StringComparer.Ordinal));
+        Assert.NotEqual(mapped[0].MetricKey, mapped[1].MetricKey);
+        var selection = SourceSelection.Pick(mapped, SensorSource.Lhm);
+        Assert.Empty(selection.Collisions);
+        Assert.Equal(new double?[] { 45, 52 }, selection.Kept.Select(r => r.Value).OrderBy(v => v));
+    }
 }

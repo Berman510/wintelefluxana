@@ -7,16 +7,44 @@ namespace Wtf.Core;
 /// each GPU gets. LHM numbers GPUs per vendor ("/gpu-nvidia/0", "/gpu-amd/0"), HWiNFO across the
 /// machine ("dGPU [#0]", "iGPU [#1]"), so the index is assigned once from every GPU LHM reports:
 /// discrete GPUs first, then integrated ones, each group in LHM's order. That is HWiNFO's numbering on
-/// the reference machine; a machine where it differs passes its own map.</summary>
+/// the reference machine; a machine where it differs passes its own map. Each physical GPU gets its
+/// own index: two identical cards share a name but not the instance number LHM puts in their sensor
+/// id ("/gpu-nvidia/0" against "/gpu-nvidia/1"), and grouping by name alone would give both the same
+/// index and lose one card's readings to a collision.</summary>
 public sealed class LhmContext
 {
+    const char Sep = '\0';
+
     readonly Dictionary<string, int> _gpuIndex;
 
-    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByHardware) =>
-        _gpuIndex = new Dictionary<string, int>(gpuIndexByHardware, StringComparer.Ordinal);
+    /// <summary>Builds a context from GPU indices keyed the way <see cref="FromReadings"/> keys them:
+    /// a GPU's hardware name and the instance number from its sensor id, joined with a NUL. Prefer
+    /// <see cref="FromReadings"/>; this constructor is for tests and tools holding their own map.</summary>
+    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey) =>
+        _gpuIndex = new Dictionary<string, int>(gpuIndexByKey, StringComparer.Ordinal);
 
-    /// <summary>The GPU index of an LHM hardware (by its name), or null when it is not a known GPU.</summary>
-    public int? GpuIndex(string? hardware) => hardware is not null && _gpuIndex.TryGetValue(hardware, out var i) ? i : null;
+    /// <summary>The GPU index of an LHM GPU, or null when it is not a known GPU. With
+    /// <paramref name="sensorId"/> the instance number in the sensor id picks the exact GPU, so two
+    /// identical cards keep distinct indices; a name alone is ambiguous when several instances share
+    /// it, and then returns null rather than guessing.</summary>
+    public int? GpuIndex(string? hardware, string? sensorId = null)
+    {
+        if (hardware is null)
+        {
+            return null;
+        }
+
+        if (sensorId is not null)
+        {
+            var segments = sensorId.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var instance = segments.Length > 1 ? segments[1] : "";
+            return _gpuIndex.TryGetValue(KeyOf(hardware, instance), out var exact) ? exact : null;
+        }
+
+        var prefix = hardware + Sep;
+        var matches = _gpuIndex.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).Select(k => _gpuIndex[k]).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
 
     /// <summary>Assign GPU indices from every reading of one LHM snapshot.</summary>
     public static LhmContext FromReadings(IEnumerable<SensorReading> readings)
@@ -24,15 +52,23 @@ public sealed class LhmContext
         ArgumentNullException.ThrowIfNull(readings);
         var gpus = readings
             .Where(r => LhmMapper.IsGpu(r.HardwareType))
-            .Select(r => (r.Hardware, Integrated: LhmMapper.IsIntegratedGpu(r.HardwareType, r.Hardware), Order: r.SensorId ?? ""))
-            .GroupBy(g => g.Hardware, StringComparer.Ordinal)
+            .Select(r =>
+            {
+                var id = r.SensorId ?? "";
+                var segments = id.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                return (Hardware: r.Hardware ?? "", Instance: segments.Length > 1 ? segments[1] : "",
+                        Integrated: LhmMapper.IsIntegratedGpu(r.HardwareType, r.Hardware), Order: id);
+            })
+            .GroupBy(g => (g.Hardware, g.Instance))
             .Select(g => g.First())
             .OrderBy(g => g.Integrated)
             .ThenBy(g => g.Order, StringComparer.Ordinal)
-            .Select((g, i) => (g.Hardware, i))
-            .ToDictionary(x => x.Hardware, x => x.i, StringComparer.Ordinal);
+            .Select((g, i) => (Key: KeyOf(g.Hardware, g.Instance), i))
+            .ToDictionary(x => x.Key, x => x.i, StringComparer.Ordinal);
         return new LhmContext(gpus);
     }
+
+    static string KeyOf(string hardware, string instance) => hardware + Sep + instance;
 }
 
 /// <summary>Maps a LibreHardwareMonitor reading onto the 2.0 source-neutral schema, so the same
@@ -81,7 +117,7 @@ public static class LhmMapper
                 sensor = "cpu";
                 break;
             case ComponentKind.Gpu:
-                var gpuIndex = context?.GpuIndex(reading.Hardware)?.ToString(CultureInfo.InvariantCulture) ?? instanceIndex ?? "?";
+                var gpuIndex = context?.GpuIndex(reading.Hardware, reading.SensorId)?.ToString(CultureInfo.InvariantCulture) ?? instanceIndex ?? "?";
                 tags["gpuIndex"] = gpuIndex;
                 tags["gpuKind"] = IsIntegratedGpu(reading.HardwareType, reading.Hardware) ? "integrated" : "discrete";
                 sensor = "gpu[" + gpuIndex + "]";
