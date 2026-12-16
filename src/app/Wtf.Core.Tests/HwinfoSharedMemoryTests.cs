@@ -99,6 +99,10 @@ public class HwinfoSharedMemoryTests
     [InlineData("small-elements", "Unsupported HWiNFO shared memory layout")]
     [InlineData("past-end", "past the end")]
     [InlineData("counts", "Implausible")]
+    [InlineData("version", "Implausible HWiNFO shared memory version")]
+    [InlineData("poll-time", "not a plausible Unix timestamp")]
+    [InlineData("header-table", "inside the 44-byte header")]
+    [InlineData("overlap", "tables overlap")]
     public void A_block_that_is_not_a_usable_table_fails_with_its_reason(string damage, string message)
     {
         var b = Block(Reference(), Now);
@@ -110,6 +114,13 @@ public class HwinfoSharedMemoryTests
             case "small-elements": BitConverter.GetBytes(200u).CopyTo(b, 36); break;
             case "past-end": b = b[..^1]; break;
             case "counts": BitConverter.GetBytes(70000u).CopyTo(b, 40); break;
+            case "version": BitConverter.GetBytes(0xFFFF0000u).CopyTo(b, 4); break;
+            case "poll-time": BitConverter.GetBytes(long.MaxValue).CopyTo(b, 12); break;
+            case "header-table": BitConverter.GetBytes(8u).CopyTo(b, 20); break;
+            case "overlap":
+                // the reading table moved into the sensor table's space (rOff = end of the first sensor)
+                BitConverter.GetBytes(BitConverter.ToUInt32(b, 20) + BitConverter.ToUInt32(b, 24)).CopyTo(b, 32);
+                break;
         }
 
         var ex = Assert.Throws<InvalidDataException>(() => HwinfoSharedMemory.Parse(b));
@@ -128,6 +139,68 @@ public class HwinfoSharedMemoryTests
         var snap = HwinfoSharedMemory.Parse(b);
         Assert.Equal(2, snap.Readings.Count);
         Assert.Null(snap.Readings[1].Value);
+    }
+
+    [Fact]
+    public void A_field_without_a_nul_terminator_and_invalid_utf8_still_reads()
+    {
+        var b = Block(Reference().Take(1).ToList(), Now);
+        var field = (int)BitConverter.ToUInt32(b, 20) + 136;      // the sensor's name field
+        for (var i = 0; i < 64; i++) b[field + i] = (byte)'A';
+        b[field + 64] = 0xFF;                                      // invalid UTF-8: the field falls back to ANSI
+        for (var i = 65; i < 128; i++) b[field + i] = (byte)'B';
+
+        var name = Assert.Single(HwinfoSharedMemory.Parse(b).Readings).SensorName;
+        Assert.Equal(128, name.Length);                            // no NUL: the whole field is the name
+        Assert.Equal(new string('A', 64) + "ÿ" + new string('B', 63), name);
+    }
+
+    [Fact]
+    public void The_parser_accepts_its_own_maximum_table_within_the_copy_limit()
+    {
+        // The largest table the parser allows: 4096 sensors and 65536 readings at the minimum element
+        // sizes. It must fit the copy limit, or the limit would reject real data.
+        const int header = 44, sensorSize = 264, readingSize = 316;
+        const uint sensorCount = 4096, readingCount = 65536;
+        var rOff = (uint)(header + (long)sensorSize * sensorCount);
+        var b = new byte[rOff + (int)(readingSize * readingCount)];
+        void U32(int o, uint v) => BitConverter.GetBytes(v).CopyTo(b, o);
+        U32(0, 0x53695748); U32(4, 2); U32(8, 0);
+        BitConverter.GetBytes(Now.ToUnixTimeSeconds()).CopyTo(b, 12);
+        U32(20, header); U32(24, sensorSize); U32(28, sensorCount);
+        U32(32, rOff); U32(36, readingSize); U32(40, readingCount);
+        for (var i = 0; i < sensorCount; i++)
+        {
+            Encoding.UTF8.GetBytes($"Sensor {i}").CopyTo(b, header + i * sensorSize + 136);
+        }
+
+        for (var i = 0u; i < readingCount; i++)
+        {
+            var o = rOff + (int)(i * readingSize);
+            BitConverter.GetBytes((int)(i % 9)).CopyTo(b, o);                    // type index
+            BitConverter.GetBytes((int)(i % sensorCount)).CopyTo(b, o + 4);      // sensor index
+            Encoding.UTF8.GetBytes($"Reading {i}").CopyTo(b, o + 140);
+            Encoding.UTF8.GetBytes("°C").CopyTo(b, o + 268);
+            BitConverter.GetBytes(1.5).CopyTo(b, o + 284);
+        }
+
+        Assert.True(b.Length <= HwinfoSharedMemory.MaxBlockBytes,
+            $"the copy limit must not reject the parser's own maximum table ({b.Length} bytes)");
+        Assert.Equal((int)readingCount, HwinfoSharedMemory.Parse(b).Readings.Count);
+    }
+
+    [Fact]
+    public void The_source_reports_a_busy_mutex_and_an_unreadable_mapping_as_skipped_polls()
+    {
+        var busy = new HwinfoReadingSource(() => throw new TimeoutException(), TimeSpan.FromSeconds(60)).Poll();
+        Assert.Empty(busy.Readings);
+        Assert.Contains("updating its shared-memory table", Assert.Single(busy.Errors), StringComparison.Ordinal);
+
+        var io = new HwinfoReadingSource(() => throw new IOException("the mapping vanished mid-copy"), TimeSpan.FromSeconds(60)).Poll();
+        Assert.Contains("cannot be read", Assert.Single(io.Errors), StringComparison.Ordinal);
+
+        var denied = new HwinfoReadingSource(() => throw new UnauthorizedAccessException(), TimeSpan.FromSeconds(60)).Poll();
+        Assert.Contains("not accessible", Assert.Single(denied.Errors), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -9,13 +9,21 @@ public sealed record HwinfoSnapshot(uint Version, uint Revision, DateTimeOffset 
 /// Settings &gt; "Shared Memory Support"), the same layout the 1.x reader (src/scripts/HWiNFO.psm1) and the
 /// 1.x Telegraf plugin read. Header: signature 'HWiS', version, revision, poll time (Unix seconds), then
 /// the offset, element size and count of the sensor table and of the reading table. Every offset and
-/// count is checked against the block before use, so an unexpected or truncated layout fails with a
-/// clear error instead of reading garbage. Names are the ones the user sees (renamed labels), which is
+/// count is checked against the block before use, the two tables may not overlap each other or the
+/// header, and the poll time must be a plausible Unix timestamp, so an unexpected, truncated or corrupt
+/// layout fails with a clear error instead of reading garbage. Names are the ones the user sees (renamed
+/// labels), which is
 /// what 1.x stored.</summary>
 public static class HwinfoSharedMemory
 {
     public const string MapName = "Global\\HWiNFO_SENS_SM2";
     public const string MutexName = "Global\\HWiNFO_SM2_MUTEX";
+
+    /// <summary>Largest block the collector copies; the block reader (HwinfoBlock) enforces it before
+    /// allocating. Far above the largest table the parser accepts (the count caps below at generous
+    /// element sizes) and far below a corrupt or hostile mapping's size, so a damaged block cannot make
+    /// the collector allocate unbounded memory.</summary>
+    public const long MaxBlockBytes = 128L * 1024 * 1024;
 
     const uint Signature = 0x53695748;      // "HWiS"
     const uint DeadSignature = 0x44414544;  // "DEAD": HWiNFO closed, or the free version's 12-hour limit
@@ -23,6 +31,8 @@ public static class HwinfoSharedMemory
     static readonly string[] Types = ["none", "temp", "volt", "fan", "current", "power", "clock", "usage", "other"];
     static readonly Encoding Utf8Strict = new UTF8Encoding(false, throwOnInvalidBytes: true);
     static readonly Encoding Ansi = Encoding.Latin1;
+    static readonly long MinUnixSeconds = DateTimeOffset.MinValue.ToUnixTimeSeconds();
+    static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
     /// <summary>Parses one copy of the block.</summary>
     /// <exception cref="InvalidDataException">The block is not a usable sensor table; the message says why.</exception>
@@ -45,7 +55,18 @@ public static class HwinfoSharedMemory
         }
 
         uint version = U32(b, 4), revision = U32(b, 8);
-        var pollTime = DateTimeOffset.FromUnixTimeSeconds(BitConverter.ToInt64(b[12..20]));
+        if (version > 0xFFFF || revision > 0xFFFF)
+        {
+            throw new InvalidDataException($"Implausible HWiNFO shared memory version {version}.{revision}.");
+        }
+
+        var pollSeconds = BitConverter.ToInt64(b[12..20]);
+        if (pollSeconds < MinUnixSeconds || pollSeconds > MaxUnixSeconds)
+        {
+            throw new InvalidDataException($"HWiNFO shared memory poll time {pollSeconds} s is not a plausible Unix timestamp (corrupt block or header).");
+        }
+
+        var pollTime = DateTimeOffset.FromUnixTimeSeconds(pollSeconds);
         uint sOff = U32(b, 20), sSize = U32(b, 24), sNum = U32(b, 28);
         uint rOff = U32(b, 32), rSize = U32(b, 36), rNum = U32(b, 40);
         if (sSize < SensorMin || rSize < ReadingMin)
@@ -58,9 +79,21 @@ public static class HwinfoSharedMemory
             throw new InvalidDataException($"Implausible HWiNFO sensor/reading counts ({sNum}/{rNum}).");
         }
 
-        if ((long)sOff + ((long)sSize * sNum) > b.Length || (long)rOff + ((long)rSize * rNum) > b.Length)
+        var sensorEnd = (long)sOff + ((long)sSize * sNum);
+        var readingEnd = (long)rOff + ((long)rSize * rNum);
+        if (sensorEnd > b.Length || readingEnd > b.Length)
         {
             throw new InvalidDataException("HWiNFO shared memory offsets point past the end of the block (truncated or unexpected layout).");
+        }
+
+        if (sOff < HeaderSize || rOff < HeaderSize)
+        {
+            throw new InvalidDataException("HWiNFO shared memory tables start inside the 44-byte header (truncated or unexpected layout).");
+        }
+
+        if (sNum > 0 && rNum > 0 && sensorEnd > rOff && readingEnd > sOff)
+        {
+            throw new InvalidDataException("HWiNFO shared memory sensor and reading tables overlap (truncated or unexpected layout).");
         }
 
         var sensors = new string[sNum];
@@ -117,7 +150,9 @@ public static class HwinfoSharedMemory
 
 /// <summary>HWiNFO as a reading source: copies of its shared memory from a reader (the mapped block on a
 /// PC; a built block in tests), mapped by <see cref="HwinfoMapper"/>. Data HWiNFO stopped updating is
-/// reported and not written: a stale value written as current would look like a flat line, not a gap.</summary>
+/// reported and not written: a stale value written as current would look like a flat line, not a gap.
+/// A copy that cannot be taken safely (HWiNFO mid-write, a corrupt or unreadable mapping) is reported
+/// and skipped the same way.</summary>
 public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func<DateTimeOffset>? clock = null) : IReadingSource
 {
     readonly Func<DateTimeOffset> clock = clock ?? (() => DateTimeOffset.UtcNow);
@@ -135,9 +170,21 @@ public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func
         {
             return new SourcePoll([], ["HWiNFO shared memory not found: start HWiNFO (sensors) with Settings > Shared Memory Support on."]);
         }
+        catch (TimeoutException)
+        {
+            return new SourcePoll([], ["HWiNFO is updating its shared-memory table (its mutex is held); this poll is skipped."]);
+        }
         catch (InvalidDataException ex)
         {
             return new SourcePoll([], [ex.Message]);
+        }
+        catch (IOException ex)
+        {
+            return new SourcePoll([], [$"HWiNFO shared memory cannot be read: {ex.Message}"]);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return new SourcePoll([], [$"HWiNFO shared memory is not accessible: {ex.Message}"]);
         }
 
         var age = clock() - snapshot.PollTime;
