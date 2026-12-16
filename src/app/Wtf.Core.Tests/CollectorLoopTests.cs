@@ -127,8 +127,35 @@ public class CollectorLoopTests
                 Assert.Equal(ReferenceData.Lhm.Count - 1, doc.RootElement.GetProperty("readings").GetArrayLength());
             }
 
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Single(Directory.GetFiles(dir.FullName));      // no temporary file left
             Assert.Equal("", error.ToString());
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+}
+
+/// <summary>A profile that cannot be written is reported, the data still written, and the write tried
+/// again at the next gather.</summary>
+public class CollectorProfileFailureTests
+{
+    [Fact]
+    public void A_profile_the_collector_may_not_write_is_reported_and_retried()
+    {
+        var dir = Directory.CreateTempSubdirectory("wtf-profile-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "profile-2.json");
+            var loop = new CollectorLoop([new LhmReadingSource(() => (ReferenceData.Lhm, []))],
+                new CollectorOptions(SensorSource.Lhm, ProfilePath: "relative.json"), () => DateTimeOffset.FromUnixTimeSeconds(1_765_000_000));
+            var output = new StringWriter();
+            var error = new StringWriter();
+            loop.Gather(output, error);
+            Assert.Contains("wtf_sensor,", output.ToString(), StringComparison.Ordinal);       // the data is still written
+            Assert.Contains("profile: ", error.ToString(), StringComparison.Ordinal);
+            Assert.Contains("The previous profile is kept.", error.ToString(), StringComparison.Ordinal);
         }
         finally
         {

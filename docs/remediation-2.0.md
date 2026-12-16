@@ -17,7 +17,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 |----|-----|--------|--------|---------|
 | WTFA-001 | P0 | open | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
 | WTFA-002 | P0 | open | #74 | Package trust: hashes come from the package itself; wildcard copy from a user folder; staged bytes not re-verified |
-| WTFA-003 | P0 | open | #75 | Profile writes: predictable `.tmp` name, no path/ACL/reparse checks |
+| WTFA-003 | P0 | done | #75 | Profile writes: predictable `.tmp` name, no path/ACL/reparse checks |
 | WTFA-004 | P0 | done | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
 | WTFA-005 | P0 | done | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
 | WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
@@ -32,6 +32,18 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-015 | P2 | open | — | Windows UI (tray, wizard) review |
 
 ## Details
+
+### WTFA-003 (done, fix/2.0-review)
+- `Wtf.Core/ProfileFile.cs` replaces `CollectorProfile.WriteAtomically` (fixed `<path>.tmp`): absolute path
+  only; reparse point anywhere in the path refused; privileged collector (SYSTEM or Administrators enabled,
+  `Program.Privileged`) refuses a folder whose owner or allow entries let a non-administrator create,
+  replace or delete files or change permissions (same trusted set as `Find-ServiceTrustProblem`); random
+  temp name, `CreateNew` + write-through + flush, atomic `File.Move`; temp removed on failure, stale temps
+  cleaned. Failed write = reported, previous profile kept, retried next gather. Profile excludes readings
+  whose tags line protocol refused.
+- Tests: `ProfileFileTests` (planted `.tmp` untouched, junction refused, read-only target keeps previous,
+  privileged write into user folder refused, ACL cases from SDDL), `CollectorProfileFailureTests`.
+- Not tested here: the real SYSTEM service writing into the installer's data folder (lifecycle, CI).
 
 ### WTFA-004 / WTFA-005 (done, fix/2.0-review)
 - Reader moved to `Wtf.Core/HwinfoSharedMemoryReader.cs` (replaces `Wtf.Collector/HwinfoBlock.cs`):

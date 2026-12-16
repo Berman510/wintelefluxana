@@ -6,9 +6,14 @@ namespace Wtf.Core;
 /// <summary>Settings of a collector run.</summary>
 /// <param name="Primary">The PC's source; should another source report the same quantity, this one's is written.</param>
 /// <param name="ProfilePath">Where the PC's 2.0 profile is written when its readings change; null: not written.</param>
+/// <param name="Primary">The PC's source.</param>
+/// <param name="ProfilePath">Where to keep the 2.0 profile (<c>--profile-out</c>); null: not written.</param>
+/// <param name="RequireProtectedProfileFolder">Write the profile only into an administrators-only folder
+/// (<see cref="ProfileFile"/>): set when the collector runs privileged.</param>
 public sealed record CollectorOptions(
     SensorSource Primary,
-    string? ProfilePath = null);
+    string? ProfilePath = null,
+    bool RequireProtectedProfileFolder = false);
 
 /// <summary>The collector as a Telegraf <c>execd</c> input with <c>signal = "STDIN"</c> (docs/data-model.md):
 /// each line Telegraf writes to standard input asks for one gather. A gather polls every source, applies
@@ -100,6 +105,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
 
         var kept = selection.Kept;
         var written = new Dictionary<SensorSource, int>();
+        var refused = new HashSet<CanonicalReading>(ReferenceEqualityComparer.Instance);
         var at = new Dictionary<SensorSource, DateTimeOffset>();
         foreach (var p in polled.Where(p => p.State == ObservationState.Written))
         {
@@ -119,6 +125,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
             {
                 errors.Report(error, ex.Message);   // this reading is not written; the others are
+                refused.Add(reading);
             }
         }
 
@@ -130,11 +137,12 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
                 $"wtf_collector_health,source={LineProtocol.SourceTag(p.Source)} readings={p.Readings}i,written={written.GetValueOrDefault(p.Source)}i,errors={p.Errors}i,poll_ms={p.PollMs},state=\"{StateName(p.State)}\" {Nanoseconds(time)}"));
         }
 
-        // The profile describes what was written; a gather that wrote nothing (a failed or repeated
-        // poll) leaves the last profile in place.
+        // The profile lists the series the PC has (a reading without a value right now included, so
+        // the profile does not change each time one comes and goes), not the ones line protocol
+        // refused. A gather that kept nothing (a failed or repeated poll) leaves the last profile.
         if (kept.Count > 0)
         {
-            WriteProfileIfChanged(kept, time, error);
+            WriteProfileIfChanged(refused.Count == 0 ? kept : kept.Where(r => !refused.Contains(r)).ToList(), time, error);
         }
     }
 
@@ -199,12 +207,12 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
 
         try
         {
-            CollectorProfile.WriteAtomically(options.ProfilePath, CollectorProfile.ToJson(profile, time));
-            profileSignature = signature;
+            ProfileFile.Write(options.ProfilePath, CollectorProfile.ToJson(profile, time), options.RequireProtectedProfileFolder);
+            profileSignature = signature;   // only once written: a failed write is tried again next gather
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            errors.Report(error, $"profile: {ex.Message}");
+            errors.Report(error, $"profile: {ex.Message} The previous profile is kept.");
         }
     }
 

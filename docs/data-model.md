@@ -104,7 +104,11 @@ keeps the key, continuing its 1.x series, and each other gets `hwinfoReading=<id
 
 With `--profile-out <file>` the collector also writes the PC's **2.0 profile**: every reading it
 writes (key, component, sensor, reading, unit, source, tags, and the source's own names), rewritten
-whole when the set changes. The dashboard generator reads it to decide which panels and lines a PC
+whole when the set changes: to a new temporary file with an unpredictable name, flushed, then moved
+over the profile, so a failed write keeps the previous one. The path must be absolute with no link
+or junction in it, and when the collector runs as SYSTEM or elevated, its folder must be
+administrators-only (as the installer makes the data folder); otherwise the log says why and the
+profile is not written. The dashboard generator reads it to decide which panels and lines a PC
 gets, as it reads the 1.x hardware profile today.
 
 Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
