@@ -50,31 +50,62 @@ static class LhmSensors
 }
 
 /// <summary>The LHM library on this PC, opened once for the collector's run.</summary>
+/// <summary>LHM's hardware session, opened at the first poll and reopened after a failure
+/// (<see cref="Reopener{T}"/>), so a driver or device that is not ready when the service starts is
+/// reported in the health line and retried, not a crash loop.</summary>
 sealed class LhmHardware : IDisposable
 {
-    readonly Computer computer = new()
-    {
-        IsCpuEnabled = true,
-        IsGpuEnabled = true,
-        IsMemoryEnabled = true,
-        IsMotherboardEnabled = true,
-        IsControllerEnabled = true,
-        IsStorageEnabled = true,
-        IsNetworkEnabled = true,
-        IsBatteryEnabled = true,
-        IsPsuEnabled = true,
-        IsPowerMonitorEnabled = true,
-    };
+    readonly Reopener<Computer> session = new(Open, c => c.Close());
 
-    public LhmHardware() => computer.Open();
+    static Computer Open()
+    {
+        var computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = true,
+            IsMemoryEnabled = true,
+            IsMotherboardEnabled = true,
+            IsControllerEnabled = true,
+            IsStorageEnabled = true,
+            IsNetworkEnabled = true,
+            IsBatteryEnabled = true,
+            IsPsuEnabled = true,
+            IsPowerMonitorEnabled = true,
+        };
+        try
+        {
+            computer.Open();
+            return computer;
+        }
+        catch
+        {
+            computer.Close();
+            throw;
+        }
+    }
 
     public (IReadOnlyList<SensorReading> Readings, IReadOnlyList<string> Errors) Read()
     {
+        var (computer, error) = session.Get();
+        if (computer is null)
+        {
+            return ([], ["LHM " + error]);
+        }
+
         var readings = new List<SensorReading>();
         var errors = new HashSet<string>(StringComparer.Ordinal);
-        LhmSensors.UpdateSensors(computer, readings, errors);
+        try
+        {
+            LhmSensors.UpdateSensors(computer, readings, errors);   // one hardware item failing is caught there
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            session.Fail();
+            return ([], [$"LHM failed ({ex.GetType().Name}: {ex.Message}); it is reopened at the next poll."]);
+        }
+
         return (readings, errors.ToList());
     }
 
-    public void Dispose() => computer.Close();
+    public void Dispose() => session.Dispose();
 }

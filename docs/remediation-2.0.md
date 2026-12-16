@@ -84,7 +84,13 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 ### WTFA-011 (partial)
 - Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),
   health `written`/`state`. Tests: `ErrorReporterTests`.
-- Left: LHM initialization failure/recovery (re-open after a failed `Computer.Open`), per-poll timeout.
+- Done: LHM opened at the first poll through `Reopener<T>` (was in the constructor: a failed `Computer.Open`
+  ended the process before any health line, and Telegraf restarted it in a loop); a failed open is
+  reported in the health line/log and retried after 30 s doubling to 10 min; a session that throws as a
+  whole is closed and reopened. Tests: `ReopenerTests`. Not run live (LHM may load its driver on the
+  workstation); CI and the lifecycle test cover it.
+- Left: a per-poll timeout for a hung driver call (cannot abort a blocked native call safely; would need
+  a watchdog that ends the process so Telegraf restarts it). Raw vs emitted counts: `readings` vs `written`.
 
 ### WTFA-002 trust model (decided 2026-12-16)
 Integrity (the manifest's per-file SHA-256) is not provenance. A collector package is accepted only when
