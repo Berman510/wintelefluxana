@@ -24,12 +24,12 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-007 | P1 | partial | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
 | WTFA-008 | P1 | done | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
 | WTFA-009 | P1 | done | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
-| WTFA-010 | P1 | open | #75 | Transition map validation and query constraints |
+| WTFA-010 | P1 | partial | #75 | Transition map validation and query constraints |
 | WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
 | WTFA-012 | P1 | partial | #75 | Sensor normalization fixtures and unknown types |
 | WTFA-013 | P1 | open | — | Compare-SensorSources: explicit mappings, coverage report |
-| WTFA-014 | P2 | open | — | Supply chain: SBOM, provenance, CI signing job, RID lock files |
-| WTFA-015 | P2 | open | — | Windows UI (tray, wizard) review |
+| WTFA-014 | P2 | partial | #75/#74 | Supply chain: SBOM, provenance, CI signing job, RID lock files |
+| WTFA-015 | P2 | done | #75 | Windows UI (tray, wizard) review |
 
 ## Details
 
@@ -97,6 +97,39 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   readings; would need the collector to persist its map, e.g. in the profile); ordering of discrete GPUs
   of different vendors follows LHM ids, not PCI slots; cross-source drive id (letter vs model) unified by
   the collector later (documented in sensor-mapping.md).
+
+### WTFA-010 (partial, fix/2.0-review)
+- Done: `Test-TransitionMap` (DashboardKit) refuses unknown fields/components/units, non-finite numbers,
+  tag keys that are not plain identifiers (they were interpolated into InfluxQL unquoted-safe), reserved or
+  empty tags, control characters, and a 1.x reading listed twice; `New-Dashboard.ps1` refuses such a map
+  with reasons. 2.0 subqueries now constrain `component` and `unit`; one 2.0 identity is read once per
+  query when two 1.x names map to it (no double count).
+- Tests: Grafana.Tests 'refuses a map whose values would change the queries...', 'constrains every 2.0
+  identity tag...'. Evidence: integration 48/48 (InfluxDB 1/2/3, Grafana 13.3.2; 93 transition queries in
+  29 panels draw one line each; 186 queries, 0 errors).
+- Left: alerts, benchmarks and the case display still read `hwinfo` only (roadmap item); instance tags a
+  row does not carry are not constrained to '' (a future extra tag on the same series would blend).
+
+### WTFA-014 (partial)
+- Already in place (checked): every action pinned by SHA, top-level `permissions: contents: read`, write
+  scopes per job only; release builds a CycloneDX SBOM and Sigstore build provenance
+  (`actions/attest-build-provenance`); NuGet restored `--locked-mode`; npm `ci --ignore-scripts`.
+- Done: Wtf.Core and Wtf.Collector lock files now include the win-x64 graph (`RuntimeIdentifiers`), so the
+  self-contained collector publish can restore locked (was an unlocked RID restore in
+  `tools/Build-Collector.ps1`, #74). CI app job downloads the pinned, verified Telegraf.
+- Left: #74 `Build-Collector.ps1` to restore `--locked-mode` and publish `--no-restore`; the collector
+  package is not yet built by the release workflow (no attestation/SBOM entry for it, and no Authenticode
+  signing: the approved Azure signing exception has no workflow yet, see WTFA-002); .NET runtime packs come
+  from the SDK pinned in global.json, not the lock file.
+
+### WTFA-015 (done, fix/2.0-review)
+- Wizard `Main` had no `[STAThread]`; option boxes had no accessible name/description; layout used fixed
+  pixel offsets with point-sized fonts, so at >100% scaling titles were clipped by descriptions and the
+  header subtitle overlapped (seen in `--snapshot` renders on the reference display); now stacked by
+  measured height, descriptions wrap to row width with the scroll bar reserved. Tray disposes menu,
+  fonts and icon; it has no manifest, so it runs as the invoking user (asInvoker).
+- Tests: `WindowsAppTests` (STA on every WinForms executable). Visual check: `Wtf.Wizard --snapshot` all
+  six steps rendered without clipping.
 
 ### WTFA-011 (partial)
 - Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),

@@ -133,15 +133,20 @@ so a time range across the upgrade has no gap.
   ```sql
   SELECT min("v") FROM
     (SELECT "value" AS "v" FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/
-       AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "rail" = '12v' AND "hwinfoReading" = ''),
+       AND "component" = 'board' AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "unit" = 'volt'
+       AND "rail" = '12v' AND "hwinfoReading" = ''),
     (SELECT "volt" AS "v" FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "sensorName" = '<board> (Nuvoton NCT6701D)' AND "readingName" = '+12V')
   WHERE $timeFilter GROUP BY time($__interval) fill(null)
   ```
 
   A 2.0 value is converted back into the 1.x unit (`("value" - offset) / factor`), so panels,
-  thresholds and legends stay as they were. `"hwinfoReading" = ''` leaves out a second reading
-  HWiNFO lists under the same name.
+  thresholds and legends stay as they were. Every identity tag is constrained (component, sensor,
+  reading, unit, the row's instance tags), so no other series is blended in; `"hwinfoReading" = ''`
+  leaves out a second reading HWiNFO lists under the same name. When two 1.x readings map to one 2.0
+  series (a reading HWiNFO renamed), that series is read once per query, not counted twice. A map is
+  checked before use (known fields, components and units, finite numbers, tag keys of letters,
+  digits and `_`, no 1.x reading twice); a map that fails is refused with the reasons.
 - **InfluxDB returns one series per measurement**, so the line comes back in two parts. Each
   query's panel joins them: a `joinByField` transformation (outer join on time, filtered to the
   query) and a `calculateField` that keeps each row's first value under the query's name. That
