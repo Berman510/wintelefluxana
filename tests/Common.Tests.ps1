@@ -809,7 +809,11 @@ Describe 'Collector folder transaction: reuse, install, replace, rollback and re
         $old = Get-TestManifestSha256 $script:cdir
         $staged = New-TestCollectorPackage -Dir (Join-Path (Split-Path -Parent $script:inst) 'collector.staging-test') -Tag 'new'
         $lock = New-Object IO.FileStream((Join-Path $staged 'lib\Helper.dll'), 'Open', 'Read', 'Read')     # an open file: the staged folder cannot be renamed
-        try { { Update-CollectorFolder -InstallDir $script:inst -Staged $staged } | Should -Throw } finally { $lock.Dispose() }
+        $err = $null
+        try { $null = Update-CollectorFolder -InstallDir $script:inst -Staged $staged } catch { $err = $_ } finally { $lock.Dispose() }
+        # The rename itself failed (not a check before it, and not a missing command): the previous folder had been moved aside.
+        $base = $err.Exception.GetBaseException()
+        ($base -is [IO.IOException] -or $base -is [UnauthorizedAccessException]) | Should -BeTrue -Because "the move failed with: $($err.Exception.Message)"
         Get-TestManifestSha256 $script:cdir | Should -Be $old
         Test-Path $script:prev | Should -BeFalse
         Test-Path $staged | Should -BeTrue
