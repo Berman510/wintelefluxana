@@ -67,4 +67,27 @@ function Find-Secret {
     @($Text -split "`n" | Where-Object { $l = $_; @($Secrets | Where-Object { $_ -and $l.Contains($_) }).Count })
 }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret
+function New-TestCollectorPackage {
+    <#
+    A collector package shaped like what tools/Build-Collector.ps1 writes, with small stand-in files (no
+    .NET build): Wtf.Collector.exe and lib\Helper.dll, and collector-manifest.json listing both. -Tag
+    changes the bytes, so two packages differ (and so do their manifests' SHA-256). -Entries replaces the
+    manifest's file list (for manifests that must be refused). Returns the folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries)
+    [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'lib'))
+    $exe = Join-Path $Dir 'Wtf.Collector.exe'; [IO.File]::WriteAllText($exe, "exe $Tag")
+    $dll = Join-Path $Dir 'lib\Helper.dll'; [IO.File]::WriteAllText($dll, "dll $Tag")
+    if (-not $PSBoundParameters.ContainsKey('Entries')) {
+        $Entries = @(foreach ($f in @(@('Wtf.Collector.exe', $exe), @('lib/Helper.dll', $dll))) {
+            [pscustomobject]@{ path = $f[0]; sha256 = (Get-FileHash -LiteralPath $f[1] -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f[1]).Length }
+        })
+    }
+    $m = [ordered]@{ schemaVersion = 1; name = 'wtf-collector'; version = '1.13.0'; commit = $Tag; executable = 'Wtf.Collector.exe'; files = @($Entries) }
+    [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
+function Get-TestManifestSha256([string]$Dir) { (Get-FileHash -LiteralPath (Join-Path $Dir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() }
+
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, New-TestCollectorPackage, Get-TestManifestSha256

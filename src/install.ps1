@@ -98,6 +98,7 @@ param(
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
     [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
     [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); required with -SensorSource on a new install, and on upgrades that change the collector
+    [switch]$AllowUntrustedCollector,               # 2.0 pre-release: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
     [int]$BufferLimit = 0,                          # 0 = sized for -OutageMinutes of outage
@@ -288,6 +289,12 @@ try {
         $j = try { Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json } catch { $null }
         Write-Warning ("An earlier install/upgrade did not finish$(if ($j) { " (started $($j.startedUtc), backup: $($j.backup))" }). " +
             "This run replaces it; if it fails too, .\install.ps1 -Repair or .\uninstall.ps1 clean up. Record: $journalPath")
+        # The collector folder it may have moved aside is recovered by this run (Repair-CollectorFolder, in the
+        # transaction), but only where this run installs: one left under another -InstallDir is reported, not touched.
+        $jPrev = if ($j -and $j.PSObject.Properties['collectorPrevious'] -and "$($j.collectorPrevious)") { "$($j.collectorPrevious)" } else { $null }
+        if ($jPrev -and (Test-Path -LiteralPath $jPrev) -and [IO.Path]::GetFullPath($jPrev) -ine (Get-CollectorFolderPath -InstallDir $InstallDir).Previous) {
+            Write-Warning "That install moved the previous collector to $jPrev, which this run (-InstallDir $InstallDir) does not recover: run the installer with that install's -InstallDir to put it back."
+        }
     }    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
     if ($CaCertificate -and -not (Test-Path -LiteralPath $CaCertificate)) { Fail 2 "CA certificate not found: $CaCertificate" }
     if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
@@ -318,27 +325,46 @@ try {
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
     # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
     if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
-    # 2.0 pre-release: the collector (-SensorSource), resolved and verified here, before anything is touched:
-    # the SYSTEM service runs what is installed from this folder, so a package that is not exactly what the
-    # build made (manifest, SHA-256 per file) stops the install. An upgrade without -CollectorDir keeps the
-    # collector already installed - verified again, so a crashed install's partial copy cannot be reused.
-    $collectorSource = $null; $collectorInfo = $null
-    if ($SensorSource) {
-        $collectorInstalled = Join-Path $InstallDir 'collector'
-        if (-not ($GenerateOnly -or $Validate)) {
-            if ($CollectorDir) {
-                $CollectorDir = [IO.Path]::GetFullPath($CollectorDir)
-                $why = Test-CollectorPackage -Path $CollectorDir
-                if ($why) { Fail 2 "The collector package in '$CollectorDir' was not accepted: $why Nothing was changed." }
-                $collectorSource = $CollectorDir
-            } elseif (Test-Path -LiteralPath (Join-Path $collectorInstalled 'Wtf.Collector.exe') -PathType Leaf) {
-                $why = Test-CollectorPackage -Path $collectorInstalled
-                if ($why) { Fail 2 "The collector already installed in $collectorInstalled was not accepted: $why Nothing was changed. Pass -CollectorDir with a fresh wtf-collector package." }
-            } else {
+    # 2.0 pre-release: the collector (-SensorSource), resolved and checked here, before anything is touched.
+    # The SYSTEM service runs it, so a package must be intact (its manifest, every file's size and SHA-256,
+    # nothing else, no links) AND come from a trusted source: its manifest's SHA-256 pinned in dependencies.json,
+    # a signed build, or -AllowUntrustedCollector (Confirm-CollectorPackage). This check of the user's folder
+    # only fails early; the package is copied into an admin-only staging folder and checked again there, and
+    # that staged copy is what is installed. An upgrade without -CollectorDir keeps the installed collector:
+    # checked again, and it must be the one the install manifest records.
+    $collectorSource = $null; $collectorInfo = $null; $collectorCheck = $null; $collectorRecovery = $null
+    $collectorRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['collector'] -and $manifest.settings.collector -and $manifest.settings.collector -isnot [string]) { $manifest.settings.collector } else { $null }
+    $collectorRecordedSha = if ($collectorRecord -and $collectorRecord.PSObject.Properties['manifestSha256']) { "$($collectorRecord.manifestSha256)" } else { '' }
+    if ($AllowUntrustedCollector -and -not $SensorSource) { Fail 2 '-AllowUntrustedCollector applies only to the 2.0 collector (-SensorSource lhm|hwinfo). Nothing was changed.' }
+    if (-not ($GenerateOnly -or $Validate)) {
+        # A killed earlier run may have left the previous collector moved aside: what is done about it is decided
+        # now (read-only) and done in the transaction, before anything else there. It never deletes the only copy.
+        $collectorRecovery = Get-CollectorRecovery -InstallDir $InstallDir -RecordedSha256 $collectorRecordedSha
+        if ($collectorRecovery.Action -eq 'refuse') {
+            if ($SensorSource) { Fail 2 "$($collectorRecovery.Message) Nothing was changed." }
+            Write-Warning $collectorRecovery.Message
+        } elseif ($collectorRecovery.Action -ne 'none') { Info "An unfinished install left the collector moved aside; this run will have $($collectorRecovery.Message)" }
+    }
+    if ($SensorSource -and -not ($GenerateOnly -or $Validate)) {
+        $collectorFolders = Get-CollectorFolderPath -InstallDir $InstallDir
+        if ($CollectorDir) {
+            $CollectorDir = [IO.Path]::GetFullPath($CollectorDir)
+            $collectorCheck = Confirm-CollectorPackage -Path $CollectorDir -AllowUntrusted:$AllowUntrustedCollector
+            if ($collectorCheck.Problem) { Fail 2 "The collector package in '$CollectorDir' was not accepted: $("$($collectorCheck.Problem)".TrimEnd('.')). Nothing was changed." }
+            $collectorSource = $CollectorDir
+        } else {
+            # What will be in place once an unfinished install's leftovers are recovered.
+            $kept = if ($collectorRecovery -and $collectorRecovery.Action -eq 'restore-previous') { $collectorFolders.Previous } else { $collectorFolders.Directory }
+            if (-not (Test-Path -LiteralPath (Join-Path $kept 'Wtf.Collector.exe') -PathType Leaf)) {
                 Fail 2 "-SensorSource $SensorSource needs -CollectorDir: the folder from the wtf-collector-*.zip (its contents, with collector-manifest.json). Nothing was changed."
             }
-            $collectorInfo = Read-CollectorManifest -Path $(if ($collectorSource) { $collectorSource } else { $collectorInstalled })
-            if (-not $collectorInfo -or -not $collectorInfo.executable) { Fail 2 'The collector package holds no readable collector-manifest.json with an executable. Nothing was changed.' }
+            $collectorCheck = Confirm-CollectorPackage -Path $kept -AllowUntrusted:$AllowUntrustedCollector -Recorded $collectorRecord
+            if ($collectorCheck.Problem) { Fail 2 "The collector already installed in $kept was not accepted: $("$($collectorCheck.Problem)".TrimEnd('.')). Nothing was changed. Pass -CollectorDir with a wtf-collector package." }
+        }
+        $collectorInfo = $collectorCheck.Manifest
+        if ($collectorCheck.Trust -eq 'untrusted') {
+            Write-Warning ("The collector $(if ($collectorSource) { "package in $collectorSource" } else { "installed in $($collectorFolders.Directory)" }) is a development build: neither pinned in dependencies.json nor signed. " +
+                "It $(if ($collectorSource) { 'is installed only because -AllowUntrustedCollector was given' } else { 'was installed with -AllowUntrustedCollector' }), and the SYSTEM service will run it: use it only if you built it yourself or trust where it came from.")
         }
     }
     $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
@@ -636,7 +662,11 @@ try {
     if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
     if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
     Planned "copy binaries to $InstallDir and the config to $installedConf"
-    if ($SensorSource) { Planned "$(if ($collectorSource) { "install the verified collector package from $collectorSource" } else { 'keep the collector already installed' }) in $InstallDir\collector (an existing one is moved aside and restored if this install fails)" }
+    if ($collectorRecovery -and $collectorRecovery.Action -in 'drop-previous', 'restore-previous') { Planned "recover the collector folder an unfinished install left: $($collectorRecovery.Message)" }
+    if ($SensorSource) {
+        $trustText = "$($collectorCheck.Trust)$(if ($collectorCheck.Detail) { ": $($collectorCheck.Detail)" })"
+        Planned "$(if ($collectorSource) { "copy the collector package from $collectorSource into an admin-only staging folder in $InstallRoot, check that copy again ($trustText) and move it into place" } else { "keep the collector already installed ($trustText)" }) in $InstallDir\collector (an existing one is moved aside and restored if this install fails)"
+    }
     if ($useCapture) {
         Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
     } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
@@ -655,7 +685,24 @@ try {
     $null = New-RestrictedDirectory -Path (Join-Path $DataDir 'logs')
     $stage = (New-RestrictedDirectory -Path (Join-Path $DataRoot ('staging-' + [guid]::NewGuid().ToString('N').Substring(0, 12)))).FullName
     $backup = $null; $transaction = $null
+    $installRootExisted = Test-Path -LiteralPath $InstallRoot      # before the collector staging folder may create it
+    $collectorStaged = $null
     try {
+        if ($collectorSource) {
+            # The package is copied (its manifest's file list, one file at a time) into a new admin-only folder in the
+            # install root, and checked there again: integrity and trust of exactly the bytes that are moved into place.
+            foreach ($left in @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)) { Info "Deleted $left (left by an unfinished install)" }
+            $collectorStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
+            try { $null = Copy-CollectorPackage -Source $collectorSource -Destination $collectorStaged }
+            catch { Fail 2 "The collector package in '$collectorSource' was not accepted: $("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed." }
+            $why = Protect-ServiceTree -Path $collectorStaged
+            if ($why) { Fail 4 "$collectorStaged cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+            $staged = Confirm-CollectorPackage -Path $collectorStaged -AllowUntrusted:$AllowUntrustedCollector
+            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). Nothing was changed." }
+            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. Nothing was changed; run the installer again." }
+            $collectorCheck = $staged; $collectorInfo = $staged.Manifest
+            Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
+        }
         $tg = Save-WtfDependency -Name 'telegraf' -Directory (Join-Path $stage 'dl') -Version $TelegrafVersion -AllowUnpinned:$AllowUnpinnedTelegraf
         Ok "Telegraf $($tg.Version): $(if ($tg.Pinned) { 'SHA-256 verified, ' })signed by InfluxData"
         $plug = $null
@@ -691,9 +738,9 @@ try {
         Step "Installing service '$ServiceName'"
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
-            InstallRootExisted = (Test-Path -LiteralPath $InstallRoot); StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
+            InstallRootExisted = $installRootExisted; StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
             TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null
-            CollectorInstalled = $false; CollectorPrevious = $null }
+            Collector = $null }      # the collector folder step (Update-CollectorFolder): reused, installed or replaced
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
@@ -709,7 +756,7 @@ try {
             startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
             installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted
             frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous"
-            collectorPrevious = $(if ($SensorSource) { Join-Path $InstallDir 'collector.previous' } else { $null }) }))   # put back by the next run if this one dies
+            collectorPrevious = (Get-CollectorFolderPath -InstallDir $InstallDir).Previous; collectorStaging = $collectorStaged }))   # put back (or deleted) by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
@@ -724,25 +771,27 @@ try {
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
-        # The 2.0 collector is part of the transaction, like the frame capture folder: the previous one is
-        # moved aside until the commit (deleted then, put back on a rollback). Verified at the preflight,
-        # copied, then made administrators-only with Administrators as owner: the SYSTEM service runs it.
-        $collectorDir = Join-Path $InstallDir 'collector'
-        if ($collectorSource) {
-            if (Test-Path -LiteralPath $collectorDir) {
-                if (Test-Path -LiteralPath "$collectorDir.previous") { Remove-SafePath -Path "$collectorDir.previous" -Under $InstallRoot }
-                Move-Item -LiteralPath $collectorDir "$collectorDir.previous"
-                $transaction.CollectorPrevious = "$collectorDir.previous"
-            }
-            $transaction.CollectorInstalled = $true
-            [void][IO.Directory]::CreateDirectory($collectorDir)
-            Copy-Item -Path (Join-Path $collectorSource '*') -Destination $collectorDir -Recurse -Force
-            $why = Protect-ServiceTree -Path $collectorDir
-            if ($why) { Fail 4 "$collectorDir cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
-            Ok "Installed the collector ($($collectorInfo.version)+$($collectorInfo.commit)) in $collectorDir"
-        } elseif ($SensorSource) {
-            $transaction.CollectorInstalled = $true      # the collector already there is kept: nothing new to restore
-            Info "Keeping the collector already installed in $collectorDir"
+        # The 2.0 collector is part of the transaction, like the frame capture folder. What an unfinished install
+        # left is recovered first. A new package (checked in its staging folder) is moved into place, the previous
+        # folder kept aside until the commit (deleted then, put back on a rollback); a kept collector is left
+        # alone, also by a rollback. Only <InstallDir>\collector and collector.previous are ever moved or deleted.
+        $collectorDir = (Get-CollectorFolderPath -InstallDir $InstallDir).Directory
+        if ($SensorSource) {
+            $transaction.Collector = Update-CollectorFolder -InstallDir $InstallDir -Staged $collectorStaged -RecordedSha256 $collectorRecordedSha
+            if ($transaction.Collector.Message) { Info "Collector: $($transaction.Collector.Message)" }
+            if ($collectorStaged) {
+                $collectorStaged = $null        # moved into place: it is the collector folder now
+                $why = Protect-ServiceTree -Path $collectorDir
+                if ($why) { Fail 4 "$collectorDir cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+                # The same bytes as checked in the staging folder (a rename); checked once more where the service runs them.
+                $placed = Get-CollectorPackageState -Path $collectorDir
+                if ($placed.Problem -or $placed.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 4 "The collector in $collectorDir is not the package that was checked: $(if ($placed.Problem) { $placed.Problem } else { 'its manifest changed' })." }
+                Ok "Installed the collector ($($collectorInfo.version)+$($collectorInfo.commit)) in $collectorDir$(if ($transaction.Collector.State -eq 'replaced') { ' (the previous one is kept until the install is committed)' })"
+            } else { Info "Keeping the collector already installed in $collectorDir" }
+        } elseif ($collectorRecovery -and $collectorRecovery.Action -in 'drop-previous', 'restore-previous') {
+            # Not in collector mode, but a killed earlier run left the collector moved aside: put it back (or drop
+            # what was kept for a rollback) all the same. A failure here only warns: this install does not use it.
+            try { Info "Collector: $(Repair-CollectorFolder -InstallDir $InstallDir -RecordedSha256 $collectorRecordedSha)" } catch { Write-Warning "The collector folder an unfinished install left was not recovered: $($_.Exception.Message)" }
         }
         if ($SensorSource -and (Test-Path -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'))) {
             Remove-Item -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force   # backed up above: a rollback puts it back
@@ -911,6 +960,10 @@ try {
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
+            # The collector in place: what a plain -Upgrade keeps (it must still match manifestSha256) and how it was trusted
+            # ('pinned', 'signed' or 'untrusted': a development build installed with -AllowUntrustedCollector).
+            collector = $(if ($SensorSource -and $collectorCheck) { [ordered]@{ path = $collectorDir; version = "$($collectorInfo.version)"; commit = "$($collectorInfo.commit)"; manifestSha256 = $collectorCheck.ManifestSha256; trust = $collectorCheck.Trust } } else { $null })
+            allowUntrustedCollector = [bool]$AllowUntrustedCollector     # this run's opt-in (not carried over by -Upgrade)
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
             frameCapture = $pmRecord   # the PresentMon copy benchmarks capture with: path, version, sha256, source ('download' or the copy on this PC); $null: none
@@ -947,7 +1000,7 @@ try {
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
         if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
-        if ($transaction.CollectorPrevious) { try { Remove-SafePath -Path $transaction.CollectorPrevious -Under $InstallRoot } catch { Write-Warning "Could not remove the previous collector folder kept for a rollback: $_ It is still in place; delete it when you no longer need it." } }
+        if ($transaction.Collector) { try { Complete-CollectorUpdate -Step $transaction.Collector } catch { Write-Warning "Could not remove the previous collector folder kept for a rollback ($($transaction.Collector.PreviousDirectory)): $_ The next install or upgrade deletes it." } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
             # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
@@ -983,15 +1036,13 @@ try {
             try { if ($transaction.SetupFolder) { Undo-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot; Info 'Restored the setup folder' } } catch { $rbErrors += "setup folder: $_" }
             try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
             try {
-                if ($transaction.CollectorPrevious) {
-                    if (Test-Path -LiteralPath $transaction.CollectorPrevious) {
-                        if (Test-Path -LiteralPath (Join-Path $InstallDir 'collector')) { Remove-SafePath -Path (Join-Path $InstallDir 'collector') -Under $InstallRoot }
-                        [IO.Directory]::Move($transaction.CollectorPrevious, (Join-Path $InstallDir 'collector'))
-                        Info 'Restored the collector folder'
-                    }
-                } elseif ($transaction.CollectorInstalled -and (Test-Path -LiteralPath (Join-Path $InstallDir 'collector'))) {
-                    Remove-SafePath -Path (Join-Path $InstallDir 'collector') -Under $InstallRoot   # a folder this run created
+                # Only what this run changed: a replaced collector comes back, one this run installed goes, a kept one stays.
+                if ($transaction.Collector) {
+                    $was = $transaction.Collector.State
+                    Undo-CollectorUpdate -Step $transaction.Collector
+                    if ($was -eq 'replaced') { Info 'Restored the previous collector folder' } elseif ($was -eq 'installed') { Info 'Removed the collector folder this install added' }
                 }
+                if ($collectorStaged -and (Test-Path -LiteralPath $collectorStaged)) { Remove-SafePath -Path $collectorStaged -Under @($InstallRoot); $collectorStaged = $null }
             } catch { $rbErrors += "collector: $_" }
             try {
                 if ($transaction.Backup) {
@@ -1038,6 +1089,13 @@ try {
         throw
     } finally {
         if ($stage) { try { Remove-SafePath -Path $stage -Under $DataRoot } catch { Write-Warning "Could not remove the staging folder ${stage}: $_" } }
+        # A collector staging folder that was never moved into place (the install failed before, or was refused): only it is deleted.
+        if ($collectorStaged -and (Test-Path -LiteralPath $collectorStaged)) {
+            try { Remove-SafePath -Path $collectorStaged -Under @($InstallRoot) } catch { Write-Warning "Could not remove the collector staging folder ${collectorStaged}: $_ The next install deletes it." }
+        }
+        if (-not $installRootExisted -and -not ($transaction -and $transaction.Committed) -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) {
+            try { Remove-Item -LiteralPath $InstallRoot -Force } catch { Write-Verbose "Left the empty $InstallRoot in place: $_" }
+        }
     }
 
     # ============================================================== after commit: cleanup and dashboard

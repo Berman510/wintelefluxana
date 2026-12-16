@@ -222,6 +222,7 @@ Describe 'Install options survive upgrade and repair' {
             FrameCapture = 'restored from the recorded choice (frameCaptureChoice, Get-FrameCaptureChoice)'
             HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'
             CollectorDir = 'this run: the package source; an upgrade without it re-verifies the installed collector in place'
+            AllowUntrustedCollector = 'consent for this run only (the installed collector keeps the trust recorded in settings.collector)'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value

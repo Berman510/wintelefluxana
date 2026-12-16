@@ -88,6 +88,11 @@
       "usedBy": ["tests/Invoke-Integration.ps1"]
     }
   },
+  "collector": {
+    "_comment": "Which 2.0 collector packages install.ps1 -SensorSource -CollectorDir installs (Confirm-CollectorPackage in scripts/Wtf.Common.psm1). The collector is built by this project, not downloaded, so it is not in 'dependencies'. A package is accepted when the SHA-256 of its collector-manifest.json is one of 'pinned' (a release this file vouches for: { \"version\", \"commit\", \"manifestSha256\" }), or when Wtf.Collector.exe and every other .exe/.dll in it carry a valid Authenticode signature by 'signature.publisher' (the others may instead be signed by one of 'signature.otherPublishers'), or with the explicit -AllowUntrustedCollector opt-in for development builds. Empty for now: no collector release is pinned and no collector build is signed yet.",
+    "pinned": [],
+    "signature": { "publisher": null, "otherPublishers": ["Microsoft Corporation"] }
+  },
   "containerImages": {    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer). Pinned by tag and digest (the multi-platform index); Dependabot proposes updates.",
     "influxdb1": "influxdb:1.13.2-alpine@sha256:4c5a9e4c2178365839e41c9d11dccd9690615873ee289127a07297a09884e91a",
     "influxdb2": "influxdb:2.10.1-alpine@sha256:6df3d6c5b8530ed149ecdd66086d251f40295330aa0620ae0bfdbbf3ddab4fdc",
