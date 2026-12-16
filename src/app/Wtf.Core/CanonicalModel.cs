@@ -100,14 +100,17 @@ public sealed record CanonicalReading(
     public string? DriveId => TagString("driveId");
 
     /// <summary>A stable identity for the measured quantity, shared by every source that reports it:
-    /// the sensor, the reading and the differentiating tags. Two readings from different sources
-    /// that describe the same physical quantity produce the same key, which is what lets a
-    /// transition-period dashboard read 1.x data and 2.0 data as one series.</summary>
+    /// the component, the sensor, the reading, the unit and the differentiating tags. Two readings
+    /// from different sources that describe the same physical quantity produce the same key, which is
+    /// what lets a transition-period dashboard read 1.x data and 2.0 data as one series. Readings
+    /// that differ in component or unit are different quantities and never share a key; the parts are
+    /// joined with "|" and the delimiter is escaped in every part, so a sensor or tag value that
+    /// contains it cannot make two identities collide.</summary>
     public string MetricKey
     {
         get
         {
-            var parts = new List<string> { Sensor, Reading };
+            var parts = new List<string> { Component.ToString(), Sensor, Reading, Unit.ToString() };
             foreach (var key in Tags.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
                 var value = Tags[key];
@@ -117,11 +120,16 @@ public sealed record CanonicalReading(
                 }
             }
 
-            return string.Join("|", parts);
+            return string.Join("|", parts.Select(EscapeKeyPart));
         }
     }
 
     int? TagInt(string key) => Tags.TryGetValue(key, out var v) && int.TryParse(v, out var i) ? i : null;
 
     string? TagString(string key) => Tags.TryGetValue(key, out var v) ? v : null;
+
+    /// <summary>Escapes the key delimiter so a name or tag value containing it cannot forge a part
+    /// boundary: the backslash first, then the pipe.</summary>
+    static string EscapeKeyPart(string part) =>
+        part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal);
 }

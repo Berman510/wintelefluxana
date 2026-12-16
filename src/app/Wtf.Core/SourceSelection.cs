@@ -6,19 +6,57 @@ namespace Wtf.Core;
 /// tags and ignore <c>source</c>, so two would be blended into one line without saying so.</summary>
 public static class SourceSelection
 {
-    /// <summary>Keeps, for each <see cref="CanonicalReading.MetricKey"/>, one reading from one source:
-    /// <paramref name="primary"/> when it reports the quantity, else whichever source does; the first
-    /// reading when the source lists it more than once (HWiNFO can).</summary>
-    public static IReadOnlyList<CanonicalReading> Pick(IEnumerable<CanonicalReading> readings, SensorSource primary)
+    /// <summary>What <see cref="Pick"/> kept, and the identities one source listed more than once.</summary>
+    /// <param name="Kept">One reading per identity, the one to write.</param>
+    /// <param name="Collisions">The identities a single source listed more than once: the source
+    /// cannot tell those sensors apart, only one of them is written, and the caller reports the rest
+    /// rather than dropping them in silence.</param>
+    public sealed record Selection(IReadOnlyList<CanonicalReading> Kept, IReadOnlyList<Collision> Collisions);
+
+    /// <summary>One identity a single source listed more than once.</summary>
+    /// <param name="MetricKey">The shared identity.</param>
+    /// <param name="Source">The source that listed it more than once.</param>
+    /// <param name="Readings">How many readings it listed under it.</param>
+    /// <param name="ValuesDiffer">Whether those readings disagree on the value. When they do not, the
+    /// duplicate is one value on two sensors; when they do, a measurement is lost and the sensors
+    /// need distinct identities.</param>
+    public sealed record Collision(string MetricKey, SensorSource Source, int Readings, bool ValuesDiffer);
+
+    /// <summary>Keeps, for each <see cref="CanonicalReading.MetricKey"/>, one reading: the primary
+    /// source's when it reports the quantity with a value that can be written, else whichever source
+    /// does, else the first. A reading whose value is not a finite number (unavailable, or a value
+    /// the line protocol cannot store) does not mask a valid one from another source. The first
+    /// reading when one source lists an identity more than once; the others are reported as
+    /// collisions, never dropped silently.</summary>
+    public static Selection Pick(IEnumerable<CanonicalReading> readings, SensorSource primary)
     {
         ArgumentNullException.ThrowIfNull(readings);
-        var result = new List<CanonicalReading>();
+        var kept = new List<CanonicalReading>();
+        var collisions = new List<Collision>();
         foreach (var group in readings.GroupBy(r => r.MetricKey, StringComparer.Ordinal))
         {
-            var wanted = group.Any(r => r.Source == primary) ? primary : group.First().Source;
-            result.Add(group.First(r => r.Source == wanted));
+            // A reading that cannot be written (no value, or not a finite number) must not mask a
+            // valid one: prefer the writable readings, the primary source among them.
+            var pool = group.Where(Writeable).ToList();
+            if (pool.Count == 0)
+            {
+                pool = group.ToList();
+            }
+
+            var wanted = pool.Any(r => r.Source == primary) ? primary : pool.First().Source;
+            kept.Add(pool.First(r => r.Source == wanted));
+
+            // One source listing one identity more than once: the identity cannot tell its sensors
+            // apart. Report it; only the first reading of each source is written.
+            foreach (var listed in group.GroupBy(r => r.Source).Where(g => g.Count() > 1))
+            {
+                collisions.Add(new Collision(group.Key, listed.Key, listed.Count(),
+                    listed.Select(r => r.Value).Distinct().Count() > 1));
+            }
         }
 
-        return result;
+        return new Selection(kept, collisions);
     }
+
+    static bool Writeable(CanonicalReading reading) => reading.Value is double value && double.IsFinite(value);
 }

@@ -75,7 +75,19 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
                 $"wtf_collector_health,source={LineProtocol.SourceTag(source.Source)} readings={poll.Readings.Count}i,errors={poll.Errors.Count}i,poll_ms={Math.Round(watch.Elapsed.TotalMilliseconds, 1)} {Nanoseconds(time)}"));
         }
 
-        var kept = SourceSelection.Pick(all, options.Primary);
+        var selection = SourceSelection.Pick(all, options.Primary);
+        foreach (var collision in selection.Collisions)
+        {
+            // One source listing one identity more than once: it cannot tell those sensors apart and
+            // only one of them is written. Reported once per run, like the other errors.
+            var message = $"{LineProtocol.SourceTag(collision.Source)}: {collision.Readings} readings share the identity '{collision.MetricKey}'; one is kept and the rest are not written ({(collision.ValuesDiffer ? "their values differ" : "their values agree")}) - the source must tell its sensors apart.";
+            if (reportedErrors.Add(message))
+            {
+                error.WriteLine(message);
+            }
+        }
+
+        var kept = selection.Kept;
         foreach (var reading in kept)
         {
             try
