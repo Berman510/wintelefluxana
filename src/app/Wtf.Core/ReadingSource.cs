@@ -23,12 +23,15 @@ public sealed class LhmReadingSource(
     Func<(IReadOnlyList<SensorReading> Readings, IReadOnlyList<string> Errors)> read,
     bool untrustedCoreVid = false) : IReadingSource
 {
+    /// <summary>The GPU indices assigned so far: kept for the whole run (<see cref="LhmContext"/>).</summary>
+    LhmContext? context;
+
     public SensorSource Source => SensorSource.Lhm;
 
     public SourcePoll Poll()
     {
         var (raw, errors) = read();
-        var context = LhmContext.FromReadings(raw);
+        context = LhmContext.FromReadings(raw, context);
         var mapped = raw.Select(r => LhmMapper.ToCanonical(r, context));
         if (untrustedCoreVid)
         {

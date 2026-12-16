@@ -10,18 +10,45 @@ namespace Wtf.Core;
 /// the reference machine; a machine where it differs passes its own map. Each physical GPU gets its
 /// own index: two identical cards share a name but not the instance number LHM puts in their sensor
 /// id ("/gpu-nvidia/0" against "/gpu-nvidia/1"), and grouping by name alone would give both the same
-/// index and lose one card's readings to a collision.</summary>
+/// index and lose one card's readings to a collision. Indices are kept for the whole run
+/// (<see cref="FromReadings(IEnumerable{SensorReading}, LhmContext?)"/>): a GPU that stops reporting
+/// does not move the others onto its index, and gets its own back when it returns.
+/// Drives are named by model; two drives of the same model also get LHM's drive number
+/// (<see cref="DriveId"/>), so neither is lost to a collision.</summary>
 public sealed class LhmContext
 {
     const char Sep = '\0';
 
     readonly Dictionary<string, int> _gpuIndex;
+    readonly HashSet<string> _sharedDriveNames;
 
-    /// <summary>Builds a context from GPU indices keyed the way <see cref="FromReadings"/> keys them:
+    /// <summary>Builds a context from GPU indices keyed the way <see cref="FromReadings(IEnumerable{SensorReading})"/> keys them:
     /// a GPU's hardware name and the instance number from its sensor id, joined with a NUL. Prefer
-    /// <see cref="FromReadings"/>; this constructor is for tests and tools holding their own map.</summary>
-    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey) =>
+    /// <see cref="FromReadings(IEnumerable{SensorReading})"/>; this constructor is for tests and tools holding their own map.</summary>
+    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey)
+        : this(gpuIndexByKey, [])
+    {
+    }
+
+    LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey, IEnumerable<string> sharedDriveNames)
+    {
         _gpuIndex = new Dictionary<string, int>(gpuIndexByKey, StringComparer.Ordinal);
+        _sharedDriveNames = new HashSet<string>(sharedDriveNames, StringComparer.Ordinal);
+    }
+
+    /// <summary>A drive's <c>driveId</c>: its model, normalized; with " #" and LHM's drive number when
+    /// another drive of this snapshot has the same model.</summary>
+    public string DriveId(string? hardware, string? sensorId)
+    {
+        var name = HwinfoMapper.NormalizeName(hardware);
+        return _sharedDriveNames.Contains(name) ? name + "#" + Instance(sensorId) : name;
+    }
+
+    static string Instance(string? sensorId)
+    {
+        var segments = (sensorId ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 1 ? segments[1] : "";
+    }
 
     /// <summary>The GPU index of an LHM GPU, or null when it is not a known GPU. With
     /// <paramref name="sensorId"/> the instance number in the sensor id picks the exact GPU, so two
@@ -47,10 +74,41 @@ public sealed class LhmContext
     }
 
     /// <summary>Assign GPU indices from every reading of one LHM snapshot.</summary>
-    public static LhmContext FromReadings(IEnumerable<SensorReading> readings)
+    public static LhmContext FromReadings(IEnumerable<SensorReading> readings) => FromReadings(readings, null);
+
+    /// <summary>Assign GPU indices from one LHM snapshot, keeping every index <paramref name="previous"/>
+    /// assigned (also to a GPU missing from this snapshot); a new GPU gets the lowest free index, in the
+    /// order of <see cref="FromReadings(IEnumerable{SensorReading})"/>.</summary>
+    public static LhmContext FromReadings(IEnumerable<SensorReading> readings, LhmContext? previous)
     {
         ArgumentNullException.ThrowIfNull(readings);
-        var gpus = readings
+        var list = readings as IReadOnlyCollection<SensorReading> ?? readings.ToList();
+        var fresh = Assign(list);
+        var gpus = new Dictionary<string, int>(previous?._gpuIndex ?? new Dictionary<string, int>(), StringComparer.Ordinal);
+        foreach (var key in fresh.OrderBy(kv => kv.Value).Select(kv => kv.Key).Where(k => !gpus.ContainsKey(k)))
+        {
+            var free = 0;
+            while (gpus.ContainsValue(free))
+            {
+                free++;
+            }
+
+            gpus[key] = free;
+        }
+
+        var shared = list
+            .Where(r => string.Equals(r.HardwareType?.Trim(), "Storage", StringComparison.OrdinalIgnoreCase))
+            .Select(r => (Name: HwinfoMapper.NormalizeName(r.Hardware), Instance: Instance(r.SensorId)))
+            .Distinct()
+            .GroupBy(d => d.Name, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key);
+        return new LhmContext(gpus, shared);
+    }
+
+    static Dictionary<string, int> Assign(IEnumerable<SensorReading> readings)
+    {
+        return readings
             .Where(r => LhmMapper.IsGpu(r.HardwareType))
             .Select(r =>
             {
@@ -65,7 +123,6 @@ public sealed class LhmContext
             .ThenBy(g => g.Order, StringComparer.Ordinal)
             .Select((g, i) => (Key: KeyOf(g.Hardware, g.Instance), i))
             .ToDictionary(x => x.Key, x => x.i, StringComparer.Ordinal);
-        return new LhmContext(gpus);
     }
 
     static string KeyOf(string hardware, string instance) => hardware + Sep + instance;
@@ -133,7 +190,7 @@ public static class LhmMapper
                 sensor = "system";
                 break;
             case ComponentKind.Drive:
-                tags["driveId"] = HwinfoMapper.NormalizeName(reading.Hardware);
+                tags["driveId"] = context?.DriveId(reading.Hardware, reading.SensorId) ?? HwinfoMapper.NormalizeName(reading.Hardware);
                 sensor = "drive[" + tags["driveId"] + "]";
                 break;
             case ComponentKind.Network:
@@ -213,9 +270,13 @@ public static class LhmMapper
     internal static bool IsGpu(string? hardwareType) =>
         hardwareType?.Trim().ToLowerInvariant() is "gpunvidia" or "gpuamd" or "gpuintel" or "gpu";
 
+    /// <summary>Intel's discrete cards: Arc A- and B-series (A310 to A770, B570, B580) and Arc Pro. The
+    /// integrated Arc GPUs carry no such model ("Intel(R) Arc(TM) Graphics", "Arc(TM) 140V GPU", "130T").</summary>
+    static readonly Regex DiscreteIntel = new(@"\bArc\(TM\)\s+(?:Pro\s+)?[AB]\d{2,3}\b", RegexOptions.IgnoreCase);
+
     internal static bool IsIntegratedGpu(string? hardwareType, string? hardware) => hardwareType?.Trim().ToLowerInvariant() switch
     {
-        "gpuintel" => true,
+        "gpuintel" => !DiscreteIntel.IsMatch((hardware ?? "").Trim()),
         "gpuamd" => IntegratedAmd.IsMatch((hardware ?? "").Trim()),
         _ => false,
     };

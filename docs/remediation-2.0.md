@@ -21,12 +21,12 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-004 | P0 | done | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
 | WTFA-005 | P0 | done | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
 | WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
-| WTFA-007 | P1 | open | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
+| WTFA-007 | P1 | partial | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
 | WTFA-008 | P1 | done | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
 | WTFA-009 | P1 | done | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
 | WTFA-010 | P1 | open | #75 | Transition map validation and query constraints |
 | WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
-| WTFA-012 | P1 | open | #75 | Sensor normalization fixtures and unknown types |
+| WTFA-012 | P1 | partial | #75 | Sensor normalization fixtures and unknown types |
 | WTFA-013 | P1 | open | — | Compare-SensorSources: explicit mappings, coverage report |
 | WTFA-014 | P2 | open | — | Supply chain: SBOM, provenance, CI signing job, RID lock files |
 | WTFA-015 | P2 | open | — | Windows UI (tray, wizard) review |
@@ -84,6 +84,19 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   through real Telegraf via an execd input (the collector's path; execd keeps ns timestamps, the file
   input would round to seconds); they fail in CI if `WTF_TELEGRAF` is missing (the app job now downloads
   the pinned Telegraf). Plus refusal and time-bound tests. Unit 250/250 with Telegraf.
+
+### WTFA-007 / WTFA-012 (partial, fix/2.0-review)
+- Done: LHM classified every Intel GPU as integrated; Arc A/B/Pro discrete cards are now discrete (Arc-
+  branded iGPUs stay integrated). GPU indices are sticky for the run (`LhmContext.FromReadings(readings,
+  previous)`, kept in `LhmReadingSource`): a GPU that stops reporting no longer shifts the others onto its
+  index. Two LHM drives of one model get `#<LHM drive number>` (they collided before: one drive lost).
+- Fixtures/tests: `HardwareIdentityTests` (Arc and Intel iGPU names, Arc + NVIDIA + AMD iGPU ordering,
+  dual identical GPUs dropping/returning, identical drives, reference ids unchanged). The old code fails
+  them by construction (Intel always integrated; per-poll indices; model-only drive id).
+- Left: identity across collector restarts when the hardware set changes (no PCI location in LHM's
+  readings; would need the collector to persist its map, e.g. in the profile); ordering of discrete GPUs
+  of different vendors follows LHM ids, not PCI slots; cross-source drive id (letter vs model) unified by
+  the collector later (documented in sensor-mapping.md).
 
 ### WTFA-011 (partial)
 - Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),
