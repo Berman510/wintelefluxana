@@ -5,9 +5,9 @@ Generated daily by `tools/traffic/traffic_stats.py` on the default branch (see i
 ## Collection
 
 - Collection started: 2026-12-12T20:58:01Z
-- Latest observation: 2026-12-14T21:30:58Z
-- Observations: 4
-- Traffic days recorded: 2026-11-28 to 2026-12-13; final up to 2026-12-12 (the last two days of each reading are provisional until a later reading)
+- Latest observation: 2026-12-16T00:42:38Z
+- Observations: 5
+- Traffic days recorded: 2026-11-28 to 2026-12-13; final up to 2026-12-13 (the last two days of each reading are provisional until a later reading)
 - Days without clone data: none
 - Days without view data: none
 
@@ -15,14 +15,14 @@ A day without data was never observed (a gap); a zero is stored only when GitHub
 
 ## Traffic
 
-Completed days only, up to 2026-12-12 (UTC). Each cell gives the days that had data.
+Completed days only, up to 2026-12-13 (UTC). Each cell gives the days that had data.
 
 | | Last 7 days | Last 30 days | All recorded days |
 |---|---|---|---|
-| Clones | 2871 (7/7 days) | 2871 (15/30 days) | 2871 (15 days) |
-| Sum of daily unique cloners (not unique people) | 523 (7/7 days) | 523 (15/30 days) | 523 (15 days) |
-| Views | 69 (7/7 days) | 69 (15/30 days) | 69 (15 days) |
-| Sum of daily unique visitors (not unique people) | 22 (7/7 days) | 22 (15/30 days) | 22 (15 days) |
+| Clones | 3388 (7/7 days) | 3388 (16/30 days) | 3388 (16 days) |
+| Sum of daily unique cloners (not unique people) | 599 (7/7 days) | 599 (16/30 days) | 599 (16 days) |
+| Views | 135 (7/7 days) | 135 (16/30 days) | 135 (16 days) |
+| Sum of daily unique visitors (not unique people) | 24 (7/7 days) | 24 (16/30 days) | 24 (16 days) |
 
 GitHub's own clones total for 2026-11-30 to 2026-12-13: 3388, with 483 unique (unique across those days, as GitHub counts them).
 
@@ -30,7 +30,7 @@ GitHub's own views total for 2026-11-30 to 2026-12-13: 135, with 16 unique (uniq
 
 ## Repository
 
-As of 2026-12-14T21:30:58Z:
+As of 2026-12-16T00:42:38Z:
 
 - Stars: 0
 - Forks: 0
@@ -40,7 +40,7 @@ As of 2026-12-14T21:30:58Z:
 
 ## Release downloads
 
-Download counters as of 2026-12-14T21:30:58Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
+Download counters as of 2026-12-16T00:42:38Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
 
 | Release | Published | ZIP (versioned) | ZIP (generic) | get.ps1 | Checksums | SBOM | Other |
 |---|---|---|---|---|---|---|---|
@@ -59,21 +59,21 @@ Change over about the last week: not measured (no observation before the period)
 
 ## Our own automation
 
-Workflow runs in this repository on 7 completed day(s) up to 2026-12-12. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
+Workflow runs in this repository on 7 completed day(s) up to 2026-12-14. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
 
 | Workflow | Runs | Failed | Cancelled |
 |---|---|---|---|
-| CI | 168 | 34 | 18 |
-| Release | 101 | 2 | 0 |
-| Wiki | 43 | 0 | 0 |
-| Push on master | 38 | 0 | 0 |
+| CI | 210 | 36 | 25 |
+| Release | 125 | 2 | 0 |
+| Wiki | 52 | 0 | 0 |
+| Push on master | 50 | 0 | 0 |
 | PR \#10 | 9 | 0 | 0 |
 | PR \#9 | 8 | 0 | 0 |
 | PR \#28 | 7 | 0 | 0 |
 | .github/workflows/ci.yml | 6 | 6 | 0 |
 | PR \#29 | 6 | 0 | 0 |
 | PR \#42 | 5 | 0 | 0 |
-| 39 other workflows | 70 | 0 | 0 |
+| 54 other workflows | 100 | 0 | 0 |
 
 ## Charts
 
@@ -85,6 +85,7 @@ Workflow runs in this repository on 7 completed day(s) up to 2026-12-12. CI chec
 
 ## Weekly reports
 
+- [2026-W50](reports/weekly/2026-W50.md)
 - [2026-W49](reports/weekly/2026-W49.md)
 - [2026-W48](reports/weekly/2026-W48.md)
 

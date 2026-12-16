@@ -9,13 +9,13 @@
     "workflow-coverage.csv": "days a complete listing of runs covered (a covered day without rows had no runs)",
     "workflow-daily.csv": "this repository's own workflow runs per UTC day (context for clone counts)"
   },
-  "latest_observation": "2026-12-14T21:30:58Z",
+  "latest_observation": "2026-12-16T00:42:38Z",
   "missing_clone_dates": [],
   "missing_view_dates": [],
-  "observations": 4,
+  "observations": 5,
   "repository": "Berman510/wintelefluxana",
   "schema_version": 1,
   "traffic_first_date": "2026-11-28",
   "traffic_last_date": "2026-12-13",
-  "traffic_last_final_date": "2026-12-12"
+  "traffic_last_final_date": "2026-12-13"
 }
