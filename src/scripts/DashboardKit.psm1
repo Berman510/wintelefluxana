@@ -92,7 +92,9 @@ function HV([string]$agg, [string]$field, $sel, [string]$rnRegex, [string]$alias
 # 1.x unit, and hwinfo by its 1.x names. InfluxDB returns one series per measurement, so the panel joins each
 # query's two series on time and keeps the first value of each row (docs/data-model.md, "Transition").
 function ConvertTo-InfluxText([string]$s) { "'" + $s.Replace('\', '\\').Replace("'", "\'") + "'" }
-function ConvertTo-InfluxNumber([double]$n) { $n.ToString('R', [Globalization.CultureInfo]::InvariantCulture) }
+# G17, not R: R's digits differ by runtime (PowerShell 5.1 writes 17 significant digits, PowerShell 7 the shortest
+# round-trip), so one map would generate different query text per shell. G17 is identical in both.
+function ConvertTo-InfluxNumber([double]$n) { $n.ToString('G17', [Globalization.CultureInfo]::InvariantCulture) }
 function Get-TransitionRow($sel, [string]$rnRegex, [string]$field) {
     <# The PC's 1.x readings a selector and reading regex match, with their 2.0 identity (rows with no unit conversion left out). #>
     @($script:Ctx.Transition | Where-Object { $_.sensorName -match $sel.Rx -and $_.readingName -match $rnRegex -and $_.field -eq $field -and [double]$_.factor -ne 0 })

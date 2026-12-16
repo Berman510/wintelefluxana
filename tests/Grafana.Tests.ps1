@@ -703,7 +703,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\c.json" -HostName 'PC' -TransitionMapPath "$script:TDir\m.json" 6>$null | Out-Null
         $qs = @(Get-TestPanel "$script:TDir\c.json" | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
         ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT "value" / 1048576 AS "v" FROM "wtf_sensor"'))
-        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT ("value" - -17.77777777777778) / 0.5555555555555556 AS "v"'))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT ("value" - -17.777777777777779) / 0.55555555555555558 AS "v"'))
         ($qs -join "`n") | Should -Match ([regex]::Escape('"gpuIndex" = ''1'' AND "gpuKind" = ''discrete'' AND "gpuIndex" = ''${gpu}'''))
         ($qs -join "`n") | Should -Match ([regex]::Escape('"sensorName" =~ /^d?GPU \[#${gpu}\]: / AND "sensorName" = ''dGPU [#1]: Test GPU'''))
         # The dropdown lists the map's GPUs by index, whatever data the database still holds.
