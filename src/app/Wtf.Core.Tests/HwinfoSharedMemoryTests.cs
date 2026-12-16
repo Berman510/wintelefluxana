@@ -99,7 +99,7 @@ public class HwinfoSharedMemoryTests
     [InlineData("small-elements", "Unsupported HWiNFO shared memory layout")]
     [InlineData("past-end", "past the end")]
     [InlineData("counts", "Implausible")]
-    [InlineData("version", "Implausible HWiNFO shared memory version")]
+    [InlineData("version", "Unsupported HWiNFO shared memory layout version")]
     [InlineData("poll-time", "not a plausible Unix timestamp")]
     [InlineData("header-table", "inside the 44-byte header")]
     [InlineData("overlap", "tables overlap")]
@@ -204,29 +204,101 @@ public class HwinfoSharedMemoryTests
     }
 
     [Fact]
-    public void A_repeated_table_is_skipped_and_a_newer_one_written_again()
+    public void A_repeated_table_carries_its_own_time_and_the_collector_writes_it_once()
     {
         var current = Block(Reference(), Now);
         var now = Now;
         var source = new HwinfoReadingSource(() => current, TimeSpan.FromSeconds(60), () => now);
+        var loop = new CollectorLoop([source], new CollectorOptions(SensorSource.Hwinfo), () => now);
+        string Gather()
+        {
+            var o = new StringWriter();
+            var e = new StringWriter();
+            loop.Gather(o, e);
+            Assert.Equal("", e.ToString());                     // a table HWiNFO has not updated yet is normal, not an error
+            return o.ToString();
+        }
 
-        var first = source.Poll();
-        Assert.Empty(first.Errors);
-        Assert.Equal(422, first.Readings.Count);
-        Assert.Equal(Now, first.ObservedAt);                    // the table's own poll time, not the gather time
+        var first = Gather();
+        Assert.Equal(422, Lines(first).Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
+        Assert.All(Lines(first).Where(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)), l => Assert.EndsWith(" " + Ns(Now), l, StringComparison.Ordinal));
 
-        var repeated = source.Poll();                           // the same table: HWiNFO has not updated it
-        Assert.Empty(repeated.Readings);
-        Assert.Null(repeated.ObservedAt);
-        Assert.Contains("has not advanced since the last poll", Assert.Single(repeated.Errors), StringComparison.Ordinal);
+        now = Now.AddMilliseconds(500);                         // polled again before HWiNFO's next update
+        var repeated = Gather();
+        Assert.DoesNotContain("wtf_sensor,", repeated, StringComparison.Ordinal);
+        Assert.Contains("written=0i", repeated, StringComparison.Ordinal);
+        Assert.Contains("state=\"repeated\"", repeated, StringComparison.Ordinal);
+        Assert.EndsWith(" " + Ns(now), Lines(repeated).Single(), StringComparison.Ordinal);   // health at gather time
 
-        current = Block(Reference(), Now.AddSeconds(10));       // HWiNFO resumes with a newer table
-        now = Now.AddSeconds(10);
-        var resumed = source.Poll();
-        Assert.Empty(resumed.Errors);
-        Assert.Equal(422, resumed.Readings.Count);
-        Assert.Equal(Now.AddSeconds(10), resumed.ObservedAt);
+        current = Block(Reference(), Now.AddSeconds(2));        // HWiNFO's next table
+        now = Now.AddSeconds(2).AddMilliseconds(300);
+        var next = Gather();
+        Assert.Equal(422, Lines(next).Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
+        Assert.All(Lines(next).Where(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)), l => Assert.EndsWith(" " + Ns(Now.AddSeconds(2)), l, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Out_of_order_future_and_clock_moved_back_observations_are_handled()
+    {
+        var current = Block(Reference(), Now);
+        var now = Now;
+        var loop = new CollectorLoop([new HwinfoReadingSource(() => current, TimeSpan.FromSeconds(60), () => now)], new CollectorOptions(SensorSource.Hwinfo), () => now);
+        (string Out, string Err) Gather()
+        {
+            var o = new StringWriter();
+            var e = new StringWriter();
+            loop.Gather(o, e);
+            return (o.ToString(), e.ToString());
+        }
+
+        Assert.Contains("wtf_sensor,", Gather().Out, StringComparison.Ordinal);
+
+        // An older table after a newer one (a restarted provider replaying, a corrupt header): not written.
+        now = Now.AddSeconds(5);
+        current = Block(Reference(), Now.AddSeconds(-3));
+        var older = Gather();
+        Assert.DoesNotContain("wtf_sensor,", older.Out, StringComparison.Ordinal);
+        Assert.Contains("state=\"out_of_order\"", older.Out, StringComparison.Ordinal);
+        Assert.Contains("older than the last one written", older.Err, StringComparison.Ordinal);
+
+        // A failed read in between does not move the baseline: the next newer table is written.
+        current = [1, 2, 3];
+        Assert.Contains("state=\"failed\"", Gather().Out, StringComparison.Ordinal);
+        current = Block(Reference(), Now.AddSeconds(5));
+        Assert.Contains("wtf_sensor,", Gather().Out, StringComparison.Ordinal);
+
+        // The clock is set back an hour; HWiNFO's table follows the clock. Writing resumes from the new
+        // time instead of waiting an hour for the clock to pass the last written observation.
+        now = Now.AddHours(-1);
+        current = Block(Reference(), Now.AddHours(-1).AddSeconds(-1));
+        var back = Gather();
+        Assert.Contains("wtf_sensor,", back.Out, StringComparison.Ordinal);
+        Assert.Contains("the clock moved back", back.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_observation_ahead_of_the_clock_is_not_written()
+    {
+        var future = new FixedObservation(Now.AddSeconds(30));
+        var loop = new CollectorLoop([future], new CollectorOptions(SensorSource.Hwinfo), () => Now);
+        var o = new StringWriter();
+        var e = new StringWriter();
+        loop.Gather(o, e);
+        Assert.DoesNotContain("wtf_sensor,", o.ToString(), StringComparison.Ordinal);
+        Assert.Contains("state=\"future\"", o.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ahead of the clock", e.ToString(), StringComparison.Ordinal);
+    }
+
+    sealed class FixedObservation(DateTimeOffset at) : IReadingSource
+    {
+        public SensorSource Source => SensorSource.Hwinfo;
+
+        public SourcePoll Poll() => new([HwinfoMapper.ToCanonical(Reference()[0])], [], at);
+    }
+
+    static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    static string Ns(DateTimeOffset t) => ((t.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) * 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     [Fact]
     public void A_clock_jump_reports_a_recent_table_either_stale_or_from_the_future()
@@ -297,6 +369,6 @@ public class HwinfoSharedMemoryTests
         // The profile's one duplicate row is two readings in shared memory: both are written.
         Assert.Equal(422, lines.Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
         Assert.Single(lines, l => l.Contains("hwinfoReading=", StringComparison.Ordinal));
-        Assert.Contains("wtf_collector_health,source=hwinfo readings=422i,errors=0i", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("wtf_collector_health,source=hwinfo readings=422i,written=422i,errors=0i", output.ToString(), StringComparison.Ordinal);
     }
 }

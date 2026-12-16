@@ -64,22 +64,33 @@ across components (the transition dashboards, alerts) gets harder.
 
 `Wtf.Collector run --source lhm|hwinfo` is a Telegraf `execd` input with `signal = "STDIN"`:
 each line Telegraf writes to it asks for one gather. A gather reads every sensor of the PC's source, maps the
-readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line, all
-stamped with the gather time; Telegraf adds `host`. Errors go to standard error, which Telegraf
-logs, each once per run; a hardware item that fails is reported and skipped, never the end of the
-run. It ends when Telegraf closes its input.
+readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line; Telegraf
+adds `host`. A `wtf_sensor` line is stamped with when its value was observed: LHM's at the gather (it
+reads the hardware then), HWiNFO's with the poll time of HWiNFO's table. HWiNFO stamps its table in whole
+seconds, so polled faster than it updates, a gather often finds the table it already wrote: that
+writes no `wtf_sensor` lines and is not an error. A table older than the last one written, or more than
+2 s ahead of the clock, is not written either (the log says why); when the clock is set back, writing
+continues from the new time. The health line is stamped with the gather time. Errors go to standard
+error, which Telegraf logs: each once, then at most once an hour while it persists. A hardware item
+that fails is reported and skipped, never the end of the run. It ends when Telegraf closes its input.
 
 ```text
-wtf_collector_health,source=lhm readings=452i,errors=0i,poll_ms=309 <time>
+wtf_collector_health,source=lhm readings=452i,written=452i,errors=0i,poll_ms=309,state="ok" <time>
 ```
 
-`readings` is what the source reported, `errors` the hardware errors of that gather, `poll_ms` how
-long it took (on the reference machine about 300 ms with LHM after the first gathers, slow hardware
-buses dominating it; about 10 ms with HWiNFO, which polls the hardware itself).
+`readings` is what the source reported, `written` the `wtf_sensor` lines that gather wrote for it,
+`errors` the hardware errors of that gather, `poll_ms` how long it took (on the reference machine
+about 300 ms with LHM after the first gathers, slow hardware buses dominating it; about 3 ms with
+HWiNFO, which polls the hardware itself). `state` is `ok` (written), `repeated` (the same table as the
+last gather), `out_of_order`, `future`, `failed` (no readings, errors logged) or `empty`.
 
-**HWiNFO** is read from its shared memory (Settings > "Shared Memory Support"), copied in one piece
-while holding HWiNFO's mutex, every offset checked against the block. No lines are written, and the
-reason goes to the log once, when the block is missing, marked DEAD (HWiNFO closed, or the free
+**HWiNFO** is read from its shared memory (Settings > "Shared Memory Support"): the header, then only
+the bytes its tables use, copied while holding HWiNFO's mutex and every offset checked against the
+copy. If HWiNFO holds the mutex for half a second, or ended while holding it (the table may be half
+written), that poll is skipped. If the mutex cannot be opened, the table is copied without it and
+taken only when two consecutive copies are identical. Layout versions 1 and 2 are read (2.1 checked);
+another version is refused with its number. No lines are written, and the reason goes to the log,
+when the block is missing, marked DEAD (HWiNFO closed, or the free
 version's 12-hour limit), or not updated for a minute (HWiNFO hung or paused): an old value written
 as current would draw a flat line where there should be a gap. A sensor can list two different
 readings under one name (an NVIDIA GPU's `GPU Core (NVVDD) Output Power`, a WireView's fault

@@ -45,7 +45,7 @@ public class CollectorLoopTests
         Assert.Equal(2 * withValue, lines.Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
         Assert.All(lines, l => Assert.EndsWith(" 1765000000000000000", l, StringComparison.Ordinal));
         Assert.DoesNotContain('\r', output);
-        Assert.Contains($"wtf_collector_health,source=lhm readings={ReferenceData.Lhm.Count}i,errors=0i,poll_ms=", output, StringComparison.Ordinal);
+        Assert.Contains($"wtf_collector_health,source=lhm readings={ReferenceData.Lhm.Count}i,written={withValue}i,errors=0i,poll_ms=", output, StringComparison.Ordinal);
         Assert.Equal("", error);
     }
 
@@ -65,7 +65,7 @@ public class CollectorLoopTests
 
         Assert.Single(error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("hwinfo: InvalidOperationException: shared memory is gone", error, StringComparison.Ordinal);
-        Assert.Contains("wtf_collector_health,source=hwinfo readings=0i,errors=1i", output, StringComparison.Ordinal);
+        Assert.Contains("wtf_collector_health,source=hwinfo readings=0i,written=0i,errors=1i", output, StringComparison.Ordinal);
         Assert.Contains("source=lhm", output, StringComparison.Ordinal);
     }
 
@@ -134,5 +134,36 @@ public class CollectorLoopTests
         {
             dir.Delete(recursive: true);
         }
+    }
+}
+
+/// <summary>The collector's error output: bounded and rate-limited, never on standard output.</summary>
+public class ErrorReporterTests
+{
+    [Fact]
+    public void A_persisting_error_is_written_once_an_hour_with_its_numbers_masked()
+    {
+        var r = new ErrorReporter { Now = DateTimeOffset.FromUnixTimeSeconds(1_765_000_000) };
+        var e = new StringWriter();
+        Assert.True(r.Report(e, "hwinfo: not updated for 61 s"));
+        Assert.False(r.Report(e, "hwinfo: not updated for 62 s"));        // the same message with another number
+        r.Now += TimeSpan.FromMinutes(59);
+        Assert.False(r.Report(e, "hwinfo: not updated for 63 s"));
+        r.Now += TimeSpan.FromMinutes(2);
+        Assert.True(r.Report(e, "hwinfo: not updated for 64 s"));         // still failing an hour later: said again
+        Assert.Equal(2, e.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void Distinct_messages_are_remembered_up_to_a_bound()
+    {
+        var r = new ErrorReporter();
+        var e = new StringWriter();
+        for (var i = 0; i < ErrorReporter.Capacity * 4; i++)
+        {
+            r.Report(e, "error " + new string((char)('a' + (i % 26)), 1 + (i / 26)));
+        }
+
+        Assert.Equal(ErrorReporter.Capacity, r.Count);
     }
 }

@@ -82,7 +82,7 @@ if (args.Length > 0 && args[0] == "run")
             // HWiNFO updates its table every polling interval (1 s by default); a minute without an
             // update means it is hung or paused, and its values are no longer current.
             loop = new CollectorLoop(
-                [new HwinfoReadingSource(HwinfoBlock.Read, TimeSpan.FromSeconds(60))],
+                [new HwinfoReadingSource(() => HwinfoSharedMemoryReader.Read(), TimeSpan.FromSeconds(60))],
                 new CollectorOptions(SensorSource.Hwinfo, profileOut));
             break;
         default:

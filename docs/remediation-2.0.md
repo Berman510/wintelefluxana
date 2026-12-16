@@ -18,20 +18,41 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-001 | P0 | open | #74 | Collector install/rollback: reused collector recorded as installed (rollback deletes it); journal `collectorPrevious` never recovered; an existing `collector.previous` deleted before the move |
 | WTFA-002 | P0 | open | #74 | Package trust: hashes come from the package itself; wildcard copy from a user folder; staged bytes not re-verified |
 | WTFA-003 | P0 | open | #75 | Profile writes: predictable `.tmp` name, no path/ACL/reparse checks |
-| WTFA-004 | P0 | open | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
-| WTFA-005 | P0 | open | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
+| WTFA-004 | P0 | done | #75 | HWiNFO shared memory: abandoned mutex treated as a clean lock; missing/denied mutex read without a consistency check; layout version not validated |
+| WTFA-005 | P0 | done | #75 | Timestamps: `SourcePoll.ObservedAt` not used, lines stamped with gather time; repeated tables reported as errors |
 | WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
 | WTFA-007 | P1 | open | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
 | WTFA-008 | P1 | open | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
 | WTFA-009 | P1 | open | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
 | WTFA-010 | P1 | open | #75 | Transition map validation and query constraints |
-| WTFA-011 | P1 | open | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
+| WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
 | WTFA-012 | P1 | open | #75 | Sensor normalization fixtures and unknown types |
 | WTFA-013 | P1 | open | — | Compare-SensorSources: explicit mappings, coverage report |
 | WTFA-014 | P2 | open | — | Supply chain: SBOM, provenance, CI signing job, RID lock files |
 | WTFA-015 | P2 | open | — | Windows UI (tray, wizard) review |
 
 ## Details
+
+### WTFA-004 / WTFA-005 (done, fix/2.0-review)
+- Reader moved to `Wtf.Core/HwinfoSharedMemoryReader.cs` (replaces `Wtf.Collector/HwinfoBlock.cs`):
+  abandoned mutex = skipped poll (`InvalidDataException`), held mutex = `TimeoutException`, missing or
+  denied mutex = two identical copies required (`Consistent`, 3 attempts); copies only header + tables,
+  bounded before allocation. Parser accepts layout versions 1 and 2 only.
+- `CollectorLoop` stamps `wtf_sensor` with `SourcePoll.ObservedAt` (gather time when null); per-source gate:
+  repeated = nothing written, no error; older = `out_of_order`; > 2 s ahead = `future`; clock set back =
+  baseline reset and logged; failed/rejected polls never advance state; profile written only from a gather
+  that wrote readings. Health line adds `written` and `state`.
+- Tests: `HwinfoSharedMemoryReaderTests` (real named mappings/mutexes: held, abandoned, no mutex, oversize
+  header, missing map; deterministic consistency tests), `HwinfoSharedMemoryTests.A_repeated_table_carries_its_own_time...`,
+  `...Out_of_order_future_and_clock_moved_back...`, `...An_observation_ahead_of_the_clock...`.
+- Evidence: unit 240/240 (3 consecutive runs). Live, read-only on the reference PC (HWiNFO 2.1, 459 readings):
+  gathers at 0 / 0.3 / 1.8 s gave `ok` (459 written), `repeated` (0 written, no error), `ok`; line times are
+  HWiNFO's whole-second poll times; poll 2-4 ms.
+
+### WTFA-011 (partial)
+- Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),
+  health `written`/`state`. Tests: `ErrorReporterTests`.
+- Left: LHM initialization failure/recovery (re-open after a failed `Computer.Open`), per-poll timeout.
 
 ### WTFA-002 trust model (decided 2026-12-16)
 Integrity (the manifest's per-file SHA-256) is not provenance. A collector package is accepted only when

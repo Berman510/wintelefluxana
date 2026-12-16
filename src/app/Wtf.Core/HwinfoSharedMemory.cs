@@ -25,6 +25,12 @@ public static class HwinfoSharedMemory
     /// the collector allocate unbounded memory.</summary>
     public const long MaxBlockBytes = 128L * 1024 * 1024;
 
+    /// <summary>The layout versions read: 2 is what current HWiNFO publishes (2.1 checked 2026-12-16 on
+    /// the reference machine, with elements larger than the minimum), 1 the same fields in older
+    /// releases. Fields are read at fixed offsets within each element, so a newer revision that appends
+    /// fields is read correctly; a new major version is refused until checked.</summary>
+    static readonly uint[] SupportedVersions = [1, 2];
+
     const uint Signature = 0x53695748;      // "HWiS"
     const uint DeadSignature = 0x44414544;  // "DEAD": HWiNFO closed, or the free version's 12-hour limit
     const int HeaderSize = 44, SensorMin = 264, ReadingMin = 316, MaxSensors = 4096, MaxReadings = 65536;
@@ -55,9 +61,9 @@ public static class HwinfoSharedMemory
         }
 
         uint version = U32(b, 4), revision = U32(b, 8);
-        if (version > 0xFFFF || revision > 0xFFFF)
+        if (!SupportedVersions.Contains(version) || revision > 0xFFFF)
         {
-            throw new InvalidDataException($"Implausible HWiNFO shared memory version {version}.{revision}.");
+            throw new InvalidDataException($"Unsupported HWiNFO shared memory layout version {version}.{revision} (supported: {string.Join(", ", SupportedVersions)}); update wintelefluxana, or report this HWiNFO version.");
         }
 
         var pollSeconds = BitConverter.ToInt64(b[12..20]);
@@ -152,16 +158,14 @@ public static class HwinfoSharedMemory
 /// PC; a built block in tests), mapped by <see cref="HwinfoMapper"/>. Data HWiNFO stopped updating is
 /// reported and not written: a stale value written as current would look like a flat line, not a gap.
 /// A copy that cannot be taken safely (HWiNFO mid-write, a corrupt or unreadable mapping) is reported
-/// and skipped the same way. A table that has not advanced since the previous poll is reported too,
-/// and a poll time the system clock cannot explain (a clock jump, a corrupt header) fails the same way;
-/// a poll that gives data carries the table's own poll time as its observation time.</summary>
+/// and skipped the same way. A poll time the system clock cannot explain (a clock jump, a corrupt
+/// header) fails the same way. A poll that gives data carries the table's own poll time as its
+/// observation time; a table that has not advanced since the previous poll (HWiNFO stamps whole
+/// seconds, so this is normal when polled faster) comes back with the same observation time, and the
+/// collector writes nothing new for it (<see cref="CollectorLoop"/>).</summary>
 public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func<DateTimeOffset>? clock = null) : IReadingSource
 {
     readonly Func<DateTimeOffset> clock = clock ?? (() => DateTimeOffset.UtcNow);
-
-    /// <summary>The poll time of the last snapshot written. A snapshot repeating it means HWiNFO has
-    /// not updated its table since the previous poll.</summary>
-    DateTimeOffset? lastPollTime;
 
     public SensorSource Source => SensorSource.Hwinfo;
 
@@ -199,17 +203,11 @@ public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func
             return new SourcePoll([], [$"HWiNFO shared memory was last updated {(-age).TotalSeconds:0} s in the future (the system clock moved backwards, or the header is corrupt)."]);
         }
 
-        if (snapshot.PollTime == lastPollTime)
-        {
-            return new SourcePoll([], ["HWiNFO shared memory has not advanced since the last poll (HWiNFO paused or hung)."]);
-        }
-
         if (age > maxAge)
         {
             return new SourcePoll([], [$"HWiNFO shared memory has not been updated for more than {maxAge.TotalSeconds:0} s (HWiNFO hung or paused)."]);
         }
 
-        lastPollTime = snapshot.PollTime;
         return new SourcePoll(Distinguish(snapshot.Readings), [], snapshot.PollTime);
     }
 
