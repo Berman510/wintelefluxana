@@ -170,17 +170,18 @@ public static class LhmMapper
         }
 
         var logical = component == ComponentKind.Cpu && family == "usage" ? LogicalCpu.Match(name) : Match.Empty;
-        if (logical.Success)
+        if (logical.Success && int.TryParse(logical.Groups["n"].Value, CultureInfo.InvariantCulture, out var logicalN))
         {
-            // Per logical processor, 1-based: not a core index (16 of them on an 8-core SMT CPU).
-            var n = int.Parse(logical.Groups["n"].Value, CultureInfo.InvariantCulture);
-            tags["logicalIndex"] = (n - 1).ToString(CultureInfo.InvariantCulture);
-            resolveName = "Logical Processor " + (n - 1).ToString(CultureInfo.InvariantCulture);
+            // Per logical processor, 1-based: not a core index (16 of them on an 8-core SMT CPU). A
+            // number too large to fit (a corrupt name) leaves the reading without its index tag
+            // rather than failing the poll.
+            tags["logicalIndex"] = (logicalN - 1).ToString(CultureInfo.InvariantCulture);
+            resolveName = "Logical Processor " + (logicalN - 1).ToString(CultureInfo.InvariantCulture);
         }
-        else if (component == ComponentKind.Cpu && CoreIndex.Match(name) is { Success: true } core)
+        else if (component == ComponentKind.Cpu && CoreIndex.Match(name) is { Success: true } core
+            && int.TryParse(core.Groups["n"].Value, CultureInfo.InvariantCulture, out var coreN))
         {
-            tags["coreIndex"] = SensorNormalizer.NormalizeCoreIndex(
-                int.Parse(core.Groups["n"].Value, CultureInfo.InvariantCulture), oneBased: true)
+            tags["coreIndex"] = SensorNormalizer.NormalizeCoreIndex(coreN, oneBased: true)
                 .ToString(CultureInfo.InvariantCulture);
         }
 

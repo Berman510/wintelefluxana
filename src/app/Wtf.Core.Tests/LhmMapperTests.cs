@@ -29,6 +29,16 @@ public class LhmMapperTests
     }
 
     [Fact]
+    public void A_corrupted_index_in_an_lhm_cpu_name_degrades_to_no_index_instead_of_throwing()
+    {
+        var core = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/clock/1", "Clock", "Core #99999999999999 Clock", 5400);
+        Assert.Null(core.CoreIndex);
+
+        var logical = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/cpu/0", "Load", "CPU Core #99999999999999", 50);
+        Assert.False(logical.Tags.ContainsKey("logicalIndex"));
+    }
+
+    [Fact]
     public void Lhm_has_no_unit_so_sensor_type_decides()
     {
         Assert.Equal(CanonicalUnit.Celsius, MapLhm("x", "Cpu", "/amdcpu/0/temperature/1", "Temperature", "CPU").Unit);
