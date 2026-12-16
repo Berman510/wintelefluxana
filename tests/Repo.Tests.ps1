@@ -3,10 +3,10 @@ BeforeDiscovery {
     $repo = Split-Path -Parent $PSScriptRoot
     $script:MdFiles = @(Get-ChildItem $repo -Recurse -Filter *.md -File | Where-Object FullName -notmatch '\\(output|\.git|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
-    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git|bin|obj)\\' |
+    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git|bin|obj|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
     $script:Profiles = @(Get-ChildItem (Join-Path $repo 'tests\fixtures\profiles') -Filter *.json | ForEach-Object { @{ Path = $_.FullName; Name = $_.Name } })
-    $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+    $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
 }
 BeforeAll {
@@ -59,7 +59,8 @@ Describe 'Documentation links' {
 Describe 'JSON artifacts' {
     It '<Name> parses' -TestCases $script:JsonFiles {
         param($Path)
-        { Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json } | Should -Not -Throw
+        # An empty key (npm's lock file names its root package "") is valid JSON that ConvertFrom-Json refuses without -AsHashtable.
+        { (Get-Content -LiteralPath $Path -Raw -Encoding UTF8) -replace '""(\s*):', '"_"$1:' | ConvertFrom-Json } | Should -Not -Throw
     }
 }
 
@@ -73,6 +74,18 @@ Describe 'Pinned dependencies' {
             $d.sha256 | Should -Match '^[0-9A-Fa-f]{64}$' -Because $p.Name
             @($d.usedBy).Count | Should -BeGreaterThan 0 -Because $p.Name
         }
+    }
+    It 'the Grafana transformation check runs Grafana''s own code at the version shipped, from its lock file' {
+        # tests/grafana-data: @grafana/data applies the transition dashboards' transformations in the integration test.
+        $pkg = Get-Content (Join-Path $script:Repo 'tests\grafana-data\package.json') -Raw | ConvertFrom-Json
+        # Read as text: the lock file's root entry has an empty name, which ConvertFrom-Json in Windows PowerShell refuses.
+        $lock = Get-Content (Join-Path $script:Repo 'tests\grafana-data\package-lock.json') -Raw
+        $pkg.dependencies.'@grafana/data' | Should -BeExactly $script:Deps.dependencies.grafana.version
+        $lock | Should -Match ('"node_modules/@grafana/data": \{\s*"version": "' + [regex]::Escape($script:Deps.dependencies.grafana.version) + '"')
+        $resolved = @([regex]::Matches($lock, '"resolved": "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $resolved.Count | Should -BeGreaterThan 100
+        @($resolved | Where-Object { $_ -notmatch '^https://registry\.npmjs\.org/' }) | Should -BeNullOrEmpty
+        ([regex]::Matches($lock, '"integrity": "sha512-')).Count | Should -Be $resolved.Count
     }
     It 'container images in deploy/ match dependencies.json' {
         $images = @($script:Deps.containerImages.PSObject.Properties | Where-Object Name -NotLike '_*' | ForEach-Object Value)

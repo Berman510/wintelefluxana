@@ -653,3 +653,76 @@ Describe 'Gaps in the history: graph lines break where nothing was measured' {
         $t.description | Should -Match 'before 1\.7\.2'
     }
 }
+
+Describe 'Transition dashboard (1.x history and 2.0 data together)' {
+    BeforeAll {
+        $script:TDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-tr-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $script:TDir
+        $script:RefProfile = Join-Path $script:Repo 'examples\hardware-profile.json'
+        $script:RefMap = Join-Path $script:Repo 'examples\transition-map.json'
+        function Get-TestPanel([string]$Path) {
+            $d = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+            @($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })
+        }
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\t.json" -HostName 'PC' -TransitionMapPath $script:RefMap 6>$null | Out-Null
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\o.json" -HostName 'PC' 6>$null | Out-Null
+        $script:TPanels = Get-TestPanel "$script:TDir\t.json"
+        $script:OPanels = Get-TestPanel "$script:TDir\o.json"
+    }
+    AfterAll { Remove-Item -LiteralPath $script:TDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'reads both measurements in every sensor query, each joined into one line named as in 1.x' {
+        $tq = @($script:TPanels | ForEach-Object { $p = $_; @($p.targets) | Where-Object { $_.query -match '"wtf_sensor"' } | ForEach-Object { [pscustomobject]@{ P = $p; T = $_ } } })
+        $tq.Count | Should -BeGreaterThan 80
+        foreach ($x in $tq) {
+            $q = $x.T.query
+            ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be ([regex]::Matches($q, 'FROM "hwinfo"')).Count -Because $q
+            $q | Should -Match '"hwinfoReading" = '''''
+            $join = @($x.P.transformations | Where-Object { $_.id -eq 'joinByField' -and $_.filter.options -eq $x.T.refId })
+            $calc = @($x.P.transformations | Where-Object { $_.id -eq 'calculateField' -and $_.filter.options -eq "/^joinByField-$($x.T.refId)-/" })
+            $join.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
+            $calc.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
+            $calc[0].options.alias | Should -BeExactly $x.T.alias
+            $calc[0].options.reduce.reducer | Should -Be 'firstNotNull'
+        }
+        # One line per 1.x reading, with its 1.x name: the panel 1.x drew as "12V" lines draws the same names.
+        $old = @($script:OPanels | Where-Object id -eq 601)[0]; $new = @($script:TPanels | Where-Object id -eq 601)[0]
+        @($new.targets.alias) | Should -Contain 'Board +12V'
+        @($old.targets | Where-Object query -match '"wtf_sensor"').Count | Should -Be 0
+    }
+    It 'leaves the dashboard as it was without a map' {
+        @($script:OPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match 'wtf_sensor' }).Count | Should -Be 0
+        @($script:OPanels | Where-Object { $_.PSObject.Properties['transformations'] -and @($_.transformations | Where-Object id -eq 'joinByField').Count }).Count | Should -Be 0
+    }
+    It 'converts 2.0 values back into the 1.x unit, follows the GPU dropdown, and reads a peak as the higher of both' {
+        $map = [ordered]@{ schemaVersion = 1; generatedFrom = 'test'; entries = @(
+                [ordered]@{ sensorName = 'dGPU [#1]: Test GPU'; readingName = 'GPU D3D Memory Dedicated'; field = 'other'; factor = 1048576; offset = 0; component = 'gpu'; sensor = 'gpu[1]'
+                    reading = 'gpu_d3d_dedicated_memory_used'; unit = 'bytes'; tags = [ordered]@{ gpuIndex = '1'; gpuKind = 'discrete' }; metricKey = 'x' }
+                [ordered]@{ sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU (Tctl/Tdie)'; field = 'temp'; factor = 5 / 9; offset = -160 / 9; component = 'cpu'; sensor = 'cpu'
+                    reading = 'cpu_package_temperature'; unit = 'celsius'; tags = [ordered]@{ cpuIndex = '0' }; metricKey = 'y' }) }
+        [IO.File]::WriteAllText("$script:TDir\m.json", ($map | ConvertTo-Json -Depth 6))
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\c.json" -HostName 'PC' -TransitionMapPath "$script:TDir\m.json" 6>$null | Out-Null
+        $qs = @(Get-TestPanel "$script:TDir\c.json" | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
+        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT "value" / 1048576 AS "v" FROM "wtf_sensor"'))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT ("value" - -17.777777777777779) / 0.55555555555555558 AS "v"'))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('"gpuIndex" = ''1'' AND "gpuKind" = ''discrete'' AND "gpuIndex" = ''${gpu}'''))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('"sensorName" =~ /^d?GPU \[#${gpu}\]: / AND "sensorName" = ''dGPU [#1]: Test GPU'''))
+        # The dropdown lists the map's GPUs by index, whatever data the database still holds.
+        $d = Get-Content "$script:TDir\c.json" -Raw | ConvertFrom-Json
+        $g = @($d.templating.list | Where-Object name -eq 'gpu')[0]
+        $g.type | Should -Be 'custom'
+        $g.query | Should -BeExactly 'GPU 1 - Test GPU : 1'
+        $g.current.value | Should -Be '1'
+        @($d.templating.list | Where-Object name -eq 'gpuIndex').Count | Should -Be 0
+        # Peak temperatures: the two series' peaks are at different times, so the panel takes the max, not the last.
+        (@(Get-TestPanel "$script:TDir\c.json" | Where-Object id -eq 109)[0]).options.reduceOptions.calcs | Should -Be @('max')
+    }
+    It 'needs the PC''s own dashboard, and a map it knows' {
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -TransitionMapPath $script:RefMap 6>$null } | Should -Throw '*needs -HostName*'
+        [IO.File]::WriteAllText("$script:TDir\v2.json", '{"schemaVersion":2,"entries":[]}')
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -HostName 'PC' -TransitionMapPath "$script:TDir\v2.json" 6>$null } | Should -Throw '*schema version*'
+    }
+    It 'names queries past Z as AA, AB (a panel with a query per core)' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
+        @(0, 25, 26, 27, 51, 52) | ForEach-Object { Get-RefId $_ } | Should -Be @('A', 'Z', 'AA', 'AB', 'AZ', 'BA')
+    }
+}
