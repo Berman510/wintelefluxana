@@ -26,7 +26,9 @@ public sealed class Reopener<T>(Func<T> open, Action<T> close, Func<DateTimeOffs
         }
 
         var now = clock();
-        if (now < nextAttempt)
+        // A wait longer than MaxRetry can only mean the clock was set back: retry now rather than
+        // leave the source unread until the clock catches up.
+        if (now < nextAttempt && nextAttempt - now <= MaxRetry)
         {
             return (null, $"{lastError} (trying again at {nextAttempt:HH:mm:ss} UTC)");
         }

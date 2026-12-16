@@ -84,7 +84,7 @@ public static class LineProtocol
     public static readonly DateTimeOffset MaxTime = DateTimeOffset.UnixEpoch.AddTicks((long.MaxValue - 1) / 100);
 
     /// <summary>One line of line protocol, or null when the reading has nothing to store: no value, a
-    /// value that is not a finite number, or a text reading. <paramref name="timestamp"/> is written in
+    /// value that is not a finite number, or a text reading (its tags are checked all the same). <paramref name="timestamp"/> is written in
     /// nanoseconds; without it the server (or Telegraf) stamps the line. Every tag is written so that
     /// it parses back to exactly the reading's tag (<see cref="Escape"/>); a tag that cannot be written
     /// that way is refused, not altered, so two readings can never be stored as one series.</summary>
@@ -93,16 +93,10 @@ public static class LineProtocol
     public static string? Format(CanonicalReading reading, DateTimeOffset? timestamp = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
-        if (reading.Value is not double value || !double.IsFinite(value) || reading.Unit == CanonicalUnit.Text)
-        {
-            return null;
-        }
 
-        if (timestamp is { } at && (at < MinTime || at > MaxTime))
-        {
-            throw new ArgumentOutOfRangeException(nameof(timestamp), at, $"Line protocol carries times from {MinTime:O} to {MaxTime:O}.");
-        }
-
+        // Tags first, even for a reading with nothing to store now: a series whose tags cannot be
+        // written is refused whether or not it has a value this poll, so it never enters the profile
+        // as a series that could not be stored.
         var sb = new StringBuilder(160);
         sb.Append(Measurement);
         foreach (var (key, tagValue) in Tags(reading))
@@ -111,6 +105,16 @@ public static class LineProtocol
             Escape(sb, key, reading);
             sb.Append('=');
             Escape(sb, tagValue, reading);
+        }
+
+        if (reading.Value is not double value || !double.IsFinite(value) || reading.Unit == CanonicalUnit.Text)
+        {
+            return null;
+        }
+
+        if (timestamp is { } at && (at < MinTime || at > MaxTime))
+        {
+            throw new ArgumentOutOfRangeException(nameof(timestamp), at, $"Line protocol carries times from {MinTime:O} to {MaxTime:O}.");
         }
 
         sb.Append(' ').Append(Field).Append('=').Append(value.ToString("R", CultureInfo.InvariantCulture));

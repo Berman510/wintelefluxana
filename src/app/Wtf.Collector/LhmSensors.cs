@@ -103,6 +103,14 @@ sealed class LhmHardware : IDisposable
             return ([], [$"LHM failed ({ex.GetType().Name}: {ex.Message}); it is reopened at the next poll."]);
         }
 
+        if (readings.Count == 0 && errors.Count > 0)
+        {
+            // Every hardware item failed (a driver lost across sleep, for one): the session as a whole
+            // is no longer usable, so it is reopened rather than failing the same way at every poll.
+            session.Fail();
+            errors.Add("LHM read nothing; it is reopened at the next poll.");
+        }
+
         return (readings, errors.ToList());
     }
 

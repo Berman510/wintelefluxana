@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text;
 using Xunit;
 
@@ -100,6 +101,7 @@ public class HwinfoSharedMemoryTests
     [InlineData("past-end", "past the end")]
     [InlineData("counts", "Implausible")]
     [InlineData("version", "Unsupported HWiNFO shared memory layout version")]
+    [InlineData("version-3", "Unsupported HWiNFO shared memory layout version")]
     [InlineData("poll-time", "not a plausible Unix timestamp")]
     [InlineData("header-table", "inside the 44-byte header")]
     [InlineData("overlap", "tables overlap")]
@@ -115,6 +117,7 @@ public class HwinfoSharedMemoryTests
             case "past-end": b = b[..^1]; break;
             case "counts": BitConverter.GetBytes(70000u).CopyTo(b, 40); break;
             case "version": BitConverter.GetBytes(0xFFFF0000u).CopyTo(b, 4); break;
+            case "version-3": BitConverter.GetBytes(3u).CopyTo(b, 4); break;      // a layout this reader does not know
             case "poll-time": BitConverter.GetBytes(long.MaxValue).CopyTo(b, 12); break;
             case "header-table": BitConverter.GetBytes(8u).CopyTo(b, 20); break;
             case "overlap":
@@ -192,9 +195,10 @@ public class HwinfoSharedMemoryTests
     [Fact]
     public void The_source_reports_a_busy_mutex_and_an_unreadable_mapping_as_skipped_polls()
     {
-        var busy = new HwinfoReadingSource(() => throw new TimeoutException(), TimeSpan.FromSeconds(60)).Poll();
+        var busy = new HwinfoReadingSource(() => throw new TimeoutException("the table kept changing"), TimeSpan.FromSeconds(60)).Poll();
         Assert.Empty(busy.Readings);
         Assert.Contains("updating its shared-memory table", Assert.Single(busy.Errors), StringComparison.Ordinal);
+        Assert.Contains("the table kept changing", Assert.Single(busy.Errors), StringComparison.Ordinal);   // the reader's reason, not a guess
 
         var io = new HwinfoReadingSource(() => throw new IOException("the mapping vanished mid-copy"), TimeSpan.FromSeconds(60)).Poll();
         Assert.Contains("cannot be read", Assert.Single(io.Errors), StringComparison.Ordinal);
@@ -274,6 +278,83 @@ public class HwinfoSharedMemoryTests
         var back = Gather();
         Assert.Contains("wtf_sensor,", back.Out, StringComparison.Ordinal);
         Assert.Contains("the clock moved back", back.Err, StringComparison.Ordinal);
+        Assert.All(Lines(back.Out).Where(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)),
+            l => Assert.EndsWith(" " + Ns(Now.AddHours(-1).AddSeconds(-1)), l, StringComparison.Ordinal));
+        // The baseline moved to the new time: the same table again is a repeat, not another clock change.
+        var again = Gather();
+        Assert.Contains("state=\"repeated\"", again.Out, StringComparison.Ordinal);
+        Assert.Equal("", again.Err);
+    }
+
+    [Theory]
+    [InlineData("out_of_order")]
+    [InlineData("future")]
+    public void A_rejected_observation_leaves_the_last_written_time_alone(string rejected)
+    {
+        var current = Block(Reference(), Now);
+        var now = Now.AddSeconds(1);
+        var loop = new CollectorLoop([new HwinfoReadingSource(() => current, TimeSpan.FromSeconds(60), () => now)], new CollectorOptions(SensorSource.Hwinfo), () => now);
+        string Gather()
+        {
+            var o = new StringWriter();
+            loop.Gather(o, new StringWriter());
+            return o.ToString();
+        }
+
+        Assert.Contains("state=\"ok\"", Gather(), StringComparison.Ordinal);
+        current = Block(Reference(), rejected == "future" ? Now.AddSeconds(30) : Now.AddSeconds(-3));
+        Assert.Contains($"state=\"{rejected}\"", Gather(), StringComparison.Ordinal);
+        current = Block(Reference(), Now);                       // the table written first, again
+        var again = Gather();
+        Assert.Contains("state=\"repeated\"", again, StringComparison.Ordinal);
+        Assert.DoesNotContain("wtf_sensor,", again, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_observation_at_the_skew_limit_is_written_and_one_tick_past_it_is_not()
+    {
+        string Gather(DateTimeOffset at)
+        {
+            var o = new StringWriter();
+            new CollectorLoop([new FixedObservation(at)], new CollectorOptions(SensorSource.Hwinfo), () => Now).Gather(o, new StringWriter());
+            return o.ToString();
+        }
+
+        Assert.Contains("state=\"ok\"", Gather(Now + CollectorLoop.MaxFutureSkew), StringComparison.Ordinal);
+        Assert.Contains("state=\"future\"", Gather(Now + CollectorLoop.MaxFutureSkew + TimeSpan.FromTicks(1)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_gather_that_writes_nothing_leaves_the_profile_as_it_was()
+    {
+        var dir = Directory.CreateTempSubdirectory("wtf-profile-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "profile-2.json");
+            object current = Block(Reference(), Now);
+            var now = Now;
+            var loop = new CollectorLoop([new HwinfoReadingSource(() => current is byte[] b ? b : throw new IOException("gone"), TimeSpan.FromSeconds(60), () => now)],
+                new CollectorOptions(SensorSource.Hwinfo, ProfilePath: path), () => now);
+            void Gather() => loop.Gather(new StringWriter(), new StringWriter());
+
+            Gather();
+            var count = JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("readings").GetArrayLength();
+            Assert.Equal(422, count);
+            var written = File.GetLastWriteTimeUtc(path).AddHours(-1);
+            File.SetLastWriteTimeUtc(path, written);
+
+            now = Now.AddMilliseconds(500);                          // the same table: repeated
+            Gather();
+            current = "failed";                                      // a failed read
+            Gather();
+
+            Assert.Equal(422, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("readings").GetArrayLength());
+            Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]

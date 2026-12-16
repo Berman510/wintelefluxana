@@ -180,9 +180,11 @@ public sealed class HwinfoReadingSource(Func<byte[]> read, TimeSpan maxAge, Func
         {
             return new SourcePoll([], ["HWiNFO shared memory not found: start HWiNFO (sensors) with Settings > Shared Memory Support on."]);
         }
-        catch (TimeoutException)
+        catch (TimeoutException ex)
         {
-            return new SourcePoll([], ["HWiNFO is updating its shared-memory table (its mutex is held); this poll is skipped."]);
+            // The reader says which: the mutex held for the whole wait, or (no usable mutex) a table that
+            // kept changing while it was copied.
+            return new SourcePoll([], [$"HWiNFO is updating its shared-memory table: {ex.Message} This poll is skipped."]);
         }
         catch (InvalidDataException ex)
         {

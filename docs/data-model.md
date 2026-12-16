@@ -84,7 +84,8 @@ wtf_collector_health,source=lhm readings=452i,written=452i,errors=0i,poll_ms=309
 ```
 
 `readings` is what the source reported, `written` the `wtf_sensor` lines that gather wrote for it,
-`errors` the hardware errors of that gather, `poll_ms` how long it took (on the reference machine
+`errors` the errors of that gather (the source's own, plus readings it reported that were not
+written: one of several sharing an identity, or a tag line protocol cannot carry), `poll_ms` how long it took (on the reference machine
 about 300 ms with LHM after the first gathers, slow hardware buses dominating it; about 3 ms with
 HWiNFO, which polls the hardware itself). `state` is `ok` (written), `repeated` (the same table as the
 last gather), `out_of_order`, `future`, `failed` (no readings, errors logged) or `empty`.

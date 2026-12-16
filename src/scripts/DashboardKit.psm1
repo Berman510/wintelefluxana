@@ -107,7 +107,7 @@ function Test-TransitionMap($Map) {
     $units = @('none', 'celsius', 'volt', 'ampere', 'watt', 'rpm', 'mhz', 'percent', 'bytes', 'bytes_per_second', 'ms', 's', 'fps', 'count')
     $reserved = @('component', 'sensor', 'reading', 'unit', 'source', 'host', 'hwinfoReading', 'time')
     if ($null -eq $Map -or -not $Map.PSObject.Properties['entries']) { return 'it has no entries list' }
-    $seen = @{}; $i = 0
+    $seen = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal); $i = 0   # tags are case-sensitive in InfluxDB
     foreach ($e in @($Map.entries)) {
         $at = "entry $i"; $i++
         foreach ($k in 'sensorName', 'readingName', 'sensor', 'reading') {
@@ -122,7 +122,7 @@ function Test-TransitionMap($Map) {
         }
         if ($null -ne $e.tags) {
             foreach ($p in $e.tags.PSObject.Properties) {
-                if ($p.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]{0,63}$') { "$at`: tag key '$($p.Name)' is not a plain name (letters, digits, _)" }
+                if ($p.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]{0,63}\z') { "$at`: tag key '$($p.Name)' is not a plain name (letters, digits, _)" }
                 elseif ($reserved -contains $p.Name) { "$at`: tag key '$($p.Name)' is reserved" }
                 if (-not ($p.Value -is [string]) -or $p.Value -eq '' -or $p.Value -match '[\x00-\x1f]') { "$at`: tag '$($p.Name)' has no text value" }
             }
@@ -163,11 +163,11 @@ function Get-TransitionSubquery($row, [string]$field, $sel) {
 function New-TransitionQuery([string]$agg, [string]$field, $sel, [object[]]$rows, [string]$alias, [switch]$Series) {
     # Two 1.x names for one 2.0 series (a reading HWiNFO renamed between versions): its subquery is read once,
     # or a sum or mean would count it twice.
-    $read = @{}
+    $read = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)   # case-sensitive, as InfluxDB tags are
     $from = @($rows | ForEach-Object {
             $two, $one = Get-TransitionSubquery $_ $field $sel
             $id = Get-TransitionIdentity $_
-            if (-not $read.ContainsKey($id)) { $read[$id] = $true; $two }
+            if ($read.Add($id)) { $two }
             $one
         }) -join ', '
     $query = "SELECT $agg(""v"") FROM $from WHERE `$timeFilter"

@@ -81,10 +81,18 @@ public static class ProfileFile
             throw;
         }
 
-        // Temporary files a crashed earlier run left behind (only this writer's own names).
-        foreach (var stale in Directory.EnumerateFiles(dir, "." + Path.GetFileName(full) + ".*" + TempSuffix))
+        // Temporary files a crashed earlier run left behind (only this writer's own names). The profile
+        // is written by now: a folder that cannot be listed leaves them for the next write, and does not
+        // turn a successful write into a reported failure.
+        try
         {
-            TryDelete(stale);
+            foreach (var stale in Directory.EnumerateFiles(dir, "." + Path.GetFileName(full) + ".*" + TempSuffix))
+            {
+                TryDelete(stale);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

@@ -741,6 +741,10 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         Test-Row @{ factor = 'NaN' } | Should -Match 'factor is not a finite number'
         Test-Row @{ sensor = '' } | Should -Match 'sensor is missing'
         Test-Row @{ readingName = "a`nb" } | Should -Match 'control characters'
+        Test-Row @{ tags = [ordered]@{ "cpuIndex`n" = '0' } } | Should -Match 'not a plain name'   # $ would match before a final line break
+        # InfluxDB tags are case-sensitive: names that differ only by case are two readings, not one listed twice.
+        $cased = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{ readingName = 'cpu (tctl/tdie)' })) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        @(Test-TransitionMap $cased) | Should -BeNullOrEmpty
         $twice = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{})) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
         @(Test-TransitionMap $twice) | Should -Match 'listed twice'
         [IO.File]::WriteAllText("$script:TDir\bad.json", ([ordered]@{ schemaVersion = 1; entries = @(New-Row @{ unit = 'kelvin' }) } | ConvertTo-Json -Depth 6))
@@ -748,8 +752,11 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
     }
     It 'constrains every 2.0 identity tag, and reads a 2.0 series two 1.x names map to once' {
         $qs = @($script:TPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
+        $qs.Count | Should -BeGreaterThan 0
         foreach ($q in $qs) {
-            foreach ($sub in [regex]::Matches($q, 'FROM "wtf_sensor" WHERE [^)]*') | ForEach-Object Value) {
+            $subs = @([regex]::Matches($q, 'FROM "wtf_sensor" WHERE [^)]*') | ForEach-Object Value)
+            $subs.Count | Should -BeGreaterThan 0 -Because $q
+            foreach ($sub in $subs) {
                 $sub | Should -Match '"component" = ''[a-z]+'' AND "sensor" = ' -Because $sub
                 $sub | Should -Match ' AND "unit" = ''[a-z_]+''' -Because $sub
             }
@@ -763,6 +770,12 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
         ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 1
         ([regex]::Matches($q, 'FROM "hwinfo"')).Count | Should -Be 2
+        # Two 2.0 series that differ only by case are two series: both are read.
+        $c = [ordered]@{} + $a; $c.readingName = 'VCORE'; $c.tags = [ordered]@{ rail = 'Core' }
+        $d = [ordered]@{} + $a; $d.readingName = 'vcore'; $d.tags = [ordered]@{ rail = 'core' }
+        $rows = @([pscustomobject]$c, [pscustomobject]$d) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+        $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
+        ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 2
     }
     It 'names queries past Z as AA, AB (a panel with a query per core)' {
         Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force

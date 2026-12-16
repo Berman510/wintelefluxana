@@ -37,6 +37,42 @@ public class ReopenerTests
     }
 
     [Fact]
+    public void A_clock_set_back_does_not_hold_the_retry_until_it_catches_up()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_765_000_000);
+        var opens = 0;
+        using var r = new Reopener<Session>(() => opens++ == 0 ? throw new InvalidOperationException("no") : new Session(), _ => { }, () => now);
+        Assert.Null(r.Get().Session);
+        now -= TimeSpan.FromHours(1);            // the clock is set back while waiting to retry
+        Assert.NotNull(r.Get().Session);         // retried now, not in an hour
+        Assert.Equal(2, opens);
+    }
+
+    [Fact]
+    public void After_recovering_the_next_failure_waits_the_first_delay_again()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_765_000_000);
+        var fail = true;
+        var opens = 0;
+        using var r = new Reopener<Session>(() => { opens++; return fail ? throw new InvalidOperationException("no") : new Session(); }, _ => { }, () => now);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(r.Get().Session);
+            now += Reopener<Session>.MaxRetry;   // past any wait: the delay has doubled each time
+        }
+
+        fail = false;
+        Assert.NotNull(r.Get().Session);
+        r.Fail();
+        fail = true;
+        Assert.Null(r.Get().Session);            // fails again
+        var before = opens;
+        now += Reopener<Session>.FirstRetry;
+        Assert.Null(r.Get().Session);
+        Assert.Equal(before + 1, opens);         // retried after the first delay, not the grown one
+    }
+
+    [Fact]
     public void A_session_that_failed_is_closed_and_opened_again()
     {
         var sessions = new List<Session>();

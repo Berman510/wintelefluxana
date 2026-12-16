@@ -96,8 +96,13 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
         }
 
         var selection = SourceSelection.Pick(all, options.Primary);
+        // Errors beyond the poll's own: readings a collision left out and readings line protocol
+        // refused count against their source, so the health line does not say errors=0 while
+        // readings are being dropped.
+        var dropped = new Dictionary<SensorSource, int>();
         foreach (var collision in selection.Collisions)
         {
+            dropped[collision.Source] = dropped.GetValueOrDefault(collision.Source) + collision.Readings - 1;
             // One source listing one identity more than once: it cannot tell those sensors apart and
             // only one of them is written.
             errors.Report(error, $"{LineProtocol.SourceTag(collision.Source)}: {collision.Readings} readings share the identity '{collision.MetricKey}'; one is kept and the rest are not written ({(collision.ValuesDiffer ? "their values differ" : "their values agree")}) - the source must tell its sensors apart.");
@@ -126,6 +131,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
             {
                 errors.Report(error, ex.Message);   // this reading is not written; the others are
                 refused.Add(reading);
+                dropped[reading.Source] = dropped.GetValueOrDefault(reading.Source) + 1;
             }
         }
 
@@ -134,7 +140,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
             // readings: what the source reported; written: the lines it got after selection and
             // validation; state: whether this gather's observation was written (docs/data-model.md).
             WriteLine(output, string.Create(CultureInfo.InvariantCulture,
-                $"wtf_collector_health,source={LineProtocol.SourceTag(p.Source)} readings={p.Readings}i,written={written.GetValueOrDefault(p.Source)}i,errors={p.Errors}i,poll_ms={p.PollMs},state=\"{StateName(p.State)}\" {Nanoseconds(time)}"));
+                $"wtf_collector_health,source={LineProtocol.SourceTag(p.Source)} readings={p.Readings}i,written={written.GetValueOrDefault(p.Source)}i,errors={p.Errors + dropped.GetValueOrDefault(p.Source)}i,poll_ms={p.PollMs},state=\"{StateName(p.State)}\" {Nanoseconds(time)}"));
         }
 
         // The profile lists the series the PC has (a reading without a value right now included, so
@@ -198,21 +204,22 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
             return;
         }
 
-        var profile = CollectorProfile.From(kept);
-        var signature = string.Join("\n", profile.Select(p => p.MetricKey + "|" + p.Source));
-        if (signature == profileSignature)
-        {
-            return;
-        }
-
         try
         {
+            // Inside the try: a reading the profile cannot list is reported, never the end of the run.
+            var profile = CollectorProfile.From(kept);
+            var signature = string.Join("\n", profile.Select(p => p.MetricKey + "|" + p.Source));
+            if (signature == profileSignature)
+            {
+                return;
+            }
+
             ProfileFile.Write(options.ProfilePath, CollectorProfile.ToJson(profile, time), options.RequireProtectedProfileFolder);
             profileSignature = signature;   // only once written: a failed write is tried again next gather
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            errors.Report(error, $"profile: {ex.Message} The previous profile is kept.");
+            errors.Report(error, $"profile: not written: {ex.Message} Any profile written before is kept.");
         }
     }
 

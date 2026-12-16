@@ -183,3 +183,33 @@ one of these holds, checked against the bytes staged in an administrators-only f
    CI signing job exists; see WTFA-014);
 3. the installer was run with an explicit, logged development opt-in.
 Until the CI signing job exists, option 2 cannot be exercised, so WTFA-002 stays `partial` after the code lands.
+
+## Review follow-up (security, test coverage, silent-failure reviews, 2026-12-16)
+Fixed on fix/2.0-review:
+- A reading with no value and a tag line protocol cannot carry (or a mapper's reserved tag) reached the
+  profile and could throw outside any handler: a crash loop with no health line. Tags are now checked for
+  every reading; the profile is built inside the guarded block.
+- Health `errors` counts readings dropped by an identity collision or refused by line protocol (was 0).
+- Reopener: a clock set back no longer holds the LHM retry until it catches up.
+- LHM: a poll in which every hardware item failed reopens the session.
+- HWiNFO: a timeout reports the reader's reason (mutex held vs table kept changing).
+- Profile: a failed stale-temp cleanup no longer reports a successful write as failed; message no longer
+  claims a previous profile exists.
+- Transition maps: tag keys anchored with `\z` (a final line break passed `$`); duplicate and identity
+  sets are ordinal (InfluxDB tags are case-sensitive).
+- Tests added: refusal without value, retry of a failed profile write, profile unchanged by a repeated or
+  failed gather, rejected observations leave the baseline alone, clock-back baseline, skew boundary,
+  version 3 refused, Reopener clock-back and delay reset, case-distinct map rows and series, non-empty
+  query assertions.
+Fixed on feat/collector-install: see the commit after ca745cf (signed trust refuses packages with
+runtimeconfig/deps JSON; exact-case publisher; rollback/undo errors surfaced; staging leftovers warn).
+Left, needing a decision or more work:
+- `ErrorReporter` masks digits before rate-limiting, so failures differing only by a model number or
+  index share one hourly report.
+- `state="ok"` with `written=0` (every value NaN) is possible; dashboards must read `written`.
+- A hardware item that fails for a while drops its series from the profile until it recovers.
+- `ProfileFile` ancestor check has unit tests on the ACL predicate only; the wiring is untested (needs a
+  seam or an elevated test). Wtf.Collector (LhmHardware, Privileged) has no test project.
+- #74 recovery decides from folders and the recorded hash, not the journal; affects only PCs that ran
+  the unmerged feat/collector-install build.
+
