@@ -107,6 +107,40 @@ public sealed class ProfileFileTests : IDisposable
     }
 
     [Theory]
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;;0x4;;;AU)(A;OICIIO;SDGXGWGR;;;AU)", null)]   // like C:\ : others may add folders; Modify is inherit-only
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;CIIO;FA;;;CO)(A;;0x6;;;BU)", null)]                       // like C:\ProgramData
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;0x10000;;;BU)", "may replace it")]                                   // delete
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;0x40;;;BU)", "may replace it")]                                      // delete children
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;WD;;;BU)", "may replace it")]                                        // change permissions
+    [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;S-1-5-21-1-2-3-1001)", "may replace it")]                      // a user's own folder
+    [InlineData("O:S-1-5-21-1-2-3-1001G:SYD:PAI(A;OICI;FA;;;SY)", "owned by")]
+    public void A_folder_above_the_profile_is_checked_for_rights_to_replace_it(string sddl, string? problem)
+    {
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm(sddl);
+        var found = ProfileFile.AncestorProblem(security);
+        if (problem is null)
+        {
+            Assert.Null(found);
+        }
+        else
+        {
+            Assert.Contains(problem, found, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_real_folders_above_the_program_data_folder_pass_the_ancestor_check()
+    {
+        // The installer's data folder is under C:\ProgramData: its ancestors must not refuse it.
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        for (var d = programData; !string.IsNullOrEmpty(d); d = Path.GetDirectoryName(d))
+        {
+            Assert.Null(ProfileFile.AncestorProblem(d));
+        }
+    }
+
+    [Theory]
     [InlineData("O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", null)]
     [InlineData("O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)", null)]          // users may read
     [InlineData("O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;WD)", null)]                    // read and execute only

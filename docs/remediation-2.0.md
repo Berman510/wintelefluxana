@@ -41,6 +41,10 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   temp name, `CreateNew` + write-through + flush, atomic `File.Move`; temp removed on failure, stale temps
   cleaned. Failed write = reported, previous profile kept, retried next gather. Profile excludes readings
   whose tags line protocol refused.
+- Follow-up from the automated security review (check-then-write window): a privileged collector also
+  checks every folder above the profile folder for rights that allow renaming, replacing or
+  re-permissioning it (`AncestorProblem`, the installer's ancestor rule), so no path component can be
+  swapped for a link between the checks and the move. Tests include the real `C:\` and `C:\ProgramData`.
 - Tests: `ProfileFileTests` (planted `.tmp` untouched, junction refused, read-only target keeps previous,
   privileged write into user folder refused, ACL cases from SDDL), `CollectorProfileFailureTests`.
 - Not tested here: the real SYSTEM service writing into the installer's data folder (lifecycle, CI).

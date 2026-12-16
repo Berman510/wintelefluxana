@@ -12,7 +12,9 @@ namespace Wtf.Core;
 /// (junction, symbolic link, mount point);</item>
 /// <item>when <c>requireProtectedFolder</c> is set (the collector running privileged), the folder
 /// and its owner must be administrators-only: nobody else may create, replace or delete files there
-/// or change its permissions (<see cref="FolderProblem"/>);</item>
+/// or change its permissions; and nobody else may rename, replace or re-permission any folder above
+/// it (<see cref="FolderProblem(string)"/>, <see cref="AncestorProblem(string)"/>). Then no part of the
+/// path can be swapped for a link between these checks and the write;</item>
 /// <item>the content goes to a new temporary file with an unpredictable name, created exclusively
 /// (an existing file or link under that name fails the write instead of being followed), flushed to
 /// disk, then moved over the profile in one step.</item>
@@ -45,9 +47,20 @@ public static class ProfileFile
             throw new IOException($"The profile folder '{dir}' does not exist.");
         }
 
-        if (requireProtectedFolder && OperatingSystem.IsWindows() && FolderProblem(dir) is { } problem)
+        if (requireProtectedFolder && OperatingSystem.IsWindows())
         {
-            throw new IOException($"The profile folder '{dir}' is not administrators-only ({problem}); the collector runs as SYSTEM and does not write there.");
+            if (FolderProblem(dir) is { } problem)
+            {
+                throw new IOException($"The profile folder '{dir}' is not administrators-only ({problem}); the collector runs as SYSTEM and does not write there.");
+            }
+
+            for (var above = Path.GetDirectoryName(dir); !string.IsNullOrEmpty(above); above = Path.GetDirectoryName(above))
+            {
+                if (AncestorProblem(above) is { } ancestor)
+                {
+                    throw new IOException($"The profile folder '{dir}' is not administrators-only: '{above}' above it can be replaced ({ancestor}); the collector runs as SYSTEM and does not write there.");
+                }
+            }
         }
 
         var temp = Path.Combine(dir, "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N") + TempSuffix);
@@ -129,6 +142,46 @@ public static class ProfileFile
 
         return null;
     }
+
+    /// <summary>Why a non-administrator could rename, replace or re-permission <paramref name="dir"/>
+    /// (a folder above the profile), or null: its owner must be trusted, and no allow entry that applies
+    /// to the folder itself may give anyone else delete, delete-children, change-permissions or
+    /// take-ownership. Creating new files there (as anyone may in C:\ProgramData) is not a problem.</summary>
+    [SupportedOSPlatform("windows")]
+    public static string? AncestorProblem(string dir) =>
+        AncestorProblem(new DirectoryInfo(dir).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+
+    /// <inheritdoc cref="AncestorProblem(string)"/>
+    [SupportedOSPlatform("windows")]
+    public static string? AncestorProblem(DirectorySecurity security)
+    {
+        ArgumentNullException.ThrowIfNull(security);
+        if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && !Trusted(owner))
+        {
+            return $"owned by {Name(owner)}";
+        }
+
+        const FileSystemRights Replacing = FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
+            | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        const int GenericAll = 0x10000000;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+                || rule.IdentityReference is not SecurityIdentifier sid || Trusted(sid) || sid.Value == CreatorOwner)
+            {
+                continue;   // an inherit-only entry applies to what is created inside, not to this folder
+            }
+
+            if ((rule.FileSystemRights & Replacing) != 0 || ((int)rule.FileSystemRights & GenericAll) != 0)
+            {
+                return $"{Name(sid)} may replace it";
+            }
+        }
+
+        return null;
+    }
+
+    const string CreatorOwner = "S-1-3-0";
 
     [SupportedOSPlatform("windows")]
     static bool Trusted(SecurityIdentifier sid) =>
