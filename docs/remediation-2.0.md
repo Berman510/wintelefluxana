@@ -27,7 +27,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-010 | P1 | partial | #75 | Transition map validation and query constraints |
 | WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
 | WTFA-012 | P1 | partial | #75 | Sensor normalization fixtures and unknown types |
-| WTFA-013 | P1 | open | — | Compare-SensorSources: explicit mappings, coverage report |
+| WTFA-013 | P1 | done | #75 | Compare-SensorSources: explicit mappings, coverage report |
 | WTFA-014 | P2 | partial | #75/#74 | Supply chain: SBOM, provenance, CI signing job, RID lock files |
 | WTFA-015 | P2 | done | #75 | Windows UI (tray, wizard) review |
 
@@ -49,6 +49,16 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   needs `-AllowUntrustedCollector` today; non-program files are covered by the pinned manifest hash only;
   lifecycle steps added but run only in CI. After #75 merges, #74 `Build-Collector.ps1` restores
   `--locked-mode` (patch verified on the combined state).
+
+### WTFA-013 (done, fix/2.0-review d78542a)
+- Classification by LHM HardwareType and HWiNFO sensor names (any board vendor; `System:` memory; Intel Arc
+  A/B/Pro discrete, same regex as LhmMapper); units converted to one per family before comparing
+  ("units differ" when they cannot be); matching scores every candidate pair and assigns best-first with
+  ordinal tie-breaks (no greedy stealing, input-order independent); tolerance max(absolute, 2% of the
+  larger value), symmetric; `-HwinfoSnapshot` for offline runs, `-HwinfoOut` round-trips. Logic in
+  `tools/SensorComparison.psm1`. Power absolute floor raised 0.05 W -> 0.5 W.
+- Tests: `tests/CompareSensorSources.Tests.ps1` 28 (PowerShell 7 and 5.1); 9 script-level ones fail on the
+  previous script.
 
 ### WTFA-006 (blocked on a decision)
 - Confirmed: `-SensorSource lhm` without `-ProfilePath` still runs `Get-HardwareProfile.ps1`, which needs
