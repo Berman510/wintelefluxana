@@ -49,7 +49,6 @@ static class LhmSensors
     }
 }
 
-/// <summary>The LHM library on this PC, opened once for the collector's run.</summary>
 /// <summary>LHM's hardware session, opened at the first poll and reopened after a failure
 /// (<see cref="Reopener{T}"/>), so a driver or device that is not ready when the service starts is
 /// reported in the health line and retried, not a crash loop.</summary>
