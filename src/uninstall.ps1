@@ -275,6 +275,9 @@ try {
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
             }
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^collector\.staging-[0-9a-f]{32}$' })) {
+                Remove-Folder $l.FullName @($installRoot) 'collector staging folder left by an unfinished install'
+            }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir

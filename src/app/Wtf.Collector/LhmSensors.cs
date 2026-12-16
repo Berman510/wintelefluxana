@@ -49,7 +49,10 @@ static class LhmSensors
     }
 }
 
-/// <summary>The LHM library on this PC, opened once for the collector's run.</summary>
+/// <summary>The LHM library on this PC, opened once for the collector's run. A PC whose hardware cannot
+/// be opened (no sensor drivers, a driver that fails to load) is reported on every gather like any other
+/// source error: the collector keeps running so Telegraf keeps its health signal and the service does
+/// not restart-loop.</summary>
 sealed class LhmHardware : IDisposable
 {
     readonly Computer computer = new()
@@ -66,15 +69,49 @@ sealed class LhmHardware : IDisposable
         IsPowerMonitorEnabled = true,
     };
 
-    public LhmHardware() => computer.Open();
+    readonly string? openError;
+    readonly bool opened;
+
+    public LhmHardware()
+    {
+        try
+        {
+            computer.Open();
+            opened = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            openError = "LibreHardwareMonitor: " + ex.Message;
+        }
+    }
 
     public (IReadOnlyList<SensorReading> Readings, IReadOnlyList<string> Errors) Read()
     {
+        if (openError is not null)
+        {
+            return ([], [openError]);
+        }
+
         var readings = new List<SensorReading>();
         var errors = new HashSet<string>(StringComparer.Ordinal);
         LhmSensors.UpdateSensors(computer, readings, errors);
         return (readings, errors.ToList());
     }
 
-    public void Dispose() => computer.Close();
+    public void Dispose()
+    {
+        if (!opened)
+        {
+            return;
+        }
+
+        try
+        {
+            computer.Close();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Closing a library that only half opened can fail; the process is ending anyway.
+        }
+    }
 }

@@ -197,12 +197,13 @@ jobs:
 
   app:
     # The 2.0 app (src/app, C# on .NET 10): restore exactly the packages in the lock files, build with
-    # warnings as errors, run its tests. No network beyond the SDK and NuGet; no credentials.
+    # warnings as errors, run its tests, and build the 2.0 collector package install.ps1 verifies and
+    # installs (-SensorSource). No network beyond the SDK and NuGet; no credentials.
     name: App build and tests (.NET)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30      # the collector package adds a self-contained publish and a smoke run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -216,6 +217,19 @@ jobs:
         run: dotnet build src/app/Wtf.slnx -c Release --no-restore
       - name: Test
         run: dotnet test src/app/Wtf.slnx -c Release --no-build --logger "trx;LogFileName=app-tests.trx" --results-directory app-test-results
+      # The pre-release collector package (zip + SHA-256): the lifecycle job downloads it and upgrades
+      # a real 1.x install to collector mode. Built here because this job has the .NET SDK; the build
+      # script smoke-runs the package before the artifact is published.
+      - name: Build the collector package (wtf-collector zip)
+        shell: pwsh
+        run: |
+          .\tools\Build-Collector.ps1 -OutDir output\collector
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wtf-collector
+          path: |
+            output/collector/*.zip
+            output/collector/*.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -277,16 +291,22 @@ jobs:
 
   lifecycle:
     name: Install lifecycle (install, rollback, upgrade, uninstall)
-    needs: changes
+    needs: [changes, app]    # the 2.0 steps upgrade a real 1.x install to the collector package the app job built
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 40      # 8 real installer runs (about 27 minutes in 1.4.0 before downloads were reused)
+    timeout-minutes: 50      # 8 real installer runs (about 27 minutes in 1.4.0 before downloads were reused), plus the 2.0 collector runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wtf-collector
+          path: collector-artifact
       - name: Run
         shell: powershell
         run: |
-          .\tests\Invoke-Lifecycle.ps1 -ResultPath lifecycle-results.json
+          $pkg = Get-ChildItem collector-artifact -Filter 'wtf-collector-*.zip' | Select-Object -First 1
+          if (-not $pkg) { throw 'No wtf-collector-*.zip in the downloaded artifact.' }
+          .\tests\Invoke-Lifecycle.ps1 -ResultPath lifecycle-results.json -CollectorPackage $pkg.FullName
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

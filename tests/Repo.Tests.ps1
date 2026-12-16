@@ -37,6 +37,29 @@ Describe 'PowerShell files parse' {
     }
 }
 
+Describe 'Module exports' {
+    # A function a module defines but does not export works in its own tests (they run in the module) and
+    # fails only when a script calls it: install.ps1 called Get-CollectorFolderPath that way once.
+    It 'every module function the scripts in src call is exported' {
+        $parse = { param($f) $e = $null; [Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e) }
+        $hidden = @{}
+        foreach ($m in Get-ChildItem (Join-Path $script:Repo 'src\scripts') -Filter *.psm1) {
+            $exported = @((Import-Module $m.FullName -Force -PassThru -DisableNameChecking).ExportedFunctions.Keys)
+            foreach ($fn in (& $parse $m.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Parent -isnot [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+                if ($exported -notcontains $fn.Name) { $hidden[$fn.Name] = $m.Name }
+            }
+        }
+        $calls = foreach ($s in Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Include *.ps1 -File) {
+            $defined = @((& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+            foreach ($c in (& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
+                $n = $c.GetCommandName()
+                if ($n -and $hidden.ContainsKey($n) -and $defined -notcontains $n) { "$($s.Name) calls $n, which $($hidden[$n]) does not export" }
+            }
+        }
+        @($calls | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Documentation links' {
     It '<Name>: every relative link and anchor resolves' -TestCases $script:MdFiles {
         param($Path, $Name)
@@ -221,6 +244,8 @@ Describe 'Install options survive upgrade and repair' {
             CaCertificate = 'restored from the installed copy (special case)'; Local = 'restored from the manifest mode'
             FrameCapture = 'restored from the recorded choice (frameCaptureChoice, Get-FrameCaptureChoice)'
             HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'
+            CollectorDir = 'this run: the package source; an upgrade without it re-verifies the installed collector in place'
+            AllowUntrustedCollector = 'consent for this run only (the installed collector keeps the trust recorded in settings.collector)'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value

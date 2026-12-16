@@ -15,6 +15,7 @@
 - [Local install: InfluxDB and Grafana on the PC](#local-install-influxdb-and-grafana-on-the-pc)
 - [What the installer does](#what-the-installer-does)
 - [Modes, parameters and exit codes](#modes-parameters-and-exit-codes)
+- [2.0 pre-release: the collector](#20-pre-release-the-collector)
 - [Upgrade, repair and rollback](#upgrade-repair-and-rollback)
 - [Moving an older install (legacy `telegraf` service)](#moving-an-older-install-legacy-telegraf-service)
 - [Credential rotation](#credential-rotation)
@@ -595,12 +596,72 @@ Other useful parameters:
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
+| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin ([details](#20-pre-release-the-collector)). |
+| `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
+| `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
 the credentials, `4` install failed and was rolled back, `5` install failed and the rollback was
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `1` anything else.
+
+## 2.0 pre-release: the collector
+
+`2.0-beta` can run the project's own [collector](data-model.md#the-collector) instead of the 1.x
+HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, it is not code-signed
+yet, and the wizard does not offer it yet.
+
+The collector arrives as a package: a self-contained Windows x64 build with a manifest listing
+every file and its SHA-256. Take the `wtf-collector-*.zip` of a `2.0-beta` CI run (the **App build
+and tests (.NET)** job's `wtf-collector` artifact), or build it from the checkout:
+
+```powershell
+.\tools\Build-Collector.ps1      # writes output\collector\wtf-collector-<version>-<commit>.zip (+ .sha256)
+```
+
+Install it like any install (elevated, in the setup folder); this example upgrades an existing
+1.x install:
+
+```powershell
+.\install.ps1 -Upgrade -SensorSource lhm -CollectorDir <unzipped package folder> -AllowUntrustedCollector
+```
+
+`-SensorSource` is `lhm` (LibreHardwareMonitor) or `hwinfo` (HWiNFO's shared memory, the data
+source the 1.x plugin uses). `-CollectorDir` names the unzipped package. The installer accepts it
+only when it is both intact and trusted:
+
+- **Intact:** the manifest is well formed (relative file names inside the package only, each listed
+  once, `Wtf.Collector.exe` as the program), every listed file has its recorded size and SHA-256,
+  and the folder holds nothing else and no links or junctions.
+- **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
+  SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
+  (`collector.pinned`), or the package is a single-file build whose `Wtf.Collector.exe` and every
+  other program file in it carry a valid Authenticode signature by the publisher configured there
+  (a package listing `*.runtimeconfig.json` or `*.deps.json` is never accepted as signed), or you
+  pass `-AllowUntrustedCollector`.
+  Nothing is pinned or signed yet, so every package, including the CI artifact, currently needs
+  `-AllowUntrustedCollector`: the installer prints a warning and records the opt-in and the
+  package's trust (`untrusted`) in the manifest.
+
+A package that is not accepted stops the install before anything is touched (exit `2`). An accepted
+package is copied, file by file as its manifest lists them, into a new administrators-only folder
+in `C:\Program Files\wintelefluxana`, and checked again there; that checked copy is what is moved
+into place. From there it is the normal transaction: the collector lands in an admin-only
+`C:\Program Files\wintelefluxana\telegraf\collector`, the 1.x plugin is removed, and any failure
+rolls back: a collector this run added is removed, one it replaced is put back, and after a failed
+switch from 1.x the 1.x plugin returns. The choice is recorded in the manifest, so a plain
+`-Upgrade` keeps collector mode and the installed collector, which must still match the manifest's
+recorded SHA-256; a failed plain upgrade leaves that collector as it was. If an install is
+interrupted (power loss, closed window) after it moved the previous collector aside, the next run
+puts that copy back, or deletes it once the new one is the recorded one; it never deletes the only
+working copy, and refuses (exit `2`) when neither copy can be shown to work. `-GenerateOnly` and
+`-Validate` do not resolve the package. With `-SensorSource lhm` the HWiNFO preflight and
+auto-start are skipped. [Security](security.md#the-20-collector-package) has the details.
+
+Two things change for the user: lines arrive about every ten seconds (the collection interval)
+instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
+item does not apply yet — it watches the 1.x plugin's alias ([details](data-model.md#the-collector)).
 
 ## Upgrade, repair and rollback
 

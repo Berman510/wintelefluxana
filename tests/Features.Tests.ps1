@@ -621,6 +621,54 @@ Describe 'Generated Telegraf config: optional inputs never stop the agent' {
     }
 }
 
+Describe 'Generated Telegraf config: 2.0 collector mode (-SensorSource)' {
+    BeforeAll {
+        $script:c20Dir = New-TestDirectory
+        function Get-C20Config([hashtable]$Extra = @{}) {
+            $out = Join-Path $script:c20Dir ("t-" + [guid]::NewGuid().ToString('N') + '.conf')
+            $a = @{ ProfilePath = (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'); OutFile = $out; InfluxUrl = 'http://127.0.0.1:9'
+                InstallDir = $script:c20Dir; DataDir = $script:c20Dir; SkipEventLog = $true; NoConfigWatch = $true } + $Extra
+            & (Join-Path $Repo 'src\scripts\New-TelegrafConfig.ps1') @a 6>$null | Out-Null
+            [IO.File]::ReadAllText($out)
+        }
+    }
+    It 'runs the 2.0 collector as an execd input: alias "wtf", signal = "STDIN", source and profile-out on the command line' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        $block = [regex]::Match($body, '(?s)\[\[inputs\.execd\]\].*?(?=\r?\n\[\[|\z)').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Match 'alias = "wtf"'
+        $block | Should -Match 'signal = "STDIN"'
+        $block | Should -Match 'Wtf\.Collector\.exe", "run", "--source", "lhm", "--profile-out"'
+        $body | Should -Not -Match 'hwinfo-telegraf-plugin'      # the 1.x plugin is replaced, not added
+        $body | Should -Not -Match 'alias = "hwinfo"'
+        $body | Should -Not -Match 'poll_interval'
+    }
+    It '-SensorSource hwinfo selects the HWiNFO shared-memory source' {
+        (Get-C20Config @{ SensorSource = 'hwinfo' }) | Should -Match '"--source", "hwinfo"'
+    }
+    It 'gathers at the agent interval: buffer sized for one gather per interval, far below the 1 s plugin rate' {
+        $limit1x = [int][regex]::Match((Get-C20Config), 'metric_buffer_limit = (\d+)').Groups[1].Value
+        $limit20 = [int][regex]::Match((Get-C20Config @{ SensorSource = 'lhm' }), 'metric_buffer_limit = (\d+)').Groups[1].Value
+        $limit20 | Should -BeLessThan $limit1x
+    }
+    It 'skips the 1.x PCIe link-recovery classifier and says why (it reads the hwinfo measurement)' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        $body | Should -Not -Match 'processors\.starlark'
+        $body | Should -Match 'pcie_health\.star reads'
+        # ...while the same profile in 1.x mode does get it (the fixture GPU has a Recovery Count).
+        (Get-C20Config) | Should -Match 'processors\.starlark'
+    }
+    It 'defaults the collector under InstallDir\collector and the profile under DataDir' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        # TOML strings escape backslashes, so the config shows \\ where the path has \.
+        # (-replace replacement strings are literal except $: '\\' here means two backslashes.)
+        $exe = (Join-Path $script:c20Dir 'collector\Wtf.Collector.exe') -replace '\\', '\\'
+        $profilePath = (Join-Path $script:c20Dir 'collector-profile.json') -replace '\\', '\\'
+        $body | Should -Match ([regex]::Escape($exe))
+        $body | Should -Match ([regex]::Escape($profilePath))
+    }
+}
+
 Describe 'Event log backfill (events logged while Telegraf was not running)' {
     BeforeAll {
         Import-Module (Join-Path $Repo 'src\scripts\EventLog.psm1') -Force

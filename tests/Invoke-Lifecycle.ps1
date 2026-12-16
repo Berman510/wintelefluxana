@@ -16,6 +16,13 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 5. uninstall: service, program folder, tray and manifest gone; frame capture and reports kept on request,
    recorded, taken over by a new install, and removed by running the uninstaller again;
 6. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
+7. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built): a
+   package the installer does not accept, or an unpinned unsigned one without -AllowUntrustedCollector,
+   is refused before anything is touched; a failed upgrade to the collector brings the 1.x plugin back;
+   -Upgrade -SensorSource lhm -CollectorDir -AllowUntrustedCollector replaces the 1.x plugin with the
+   collector (recorded as untrusted), which runs under execd and its health lines reach InfluxDB; a
+   plain -Upgrade keeps collector mode (the manifest records the choice); failed upgrades keep a reused
+   collector and put a replaced one back; a run killed after moving the collector aside is recovered.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -24,7 +31,7 @@ Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a 
 under C:\Program Files\wintelefluxana.
 #>
 [CmdletBinding()]
-param([switch]$AllowOnThisMachine, [string]$ResultPath)
+param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage)
 $ErrorActionPreference = 'Stop'
 # Scope-wide: an error outside the test steps still shows up as a CI annotation.
 trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
@@ -615,6 +622,160 @@ try {
             Assert ($rec.source -eq (Join-Path $onPath 'PresentMon.exe') -and $rec.sha256 -eq (Get-FileHash $pmExe).Hash) "record: $($rec | ConvertTo-Json -Compress)"
         } finally { $env:PATH = $oldPath }
         'stayed off; on again from the copy on PATH (recorded as its source)'
+    }
+    if ($CollectorPackage) {
+        # ---- 2.0 pre-release: the collector (-SensorSource), on the real 1.x install above ----
+        # The CI package is a development build: neither pinned in dependencies.json nor signed, so it installs only
+        # with -AllowUntrustedCollector. A second package that differs only in its manifest shows which one is in place.
+        $ProgressPreference = 'SilentlyContinue'      # Expand-Archive is many times slower with the progress bar in 5.1
+        $pkg = Join-Path $work 'collector-pkg'
+        Expand-Archive -LiteralPath $CollectorPackage -DestinationPath $pkg
+        $pkg2 = Join-Path $work 'collector-pkg2'
+        Copy-Item -LiteralPath $pkg -Destination $pkg2 -Recurse
+        $m2 = Join-Path $pkg2 'collector-manifest.json'
+        [IO.File]::WriteAllText($m2, ([IO.File]::ReadAllText($m2) -replace '"commit": "([^"]*)"', '"commit": "$1-lc2"'), (New-Object Text.UTF8Encoding $false))
+        $pkgSha = (Get-FileHash -LiteralPath (Join-Path $pkg 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower()
+        $cdir = Join-Path $installDir 'collector'
+        $installRoot = Split-Path -Parent $installDir
+        $c20 = @('-NonInteractive', '-ProfilePath', $profilePath, '-SkipVerify')
+        # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
+        # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
+        $withWeakFile = {
+            param([string[]]$Arguments)
+            $weak = Join-Path $dataDir 'logs\lifecycle-weak.txt'
+            Set-Content -LiteralPath $weak -Value 'x'
+            & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
+            try { Invoke-Installer $Arguments -ExpectExit 4 } finally { Remove-Item -LiteralPath $weak -Force }
+        }
+        $noLeftovers = {
+            Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'
+            Assert (-not @(Get-ChildItem -LiteralPath $installRoot -Directory -Filter 'collector.staging-*' -ErrorAction SilentlyContinue).Count) 'a collector staging folder was left behind'
+        }
+        Test-Step '2.0: a collector package the installer does not accept is refused before anything is touched' {
+            $bad = Join-Path $work 'collector-bad'
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'collector-manifest.json') -Value '{"schemaVersion":1,"name":"wtf-collector"}'
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $bad, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-bad')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'the refused package stopped the service'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'the refused package changed the manifest'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
+            'refused before anything was touched: exit 2, service still running, manifest and plugin unchanged'
+        }
+        Test-Step '2.0: an intact package that is neither pinned nor signed is refused without -AllowUntrustedCollector' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-untrusted')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'the refused package stopped the service'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'the refused package changed the manifest'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
+            Assert (-not (Test-Path $cdir)) 'the refused package was installed'
+            & $noLeftovers
+            'exit 2: not pinned, not signed, no opt-in; nothing changed'
+        }
+        Test-Step '2.0: a failed upgrade to the collector rolls back: the 1.x plugin comes back, the new collector folder goes' {
+            $plugHash = (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash; $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert ((Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) -and (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash -eq $plugHash) 'the rollback did not put the 1.x plugin back'
+            Assert (-not (Test-Path $cdir)) 'the rollback left the collector folder this install created'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'exit 4; plugin restored, collector folder removed, manifest unchanged, running'
+        }
+        Test-Step '2.0: -Upgrade -SensorSource lhm -AllowUntrustedCollector replaces the 1.x plugin with the collector, which runs under execd and delivers its health lines' {
+            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20')) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the collector upgrade'
+            Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'the collector is not installed'
+            & $noLeftovers
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'the 1.x plugin is still installed'
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the installed collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            $trust = @(Find-ServiceTrustProblem -Path $cdir | Where-Object { $_.Scope -eq 'tree' })
+            Assert (-not $trust.Count) "the collector is not admin-only: $(($trust | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')"
+            # TOML strings escape backslashes, so the config shows \\ where the path has \.
+            # (-replace replacement strings are literal except $: '\\' here means two backslashes.)
+            $exe = (Join-Path $cdir 'Wtf.Collector.exe') -replace '\\', '\\'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'the config does not run the collector as execd'
+            Assert ($cfg -match [regex]::Escape($exe)) 'the config does not point at the installed collector'
+            Assert ($cfg -match 'alias = "wtf"') 'the execd input does not carry the alias the delivery check queries'
+            Assert ($cfg -notmatch 'hwinfo-telegraf-plugin') 'the config still mentions the 1.x plugin'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.sensorSource -eq 'lhm') "manifest records sensorSource '$($m.settings.sensorSource)'"
+            $pkgInfo = Read-CollectorManifest -Path $pkg
+            $wantDep = "$($pkgInfo.version)+$($pkgInfo.commit)"
+            $gotDep = $m.dependencies.'wtf-collector'
+            Assert ($gotDep -eq $wantDep) "the manifest records $gotDep for the collector, expected $wantDep"
+            Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "the manifest records the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
+            Assert ($m.settings.allowUntrustedCollector -eq $true) 'the manifest does not record the -AllowUntrustedCollector opt-in'
+            Assert (@($m.managedFiles) -contains $cdir) 'the collector folder is not a managed file'
+            # The collector really runs under the service: its health lines reach InfluxDB. A runner
+            # without sensor drivers still reports health (the open failure is recorded, not fatal).
+            $deadline = (Get-Date).AddSeconds(150); $n = 0
+            while ((Get-Date) -lt $deadline -and -not $n) {
+                Start-Sleep -Seconds 5
+                $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query 'SELECT count("readings") FROM "wtf_collector_health" WHERE "source" = ''lhm'''
+                $n = if ($r.series) { $r.series[0].values[0][1] } else { 0 }
+            }
+            Assert ($n -gt 0) 'no collector health lines in InfluxDB within 150 s'
+            "the 1.x plugin is gone; the collector (recorded as untrusted) runs under execd and delivered $n health points"
+        }
+        Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
+            Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'a plain upgrade lost the collector'
+            Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "a plain upgrade recorded the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
+            Assert ($m.settings.allowUntrustedCollector -eq $false) 'the opt-in was carried over to a run that did not give it'
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'a plain upgrade brought the 1.x plugin back'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'a plain upgrade did not keep the execd config'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the plain upgrade'
+            'the manifest choice survives: collector mode kept, plugin gone, service running'
+        }
+        Test-Step '2.0: a failed plain -Upgrade keeps the collector it reused (the rollback deletes nothing it did not create)' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the reused collector is not intact after the rollback: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback replaced the reused collector'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'exit 4; the reused collector is still in place and intact; running'
+        }
+        Test-Step '2.0: a failed upgrade that replaces the collector puts the previous one back' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback did not put the previous collector back'
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the restored collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'exit 4; the previous collector is back and intact; running'
+        }
+        Test-Step '2.0: an install killed after moving the collector aside is recovered by the next run (the moved-aside copy is put back, not deleted)' {
+            # The state a run killed between its two moves leaves: collector.previous holds the working copy, collector a
+            # partial one. Made by hand with the service stopped (its collector process holds files in the folder).
+            Stop-Service -Name $svc -Force
+            [IO.Directory]::Move($cdir, "$cdir.previous")
+            New-Item -ItemType Directory -Path $cdir | Out-Null
+            Copy-Item -LiteralPath (Join-Path "$cdir.previous" 'Wtf.Collector.exe') -Destination $cdir
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-recover')) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the recovered collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the recovered collector is not the recorded one'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the recovery'
+            & $noLeftovers
+            'the partial copy was replaced by the one moved aside; running'
+        }
+    } else {
+        Write-Host 'The 2.0 collector steps did not run: pass -CollectorPackage with a wtf-collector-*.zip.'
     }
     $uninstall = {
         param([string[]]$Arguments = @(), [string]$Log)
