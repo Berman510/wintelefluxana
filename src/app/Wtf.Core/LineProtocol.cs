@@ -76,25 +76,45 @@ public static class LineProtocol
         return tags.Where(t => t.Value.Length > 0).ToList();
     }
 
+    /// <summary>The earliest and latest times line protocol can carry (signed 64-bit nanoseconds
+    /// since 1970, 1677-09-21 to 2262-04-11).</summary>
+    public static readonly DateTimeOffset MinTime = DateTimeOffset.UnixEpoch.AddTicks(-(long.MaxValue - 1) / 100);
+
+    /// <inheritdoc cref="MinTime"/>
+    public static readonly DateTimeOffset MaxTime = DateTimeOffset.UnixEpoch.AddTicks((long.MaxValue - 1) / 100);
+
     /// <summary>One line of line protocol, or null when the reading has nothing to store: no value, a
-    /// value that is not a finite number, or a text reading. <paramref name="timestamp"/> is written in
-    /// nanoseconds; without it the server (or Telegraf) stamps the line.</summary>
+    /// value that is not a finite number, or a text reading (its tags are checked all the same). <paramref name="timestamp"/> is written in
+    /// nanoseconds; without it the server (or Telegraf) stamps the line. Every tag is written so that
+    /// it parses back to exactly the reading's tag (<see cref="Escape"/>); a tag that cannot be written
+    /// that way is refused, not altered, so two readings can never be stored as one series.</summary>
+    /// <exception cref="InvalidOperationException">A tag the line cannot carry unchanged, or a mapper tag that overwrites the schema.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timestamp"/> is outside <see cref="MinTime"/>..<see cref="MaxTime"/>.</exception>
     public static string? Format(CanonicalReading reading, DateTimeOffset? timestamp = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
-        if (reading.Value is not double value || !double.IsFinite(value) || reading.Unit == CanonicalUnit.Text)
-        {
-            return null;
-        }
 
+        // Tags first, even for a reading with nothing to store now: a series whose tags cannot be
+        // written is refused whether or not it has a value this poll, so it never enters the profile
+        // as a series that could not be stored.
         var sb = new StringBuilder(160);
         sb.Append(Measurement);
         foreach (var (key, tagValue) in Tags(reading))
         {
             sb.Append(',');
-            Escape(sb, key);
+            Escape(sb, key, reading);
             sb.Append('=');
-            Escape(sb, tagValue);
+            Escape(sb, tagValue, reading);
+        }
+
+        if (reading.Value is not double value || !double.IsFinite(value) || reading.Unit == CanonicalUnit.Text)
+        {
+            return null;
+        }
+
+        if (timestamp is { } at && (at < MinTime || at > MaxTime))
+        {
+            throw new ArgumentOutOfRangeException(nameof(timestamp), at, $"Line protocol carries times from {MinTime:O} to {MaxTime:O}.");
         }
 
         sb.Append(' ').Append(Field).Append('=').Append(value.ToString("R", CultureInfo.InvariantCulture));
@@ -107,33 +127,33 @@ public static class LineProtocol
         return sb.ToString();
     }
 
-    /// <summary>Escapes a tag key or value: comma, equals sign and space take a backslash. Line breaks
-    /// cannot be escaped in line protocol and become escaped spaces; a trailing backslash would escape
-    /// the separator after it, so it becomes a slash (no sensor name needs one).</summary>
-    static void Escape(StringBuilder sb, string s)
+    /// <summary>Writes a tag key or value so that it parses back unchanged. The pinned Telegraf's
+    /// parser (checked on 1.40.4, the same rule as InfluxDB's) turns a backslash before a comma, equals
+    /// sign or space into that character and keeps every other backslash as it is: so those three take
+    /// a backslash and nothing else is escaped (<c>a\b</c> is written as is; <c>a\,b</c> becomes
+    /// <c>a\\,b</c>). Control characters (line breaks end the line, a tab is a separator) and a
+    /// trailing backslash (it would escape the separator after it) cannot be carried; such a tag is
+    /// refused with the reason rather than altered.</summary>
+    static void Escape(StringBuilder sb, string s, CanonicalReading reading)
     {
-        for (var i = 0; i < s.Length; i++)
+        foreach (var c in s)
         {
-            var c = s[i];
-            switch (c)
+            if (char.IsControl(c))
             {
-                case ',':
-                case '=':
-                case ' ':
-                    sb.Append('\\').Append(c);
-                    break;
-                case '\r':
-                case '\n':
-                case '\t':
-                    sb.Append("\\ ");
-                    break;
-                case '\\' when i == s.Length - 1:
-                    sb.Append('/');
-                    break;
-                default:
-                    sb.Append(c);
-                    break;
+                throw new InvalidOperationException($"Reading '{reading.SourceSensorName}' / '{reading.SourceReadingName}' has a tag with a control character (U+{(int)c:X4}), which line protocol cannot carry; it is not written.");
             }
+
+            if (c is ',' or '=' or ' ')
+            {
+                sb.Append('\\');
+            }
+
+            sb.Append(c);
+        }
+
+        if (s.EndsWith('\\'))
+        {
+            throw new InvalidOperationException($"Reading '{reading.SourceSensorName}' / '{reading.SourceReadingName}' has a tag ending in a backslash ('{s}'), which line protocol cannot carry; it is not written.");
         }
     }
 }

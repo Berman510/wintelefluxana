@@ -10,22 +10,27 @@ namespace Wtf.Tray;
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly NotifyIcon _trayIcon;
+    private readonly Icon _icon;
+    private readonly ContextMenuStrip _menu;
+    private readonly Font _font = new("Segoe UI", 9f);
+    private readonly Font _bold = new("Segoe UI", 9f, FontStyle.Bold);
 
     public TrayApplicationContext()
     {
+        _icon = Brand.CreateIcon(32);
         _trayIcon = new NotifyIcon
         {
-            Icon = Brand.CreateIcon(32),
+            Icon = _icon,
             Text = "wintelefluxana 2.0 (prototype)",
             Visible = true,
         };
 
-        var menu = new ContextMenuStrip { Font = new Font("Segoe UI", 9f) };
+        var menu = _menu = new ContextMenuStrip { Font = _font };
 
         var status = new ToolStripMenuItem("wintelefluxana — 2.0 prototype, not collecting")
         {
             Enabled = false,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Font = _bold,
         };
         menu.Items.Add(status);
         menu.Items.Add(new ToolStripSeparator());
@@ -70,6 +75,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _menu.Dispose();
+        _icon.Dispose();
+        _font.Dispose();
+        _bold.Dispose();
         base.ExitThreadCore();
     }
 }

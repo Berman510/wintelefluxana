@@ -27,8 +27,13 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 | `source` | `lhm`, `hwinfo` | Which source measured it. |
 | instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
-Tags are written sorted by key, and empty tags are left out. `Wtf.Core.LineProtocol` is the code;
-its tests check the reference machine's readings from both sources.
+Tags are written sorted by key, and empty tags are left out. A comma, equals sign or space in a tag
+takes a backslash; nothing else is escaped, because Telegraf keeps every other backslash as it is
+(checked on the pinned 1.40.4: `a\b` doubled would be stored as `a\\b`). A tag that line protocol
+cannot carry unchanged (a control character, a trailing backslash) is not altered into another
+series: that reading is not written, and the log says why. Times are in nanoseconds, 1677 to 2262.
+`Wtf.Core.LineProtocol` is the code; its tests parse the reference machine's readings from both
+sources, and every escaping case, with the pinned Telegraf and compare what it holds.
 
 ## Why this shape
 
@@ -64,22 +69,34 @@ across components (the transition dashboards, alerts) gets harder.
 
 `Wtf.Collector run --source lhm|hwinfo` is a Telegraf `execd` input with `signal = "STDIN"`:
 each line Telegraf writes to it asks for one gather. A gather reads every sensor of the PC's source, maps the
-readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line, all
-stamped with the gather time; Telegraf adds `host`. Errors go to standard error, which Telegraf
-logs, each once per run; a hardware item that fails is reported and skipped, never the end of the
-run. It ends when Telegraf closes its input.
+readings, and writes one `wtf_sensor` line per reading and one `wtf_collector_health` line; Telegraf
+adds `host`. A `wtf_sensor` line is stamped with when its value was observed: LHM's at the gather (it
+reads the hardware then), HWiNFO's with the poll time of HWiNFO's table. HWiNFO stamps its table in whole
+seconds, so polled faster than it updates, a gather often finds the table it already wrote: that
+writes no `wtf_sensor` lines and is not an error. A table older than the last one written, or more than
+2 s ahead of the clock, is not written either (the log says why); when the clock is set back, writing
+continues from the new time. The health line is stamped with the gather time. Errors go to standard
+error, which Telegraf logs: each once, then at most once an hour while it persists. A hardware item
+that fails is reported and skipped, never the end of the run. It ends when Telegraf closes its input.
 
 ```text
-wtf_collector_health,source=lhm readings=452i,errors=0i,poll_ms=309 <time>
+wtf_collector_health,source=lhm readings=452i,written=452i,errors=0i,poll_ms=309,state="ok" <time>
 ```
 
-`readings` is what the source reported, `errors` the hardware errors of that gather, `poll_ms` how
-long it took (on the reference machine about 300 ms with LHM after the first gathers, slow hardware
-buses dominating it; about 10 ms with HWiNFO, which polls the hardware itself).
+`readings` is what the source reported, `written` the `wtf_sensor` lines that gather wrote for it,
+`errors` the errors of that gather (the source's own, plus readings it reported that were not
+written: one of several sharing an identity, or a tag line protocol cannot carry), `poll_ms` how long it took (on the reference machine
+about 300 ms with LHM after the first gathers, slow hardware buses dominating it; about 3 ms with
+HWiNFO, which polls the hardware itself). `state` is `ok` (written), `repeated` (the same table as the
+last gather), `out_of_order`, `future`, `failed` (no readings, errors logged) or `empty`.
 
-**HWiNFO** is read from its shared memory (Settings > "Shared Memory Support"), copied in one piece
-while holding HWiNFO's mutex, every offset checked against the block. No lines are written, and the
-reason goes to the log once, when the block is missing, marked DEAD (HWiNFO closed, or the free
+**HWiNFO** is read from its shared memory (Settings > "Shared Memory Support"): the header, then only
+the bytes its tables use, copied while holding HWiNFO's mutex and every offset checked against the
+copy. If HWiNFO holds the mutex for half a second, or ended while holding it (the table may be half
+written), that poll is skipped. If the mutex cannot be opened, the table is copied without it and
+taken only when two consecutive copies are identical. Layout versions 1 and 2 are read (2.1 checked);
+another version is refused with its number. No lines are written, and the reason goes to the log,
+when the block is missing, marked DEAD (HWiNFO closed, or the free
 version's 12-hour limit), or not updated for a minute (HWiNFO hung or paused): an old value written
 as current would draw a flat line where there should be a gap. A sensor can list two different
 readings under one name (an NVIDIA GPU's `GPU Core (NVVDD) Output Power`, a WireView's fault
@@ -88,7 +105,11 @@ keeps the key, continuing its 1.x series, and each other gets `hwinfoReading=<id
 
 With `--profile-out <file>` the collector also writes the PC's **2.0 profile**: every reading it
 writes (key, component, sensor, reading, unit, source, tags, and the source's own names), rewritten
-whole when the set changes. The dashboard generator reads it to decide which panels and lines a PC
+whole when the set changes: to a new temporary file with an unpredictable name, flushed, then moved
+over the profile, so a failed write keeps the previous one. The path must be absolute with no link
+or junction in it, and when the collector runs as SYSTEM or elevated, its folder must be
+administrators-only (as the installer makes the data folder); otherwise the log says why and the
+profile is not written. The dashboard generator reads it to decide which panels and lines a PC
 gets, as it reads the 1.x hardware profile today.
 
 Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
@@ -113,15 +134,20 @@ so a time range across the upgrade has no gap.
   ```sql
   SELECT min("v") FROM
     (SELECT "value" AS "v" FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/
-       AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "rail" = '12v' AND "hwinfoReading" = ''),
+       AND "component" = 'board' AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "unit" = 'volt'
+       AND "rail" = '12v' AND "hwinfoReading" = ''),
     (SELECT "volt" AS "v" FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "sensorName" = '<board> (Nuvoton NCT6701D)' AND "readingName" = '+12V')
   WHERE $timeFilter GROUP BY time($__interval) fill(null)
   ```
 
   A 2.0 value is converted back into the 1.x unit (`("value" - offset) / factor`), so panels,
-  thresholds and legends stay as they were. `"hwinfoReading" = ''` leaves out a second reading
-  HWiNFO lists under the same name.
+  thresholds and legends stay as they were. Every identity tag is constrained (component, sensor,
+  reading, unit, the row's instance tags), so no other series is blended in; `"hwinfoReading" = ''`
+  leaves out a second reading HWiNFO lists under the same name. When two 1.x readings map to one 2.0
+  series (a reading HWiNFO renamed), that series is read once per query, not counted twice. A map is
+  checked before use (known fields, components and units, finite numbers, tag keys of letters,
+  digits and `_`, no 1.x reading twice); a map that fails is refused with the reasons.
 - **InfluxDB returns one series per measurement**, so the line comes back in two parts. Each
   query's panel joins them: a `joinByField` transformation (outer join on time, filtered to the
   query) and a `calculateField` that keeps each row's first value under the query's name. That

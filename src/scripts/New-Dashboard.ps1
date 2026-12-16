@@ -58,6 +58,8 @@ if ($TransitionMapPath) {
     if (-not $HostName) { throw '-TransitionMapPath needs -HostName: a transition map describes one PC' }
     $map = [IO.File]::ReadAllText($TransitionMapPath) | ConvertFrom-Json
     if ($map.schemaVersion -ne 1) { throw "Unsupported transition map schema version '$($map.schemaVersion)' in $TransitionMapPath" }
+    $problems = @(Test-TransitionMap $map)
+    if ($problems.Count) { throw "The transition map $TransitionMapPath cannot be used: $(($problems | Select-Object -First 5) -join '; ')$(if ($problems.Count -gt 5) { "; and $($problems.Count - 5) more" })" }
     $kit.Transition = @($map.entries)
 }
 Initialize-DashboardKit @kit

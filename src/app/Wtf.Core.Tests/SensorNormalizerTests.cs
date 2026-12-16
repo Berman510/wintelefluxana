@@ -103,4 +103,11 @@ public class SensorNormalizerTests
     [InlineData("CPU [#12]: Threadripper", 12)]
     public void TryExtractBracketIndex(string name, int expected) =>
         Assert.Equal(expected, SensorNormalizer.TryExtractBracketIndex(name));
+
+    [Fact]
+    public void A_number_too_large_to_fit_degrades_to_no_index_instead_of_throwing()
+    {
+        Assert.Null(SensorNormalizer.TryExtractCoreIndex("Core 99999999999999 Usage"));
+        Assert.Null(SensorNormalizer.TryExtractBracketIndex("dGPU [#99999999999999]: NVIDIA GeForce RTX 5090"));
+    }
 }

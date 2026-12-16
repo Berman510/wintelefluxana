@@ -13,7 +13,6 @@ internal sealed class WizardForm : Form
     public const int StepCount = 6;
 
     private const int LeftMargin = 28;   // content is positioned explicitly; no container padding
-    private const int RowHeight = 56;
     private const int RowGap = 8;
 
     private static readonly string[] StepTitles =
@@ -123,7 +122,9 @@ internal sealed class WizardForm : Form
         _body.ResumeLayout();
     }
 
-    private int RowWidth => Math.Max(320, _body.ClientSize.Width - 2 * LeftMargin);
+    // Leaves room for the scroll bar a long step gets: rows are laid out before it appears, and a row
+    // wrapped for the wider body would be cut at its right edge once it does.
+    private int RowWidth => Math.Max(320, _body.ClientSize.Width - (_body.VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth) - 2 * LeftMargin);
 
     private Label Heading(string text) => new()
     {
@@ -144,11 +145,19 @@ internal sealed class WizardForm : Form
         Location = new Point(LeftMargin, y),
     };
 
+    /// <summary>Where content starts under the step's heading (the last control added): measured, so
+    /// a heading that is taller at high display scaling does not overlap the rows.</summary>
+    private int BelowHeading()
+    {
+        var heading = _body.Controls[_body.Controls.Count - 1];
+        return heading.Top + heading.GetPreferredSize(Size.Empty).Height + 12;
+    }
+
     private void AddRow(ChoiceRow row, int y)
     {
         row.Location = new Point(LeftMargin, y);
-        row.Width = RowWidth;
-        row.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        row.LayoutFor(RowWidth);
+        row.Anchor = AnchorStyles.Top | AnchorStyles.Left;   // the dialog is fixed-size; the width already leaves room for the scroll bar
         _body.Controls.Add(row);
     }
 
@@ -168,13 +177,14 @@ internal sealed class WizardForm : Form
             AutoSize = true,
             Font = new Font("Segoe UI", 10.5f),
             ForeColor = Body,
-            Location = new Point(LeftMargin, 62),
         };
+        tagline.Top = title.Top + title.GetPreferredSize(Size.Empty).Height + 8;
+        tagline.Left = LeftMargin;
         var body = Paragraph(
             "This setup asks a few questions and installs everything needed to watch this PC's temperature, " +
             "clocks, power and gaming performance.\n\n" +
             "2.0 replaces the old script menus with these screens. This is a design prototype: it records your " +
-            "choices but makes no changes to this PC.", 104);
+            "choices but makes no changes to this PC.", tagline.Top + tagline.GetPreferredSize(Size.Empty).Height + 16);
         _body.Controls.AddRange([title, tagline, body]);
     }
 
@@ -187,7 +197,7 @@ internal sealed class WizardForm : Form
             ("remote", "Send to an existing InfluxDB server", "if you already run InfluxDB + Grafana elsewhere"),
             ("generate", "Only generate the files", "Telegraf config + dashboard; installs nothing (no admin needed)"),
         };
-        var y = 52;
+        var y = BelowHeading();
         foreach (var a in actions)
         {
             var row = new ChoiceRow(a.Title, a.Desc, multi: false, selected: a.Id == _action);
@@ -199,7 +209,7 @@ internal sealed class WizardForm : Form
             };
             _radioGroup.Add(row);
             AddRow(row, y);
-            y += RowHeight + RowGap;
+            y += row.Height + RowGap;
         }
 
         var note = Paragraph("An existing install also offers change, upgrade and repair here, pre-filled from its recorded settings.", y + 8, 9f);
@@ -211,13 +221,13 @@ internal sealed class WizardForm : Form
     {
         _body.Controls.Add(Heading("Options"));
         var shown = AllOptions.Where(o => _action != "generate" || o.Key is "presentmon" or "wireview" or "diskbuffer");
-        var y = 52;
+        var y = BelowHeading();
         foreach (var o in shown)
         {
             var row = new ChoiceRow(o.Title, o.Desc, multi: true, selected: _options[o.Key]);
             row.Changed += on => _options[o.Key] = on;
             AddRow(row, y);
-            y += RowHeight + RowGap;
+            y += row.Height + RowGap;
         }
 
         if (_action == "generate")
@@ -238,7 +248,7 @@ internal sealed class WizardForm : Form
             ("Small", "Small", "two rows: 800x480 / 1024x600 panels, tablets"),
             ("None", "None", "only the full dashboard"),
         };
-        var y = 52;
+        var y = BelowHeading();
         foreach (var s in shapes)
         {
             var row = new ChoiceRow(s.Title, s.Desc, multi: false, selected: s.Id == _caseDisplay);
@@ -250,7 +260,7 @@ internal sealed class WizardForm : Form
             };
             _radioGroup.Add(row);
             AddRow(row, y);
-            y += RowHeight + RowGap;
+            y += row.Height + RowGap;
         }
     }
 
@@ -274,14 +284,14 @@ internal sealed class WizardForm : Form
             ("Options", optionsText),
             ("Case display", _caseDisplay),
         };
-        var y = 56;
+        var y = BelowHeading();
         foreach (var (key, value) in rows)
         {
             var k = new Label { Text = key, AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = Ink, Location = new Point(LeftMargin, y) };
             var v = new Label { Text = value, AutoSize = true, MaximumSize = new Size(500, 0), Font = new Font("Segoe UI", 9.5f), ForeColor = Body, Location = new Point(LeftMargin + 130, y) };
             _body.Controls.Add(k);
             _body.Controls.Add(v);
-            y += Math.Max(30, v.PreferredHeight + 12);
+            y += Math.Max(k.PreferredHeight, v.GetPreferredSize(new Size(500, 0)).Height) + 12;
         }
     }
 

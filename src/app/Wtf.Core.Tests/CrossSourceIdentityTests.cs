@@ -63,7 +63,7 @@ public class CrossSourceIdentityTests
         var b = Hwinfo("CPU [#0]: AMD Ryzen 7 9850X3D", "Core 0 Clock (perf #2)", "clock", "MHz", 5400);
         Assert.Equal(a.MetricKey, b.MetricKey);
         // Tags appear in ordinal key order regardless of insertion order.
-        Assert.Equal("cpu|cpu_core_clock|coreIndex=0|cpuIndex=0", a.MetricKey);
+        Assert.Equal("Cpu|cpu|cpu_core_clock|Mhz|coreIndex=0|cpuIndex=0", a.MetricKey);
     }
 
     [Fact]
@@ -72,5 +72,45 @@ public class CrossSourceIdentityTests
         var c0 = Hwinfo("CPU [#0]: AMD Ryzen 7 9850X3D", "Core 0 Clock (perf #2)", "clock", "MHz", 5400);
         var c1 = Hwinfo("CPU [#0]: AMD Ryzen 7 9850X3D", "Core 1 Clock (perf #2)", "clock", "MHz", 5401);
         Assert.NotEqual(c0.MetricKey, c1.MetricKey);
+    }
+
+    [Fact]
+    public void Component_and_unit_are_part_of_the_identity()
+    {
+        static CanonicalReading Reading(ComponentKind component, CanonicalUnit unit) =>
+            new(component, "sensor", "temp", unit, SensorSource.Hwinfo, 1, "sensor", "temp",
+                new Dictionary<string, string?>(StringComparer.Ordinal));
+
+        // The same sensor and reading name on two components is two quantities, not one series.
+        Assert.NotEqual(Reading(ComponentKind.Gpu, CanonicalUnit.Celsius).MetricKey,
+            Reading(ComponentKind.Addon, CanonicalUnit.Celsius).MetricKey);
+
+        // The same quantity in two units is not one series either.
+        Assert.NotEqual(Reading(ComponentKind.Board, CanonicalUnit.Celsius).MetricKey,
+            Reading(ComponentKind.Board, CanonicalUnit.None).MetricKey);
+    }
+
+    [Fact]
+    public void A_delimiter_in_a_name_cannot_forge_a_part_boundary()
+    {
+        static CanonicalReading Reading(string sensor, string reading) =>
+            new(ComponentKind.Board, sensor, reading, CanonicalUnit.Celsius, SensorSource.Hwinfo, 1,
+                sensor, reading, new Dictionary<string, string?>(StringComparer.Ordinal));
+
+        Assert.NotEqual(Reading("a|b", "temp").MetricKey, Reading("a", "b|temp").MetricKey);
+        Assert.NotEqual(Reading("a\\|b", "temp").MetricKey, Reading("a", "\\b|temp").MetricKey);
+    }
+
+    [Fact]
+    public void An_equals_sign_in_a_tag_cannot_forge_a_tag_boundary()
+    {
+        static string Key(params (string Key, string? Value)[] tags) =>
+            new CanonicalReading(ComponentKind.Drive, "Drive", "temp", CanonicalUnit.Celsius, SensorSource.Lhm, 1, "", "",
+                tags.ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal)).MetricKey;
+
+        Assert.NotEqual(Key(("driveId", "a=b")), Key(("driveId=a", "b")));
+        Assert.NotEqual(Key(("driveId", "a|x=b")), Key(("driveId", "a"), ("x", "b")));
+        Assert.NotEqual(Key(("driveId", "a\\"), ("x", "b")), Key(("driveId", "a\\|x=b")));
+        Assert.Equal(Key(("driveId", "a"), ("x", "")), Key(("driveId", "a")));   // empty is absent, as in the stored line
     }
 }

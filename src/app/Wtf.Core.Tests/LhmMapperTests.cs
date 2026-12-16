@@ -29,6 +29,16 @@ public class LhmMapperTests
     }
 
     [Fact]
+    public void A_corrupted_index_in_an_lhm_cpu_name_degrades_to_no_index_instead_of_throwing()
+    {
+        var core = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/clock/1", "Clock", "Core #99999999999999 Clock", 5400);
+        Assert.Null(core.CoreIndex);
+
+        var logical = MapLhm("AMD Ryzen 7 9850X3D", "Cpu", "/amdcpu/0/cpu/0", "Load", "CPU Core #99999999999999", 50);
+        Assert.False(logical.Tags.ContainsKey("logicalIndex"));
+    }
+
+    [Fact]
     public void Lhm_has_no_unit_so_sensor_type_decides()
     {
         Assert.Equal(CanonicalUnit.Celsius, MapLhm("x", "Cpu", "/amdcpu/0/temperature/1", "Temperature", "CPU").Unit);
@@ -90,5 +100,37 @@ public class LhmMapperTests
         Assert.Equal(SensorSource.Lhm, r.Source);
         Assert.Equal("Nuvoton NCT6701D", r.SourceSensorName);
         Assert.Equal("Temperature #3", r.SourceReadingName);
+    }
+
+    [Fact]
+    public void Two_identical_gpus_get_distinct_indices()
+    {
+        // Two RTX 4090s: LHM tells them apart only by the instance number in their sensor ids.
+        var readings = new[]
+        {
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/0/temperature/1", "Temperature", "GPU Core", 45),
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/1/temperature/1", "Temperature", "GPU Core", 52),
+        };
+        var context = LhmContext.FromReadings(readings);
+        Assert.Equal(0, context.GpuIndex("NVIDIA GeForce RTX 4090", "/gpu-nvidia/0/temperature/1"));
+        Assert.Equal(1, context.GpuIndex("NVIDIA GeForce RTX 4090", "/gpu-nvidia/1/temperature/1"));
+        Assert.Null(context.GpuIndex("NVIDIA GeForce RTX 4090")); // ambiguous by name alone
+    }
+
+    [Fact]
+    public void Two_identical_gpus_keep_distinct_identities_and_both_survive_selection()
+    {
+        var readings = new[]
+        {
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/0/temperature/1", "Temperature", "GPU Core", 45),
+            new SensorReading("NVIDIA GeForce RTX 4090", "GpuNvidia", "/gpu-nvidia/1/temperature/1", "Temperature", "GPU Core", 52),
+        };
+        var context = LhmContext.FromReadings(readings);
+        var mapped = readings.Select(r => LhmMapper.ToCanonical(r, context)).ToList();
+        Assert.Equal(new[] { "gpu[0]", "gpu[1]" }, mapped.Select(r => r.Sensor).OrderBy(s => s, StringComparer.Ordinal));
+        Assert.NotEqual(mapped[0].MetricKey, mapped[1].MetricKey);
+        var selection = SourceSelection.Pick(mapped, SensorSource.Lhm);
+        Assert.Empty(selection.Collisions);
+        Assert.Equal(new double?[] { 45, 52 }, selection.Kept.Select(r => r.Value).OrderBy(v => v));
     }
 }
