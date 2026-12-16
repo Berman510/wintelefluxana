@@ -95,7 +95,7 @@ public static class SensorNormalizer
     public static int NormalizeCoreIndex(int index, bool oneBased) => oneBased ? index - 1 : index;
 
     /// <summary>Extract the first integer that follows a core label ("Core 0", "Core #1", "Core7").
-    /// Returns null when the name carries no core index.</summary>
+    /// Returns null when the name carries no core index, or when its number is too large to fit.</summary>
     public static int? TryExtractCoreIndex(string? name)
     {
         if (string.IsNullOrEmpty(name))
@@ -105,10 +105,11 @@ public static class SensorNormalizer
 
         var match = System.Text.RegularExpressions.Regex.Match(
             name, @"\bCore\s*#?\s*(\d+)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+        return match.Success && int.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, out var index) ? index : null;
     }
 
-    /// <summary>Extract a bracketed index such as "[#0]" or "[0]" (GPU, DIMM, CPU numbering).</summary>
+    /// <summary>Extract a bracketed index such as "[#0]" or "[0]" (GPU, DIMM, CPU numbering).
+    /// Returns null when there is none, or when its number is too large to fit.</summary>
     public static int? TryExtractBracketIndex(string? name)
     {
         if (string.IsNullOrEmpty(name))
@@ -117,6 +118,6 @@ public static class SensorNormalizer
         }
 
         var match = System.Text.RegularExpressions.Regex.Match(name, @"\[#?\s*(\d+)\s*\]");
-        return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+        return match.Success && int.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, out var index) ? index : null;
     }
 }
