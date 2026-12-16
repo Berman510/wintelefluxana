@@ -37,6 +37,29 @@ Describe 'PowerShell files parse' {
     }
 }
 
+Describe 'Module exports' {
+    # A function a module defines but does not export works in its own tests (they run in the module) and
+    # fails only when a script calls it: install.ps1 called Get-CollectorFolderPath that way once.
+    It 'every module function the scripts in src call is exported' {
+        $parse = { param($f) $e = $null; [Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e) }
+        $hidden = @{}
+        foreach ($m in Get-ChildItem (Join-Path $script:Repo 'src\scripts') -Filter *.psm1) {
+            $exported = @((Import-Module $m.FullName -Force -PassThru -DisableNameChecking).ExportedFunctions.Keys)
+            foreach ($fn in (& $parse $m.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Parent -isnot [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+                if ($exported -notcontains $fn.Name) { $hidden[$fn.Name] = $m.Name }
+            }
+        }
+        $calls = foreach ($s in Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Include *.ps1 -File) {
+            $defined = @((& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+            foreach ($c in (& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
+                $n = $c.GetCommandName()
+                if ($n -and $hidden.ContainsKey($n) -and $defined -notcontains $n) { "$($s.Name) calls $n, which $($hidden[$n]) does not export" }
+            }
+        }
+        @($calls | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Documentation links' {
     It '<Name>: every relative link and anchor resolves' -TestCases $script:MdFiles {
         param($Path, $Name)
