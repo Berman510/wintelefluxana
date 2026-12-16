@@ -23,7 +23,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 | WTFA-006 | P1 | open | #74 | Fresh LHM install without HWiNFO or `-ProfilePath`; verification against this instance |
 | WTFA-007 | P1 | open | #75 | Stable GPU/drive identity across enumeration changes; Arc/iGPU classification |
 | WTFA-008 | P1 | done | #75 | `MetricKey` ambiguous with `=`; selection must be order-independent |
-| WTFA-009 | P1 | open | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
+| WTFA-009 | P1 | done | #75 | Line protocol: lossy escapes (trailing backslash, control characters) can merge series; timestamp range; Telegraf parsing test |
 | WTFA-010 | P1 | open | #75 | Transition map validation and query constraints |
 | WTFA-011 | P1 | partial | #75 | Collector resilience: unbounded error set, LHM init recovery, health states |
 | WTFA-012 | P1 | open | #75 | Sensor normalization fixtures and unknown types |
@@ -55,6 +55,19 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 - Tests: `CrossSourceIdentityTests.An_equals_sign_in_a_tag_cannot_forge_a_tag_boundary`,
   `SourceSelectionTests.The_selection_does_not_depend_on_the_order_readings_come_in` (both fail on the
   previous code, checked). `examples/transition-map.json` unchanged (its consistency test passes). Unit 242/242.
+
+### WTFA-009 (done, fix/2.0-review)
+- Evidence that drove it (pinned Telegraf 1.40.4, influx parser): only `\,` `\=` `\ ` are unescaped; any
+  other backslash is kept, so the old doubling stored `a\b` as `a\\b`; a trailing backslash (even doubled)
+  and a tab fail the line; newlines end it. The old code also turned a trailing `\` into `/` and line
+  breaks into spaces (two names could become one series).
+- `LineProtocol.Escape` escapes only `,` `=` space and refuses control characters and a trailing backslash
+  (`InvalidOperationException`, reported by the loop, reading skipped). Timestamps bounded to
+  `MinTime..MaxTime` (1677..2262); out-of-range throws.
+- Tests: `Telegraf_parses_every_tag_back_unchanged` and `Telegraf_parses_every_reference_line` run the lines
+  through real Telegraf via an execd input (the collector's path; execd keeps ns timestamps, the file
+  input would round to seconds); they fail in CI if `WTF_TELEGRAF` is missing (the app job now downloads
+  the pinned Telegraf). Plus refusal and time-bound tests. Unit 250/250 with Telegraf.
 
 ### WTFA-011 (partial)
 - Done: `ErrorReporter` (bounded to 256 messages, oldest evicted; numbers masked; repeated at most hourly),

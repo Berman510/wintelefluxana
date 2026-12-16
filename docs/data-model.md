@@ -27,8 +27,13 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 | `source` | `lhm`, `hwinfo` | Which source measured it. |
 | instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
-Tags are written sorted by key, and empty tags are left out. `Wtf.Core.LineProtocol` is the code;
-its tests check the reference machine's readings from both sources.
+Tags are written sorted by key, and empty tags are left out. A comma, equals sign or space in a tag
+takes a backslash; nothing else is escaped, because Telegraf keeps every other backslash as it is
+(checked on the pinned 1.40.4: `a\b` doubled would be stored as `a\\b`). A tag that line protocol
+cannot carry unchanged (a control character, a trailing backslash) is not altered into another
+series: that reading is not written, and the log says why. Times are in nanoseconds, 1677 to 2262.
+`Wtf.Core.LineProtocol` is the code; its tests parse the reference machine's readings from both
+sources, and every escaping case, with the pinned Telegraf and compare what it holds.
 
 ## Why this shape
 

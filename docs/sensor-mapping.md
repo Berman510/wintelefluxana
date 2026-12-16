@@ -27,7 +27,7 @@ structure with its own sensor names; the rules below are what the mappers apply.
 - Tags constant across a sensor are stated once above its table (for example `cpuIndex=0`); the
   per-row column repeats only what differs.
 - A reading's identity across sources is its `MetricKey`: component, sensor, reading, unit and the
-  sorted non-empty tags (`CanonicalReading.MetricKey`), the `|` delimiter escaped. Readings with the
+  sorted non-empty tags (`CanonicalReading.MetricKey`), with `\`, `|` and `=` escaped. Readings with the
   same `MetricKey` are the same physical quantity whether LHM or HWiNFO reported them; readings that
   differ in component or unit are different quantities and never share a key. This document covers
   the HWiNFO side; `Wtf.Core.LhmMapper` resolves LHM readings onto the same keys.

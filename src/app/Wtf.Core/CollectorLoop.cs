@@ -116,9 +116,9 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
                     written[reading.Source] = written.GetValueOrDefault(reading.Source) + 1;
                 }
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
             {
-                errors.Report(error, ex.Message);
+                errors.Report(error, ex.Message);   // this reading is not written; the others are
             }
         }
 
