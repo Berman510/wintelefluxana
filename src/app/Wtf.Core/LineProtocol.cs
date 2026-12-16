@@ -107,9 +107,11 @@ public static class LineProtocol
         return sb.ToString();
     }
 
-    /// <summary>Escapes a tag key or value: comma, equals sign and space take a backslash. Line breaks
-    /// cannot be escaped in line protocol and become escaped spaces; a trailing backslash would escape
-    /// the separator after it, so it becomes a slash (no sensor name needs one).</summary>
+    /// <summary>Escapes a tag key or value: comma, equals sign and space take a backslash, and a
+    /// backslash itself is doubled (InfluxDB reads a lone one as escaping the character after it and
+    /// drops it, so <c>a\b</c> would be stored as <c>ab</c>). Line breaks cannot be escaped in line
+    /// protocol and become escaped spaces; a trailing backslash cannot end a tag value even escaped,
+    /// so it becomes a slash (no sensor name needs one).</summary>
     static void Escape(StringBuilder sb, string s)
     {
         for (var i = 0; i < s.Length; i++)
@@ -127,8 +129,15 @@ public static class LineProtocol
                 case '\t':
                     sb.Append("\\ ");
                     break;
-                case '\\' when i == s.Length - 1:
-                    sb.Append('/');
+                case '\\':
+                    if (i == s.Length - 1)
+                    {
+                        sb.Append('/'); // a trailing backslash cannot end a tag value, even escaped
+                    }
+                    else
+                    {
+                        sb.Append("\\\\"); // a literal backslash must be doubled
+                    }
                     break;
                 default:
                     sb.Append(c);

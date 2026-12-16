@@ -36,6 +36,21 @@ public class LineProtocolTests
             line);
     }
 
+    [Fact]
+    public void A_backslash_inside_a_tag_value_is_doubled()
+    {
+        // InfluxDB reads a lone backslash as escaping the character after it and drops it, so a\b
+        // would be stored as ab and collide with a sensor actually named ab. A literal backslash must
+        // be doubled; a trailing one still cannot end a tag value, so it stays a slash
+        // (Tag_values_are_escaped above).
+        var r = new CanonicalReading(ComponentKind.Network, "nic[local_area_connection_2]", "nic_rate", CanonicalUnit.BytesPerSecond, SensorSource.Lhm, 10,
+            "x", "y", new Dictionary<string, string?> { ["devicePath"] = "\\Device\\Ndis\\NIC", ["name"] = "a\\b" });
+        var line = LineProtocol.Format(r);
+
+        Assert.Contains("devicePath=\\\\Device\\\\Ndis\\\\NIC,", line);
+        Assert.Contains(",name=a\\\\b,", line);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(double.NaN)]
