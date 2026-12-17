@@ -5,9 +5,9 @@ Generated daily by `tools/traffic/traffic_stats.py` on the default branch (see i
 ## Collection
 
 - Collection started: 2026-12-12T20:58:01Z
-- Latest observation: 2026-12-16T15:36:59Z
-- Observations: 6
-- Traffic days recorded: 2026-11-28 to 2026-12-15; final up to 2026-12-14 (the last two days of each reading are provisional until a later reading)
+- Latest observation: 2026-12-17T11:13:59Z
+- Observations: 7
+- Traffic days recorded: 2026-11-28 to 2026-12-16; final up to 2026-12-15 (the last two days of each reading are provisional until a later reading)
 - Days without clone data: none
 - Days without view data: none
 
@@ -15,22 +15,22 @@ A day without data was never observed (a gap); a zero is stored only when GitHub
 
 ## Traffic
 
-Completed days only, up to 2026-12-14 (UTC). Each cell gives the days that had data.
+Completed days only, up to 2026-12-15 (UTC). Each cell gives the days that had data.
 
 | | Last 7 days | Last 30 days | All recorded days |
 |---|---|---|---|
-| Clones | 3770 (7/7 days) | 3770 (17/30 days) | 3770 (17 days) |
-| Sum of daily unique cloners (not unique people) | 678 (7/7 days) | 678 (17/30 days) | 678 (17 days) |
-| Views | 223 (7/7 days) | 223 (17/30 days) | 223 (17 days) |
-| Sum of daily unique visitors (not unique people) | 28 (7/7 days) | 28 (17/30 days) | 28 (17 days) |
+| Clones | 3777 (7/7 days) | 4158 (18/30 days) | 4158 (18 days) |
+| Sum of daily unique cloners (not unique people) | 679 (7/7 days) | 742 (18/30 days) | 742 (18 days) |
+| Views | 343 (7/7 days) | 344 (18/30 days) | 344 (18 days) |
+| Sum of daily unique visitors (not unique people) | 28 (7/7 days) | 29 (18/30 days) | 29 (18 days) |
 
-GitHub's own clones total for 2026-12-02 to 2026-12-15: 4158, with 572 unique (unique across those days, as GitHub counts them).
+GitHub's own clones total for 2026-12-03 to 2026-12-16: 4390, with 589 unique (unique across those days, as GitHub counts them).
 
-GitHub's own views total for 2026-12-02 to 2026-12-15: 344, with 19 unique (unique across those days, as GitHub counts them).
+GitHub's own views total for 2026-12-03 to 2026-12-16: 422, with 19 unique (unique across those days, as GitHub counts them).
 
 ## Repository
 
-As of 2026-12-16T15:36:59Z:
+As of 2026-12-17T11:13:59Z:
 
 - Stars: 0
 - Forks: 0
@@ -40,7 +40,7 @@ As of 2026-12-16T15:36:59Z:
 
 ## Release downloads
 
-Download counters as of 2026-12-16T15:36:59Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
+Download counters as of 2026-12-17T11:13:59Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
 
 | Release | Published | ZIP (versioned) | ZIP (generic) | get.ps1 | Checksums | SBOM | Other |
 |---|---|---|---|---|---|---|---|
@@ -59,21 +59,21 @@ Change over about the last week: not measured (no observation before the period)
 
 ## Our own automation
 
-Workflow runs in this repository on 7 completed day(s) up to 2026-12-14. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
+Workflow runs in this repository on 7 completed day(s) up to 2026-12-15. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
 
 | Workflow | Runs | Failed | Cancelled |
 |---|---|---|---|
-| CI | 210 | 36 | 25 |
-| Release | 125 | 2 | 0 |
-| Wiki | 52 | 0 | 0 |
+| CI | 196 | 28 | 26 |
+| Release | 103 | 0 | 0 |
 | Push on master | 50 | 0 | 0 |
+| Wiki | 45 | 0 | 0 |
+| Automatic Dependency Submission \(NuGet\) | 15 | 1 | 0 |
 | PR \#10 | 9 | 0 | 0 |
 | PR \#9 | 8 | 0 | 0 |
 | PR \#28 | 7 | 0 | 0 |
 | .github/workflows/ci.yml | 6 | 6 | 0 |
 | PR \#29 | 6 | 0 | 0 |
-| PR \#42 | 5 | 0 | 0 |
-| 54 other workflows | 100 | 0 | 0 |
+| 55 other workflows | 106 | 0 | 0 |
 
 ## Charts
 

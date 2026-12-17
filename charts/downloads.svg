@@ -6,28 +6,28 @@
 <text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="141.8" text-anchor="end" fill="#6b7280">138</text>
 <text x="58" y="73.6" text-anchor="end" fill="#6b7280">276</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,135.3 269.0,125.0 474.0,122.0"/>
-<circle cx="884.0" cy="122.0" r="2.5" fill="#2563eb"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,135.3 228.0,125.0 392.0,122.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="720.0,122.0 884.0,122.0"/>
 <text x="68" y="220" fill="#2563eb">bootstrap-script</text>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="64.0,92.9 269.0,77.0 474.0,69.6"/>
-<circle cx="884.0" cy="69.6" r="2.5" fill="#dc2626"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="64.0,92.9 228.0,77.0 392.0,69.6"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="720.0,69.6 884.0,69.6"/>
 <text x="188" y="220" fill="#dc2626">checksum</text>
-<polyline fill="none" stroke="#059669" stroke-width="1.5" points="64.0,139.8 269.0,130.4 474.0,127.9"/>
-<circle cx="884.0" cy="127.9" r="2.5" fill="#059669"/>
+<polyline fill="none" stroke="#059669" stroke-width="1.5" points="64.0,139.8 228.0,130.4 392.0,127.9"/>
+<polyline fill="none" stroke="#059669" stroke-width="1.5" points="720.0,127.9 884.0,127.9"/>
 <text x="252" y="220" fill="#059669">generic-zip</text>
-<circle cx="474.0" cy="203.0" r="2.5" fill="#d97706"/>
-<circle cx="884.0" cy="203.0" r="2.5" fill="#d97706"/>
+<circle cx="392.0" cy="203.0" r="2.5" fill="#d97706"/>
+<polyline fill="none" stroke="#d97706" stroke-width="1.5" points="720.0,203.0 884.0,203.0"/>
 <text x="337" y="220" fill="#d97706">other</text>
-<circle cx="474.0" cy="203.0" r="2.5" fill="#7c3aed"/>
-<circle cx="884.0" cy="203.0" r="2.5" fill="#7c3aed"/>
+<circle cx="392.0" cy="203.0" r="2.5" fill="#7c3aed"/>
+<polyline fill="none" stroke="#7c3aed" stroke-width="1.5" points="720.0,203.0 884.0,203.0"/>
 <text x="380" y="220" fill="#7c3aed">other-zip</text>
-<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="64.0,164.0 269.0,158.1 474.0,156.6"/>
-<circle cx="884.0" cy="156.6" r="2.5" fill="#0891b2"/>
+<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="64.0,164.0 228.0,158.1 392.0,156.6"/>
+<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="720.0,156.6 884.0,156.6"/>
 <text x="451" y="220" fill="#0891b2">sbom</text>
-<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="64.0,135.8 269.0,126.5 474.0,124.0"/>
-<circle cx="884.0" cy="124.0" r="2.5" fill="#4b5563"/>
+<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="64.0,135.8 228.0,126.5 392.0,124.0"/>
+<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="720.0,124.0 884.0,124.0"/>
 <text x="487" y="220" fill="#4b5563">versioned-zip</text>
 <text x="64" y="234" fill="#6b7280">2026-12-12</text>
-<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-16</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-17</text>
 <text x="64" y="250" fill="#6b7280">Downloads are not installations: one install fetches several assets; clients may be automated.</text>
 </svg>
