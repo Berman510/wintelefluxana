@@ -6,19 +6,19 @@
 <text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="141.8" text-anchor="end" fill="#6b7280">0.5</text>
 <text x="58" y="73.6" text-anchor="end" fill="#6b7280">1</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 200.7,206.0 337.3,206.0"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="610.7,206.0 747.3,206.0 884.0,206.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 181.1,206.0 298.3,206.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="532.6,206.0 649.7,206.0 766.9,206.0 884.0,206.0"/>
 <text x="68" y="220" fill="#2563eb">stars</text>
 <text x="64" y="234" fill="#6b7280">2026-12-12</text>
-<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-18</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-19</text>
 <text x="64" y="246" font-weight="bold">Forks</text>
 <rect x="64" y="252" width="820" height="150" fill="none" stroke="#d1d5db"/>
 <text x="58" y="406.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="337.8" text-anchor="end" fill="#6b7280">0.5</text>
 <text x="58" y="269.6" text-anchor="end" fill="#6b7280">1</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 200.7,402.0 337.3,402.0"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="610.7,402.0 747.3,402.0 884.0,402.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 181.1,402.0 298.3,402.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="532.6,402.0 649.7,402.0 766.9,402.0 884.0,402.0"/>
 <text x="68" y="416" fill="#2563eb">forks</text>
 <text x="64" y="430" fill="#6b7280">2026-12-12</text>
-<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-18</text>
+<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-19</text>
 </svg>
