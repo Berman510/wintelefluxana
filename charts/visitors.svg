@@ -6,23 +6,23 @@
 <text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="141.8" text-anchor="end" fill="#6b7280">60</text>
 <text x="58" y="73.6" text-anchor="end" fill="#6b7280">121</text>
-<line x1="495.6" y1="56" x2="495.6" y2="206" stroke="#9ca3af" stroke-dasharray="3,3"/>
-<text x="498.6" y="67" fill="#6b7280" font-size="10">v1.0.0 released</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 107.2,206.0 150.3,206.0 193.5,206.0 236.6,206.0 279.8,206.0 322.9,206.0 366.1,206.0 409.3,206.0 452.4,206.0 495.6,204.9 538.7,159.8 581.9,185.7 625.1,198.1 668.2,203.7 711.4,131.6 754.5,106.8 797.7,69.6 840.8,118.1 884.0,206.0"/>
+<line x1="454.5" y1="56" x2="454.5" y2="206" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<text x="457.5" y="67" fill="#6b7280" font-size="10">v1.0.0 released</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 103.0,206.0 142.1,206.0 181.1,206.0 220.2,206.0 259.2,206.0 298.3,206.0 337.3,206.0 376.4,206.0 415.4,206.0 454.5,204.9 493.5,159.8 532.6,185.7 571.6,198.1 610.7,203.7 649.7,131.6 688.8,106.8 727.8,69.6 766.9,118.1 805.9,206.0 845.0,206.0 884.0,195.9"/>
 <text x="68" y="220" fill="#2563eb">views</text>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3" points="322.9,206.0 366.1,206.0 409.3,206.0 452.4,206.0 495.6,205.8 538.7,199.2 581.9,196.3 625.1,195.2 668.2,194.9 711.4,184.3 754.5,170.1 797.7,150.8 840.8,144.8 884.0,147.7"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,3" points="298.3,206.0 337.3,206.0 376.4,206.0 415.4,206.0 454.5,205.8 493.5,199.2 532.6,196.3 571.6,195.2 610.7,194.9 649.7,184.3 688.8,170.1 727.8,150.8 766.9,144.8 805.9,147.7 845.0,148.8 884.0,147.7"/>
 <text x="111" y="220" fill="#dc2626">7-day average</text>
 <text x="64" y="234" fill="#6b7280">2026-11-28</text>
-<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-17</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-19</text>
 <text x="64" y="246" font-weight="bold">Unique visitors per day (not addable across days)</text>
 <rect x="64" y="252" width="820" height="150" fill="none" stroke="#d1d5db"/>
 <text x="58" y="406.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="337.8" text-anchor="end" fill="#6b7280">5.5</text>
 <text x="58" y="269.6" text-anchor="end" fill="#6b7280">11</text>
-<line x1="495.6" y1="252" x2="495.6" y2="402" stroke="#9ca3af" stroke-dasharray="3,3"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 107.2,402.0 150.3,402.0 193.5,402.0 236.6,402.0 279.8,402.0 322.9,402.0 366.1,402.0 409.3,402.0 452.4,402.0 495.6,389.6 538.7,302.8 581.9,265.6 625.1,389.6 668.2,389.6 711.4,377.2 754.5,352.4 797.7,389.6 840.8,389.6 884.0,402.0"/>
+<line x1="454.5" y1="252" x2="454.5" y2="402" stroke="#9ca3af" stroke-dasharray="3,3"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 103.0,402.0 142.1,402.0 181.1,402.0 220.2,402.0 259.2,402.0 298.3,402.0 337.3,402.0 376.4,402.0 415.4,402.0 454.5,389.6 493.5,302.8 532.6,265.6 571.6,389.6 610.7,389.6 649.7,377.2 688.8,352.4 727.8,389.6 766.9,389.6 805.9,402.0 845.0,402.0 884.0,389.6"/>
 <text x="68" y="416" fill="#2563eb">unique visitors</text>
 <text x="64" y="430" fill="#6b7280">2026-11-28</text>
-<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-17</text>
+<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-19</text>
 <text x="64" y="446" fill="#6b7280">Page views on github.com; they do not mean installations.</text>
 </svg>

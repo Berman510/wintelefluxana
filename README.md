@@ -5,9 +5,9 @@ Generated daily by `tools/traffic/traffic_stats.py` on the default branch (see i
 ## Collection
 
 - Collection started: 2026-12-12T20:58:01Z
-- Latest observation: 2026-12-19T10:17:01Z
-- Observations: 9
-- Traffic days recorded: 2026-11-28 to 2026-12-17; final up to 2026-12-17 (the last two days of each reading are provisional until a later reading)
+- Latest observation: 2026-12-20T10:22:28Z
+- Observations: 10
+- Traffic days recorded: 2026-11-28 to 2026-12-19; final up to 2026-12-18 (the last two days of each reading are provisional until a later reading)
 - Days without clone data: none
 - Days without view data: none
 
@@ -15,22 +15,22 @@ A day without data was never observed (a gap); a zero is stored only when GitHub
 
 ## Traffic
 
-Completed days only, up to 2026-12-17 (UTC). Each cell gives the days that had data.
+Completed days only, up to 2026-12-18 (UTC). Each cell gives the days that had data.
 
 | | Last 7 days | Last 30 days | All recorded days |
 |---|---|---|---|
-| Clones | 2435 (7/7 days) | 4432 (20/30 days) | 4432 (20 days) |
-| Sum of daily unique cloners (not unique people) | 446 (7/7 days) | 791 (20/30 days) | 791 (20 days) |
-| Views | 362 (7/7 days) | 422 (20/30 days) | 422 (20 days) |
-| Sum of daily unique visitors (not unique people) | 10 (7/7 days) | 30 (20/30 days) | 30 (20 days) |
+| Clones | 1829 (7/7 days) | 4440 (21/30 days) | 4440 (21 days) |
+| Sum of daily unique cloners (not unique people) | 315 (7/7 days) | 796 (21/30 days) | 796 (21 days) |
+| Views | 355 (7/7 days) | 422 (21/30 days) | 422 (21 days) |
+| Sum of daily unique visitors (not unique people) | 9 (7/7 days) | 30 (21/30 days) | 30 (21 days) |
 
-GitHub's own clones total for 2026-12-04 to 2026-12-17: 4432, with 609 unique (unique across those days, as GitHub counts them).
+GitHub's own clones total for 2026-12-06 to 2026-12-19: 4445, with 615 unique (unique across those days, as GitHub counts them).
 
-GitHub's own views total for 2026-12-04 to 2026-12-17: 422, with 19 unique (unique across those days, as GitHub counts them).
+GitHub's own views total for 2026-12-06 to 2026-12-19: 431, with 19 unique (unique across those days, as GitHub counts them).
 
 ## Repository
 
-As of 2026-12-19T10:17:01Z:
+As of 2026-12-20T10:22:28Z:
 
 - Stars: 0
 - Forks: 0
@@ -40,7 +40,7 @@ As of 2026-12-19T10:17:01Z:
 
 ## Release downloads
 
-Download counters as of 2026-12-19T10:17:01Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
+Download counters as of 2026-12-20T10:22:28Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
 
 | Release | Published | ZIP (versioned) | ZIP (generic) | get.ps1 | Checksums | SBOM | Other |
 |---|---|---|---|---|---|---|---|
@@ -55,25 +55,25 @@ Download counters as of 2026-12-19T10:17:01Z, by kind of asset, for the 10 newes
 | v1.10.3 | 2026-12-11 | 6 | 4 | 6 | 8 | 3 | 0 |
 | v1.10.2 | 2026-12-11 | 5 | 5 | 6 | 8 | 3 | 0 |
 
-Change over about the last week: not measured (no observation before the period).
+Change over about the last week: 149 (bootstrap-script 27, checksum 47, generic-zip 24, other 6, other-zip 6, sbom 15, versioned-zip 24) between the observations at 2026-12-12T21:04:05Z and 2026-12-20T10:22:28Z; 33 asset(s) published in the period counted from zero.
 
 ## Our own automation
 
-Workflow runs in this repository on 7 completed day(s) up to 2026-12-17. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
+Workflow runs in this repository on 7 completed day(s) up to 2026-12-18. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
 
 | Workflow | Runs | Failed | Cancelled |
 |---|---|---|---|
-| CI | 113 | 10 | 15 |
-| Release | 52 | 0 | 0 |
+| CI | 83 | 7 | 12 |
+| Release | 32 | 0 | 0 |
 | Automatic Dependency Submission \(NuGet\) | 26 | 1 | 0 |
-| Push on master | 26 | 0 | 0 |
-| Wiki | 22 | 0 | 0 |
+| Push on master | 16 | 0 | 0 |
+| Wiki | 12 | 0 | 0 |
+| Traffic statistics | 8 | 0 | 0 |
 | Security | 7 | 0 | 0 |
-| Traffic statistics | 7 | 0 | 0 |
-| PR \#42 | 5 | 0 | 0 |
 | PR \#52 | 4 | 0 | 0 |
-| PR \#39 | 3 | 0 | 0 |
-| 27 other workflows | 44 | 0 | 0 |
+| PR \#46 | 3 | 0 | 0 |
+| PR \#48 | 3 | 0 | 0 |
+| 17 other workflows | 25 | 0 | 0 |
 
 ## Charts
 
