@@ -5,9 +5,9 @@ Generated daily by `tools/traffic/traffic_stats.py` on the default branch (see i
 ## Collection
 
 - Collection started: 2026-12-12T20:58:01Z
-- Latest observation: 2026-12-25T11:45:34Z
-- Observations: 15
-- Traffic days recorded: 2026-11-28 to 2026-12-24; final up to 2026-12-23 (the last two days of each reading are provisional until a later reading)
+- Latest observation: 2026-12-26T11:14:42Z
+- Observations: 16
+- Traffic days recorded: 2026-11-28 to 2026-12-25; final up to 2026-12-24 (the last two days of each reading are provisional until a later reading)
 - Days without clone data: none
 - Days without view data: none
 
@@ -15,22 +15,22 @@ A day without data was never observed (a gap); a zero is stored only when GitHub
 
 ## Traffic
 
-Completed days only, up to 2026-12-23 (UTC). Each cell gives the days that had data.
+Completed days only, up to 2026-12-24 (UTC). Each cell gives the days that had data.
 
 | | Last 7 days | Last 30 days | All recorded days |
 |---|---|---|---|
-| Clones | 84 (7/7 days) | 4474 (26/30 days) | 4474 (26 days) |
-| Sum of daily unique cloners (not unique people) | 48 (7/7 days) | 819 (26/30 days) | 819 (26 days) |
-| Views | 16 (7/7 days) | 438 (26/30 days) | 438 (26 days) |
-| Sum of daily unique visitors (not unique people) | 5 (7/7 days) | 35 (26/30 days) | 35 (26 days) |
+| Clones | 45 (7/7 days) | 4477 (27/30 days) | 4477 (27 days) |
+| Sum of daily unique cloners (not unique people) | 30 (7/7 days) | 821 (27/30 days) | 821 (27 days) |
+| Views | 16 (7/7 days) | 438 (27/30 days) | 438 (27 days) |
+| Sum of daily unique visitors (not unique people) | 5 (7/7 days) | 35 (27/30 days) | 35 (27 days) |
 
-GitHub's own clones total for 2026-12-11 to 2026-12-24: 2480, with 423 unique (unique across those days, as GitHub counts them).
+GitHub's own clones total for 2026-12-12 to 2026-12-25: 1869, with 308 unique (unique across those days, as GitHub counts them).
 
-GitHub's own views total for 2026-12-11 to 2026-12-24: 378, with 6 unique (unique across those days, as GitHub counts them).
+GitHub's own views total for 2026-12-12 to 2026-12-25: 371, with 6 unique (unique across those days, as GitHub counts them).
 
 ## Repository
 
-As of 2026-12-25T11:45:34Z:
+As of 2026-12-26T11:14:42Z:
 
 - Stars: 0
 - Forks: 0
@@ -40,7 +40,7 @@ As of 2026-12-25T11:45:34Z:
 
 ## Release downloads
 
-Download counters as of 2026-12-25T11:45:34Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
+Download counters as of 2026-12-26T11:14:42Z, by kind of asset, for the 10 newest releases. One installation fetches several assets (the one-line installer downloads `get.ps1`, then a ZIP), and automated clients download too: these are not installations.
 
 | Release | Published | ZIP (versioned) | ZIP (generic) | get.ps1 | Checksums | SBOM | Other |
 |---|---|---|---|---|---|---|---|
@@ -55,11 +55,11 @@ Download counters as of 2026-12-25T11:45:34Z, by kind of asset, for the 10 newes
 | v1.10.3 | 2026-12-11 | 6 | 4 | 6 | 8 | 3 | 0 |
 | v1.10.2 | 2026-12-11 | 5 | 5 | 6 | 8 | 3 | 0 |
 
-Change over about the last week: 0 (bootstrap-script 0, checksum 0, generic-zip 0, other 0, other-zip 0, sbom 0, versioned-zip 0) between the observations at 2026-12-18T10:46:05Z and 2026-12-25T11:45:34Z.
+Change over about the last week: 0 (bootstrap-script 0, checksum 0, generic-zip 0, other 0, other-zip 0, sbom 0, versioned-zip 0) between the observations at 2026-12-19T10:17:01Z and 2026-12-26T11:14:42Z.
 
 ## Our own automation
 
-Workflow runs in this repository on 7 completed day(s) up to 2026-12-23. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
+Workflow runs in this repository on 7 completed day(s) up to 2026-12-24. CI checkouts are likely one source of the clone counts above. This is context, not a number to subtract: what remains would not be a count of people.
 
 | Workflow | Runs | Failed | Cancelled |
 |---|---|---|---|
