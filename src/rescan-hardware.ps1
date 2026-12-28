@@ -53,13 +53,12 @@ $manifest = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot)
 if (-not $manifest) { throw "No wintelefluxana installation is recorded in $DataRoot. Install first (install.ps1)." }
 $s = $manifest.settings
 $get = { param([string]$n, $default) $p = $s.PSObject.Properties[$n]; if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $p.Value } else { $default } }
-$local = "$($manifest.mode)" -eq 'local'
 # 2.0: the collector scans, and the dashboards are the 2.0 ones ('' for a 1.x install, which reads HWiNFO).
 $sensorSource = "$(& $get 'sensorSource' '')"
 if ($sensorSource -and [int](& $get 'hardwareProfileSchema' 0) -lt 2) { throw 'This install runs the 2.0 collector, but still has a 1.x hardware profile and dashboard. Run .\install.ps1 -Upgrade once: it scans the sensors and makes the 2.0 ones.' }
 if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $sensorSource; if ($why) { throw "$why Nothing was changed." } }
 $readProfile = { param([string]$p) if ($sensorSource) { Read-SensorProfile -Path $p } else { Read-HardwareProfile -Path $p } }
-$scanDir = $null
+$local = "$($manifest.mode)" -eq 'local'
 $outputDir = Join-Path $PSScriptRoot 'output'
 $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['installRoot']) { "$($manifest.paths.installRoot)" } else { Split-Path -Parent $PSScriptRoot }
 # Admin-only, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
@@ -83,10 +82,12 @@ try {
     } elseif ($sensorSource) {
         $collector = Get-InstalledCollector -InstallDir "$($manifest.paths.installDir)" -Recorded (& $get 'collector' $null)
         $scanDir = New-CollectorStagingDirectory -InstallRoot $installRoot       # administrators-only: the collector writes nowhere else when elevated
-        try { $scan = New-CollectorProfile -Directory $collector.Directory -Source $sensorSource -WorkDirectory $scanDir -ManifestSha256 $collector.ManifestSha256 }
-        catch { throw "$($_.Exception.Message) The dashboards and the recorded hardware profile were not changed." }
+        try {
+            $scan = New-CollectorProfile -Directory $collector.Directory -Source $sensorSource -WorkDirectory $scanDir -ManifestSha256 $collector.ManifestSha256
+            Copy-Item -LiteralPath $scan.Path $profileFile -Force
+        } catch { throw "$($_.Exception.Message) The dashboards and the recorded hardware profile were not changed." }
+        finally { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
-        Copy-Item -LiteralPath $scan.Path $profileFile -Force
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
     $new = & $readProfile $profileFile
     $diff = Compare-HardwareProfileDevice -Old $old -New $new
@@ -169,7 +170,6 @@ try {
     Step 'Done'
     Info "The hardware profile and dashboards are in $outputDir."
 } finally {
-    if ($scanDir -and (Test-Path -LiteralPath $scanDir)) { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
     # New files are owned by whoever wrote them: admin-only again, also when the rescan stopped early.
     $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The files in $outputDir could not be made administrators-only: $why" }
