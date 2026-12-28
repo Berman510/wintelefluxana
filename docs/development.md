@@ -1,7 +1,8 @@
 # Development
 
 Everything is Windows PowerShell 5.1 (the version built into Windows), with no external modules
-at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release.
+at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release
+and [the Windows Installer package](#the-windows-installer-package).
 
 ## Layout
 
@@ -18,6 +19,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/dependencies.json` | Every pinned third-party download and container image |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
+| `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
 | `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
@@ -32,6 +34,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `.\tests\Invoke-Tests.ps1 -Analyze` | Unit tests (Pester 5) and PSScriptAnalyzer | Pester 5.5+, PSScriptAnalyzer; `telegraf.exe` for the Telegraf-backed tests (`$env:WTF_TELEGRAF`) |
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
+| `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
 
 Install the test tools once:
@@ -41,7 +44,9 @@ Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -SkipPublisherCh
 Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
 ```
 
-The unit tests need no admin rights and no network. The Telegraf-backed tests run Telegraf's
+The unit tests need no admin rights and no network. One exception: `tests/Msi.Tests.ps1` builds the
+Windows Installer package to read its tables, which needs the .NET SDK (and nuget.org the first
+time); without the SDK those tests are skipped, except in CI. The Telegraf-backed tests run Telegraf's
 own parser (`telegraf --test`) on generated configs and on the PCIe classifier, so escaping and
 Starlark behave as in production.
 
@@ -73,6 +78,8 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   `dependencies.json`.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
+- **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
+  not uploaded and are published nowhere.
 - **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
   same version and bytes the release will have. It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
@@ -108,6 +115,56 @@ version, so cancelling could lose the release of a VERSION bump.
 Workflows have read-only permissions by default. Third-party actions are pinned to a commit SHA,
 with the version in a comment. To update one, take the new tag's commit:
 `git ls-remote --tags https://github.com/actions/checkout.git`.
+
+## The Windows Installer package
+
+**No release has it yet.** CI builds it unsigned, to test it; signing and publishing are not done.
+
+It is per machine and x64, and thin: it puts the release's files (the ZIP's list, byte for byte) and
+`msi/scripts` in `C:\Program Files\wintelefluxana-setup`, records itself in
+`HKLM\SOFTWARE\wintelefluxana\Package` (what `Get-WtfPackage` reads), and adds a Start menu entry and
+its own entry in installed apps. It installs no collector: that is `install.ps1`, run from that
+folder. The UpgradeCode never changes, and the ProductCode is derived from the version.
+
+| Windows Installer | What runs |
+|---|---|
+| Install, repair, upgrade | No script with administrator rights, and the collector is not touched. With the full interface only, a checkbox on the last page opens setup, which asks for those rights itself |
+| Downgrade | Refused |
+| Uninstall (`msiexec /x`, also `/qn`) | For a collector the package set up (below), `uninstall.ps1 -NonInteractive` as SYSTEM before any file is removed; if it fails, so does the removal. Not when an upgrade removes the old version |
+| The Uninstall button in installed apps | `msi/Remove-Package.ps1`: for a collector the package set up, `uninstall.ps1 -Interactive`, then `msiexec /x` only if that succeeded and the manifest is gone. Otherwise only `msiexec /x` |
+
+Removing the package uninstalls only a collector it set up. `install.ps1` records
+`installedFromPackage` in the install manifest at the end of each install, upgrade or repair: true
+when it ran from the package's folder. So a collector installed from a ZIP or `get.ps1` stays, with
+its tray and setup folder, when the package is installed over it and removed without running setup,
+and after a take-over that did not finish. So does one recorded as newer than the package. The
+removal says what stays (in its window, or in the Windows Installer log).
+
+Both removal scripts look for the manifest in the default data folder and, for an install with its
+own `-DataDir`, beside the folder the collector service reads its config from. A collector service
+with no manifest is reported as possibly remaining. A manifest that cannot be read, or that
+non-administrators can change, stops the removal of the package.
+
+To build it you need the .NET SDK. [WiX Toolset](https://wixtoolset.org) is restored from nuget.org
+by the project, at the version and hashes it pins; nothing is installed on the machine. The project
+accepts WiX 7's licence (`AcceptEula`): read its terms before building it for something that earns
+money.
+
+```powershell
+.\tools\Build-Release.ps1 -OutDir output\release
+Import-Module .\tools\Msi.psm1
+$v = (Get-Content .\src\VERSION).Trim()
+New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-$v -Destination output\msi-payload
+.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi
+```
+
+The result is `wintelefluxana-<version>-unsigned.msi`, its `.sha256`, and `.payload.sha256` with the
+hash of every file in it. The package holds the payload folder as it is, so signed scripts go in by
+signing them there before `Build-Msi.ps1`.
+
+A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
+`msi/wintelefluxana.wixproj`, then write the lock file again with
+`dotnet restore msi\wintelefluxana.wixproj --force-evaluate -p:RestoreLockedMode=false`.
 
 ## Releases
 

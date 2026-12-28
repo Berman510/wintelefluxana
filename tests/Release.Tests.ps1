@@ -91,6 +91,10 @@ Describe 'Required release jobs (one policy, kept in step with the CI workflow)'
         @($names).Count | Should -BeGreaterThan 5
         @($names | Sort-Object) | Should -Be @(Get-ReleaseRequiredJob | Sort-Object)
     }
+    It 'includes both lifecycle jobs: the scripts'' and the Windows Installer package''s' {
+        Get-ReleaseRequiredJob | Should -Contain 'Install lifecycle (install, rollback, upgrade, uninstall)'
+        Get-ReleaseRequiredJob | Should -Contain 'MSI lifecycle (install, upgrade, take-over, uninstall)'
+    }
     It 'is what the publisher uses unless told otherwise' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\tools\Publish-Release.ps1'))
         $src | Should -Match '\$RequiredJobs = Get-ReleaseRequiredJob'
