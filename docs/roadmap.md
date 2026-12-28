@@ -271,8 +271,10 @@ weekly Security workflow.
    a PC's dashboard generated with its transition map reads 1.x history and 2.0 data as one line
    per reading for the sensor queries ([data model](data-model.md#transition-reading-1x-history)),
    checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
-   phase: the hand-written 1.x queries (throttling, PresentMon, drives), and the alerts, benchmarks and
-   All PCs overview on 2.0 data. The dashboard and the case display every 2.0 PC gets are built from its
+   phase: the hand-written 1.x queries (throttling, PresentMon, drives) and benchmarks on 2.0 data.
+   The alert rules and the All PCs overview read 1.x and 2.0 PCs together (2026-12-28), checked with
+   synthetic data on InfluxDB 1/2/3 and Grafana, not yet on a real 2.0 PC. The dashboard and the case
+   display every 2.0 PC gets are built from its
    2.0 hardware profile (2026-12-28, [data model](data-model.md#the-20-dashboard)), by the installer and the
    rescan. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
    counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these

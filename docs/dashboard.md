@@ -291,7 +291,10 @@ hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a Wir
 them), each dashboard has the panels for its own hardware, and installing another PC never
 removes any. The shared **All PCs** overview shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
-dashboards. The **All PCs** menu at the top of every one of them opens the others. They all go to a
+dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
+which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without
+writing readings shows **NO RECENT DATA**, and game FPS needs HWiNFO as its source. The **All PCs**
+menu at the top of every one of them opens the others. They all go to a
 `wintelefluxana` folder. After a hardware change, **Rescan hardware...** in the
 [tray](tray.md) (or `rescan-hardware.ps1`) rebuilds this PC's dashboard
 ([sending it](installation.md#4-import-the-dashboard)).

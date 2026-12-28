@@ -10,6 +10,11 @@ host). No data means OK, because a PC that is off is not a problem; a missing da
 a failing query shows as an error in Grafana. The exception is the opt-in 'collector offline'
 rule (-ExpectOnline), for PCs that should always be on.
 
+One set of rules covers 1.x and 2.0 PCs on the same server. Where the two store a reading
+differently (1.x in hwinfo, 2.0 in wtf_sensor and wtf_collector_health) there is a second rule,
+titled "(2.0)", with the same thresholds; -Exclude takes both out by the one name. The event and
+Telegraf rules read the same data for both. 'pcie-under-load' has no 2.0 rule: 2.0 does not record it.
+
 Rules go to the "wintelefluxana" folder, group "PC health", and use Grafana's default
 notification policy: configure where alerts go (e-mail, Discord, Home Assistant webhook...) in
 Grafana under Alerting > Contact points. See docs/alerting.md.
@@ -71,9 +76,10 @@ $crashEvents = @{
     'unexpected-restart' = '("Source" = ''Microsoft-Windows-Kernel-Power'' AND "EventID" = ''41'') OR ("Source" = ''EventLog'' AND "EventID" = ''6008'')'
 }
 function New-Rule([string]$Id, [string]$Title, [string]$Query, [int]$RangeSeconds, [string]$Reducer, [string]$Op, [double]$Threshold,
-                  [string]$For, [string]$Severity, [string]$Summary, [string]$Description, [string]$NoData = 'OK', [int]$IntervalMs = 30000) {
+                  [string]$For, [string]$Severity, [string]$Summary, [string]$Description, [string]$NoData = 'OK', [int]$IntervalMs = 30000,
+                  [string]$UidSuffix = '') {     # a 2.0 rule: a uid of its own under the same rule name (-Exclude, notification policies)
     [ordered]@{
-        uid = "wtf-$Id"; title = $Title; condition = 'C'
+        uid = "wtf-$Id$UidSuffix"; title = $Title; condition = 'C'
         data = @(
             [ordered]@{ refId = 'A'; relativeTimeRange = [ordered]@{ from = $RangeSeconds; to = 0 }; datasourceUid = $DatasourceUid
                 model = [ordered]@{ refId = 'A'; query = $Query; rawQuery = $true; resultFormat = 'time_series'; intervalMs = $IntervalMs; maxDataPoints = 43200 } }
@@ -96,10 +102,17 @@ $rules.Add((New-Rule 'unexpected-restart' 'Unexpected restart' "SELECT count(""M
     900 'sum' 'gt' 0 '0s' 'critical' '{{ $labels.host }}: restarted unexpectedly' 'Windows recorded an unclean shutdown (Kernel-Power 41 / EventLog 6008): power loss, a hard hang or a forced power-off. Run Get-IncidentReport.ps1 for the minutes before.'))
 $rules.Add((New-Rule 'gpu-hot' 'GPU hot spot or memory at its limit' "SELECT max(""temp"") FROM ""hwinfo"" WHERE `$timeFilter AND $hostF AND $gpu AND ""readingName"" =~ /^GPU Hot ?Spot Temperature$|^GPU Memory Junction Temperature$/ GROUP BY time(30s), ""host"" fill(none)" `
     180 'min' 'gt' ($GpuHotC - 0.01) '2m' 'warning' '{{ $labels.host }}: GPU hot spot/memory at {{ $values.B }} C' "In every 30-second window of the last 3 minutes, the GPU hot spot or memory junction reached $GpuHotC C or more, and this held for 2 more minutes (about 5 minutes in all). $GpuHotC C is a typical limit, not necessarily this GPU's (set -GpuHotC; see docs/alerting.md). Check fans, airflow and thermal paste/pads."))
+$rules.Add((New-Rule 'gpu-hot' 'GPU hot spot or memory at its limit (2.0)' "SELECT max(""value"") FROM ""wtf_sensor"" WHERE `$timeFilter AND $hostF AND ""component"" = 'gpu' AND ""reading"" =~ /^gpu_(hot_spot|memory_junction)_temperature`$/ GROUP BY time(30s), ""host"" fill(none)" `
+    180 'min' 'gt' ($GpuHotC - 0.01) '2m' 'warning' '{{ $labels.host }}: GPU hot spot/memory at {{ $values.B }} C' "In every 30-second window of the last 3 minutes, the GPU hot spot or memory junction reached $GpuHotC C or more, and this held for 2 more minutes (about 5 minutes in all). $GpuHotC C is a typical limit, not necessarily this GPU's (set -GpuHotC; see docs/alerting.md). Check fans, airflow and thermal paste/pads." -UidSuffix '-v2'))
 $rules.Add((New-Rule 'cpu-hot' 'CPU at its temperature limit' "SELECT max(""temp"") FROM ""hwinfo"" WHERE `$timeFilter AND $hostF AND ""sensorName"" =~ /^CPU \[#\d+\]: / AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/ GROUP BY time(30s), ""host"" fill(none)" `
     180 'min' 'gt' ($CpuHotC - 0.01) '2m' 'warning' '{{ $labels.host }}: CPU at {{ $values.B }} C' "In every 30-second window of the last 3 minutes, the CPU reached $CpuHotC C or more, and this held for 2 more minutes (about 5 minutes in all). Many CPUs run at their limit by design under full load; $CpuHotC C is a typical value, not necessarily this CPU's (set -CpuHotC; see docs/alerting.md). Check cooling if it is new."))
+$rules.Add((New-Rule 'cpu-hot' 'CPU at its temperature limit (2.0)' "SELECT max(""value"") FROM ""wtf_sensor"" WHERE `$timeFilter AND $hostF AND ""component"" = 'cpu' AND ""reading"" = 'cpu_package_temperature' GROUP BY time(30s), ""host"" fill(none)" `
+    180 'min' 'gt' ($CpuHotC - 0.01) '2m' 'warning' '{{ $labels.host }}: CPU at {{ $values.B }} C' "In every 30-second window of the last 3 minutes, the CPU reached $CpuHotC C or more, and this held for 2 more minutes (about 5 minutes in all). Many CPUs run at their limit by design under full load; $CpuHotC C is a typical value, not necessarily this CPU's (set -CpuHotC; see docs/alerting.md). Check cooling if it is new." -UidSuffix '-v2'))
 $rules.Add((New-Rule 'rail-12v' '12 V rail below the ATX limit' "SELECT min(""volt"") FROM ""hwinfo"" WHERE `$timeFilter AND $hostF AND ""volt"" > 1 AND (""readingName"" =~ /^\+?12V$/ OR ""readingName"" =~ /^GPU 12VHPWR Voltage$|^GPU 16-pin HVPWR Voltage$|^GPU PCIe \+12V Input Voltage$/) GROUP BY ""host""" `
     120 'min' 'lt' $Rail12vMinV '0s' 'warning' '{{ $labels.host }}: 12 V dropped to {{ $values.B }} V' "A 12 V reading went below $Rail12vMinV V. Can point at a PSU or cable struggling under load; board sensor accuracy varies."))
+# 12 V readings in 2.0: the board's and a PSU's +12V, and the GPU's 12 V inputs.
+$rules.Add((New-Rule 'rail-12v' '12 V rail below the ATX limit (2.0)' "SELECT min(""value"") FROM ""wtf_sensor"" WHERE `$timeFilter AND $hostF AND ""unit"" = 'volt' AND ""value"" > 1 AND (""rail"" = '12v' OR ""reading"" =~ /^(12v_voltage|gpu_12vhpwr_voltage|gpu_16_pin_hvpwr_voltage|gpu_pcie_12v_input_voltage)`$/) GROUP BY ""host""" `
+    120 'min' 'lt' $Rail12vMinV '0s' 'warning' '{{ $labels.host }}: 12 V dropped to {{ $values.B }} V' "A 12 V reading went below $Rail12vMinV V. Can point at a PSU or cable struggling under load; board sensor accuracy varies." -UidSuffix '-v2'))
 $rules.Add((New-Rule 'pcie-under-load' 'PCIe link recoveries under load' "SELECT sum(""recoveries_under_load"") FROM ""gpu_pcie_health"" WHERE `$timeFilter AND $hostF GROUP BY ""host""" `
     600 'sum' 'gt' 0 '0s' 'warning' '{{ $labels.host }}: {{ $values.B }} PCIe recoveries under load' 'The GPU PCIe link recovered while the GPU was busy at full link speed. A lead, not proof: reseat the GPU, check risers, or try a lower PCIe generation.'))
 # Telegraf's counters restart from 0 when Telegraf restarts. Increases per minute
@@ -110,6 +123,12 @@ $rules.Add((New-Rule 'input-errors' 'Telegraf input failing' "SELECT non_negativ
     900 'sum' 'gt' 2 '0s' 'warning' '{{ $labels.host }}: Telegraf input {{ $labels.input }} {{ $labels.alias }} reported {{ $values.B }} errors' 'A Telegraf input reported errors in the last 15 minutes, so its data may be missing. The reason is in C:\ProgramData\wintelefluxana\telegraf\logs\telegraf.log (lines with E!).' -IntervalMs 60000))
 $rules.Add((New-Rule 'hwinfo-stopped' 'HWiNFO data stopped' "SELECT non_negative_difference(max(""metrics_gathered"")) FROM ""internal_gather"" WHERE `$timeFilter AND $hostF AND ""alias"" = 'hwinfo' GROUP BY time(1m), ""host"" fill(none)" `
     600 'sum' 'lt' 1 '5m' 'warning' '{{ $labels.host }}: no HWiNFO data while Telegraf runs' 'Telegraf is running but has received no HWiNFO readings for 10 minutes or more: HWiNFO is closed, its Shared Memory Support is off, or the free version switched it off after 12 hours. Temperatures, power and FPS are not being recorded.' -IntervalMs 60000))
+# 2.0 can stop in two ways: the collector runs and writes no readings (its health line says so), or nothing at all
+# arrives from it. A PC without the collector has neither series, so neither rule fires for it.
+$rules.Add((New-Rule 'hwinfo-stopped' 'Sensor readings stopped (2.0)' "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE `$timeFilter AND $hostF GROUP BY time(1m), ""host"" fill(none)" `
+    600 'sum' 'lt' 1 '5m' 'warning' '{{ $labels.host }}: the 2.0 collector writes no sensor readings' 'The sensor collector runs but has written no readings for 10 minutes or more. With HWiNFO as its source: HWiNFO is closed, its Shared Memory Support is off, or the free version switched it off after 12 hours. The reason is in C:\ProgramData\wintelefluxana\telegraf\logs\telegraf.log. Temperatures, power and FPS are not being recorded.' -IntervalMs 60000 -UidSuffix '-v2'))
+$rules.Add((New-Rule 'hwinfo-stopped' 'Sensor collector stopped (2.0)' "SELECT non_negative_difference(max(""metrics_gathered"")) FROM ""internal_gather"" WHERE `$timeFilter AND $hostF AND ""alias"" = 'wtf' GROUP BY time(1m), ""host"" fill(none)" `
+    600 'sum' 'lt' 1 '5m' 'warning' '{{ $labels.host }}: nothing from the 2.0 collector while Telegraf runs' 'Telegraf is running but has received nothing from the sensor collector for 10 minutes or more: the collector keeps ending or does not answer. See C:\ProgramData\wintelefluxana\telegraf\logs\telegraf.log. Temperatures, power and FPS are not being recorded.' -IntervalMs 60000 -UidSuffix '-v2-silent'))
 if ($ExpectOnline) {
     # Opt-in: here, no data is the alert. fill(0) over 24 h gives each PC seen in that time a series,
     # so one PC going offline is noticed even while others report.
@@ -119,6 +138,8 @@ if ($ExpectOnline) {
 if ($WireView) {
     $rules.Add((New-Rule 'wireview-pin' 'GPU power connector pin above its rating' "SELECT max(""current"") FROM ""hwinfo"" WHERE `$timeFilter AND $hostF AND ""sensorName"" =~ /(?i)wireview/ AND ""readingName"" =~ /(?i)pin/ GROUP BY time(10s), ""host"" fill(none)" `
         60 'min' 'gt' $WireViewPinA '30s' 'critical' '{{ $labels.host }}: connector pin at {{ $values.B }} A' "A 12V-2x6 pin carried more than $WireViewPinA A for 30 s. Informational: monitoring does not replace the device's own protection. Power down and inspect the cable."))
+    $rules.Add((New-Rule 'wireview-pin' 'GPU power connector pin above its rating (2.0)' "SELECT max(""value"") FROM ""wtf_sensor"" WHERE `$timeFilter AND $hostF AND ""unit"" = 'ampere' AND ""sensor"" =~ /(?i)wireview/ AND ""reading"" =~ /(?i)pin/ GROUP BY time(10s), ""host"" fill(none)" `
+        60 'min' 'gt' $WireViewPinA '30s' 'critical' '{{ $labels.host }}: connector pin at {{ $values.B }} A' "A 12V-2x6 pin carried more than $WireViewPinA A for 30 s. Informational: monitoring does not replace the device's own protection. Power down and inspect the cable." -UidSuffix '-v2'))
 }
 $selected = @($rules | Where-Object { $_.labels.rule -notin $Exclude })
 if (-not $selected.Count) { throw 'Every rule is excluded.' }

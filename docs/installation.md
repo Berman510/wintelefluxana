@@ -399,8 +399,8 @@ Preview first, without changing anything:
 With your own Grafana (a remote install), each PC has **its own dashboard**, built from its own
 hardware: `output\dashboard.json`, named after the PC (uid `wintelefluxana-pc-<name>`), with no
 Host dropdown and no panels for hardware it lacks. Next to it, `output\overview.json` is the
-shared **All PCs** overview: every PC side by side (when it last sent data, temperatures, load,
-power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
+shared **All PCs** overview: every PC side by side, 1.x and 2.0 (when it last sent data,
+temperatures, load, power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
 folder in Grafana (created when missing). Installing another PC adds its own dashboard and never
 changes this one. A local install has one PC and its own Grafana: one dashboard, as before.
 
@@ -709,7 +709,10 @@ collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
   version, the 1.x dashboard's uid and title, the database).
 - The tray's dashboard link moves to the 2.0 dashboard. The case display's kiosk link stays the same
   and shows the 2.0 one once the installer can send it to Grafana; it says so when it could not.
-- The All PCs overview and the alerts still read 1.x data only: a 2.0 PC has no values there yet.
+- The All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read both: an upgraded PC
+  is one row, tile and line, across the upgrade. On a shared Grafana the overview is the one the last
+  install, upgrade or rescan sent: after one from an older version it shows 1.x data only, until a PC
+  with this version sends it again. Alert rules installed before need the script run again.
 - Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
   1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
 

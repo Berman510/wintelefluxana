@@ -223,6 +223,7 @@ Optional Grafana alert rules, not enabled automatically. Grafana must be running
 | WireView pin current (opt-in) | Current above the configured pin threshold. |
 
 - Per-host rules, host regex filters, optional excluded rules and configurable temperature/voltage/current thresholds.
+- One set of rules for 1.x and 2.0 PCs on the same server; PCIe recoveries are watched on 1.x PCs only.
 - API installation or provisioning-file generation; uses Grafana notification policies and configured contact points.
 - Ordinary no-data state defaults to OK for PCs that are switched off; explicit expected-online monitoring available for hosts intended to remain running.
 - Query errors remain visible, and threshold guidance must be adapted to the actual hardware.
