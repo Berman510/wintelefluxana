@@ -254,11 +254,22 @@ Describe 'Hostile names' {
         @{ Field = 'the sensor'; A = @{ Sensor = "a`r`nb" } }
         @{ Field = 'the reading'; A = @{ Reading = "a`tb" } }
         @{ Field = 'a tag value'; A = @{ Tags = @{ rail = "a`nb" } } }
-        @{ Field = 'the sensor''s own name'; A = @{ SensorName = "a$([char]0)b" } }
-        @{ Field = 'the reading''s own name'; A = @{ ReadingName = "a$([char]0x7F)b" } }
         @{ Field = 'a C1 control'; A = @{ Sensor = "a$([char]0x85)b" } }
     ) {
         { New-FromReading @((New-Reading @A)) } | Should -Throw '*readings`[0`]*'
+    }
+    It 'cleans a control character out of a display name instead of refusing the PC' {
+        $p = New-FromReading @((New-Reading -SensorName "Some$([char]0)$([char]0)CPU`n" -ReadingName "Core$([char]0x7F)1"))
+        $r = @($p.Readings)[0]
+        $r.sourceSensorName | Should -BeExactly 'Some CPU'
+        $r.sourceReadingName | Should -BeExactly 'Core 1'
+        $r.metricKey | Should -BeExactly 'cpu|cpu|cpu_package_temperature|celsius|cpuIndex=0'
+        $p.Cpu.Name | Should -BeExactly 'Some CPU'
+    }
+    It 'names a sensor by its identity when nothing of its display name is left' {
+        $r = @((New-FromReading @((New-Reading -SensorName "$([char]0)" -ReadingName "$([char]0)"))).Readings)[0]
+        $r.sourceSensorName | Should -BeExactly 'cpu'
+        $r.sourceReadingName | Should -BeExactly ''
     }
     It 'refuses a component, unit or tag key that could change a query (<Name>)' -ForEach @(
         @{ Name = 'component'; A = @{ Component = "cpu' OR '1' = '1" }; Message = '*component*unknown*' }

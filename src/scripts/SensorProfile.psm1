@@ -53,6 +53,12 @@ function Get-TagValue($Reading, [string]$Name) {
     }
 }
 function Test-Text($Value) { $Value -is [string] -and $Value.Trim() -ne '' -and $Value -notmatch $script:Control }
+function ConvertTo-DisplayName($Value, [string]$Default = '') {
+    <# A source's own name without control characters: it is shown to people and is no part of a reading's identity. #>
+    if ($Value -isnot [string]) { return $Value }      # Test-SensorProfile reports it
+    $text = ($Value -replace "$($script:Control)+", ' ').Trim()
+    if ($text) { $text } else { $Default }
+}
 function Test-Whole($Value) { $Value -is [int] -or $Value -is [long] }
 function Select-BaseName([string[]]$Names) {
     <# A device's name among the names its sensors carry: the shortest (the others add a suffix), then the first ordinally. #>
@@ -212,9 +218,12 @@ function New-SensorProfile {
             continue
         }
         $tags = if ($null -eq $r.tags) { New-Object psobject } else { $r.tags }
+        # One odd character in a device's display name must not cost the PC its profile.
+        $sensorName = ConvertTo-DisplayName $r.sourceSensorName "$($r.sensor)"
+        $readingName = ConvertTo-DisplayName $r.sourceReadingName
         $fixed.Add([pscustomobject][ordered]@{
                 metricKey = $r.metricKey; component = $r.component; sensor = $r.sensor; reading = $r.reading; unit = $r.unit; source = $r.source
-                tags = $tags; sourceSensorName = $r.sourceSensorName; sourceReadingName = $r.sourceReadingName; hasValue = $r.hasValue
+                tags = $tags; sourceSensorName = $sensorName; sourceReadingName = $readingName; hasValue = $r.hasValue
             })
     }
 
