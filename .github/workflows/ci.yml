@@ -259,6 +259,33 @@ jobs:
           name: lifecycle-results
           path: lifecycle-results.json
 
+  # The Windows Installer package, UNSIGNED and only as test versions (99.0.1, 99.0.2) built on the runner: install,
+  # repair, upgrade, forced failures, take-over of the published 1.13.1, uninstall. The packages are not uploaded and
+  # nothing is published; the logs are kept.
+  msi-lifecycle:
+    name: MSI lifecycle (install, upgrade, take-over, uninstall)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run
+        shell: powershell
+        run: |
+          .\tests\Invoke-MsiLifecycle.ps1 -ResultPath msi-lifecycle-results.json -LogDirectory msi-lifecycle-logs
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-lifecycle-results
+          path: |
+            msi-lifecycle-results.json
+            msi-lifecycle-logs
+
   localstack:
     name: Local stack (real InfluxDB + Grafana start, rollback)
     needs: changes

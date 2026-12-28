@@ -1,0 +1,26 @@
+<!--
+  The Windows Installer package (docs/development.md). Built through tools/Build-Msi.ps1, which passes PayloadDir,
+  ProductVersion, ProductCode, LicenseRtf, the output folders and the package's name.
+
+  WiX Toolset 7, pinned exactly; the extensions are locked with their hashes in packages.lock.json and restored in
+  locked mode. AcceptEula: WiX 7 builds only after its Open Source Maintenance Fee EULA is accepted
+  (https://docs.firegiant.com/wix/osmf/); the project owner has accepted it.
+-->
+<Project Sdk="WixToolset.Sdk/7.0.1">
+  <PropertyGroup>
+    <AcceptEula>wix7</AcceptEula>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <Pedantic>true</Pedantic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <Cultures>en-US</Cultures>
+    <DefineConstants>ProductVersion=$(ProductVersion);ProductCode=$(ProductCode);PayloadDir=$(PayloadDir);LicenseRtf=$(LicenseRtf)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="[7.0.1]" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="[7.0.1]" />
+  </ItemGroup>
+</Project>
