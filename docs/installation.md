@@ -195,6 +195,10 @@ installer options, use `& ([scriptblock]::Create((irm <same URL>))) -Local -Graf
 - `-DownloadOnly` downloads, checks and extracts, and runs nothing;
 - `-Version 1.1.2` gets a specific release.
 
+It stops before downloading anything when a newer version is installed than the one it would get
+([going back to an older version](#going-back-to-an-older-version)). `-DownloadOnly` with a
+`-Destination` of your own still gets any release.
+
 Every other option goes to `install.ps1`. A mistyped one stops before anything runs, with its name
 and the closest real option (`Unknown option '--Usernaame' ... Did you mean -Username?`). A
 SecureString or credential (`-Password`, `-GrafanaToken`, `-GrafanaCredential`) is handed to the
@@ -600,7 +604,7 @@ Other useful parameters:
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
 the credentials, `4` install failed and was rolled back, `5` install failed and the rollback was
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
-changed), `1` anything else.
+changed), `7` the installed version is newer than this one (nothing changed), `1` anything else.
 
 ## Upgrade, repair and rollback
 
@@ -619,8 +623,16 @@ Run an upgrade from the installed setup folder (`C:\Program Files\wintelefluxana
 through the release's `get.ps1`, which refreshes that folder first. An install or upgrade run from a
 copy somewhere else (a download, a repository checkout) copies itself into that folder (only
 administrators can change it): the tray's Settings, Pause and benchmarks always run the installed
-version from there, never from a folder your account can change. A failed upgrade puts the previous
-folder back.
+version from there, never from a folder your account can change. Only the files of a release are
+copied (not your generated files, a `.env` you made in `deploy`, or anything you added), because
+every user of the PC can read that folder. A failed upgrade puts the previous folder back.
+
+### Going back to an older version
+
+`install.ps1` and `get.ps1` refuse to install an older version over a newer one, because it may not
+understand the newer one's settings. To go back, [uninstall](#uninstall) first (the local history is
+kept by default), then install the older release. A failed upgrade needs none of this: the previous
+version is restored automatically.
 
 ## Moving a local install to your server
 
@@ -671,7 +683,8 @@ the backups next to it, which have the same permissions.
 ## Uninstall
 
 Installed with the one-liner? `& ([scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))) -Uninstall`
-removes it, along with the setup folder. Or, in `C:\Program Files\wintelefluxana\setup` (or
+removes it, along with the setup folder (which stays when you cancel, or keep the files with
+`-KeepFiles`). Or, in `C:\Program Files\wintelefluxana\setup` (or
 wherever you extracted the ZIP), run `.\uninstall.ps1` with no arguments to see what is installed
 and choose, or:
 
@@ -693,12 +706,21 @@ optional part this install added is listed, checked to be removed or not, with a
 .\uninstall.ps1 -KeepLocalStack               # keep the local InfluxDB and Grafana running, with their data
 .\uninstall.ps1 -KeepReports -RemoveHWiNFO    # keep reports; remove the HWiNFO the installer added
 .\uninstall.ps1 -KeepFiles                    # remove services and tasks only
+.\uninstall.ps1 -NonInteractive               # the defaults, never asking anything (for scripts)
 .\uninstall.ps1 -WhatIf                       # show what would be removed
 ```
 
 The local InfluxDB and Grafana cannot be kept without their data: `-KeepLocalStack -RemoveData`
 is refused before anything is changed. Benchmark results stay in the sessions when the raw
 captures go.
+
+`-NonInteractive` shows no menu and no confirmation, also when PowerShell is set to ask. The other
+flags change what it removes. It cannot be combined with `-Interactive`, `-Confirm` or
+`-RemoveHWiNFO`, whose uninstaller opens a window.
+
+**Exit codes of `uninstall.ps1`:** `0` done, `1` error (including a requested HWiNFO removal that did
+not happen), `2` not elevated, or options that cannot be used (nothing changed), `3` cancelled in the
+menu (nothing changed).
 
 What is kept of wintelefluxana's own parts is recorded in
 `C:\ProgramData\wintelefluxana\kept-components.json` (administrators only). Running
