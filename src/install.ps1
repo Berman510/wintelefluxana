@@ -156,6 +156,8 @@ Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force      # Get-PcDashb
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force        # New-WtfDashboardSet (also rescan-hardware.ps1)
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 Import-Module (Join-Path $Scripts 'Uninstall.psm1') -Force           # what an earlier uninstall kept
+Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force       # 2.0: the hardware profile from the collector's scan
+Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force    # 2.0: the scan, and the dashboards next to the 1.x ones
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -178,6 +180,7 @@ $exitCode = 0
 $delivery = 'skipped'
 $secretsToScrub = New-Object Collections.Generic.List[string]
 $stackTx = @{}       # Install-LocalStack.ps1 fills .Tx: undone if the install fails, completed when it commits
+$InstallRoot = $null; $installRootExisted = $null; $collectorStaged = $null; $scanDir = $null; $scan = $null       # 2.0: deleted at the end, whatever happens
 try {
     # ============================================================== settings / mode
     $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
@@ -237,8 +240,24 @@ try {
         if ($Repair -and -not $ProfilePath) {
             $installedProfile = Join-Path $DataDir 'hardware-profile.json'
             if (Test-Path -LiteralPath $installedProfile) { $ProfilePath = $installedProfile }
+            # Not one of the other generation (going from 1.x to 2.0 or back, or an unfinished upgrade): then the 1.x
+            # profile that upgrade kept, else the hardware is read again.
+            if ($ProfilePath -and (Get-ProfileModeProblem -Path $ProfilePath -SensorSource $SensorSource)) {
+                $ProfilePath = ''; $kept1x = Join-Path $DataDir 'hardware-profile-1.x.json'
+                if (-not $SensorSource -and (Test-Path -LiteralPath $kept1x)) { $ProfilePath = $kept1x }
+                Info "The installed hardware profile is not one for this kind of install: $(if ($ProfilePath) { "using $ProfilePath" } else { 'the hardware is read again' })"
+            }
         }
         Info "Using the settings recorded in $ManifestPath"
+    }
+    # A hardware profile is of one generation: 1.x (read from HWiNFO) or 2.0 (the collector's sensor scan).
+    if (-not $Validate) {
+        if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $SensorSource; if ($why) { Fail 2 "$why Nothing was changed." } }
+        foreach ($x in @($ExtraProfiles | Where-Object { $_ })) { $why = Get-ProfileModeProblem -Path $x -SensorSource $SensorSource -AnySource; if ($why) { Fail 2 "$why Nothing was changed." } }
+        if ($GenerateOnly -and $SensorSource -and -not $ProfilePath) {
+            Fail 2 ("-GenerateOnly does not run the collector, so with -SensorSource it needs -ProfilePath: a 2.0 hardware profile. An install keeps one " +
+                "(hardware-profile.json in its output folder); docs/data-model.md#the-20-hardware-profile says how to make one by hand. Nothing was changed.")
+        }
     }
     # The tray is on by default for a new install, for whoever is signed in at the console (or -TrayUser); an upgrade
     # keeps what was chosen. With nobody signed in (a remote or scripted install) it is left out, saying how to add it.
@@ -256,6 +275,16 @@ try {
     $perPc = -not $Local
     $pcHost = [Net.Dns]::GetHostName()            # the host tag Telegraf writes (as the case display's kiosk copy uses)
     if ($perPc -and -not $PSBoundParameters.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
+    # 2.0: a dashboard of its own, next to this PC's 1.x one, which stays as it is with its history (and back again).
+    $dashPlan = Get-CollectorDashboardPlan -SensorSource $SensorSource -Manifest $manifest -PerPc:$perPc -HostName $pcHost -Uid $DashboardUid -UidGiven:$PSBoundParameters.ContainsKey('DashboardUid') `
+        -Title $DashboardTitle -TitleGiven:$PSBoundParameters.ContainsKey('DashboardTitle') -PcUid (Get-PcDashboardUid $pcHost) -SensorPcUid (Get-PcDashboardUid $pcHost -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pcHost)
+    if ($dashPlan.Problem -and -not $Validate) { Fail 2 "$($dashPlan.Problem) Nothing was changed." }
+    $DashboardUid = $dashPlan.Uid; $DashboardTitle = $dashPlan.Title
+    $replacedRx = "/d/$([regex]::Escape("$($dashPlan.Replaces)"))(?=[/?#]|$)"
+    if ($dashPlan.Replaces -and "$DashboardLink" -match $replacedRx) {
+        $DashboardLink = $DashboardLink -replace $replacedRx, "/d/$DashboardUid"
+        Info "The tray's Open dashboard now opens $(if ($SensorSource) { 'the 2.0' } else { 'the 1.x' }) dashboard: $(Protect-Url $DashboardLink)"
+    }
     $sharedLinkRx = '/d/wintelefluxana-gaming(?=[/?#]|$)'
     if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and "$DashboardLink" -match $sharedLinkRx) {
         $DashboardLink = $DashboardLink -replace $sharedLinkRx, "/d/$DashboardUid"
@@ -367,6 +396,32 @@ try {
                 "It $(if ($collectorSource) { 'is installed only because -AllowUntrustedCollector was given' } else { 'was installed with -AllowUntrustedCollector' }), and the SYSTEM service will run it: use it only if you built it yourself or trust where it came from.")
         }
     }
+    # ---- 2.0: the package is copied and checked again before anything on this PC is changed, and only that copy runs
+    # the scan below. (-WhatIf, -GenerateOnly and -Validate neither copy nor run a collector.)
+    if ($SensorSource -and $installing) {
+        $installRootExisted = Test-Path -LiteralPath $InstallRoot      # before the staging folders may create it
+        $installedProfile = Join-Path $DataDir 'hardware-profile.json'       # kept as history when it is a 1.x one (below)
+        $keep1x = $dashPlan.From1x -and (Test-Path -LiteralPath $installedProfile) -and (Get-ProfileModeProblem -Path $installedProfile -SensorSource $SensorSource)
+        $leftovers = @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)
+        foreach ($left in $leftovers) { Info "Deleted $left (left by an unfinished install)" }
+        # What a refusal below says was changed: only these deleted leftovers, if any.
+        $nothingChanged = if ($leftovers.Count) { "Nothing else was changed (only $($leftovers.Count) collector staging folder(s) left by an unfinished install were deleted)." } else { 'Nothing was changed.' }
+        if ($collectorSource) {
+            # The package is copied (its manifest's file list, one file at a time) into a new admin-only folder in the
+            # install root, and checked there again: integrity and trust of exactly the bytes that are moved into place.
+            $collectorStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
+            try { $null = Copy-CollectorPackage -Source $collectorSource -Destination $collectorStaged }
+            catch { Fail 2 (Get-CollectorStagingFailureMessage -Source $collectorSource -ErrorRecord $_ -LeftoversRemoved $leftovers.Count) }
+            $why = Protect-ServiceTree -Path $collectorStaged
+            if ($why) { Fail 4 "$collectorStaged cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+            $staged = Confirm-CollectorPackage -Path $collectorStaged -AllowUntrusted:$AllowUntrustedCollector
+            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). $nothingChanged" }
+            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. $nothingChanged Run the installer again." }
+            $collectorCheck = $staged; $collectorInfo = $staged.Manifest
+            Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
+        }
+    }
+    if ($SensorSource -eq 'hwinfo' -and -not $Validate) { Info '-SensorSource hwinfo reads the sensors from HWiNFO: HWiNFO must be installed and running on this PC, as with 1.x. -SensorSource lhm works without it.' }
     $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
     $hwinfoSetup = $null
     if ($needHwinfo) {
@@ -424,6 +479,21 @@ try {
         }
     }
 
+    # ============================================================== 2.0: the sensor scan
+    # Before the local stack and the test write, so a PC the collector finds nothing on is left as it was. With a new
+    # package the checked, staged copy runs; without one the collector already installed, checked against the manifest.
+    if ($SensorSource -and $installing -and -not $ProfilePath) {
+        Step "Scanning this PC's sensors ($(if ($SensorSource -eq 'lhm') { 'LibreHardwareMonitor; no HWiNFO needed' } else { 'HWiNFO' }); about 15 seconds)"
+        $scanDir = New-CollectorStagingDirectory -InstallRoot $InstallRoot       # administrators-only: the collector writes nowhere else when elevated
+        try { $scan = New-CollectorProfile -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -Source $SensorSource -WorkDirectory $scanDir -ManifestSha256 $collectorCheck.ManifestSha256 }
+        catch {
+            $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } else { $nothingChanged }
+            Fail 2 "$($_.Exception.Message) $unchanged$(if ($current) { ' The installed version keeps running.' })"
+        }
+        foreach ($w in $scan.Warnings) { Info "Collector: $w" }
+        Ok "Found $(@($scan.Profile.Readings).Count) sensor readings"
+    }
+
     # ============================================================== local stack
     $stack = $null
     if ($Local) {
@@ -435,6 +505,7 @@ try {
         } else {
             $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Repair)
                 InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
+            if ($SensorSource) { $stackArgs.HomeDashboard = $dashPlan.File }
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
@@ -611,8 +682,22 @@ try {
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { throw "Cannot protect ${OutputDir}: $why" }
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
-    if ($ProfilePath) {
-        $null = Read-HardwareProfile -Path $ProfilePath      # validates (throws a readable error)
+    $noProfile = $false; $sensorProfile = $null
+    if ($SensorSource -and $Plan -and -not $ProfilePath) {
+        # -WhatIf runs no collector: the installed 2.0 profile stands in for the scan, where there is one this account can read.
+        $installedProfile = Join-Path $DataDir 'hardware-profile.json'
+        if ((Test-Path -LiteralPath $installedProfile -ErrorAction SilentlyContinue) -and -not (Get-ProfileModeProblem -Path $installedProfile -SensorSource $SensorSource)) { $ProfilePath = $installedProfile }
+        else { $noProfile = $true }
+        Planned "scan this PC's sensors with the collector ($SensorSource) and make its hardware profile, Telegraf config and dashboards from that$(if ($noProfile) { ' (none are generated now: that needs the scan, or -ProfilePath with a 2.0 profile)' })"
+    }
+    if ($scan) {
+        $sensorProfile = $scan.Profile
+        Copy-Item -LiteralPath $scan.Path $profileFile -Force
+        Info "Made from the sensor scan: $profileFile"
+    } elseif ($noProfile) { Info 'No hardware profile yet: a real run scans the sensors.' }
+    elseif ($ProfilePath) {
+        if ($SensorSource) { $sensorProfile = Read-SensorProfile -Path $ProfilePath } else {
+        $null = Read-HardwareProfile -Path $ProfilePath }      # validates (throws a readable error)
         if ((Resolve-Path -LiteralPath $ProfilePath).Path -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
         Info "Using existing profile $ProfilePath"
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
@@ -620,6 +705,11 @@ try {
     Step 'Generating Telegraf config and Grafana dashboard'
     $dashBefore = $null      # to say when an upgrade changed the dashboard someone imported by hand
     if (Test-Path -LiteralPath (Join-Path $OutputDir 'dashboard.json')) { try { $dashBefore = (Get-Content -LiteralPath (Join-Path $OutputDir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $dashBefore = $null } }
+    if ($SensorSource -and $dashBefore -and @($dashBefore.tags) -contains 'hwinfo') {
+        # The 1.x dashboard an earlier run wrote here: kept under another name, not overwritten by the 2.0 one.
+        if (-not $noProfile) { Copy-Item -LiteralPath (Join-Path $OutputDir 'dashboard.json') (Join-Path $OutputDir 'dashboard-1.x.json') -Force }
+        $dashBefore = $null
+    }
     $genConf = Join-Path $OutputDir 'telegraf.conf'
     $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
@@ -627,7 +717,7 @@ try {
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
     if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
-    & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
+    if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs }
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
     # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
     $pmExisting = Find-PresentMonConsole -InstallRoot $InstallRoot -ExistingOnly
@@ -642,8 +732,12 @@ try {
     $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $PresentMon
         Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
     if ($perPc) { $dashArgs.HostName = $pcHost }
+    if ($SensorSource) {
+        $dashArgs.CaseUid = $dashPlan.CaseUid; $dashArgs.CaseHostName = $dashPlan.CaseHostName; $dashArgs.LinkHistory = $dashPlan.Has1x
+        if ($WireView) { Info '-WireView has no effect with the 2.0 collector: its dashboards have panels for what the scan found.' }
+    }
     $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
-    $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture)
+    if (-not $noProfile) { $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture) }
     $overviewFile = Join-Path $OutputDir 'overview.json'
     $caseFile = Join-Path $OutputDir 'case-display.json'
 
@@ -667,6 +761,7 @@ try {
         $trustText = "$($collectorCheck.Trust)$(if ($collectorCheck.Detail) { ": $($collectorCheck.Detail)" })"
         Planned "$(if ($collectorSource) { "copy the collector package from $collectorSource into an admin-only staging folder in $InstallRoot, check that copy again ($trustText) and move it into place" } else { "keep the collector already installed ($trustText)" }) in $InstallDir\collector (an existing one is moved aside and restored if this install fails)"
     }
+    if ($dashPlan.From1x) { Planned "keep the 1.x dashboard ($($manifest.dashboardUid)) and hardware profile as history; the 2.0 dashboard gets its own uid ($DashboardUid)" }
     if ($useCapture) {
         Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
     } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
@@ -685,27 +780,8 @@ try {
     $null = New-RestrictedDirectory -Path (Join-Path $DataDir 'logs')
     $stage = (New-RestrictedDirectory -Path (Join-Path $DataRoot ('staging-' + [guid]::NewGuid().ToString('N').Substring(0, 12)))).FullName
     $backup = $null; $transaction = $null
-    $installRootExisted = Test-Path -LiteralPath $InstallRoot      # before the collector staging folder may create it
-    $collectorStaged = $null
+    if ($null -eq $installRootExisted) { $installRootExisted = Test-Path -LiteralPath $InstallRoot }      # 2.0: looked at before its staging folders
     try {
-        if ($collectorSource) {
-            # The package is copied (its manifest's file list, one file at a time) into a new admin-only folder in the
-            # install root, and checked there again: integrity and trust of exactly the bytes that are moved into place.
-            $leftovers = @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)
-            foreach ($left in $leftovers) { Info "Deleted $left (left by an unfinished install)" }
-            # What a refusal below says was changed: only these deleted leftovers, if any.
-            $nothingChanged = if ($leftovers.Count) { "Nothing else was changed (only $($leftovers.Count) collector staging folder(s) left by an unfinished install were deleted)." } else { 'Nothing was changed.' }
-            $collectorStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
-            try { $null = Copy-CollectorPackage -Source $collectorSource -Destination $collectorStaged }
-            catch { Fail 2 (Get-CollectorStagingFailureMessage -Source $collectorSource -ErrorRecord $_ -LeftoversRemoved $leftovers.Count) }
-            $why = Protect-ServiceTree -Path $collectorStaged
-            if ($why) { Fail 4 "$collectorStaged cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
-            $staged = Confirm-CollectorPackage -Path $collectorStaged -AllowUntrusted:$AllowUntrustedCollector
-            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). $nothingChanged" }
-            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. $nothingChanged Run the installer again." }
-            $collectorCheck = $staged; $collectorInfo = $staged.Manifest
-            Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
-        }
         $tg = Save-WtfDependency -Name 'telegraf' -Directory (Join-Path $stage 'dl') -Version $TelegrafVersion -AllowUnpinned:$AllowUnpinnedTelegraf
         Ok "Telegraf $($tg.Version): $(if ($tg.Pinned) { 'SHA-256 verified, ' })signed by InfluxData"
         $plug = $null
@@ -747,6 +823,8 @@ try {
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
+        # 2.0: the 1.x profile kept as history, and the list of readings the new service writes when it starts.
+        if ($SensorSource) { $targetFiles += (Join-Path $DataDir 'hardware-profile-1.x.json'), (Join-Path $DataDir 'collector-profile.json') }
         $existingFiles = @($targetFiles | Where-Object { Test-Path -LiteralPath $_ })
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
@@ -759,7 +837,7 @@ try {
             startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
             installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted
             frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous"
-            collectorPrevious = (Get-CollectorFolderPath -InstallDir $InstallDir).Previous; collectorStaging = $collectorStaged }))   # put back (or deleted) by the next run if this one dies
+            collectorPrevious = (Get-CollectorFolderPath -InstallDir $InstallDir).Previous; collectorStaging = $collectorStaged; collectorScan = $scanDir }))   # put back (or deleted) by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
 
@@ -773,6 +851,13 @@ try {
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
+        $kept1x = $null
+        if ($SensorSource) {
+            # The 1.x hardware profile says what the 1.x history holds: kept next to the 2.0 one.
+            $kept1x = Join-Path $DataDir 'hardware-profile-1.x.json'
+            if ($keep1x) { Copy-Item -LiteralPath (Join-Path $DataDir 'hardware-profile.json') $kept1x -Force }
+            if (-not (Test-Path -LiteralPath $kept1x)) { $kept1x = $null }
+        }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
         # The 2.0 collector is part of the transaction, like the frame capture folder. What an unfinished install
         # left is recovered first. A new package (checked in its staging folder) is moved into place, the previous
@@ -807,7 +892,7 @@ try {
             Info 'Removed hwinfo-telegraf-plugin.exe (the collector replaces it)'
         }
         # Copied files are owned by whoever copied them: give them the admin-only ACL and owner.
-        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($CaCertificate) { $caInstalled }))
+        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($CaCertificate) { $caInstalled }))
         # Every file the SYSTEM service runs or reads, and the folders above them: a non-administrator
         # who can change any of them can get code run as SYSTEM.
         $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
@@ -920,7 +1005,7 @@ try {
                 $iv = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 10 }
                 [math]::Max(90, 6 * $iv) }
             Step "Verifying that new data reaches InfluxDB (up to $timeout s)"
-            $delivery = 'unverified'; $deadline = $startedAt.AddSeconds($timeout)
+            $delivery = 'unverified'; $deadline = $startedAt.AddSeconds($timeout); $health = $null
             $log = Join-Path $DataDir 'logs\telegraf.log'
             while ([DateTime]::UtcNow -lt $deadline) {
                 Start-Sleep -Seconds 5
@@ -935,7 +1020,9 @@ try {
                         $gathered = 0; if ($mk.series -and $null -ne $mk.series[0].values[0][1]) { $gathered = [double]$mk.series[0].values[0][1] }
                         $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Data
                         $n = 0; if ($r.series) { $n = (@($r.series[0].values[0]) | Select-Object -Skip 1 | Where-Object { $_ } | Measure-Object -Sum).Sum }
-                        if ($gathered -gt 0 -and $n -gt 0) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $env:COMPUTERNAME are in InfluxDB"; break }
+                        # 2.0: the collector's own health line is there even when it reads nothing, so it must also say that it wrote readings.
+                        if ($SensorSource) { $health = ConvertFrom-CollectorHealth (Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Health) }
+                        if ($gathered -gt 0 -and $n -gt 0 -and (-not $SensorSource -or ($health -and $health.Written -gt 0))) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $env:COMPUTERNAME are in InfluxDB"; break }
                     } catch { Write-Verbose "Verification query failed (will retry): $_" }
                 }
                 # Only this start's errors: the log survives upgrades, and old write errors must not roll back a working install.
@@ -943,7 +1030,7 @@ try {
                 if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
                 if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
             }
-            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource -eq 'lhm') { "No new sensor data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check the collector's health lines in $log (and that the collector folder holds Wtf.Collector.exe)." } elseif ($SensorSource) { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." } else { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
+            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource) { Get-CollectorDeliveryProblem -Health $health -Source $SensorSource -HostName $env:COMPUTERNAME -Seconds $timeout -Log $log } else { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
             if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
         }
         # The ownership record is part of the transaction: if it cannot be written, the install rolls back.
@@ -982,6 +1069,13 @@ try {
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
+        if ($SensorSource) {
+            # Which generation the installed profile and dashboard are, and where the 1.x history is (New-UpgradeHistory).
+            $history = $null
+            if ($dashPlan.From1x) { $history = New-UpgradeHistory -Manifest $manifest -HostName $pcHost -ProfileCopy "$kept1x" }
+            elseif ($manifest -and $manifest.settings.PSObject.Properties['upgradedFrom1x']) { $history = $manifest.settings.upgradedFrom1x }
+            $settings.hardwareProfileSchema = 2; $settings.upgradedFrom1x = $history
+        }
         if ($Tray) { $tasks = @($tasks) + $TrayTask }
         $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.trayAllUsers = [bool]($Tray -and $TrayAllUsers); $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
@@ -996,7 +1090,7 @@ try {
             $paths.localInfluxDb = $oldStack.InfluxHome; $paths.localGrafana = $oldStack.GrafanaHome; $paths.localData = $oldStack.DataRoot
         }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
-            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), $(if ($SensorSource) { $collectorDir } else { (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') }), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
+            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), $(if ($SensorSource) { $collectorDir } else { (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') }), $installedConf, (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x })) `
             -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
         $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
@@ -1150,7 +1244,7 @@ try {
         # dashboard in Grafana with the file it was loaded from (needs the install's token; without it, replaced as before).
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
-        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir 'wintelefluxana.json')), @($caseFile, $caseTarget))) {
+        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir $dashPlan.File)), @($caseFile, $caseTarget))) {
             $new = $pair[0]; $target = $pair[1]
             if (-not (Test-Path -LiteralPath $new)) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }; continue }
             $title = (Get-Content -LiteralPath $new -Raw -Encoding UTF8 | ConvertFrom-Json).title
@@ -1167,11 +1261,11 @@ try {
         $folder = Initialize-GrafanaFolder $grafanaConn
         $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update `
             -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
+        if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
         }
         # Grafana's home page still opening the replaced dashboard hides the new ones: the home moves to All PCs.
-        if ($perPc) {
+        if ($perPc -and -not $SensorSource) {
             try {
                 switch (Move-GrafanaHomeDashboard $grafanaConn) {
                     'Moved' { Ok 'Grafana''s home dashboard was the replaced shared one: it is All PCs now (Administration > Default preferences)' }
@@ -1190,7 +1284,7 @@ try {
         } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
     } }
 
-    $kioskUrl = $prevKioskUrl
+    $kioskUrl = $prevKioskUrl; $script:kioskSent = $false
     Invoke-PostCommit 'Kiosk link for the case display' { if ($CaseDisplay -ne 'None' -and -not $NoKioskLink -and $installGrafana -and (Test-Path -LiteralPath $caseFile)) {
         Step 'Kiosk link for the case display'
         $check = Test-GrafanaConnection $installGrafana -Datasource $GrafanaDatasource
@@ -1200,7 +1294,7 @@ try {
             Info "No kiosk link: '$($check.Identity)' may not share dashboards as public links (an organization Admin may; an Editor may not). -NoKioskLink leaves this out; see docs/dashboard.md#kiosk-mode-setup"
             return
         }
-        $gpu = (Read-HardwareProfile -Path $profileFile).Gpu
+        $gpu = if ($SensorSource) { $sensorProfile.Gpu } else { (Read-HardwareProfile -Path $profileFile).Gpu }
         $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaFolder $installGrafana }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
         $kioskUrl = $k.Url
         $m.settings.kioskUrl = $kioskUrl
@@ -1210,9 +1304,15 @@ try {
             $j = Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json; $j.caseDisplayUrl = $kioskUrl
             Write-PublicReadFile -Path $tj -Content ($j | ConvertTo-Json)
         }
+        $script:kioskSent = $true
         Ok "The case display has a public link (no sign-in, this PC only): $kioskUrl"
         Info "            for a screen in the case: .\scripts\Register-CaseDisplay.ps1 -Screen <n>$(if (-not $Tray) { " -Url '$kioskUrl'" }) (docs/dashboard.md#kiosk-mode-setup)"
     } }
+
+    if ($dashPlan.From1x -and $prevKioskUrl -and -not $script:kioskSent) {
+        Write-Warning ("The case display's kiosk link still shows the 1.x case display, which gets no new data after this upgrade. Run .\install.ps1 -Upgrade with -GrafanaUrl and " +
+            '-GrafanaToken (an organization Admin''s) once: the same link then shows the 2.0 one.')
+    }
 
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The generated files in $OutputDir could not be made administrators-only: $why" }
@@ -1235,6 +1335,12 @@ try {
         if ($perPc) { Info "            this PC's own dashboard ($DashboardUid) and the All PCs overview; or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
         if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
+    if ($SensorSource) {
+        $label = 'Sensors:    '
+        foreach ($line in Get-SensorSummary -SensorProfile $sensorProfile) { Info "$label$line"; $label = ' ' * 12 }
+        if ($dashPlan.Has1x) { Info "1.x:        its dashboard is kept, with what was collected until the upgrade; the 2.0 dashboard's menu '1.x history' opens it" }
+        if ($perPc -and $CaseDisplay -ne 'None') { Info "Case display: this PC has its own now, uid $($dashPlan.CaseUid) ($caseFile; docs/dashboard.md#case-display)" }
+    }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
     $installError = $_
@@ -1251,5 +1357,12 @@ try {
     $exitCode = [int]$code
 } finally {
     $plainPw = $null; $plainToken = $null
+    # 2.0: the scan's folder, and a staged collector that was not moved into place, also after a refusal or Ctrl+C.
+    foreach ($dir in @($scanDir, $collectorStaged) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+        try { Remove-SafePath -Path $dir -Under @($InstallRoot) } catch { Write-Warning "Could not remove the staging folder ${dir}: $_ The next install deletes it." }
+    }
+    if ($SensorSource -and $false -eq $installRootExisted -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) {
+        try { Remove-Item -LiteralPath $InstallRoot -Force } catch { Write-Verbose "Left the empty $InstallRoot in place: $_" }
+    }
 }
 exit $exitCode

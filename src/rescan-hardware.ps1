@@ -3,6 +3,9 @@
 Scans this PC's hardware again and rebuilds its dashboards, for a device added, removed or swapped.
 
 .DESCRIPTION
+An install with the 2.0 collector (-SensorSource) is scanned with that collector instead of HWiNFO: the installed
+one, checked against the install manifest before it runs. A scan that fails or finds nothing changes nothing.
+
 For after you add or change hardware (a GPU, a Thermal Grizzly WireView, a fan controller, a drive):
   1. HWiNFO's sensors are read again into a new hardware profile, and the devices that came or went
      are listed. The collector already sends every HWiNFO sensor, so their data is in InfluxDB as soon
@@ -39,6 +42,8 @@ Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
+Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force
+Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force      # 2.0: the scan
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
@@ -49,6 +54,12 @@ if (-not $manifest) { throw "No wintelefluxana installation is recorded in $Data
 $s = $manifest.settings
 $get = { param([string]$n, $default) $p = $s.PSObject.Properties[$n]; if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $p.Value } else { $default } }
 $local = "$($manifest.mode)" -eq 'local'
+# 2.0: the collector scans, and the dashboards are the 2.0 ones ('' for a 1.x install, which reads HWiNFO).
+$sensorSource = "$(& $get 'sensorSource' '')"
+if ($sensorSource -and [int](& $get 'hardwareProfileSchema' 0) -lt 2) { throw 'This install runs the 2.0 collector, but still has a 1.x hardware profile and dashboard. Run .\install.ps1 -Upgrade once: it scans the sensors and makes the 2.0 ones.' }
+if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $sensorSource; if ($why) { throw "$why Nothing was changed." } }
+$readProfile = { param([string]$p) if ($sensorSource) { Read-SensorProfile -Path $p } else { Read-HardwareProfile -Path $p } }
+$scanDir = $null
 $outputDir = Join-Path $PSScriptRoot 'output'
 $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['installRoot']) { "$($manifest.paths.installRoot)" } else { Split-Path -Parent $PSScriptRoot }
 # Admin-only, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
@@ -57,25 +68,33 @@ if ($why) { throw "Cannot protect ${outputDir}: $why" }
 try {
     $profileFile = Join-Path $outputDir 'hardware-profile.json'
 
-    Step 'Scanning the hardware (HWiNFO sensors)'
+    Step "Scanning the hardware ($(if ($sensorSource -eq 'lhm') { 'the collector, LibreHardwareMonitor' } elseif ($sensorSource) { 'the collector, HWiNFO' } else { 'HWiNFO sensors' }))"
     # Compared with the install's copy (the last install, upgrade or rescan), else this folder's last scan.
     $dataDir = "$(& $get 'dataDir' '')"
     $installed = if ($dataDir) { Join-Path $dataDir 'hardware-profile.json' } else { $null }
     $old = $null
     foreach ($f in @($installed, $profileFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
-        try { $old = Read-HardwareProfile -Path $f; break } catch { Write-Verbose "Earlier profile $f not readable: $_" }
+        try { $old = & $readProfile $f; break } catch { Write-Verbose "Earlier profile $f not readable: $_" }
     }
     if ($ProfilePath) {
-        $null = Read-HardwareProfile -Path $ProfilePath          # validates (a readable error)
+        $null = & $readProfile $ProfilePath          # validates (a readable error)
         if ([IO.Path]::GetFullPath($ProfilePath) -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
         Info "Using the profile $ProfilePath"
+    } elseif ($sensorSource) {
+        $collector = Get-InstalledCollector -InstallDir "$($manifest.paths.installDir)" -Recorded (& $get 'collector' $null)
+        $scanDir = New-CollectorStagingDirectory -InstallRoot $installRoot       # administrators-only: the collector writes nowhere else when elevated
+        try { $scan = New-CollectorProfile -Directory $collector.Directory -Source $sensorSource -WorkDirectory $scanDir -ManifestSha256 $collector.ManifestSha256 }
+        catch { throw "$($_.Exception.Message) The dashboards and the recorded hardware profile were not changed." }
+        foreach ($w in $scan.Warnings) { Info "Collector: $w" }
+        Copy-Item -LiteralPath $scan.Path $profileFile -Force
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
-    $new = Read-HardwareProfile -Path $profileFile
+    $new = & $readProfile $profileFile
     $diff = Compare-HardwareProfileDevice -Old $old -New $new
     if (-not $old) { Info 'No earlier scan to compare with.' }
     elseif (-not $diff.Added.Count -and -not $diff.Removed.Count) { Info 'The same devices as the last scan.' }
     foreach ($d in $diff.Added) { Ok "New: $d" }
     foreach ($d in $diff.Removed) { Info "Gone: $d" }
+    if ($sensorSource) { foreach ($line in Get-SensorSummary -SensorProfile $new) { Info $line } }
     if ($old -and [bool]$old.Gpu.NvidiaSmi -ne [bool]$new.Gpu.NvidiaSmi) {
         Write-Warning "nvidia-smi is $(if ($new.Gpu.NvidiaSmi) { 'here now' } else { 'gone' }): the collector's nvidia-smi input changes only with an upgrade (.\install.ps1 -Upgrade, or tray > Settings...)."
     }
@@ -90,6 +109,13 @@ try {
         PresentMon = [bool](& $get 'presentMon' $false); FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
         Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
     if ($perPc) { $dashArgs.HostName = [Net.Dns]::GetHostName() }
+    $dashName = 'wintelefluxana.json'
+    if ($sensorSource) {
+        $pc = [Net.Dns]::GetHostName()
+        $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
+            -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
+        $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
+    }
     $files = New-WtfDashboardSet @dashArgs
     $update = if ($DashboardUpdate -eq 'Ask' -and -not (Test-TuiAvailable)) { 'Copy' } else { $DashboardUpdate }
 
@@ -106,7 +132,7 @@ try {
             $conn = New-GrafanaConnection -Url "http://127.0.0.1:$port" -Root "http://127.0.0.1:$port" -Token $t
         }
         $dashDir = Join-Path $grafanaData 'dashboards'
-        foreach ($pair in @(@($files.Dashboard, 'wintelefluxana.json'), @($files.Case, 'wintelefluxana-case.json'))) {
+        foreach ($pair in @(@($files.Dashboard, $dashName), @($files.Case, 'wintelefluxana-case.json'))) {
             if (-not $pair[0]) { continue }
             $title = (Get-Content -LiteralPath $pair[0] -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $conn -NewFile $pair[0] -TargetFile (Join-Path $dashDir $pair[1]) -Choice $update) {
@@ -143,6 +169,7 @@ try {
     Step 'Done'
     Info "The hardware profile and dashboards are in $outputDir."
 } finally {
+    if ($scanDir -and (Test-Path -LiteralPath $scanDir)) { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
     # New files are owned by whoever wrote them: admin-only again, also when the rescan stopped early.
     $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The files in $outputDir could not be made administrators-only: $why" }
