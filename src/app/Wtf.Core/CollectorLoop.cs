@@ -64,16 +64,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
         foreach (var source in sources)
         {
             var watch = Stopwatch.StartNew();
-            SourcePoll poll;
-            try
-            {
-                poll = source.Poll();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                poll = new SourcePoll([], [ex.GetType().Name + ": " + ex.Message]);
-            }
-
+            var poll = PollSafely(source);
             watch.Stop();
             var tag = LineProtocol.SourceTag(source.Source);
             foreach (var message in poll.Errors)
@@ -103,9 +94,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
         foreach (var collision in selection.Collisions)
         {
             dropped[collision.Source] = dropped.GetValueOrDefault(collision.Source) + collision.Readings - 1;
-            // One source listing one identity more than once: it cannot tell those sensors apart and
-            // only one of them is written.
-            errors.Report(error, $"{LineProtocol.SourceTag(collision.Source)}: {collision.Readings} readings share the identity '{collision.MetricKey}'; one is kept and the rest are not written ({(collision.ValuesDiffer ? "their values differ" : "their values agree")}) - the source must tell its sensors apart.");
+            errors.Report(error, CollisionMessage(collision));
         }
 
         var kept = selection.Kept;
@@ -119,19 +108,16 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
 
         foreach (var reading in kept)
         {
-            try
+            if (!TryFormat(reading, at.TryGetValue(reading.Source, out var t) ? t : time, out var line, out var refusal))
             {
-                if (LineProtocol.Format(reading, at.TryGetValue(reading.Source, out var t) ? t : time) is { } line)
-                {
-                    WriteLine(output, line);
-                    written[reading.Source] = written.GetValueOrDefault(reading.Source) + 1;
-                }
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
-            {
-                errors.Report(error, ex.Message);   // this reading is not written; the others are
+                errors.Report(error, refusal!);   // this reading is not written; the others are
                 refused.Add(reading);
                 dropped[reading.Source] = dropped.GetValueOrDefault(reading.Source) + 1;
+            }
+            else if (line is not null)
+            {
+                WriteLine(output, line);
+                written[reading.Source] = written.GetValueOrDefault(reading.Source) + 1;
             }
         }
 
@@ -149,6 +135,45 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
         if (kept.Count > 0)
         {
             WriteProfileIfChanged(refused.Count == 0 ? kept : kept.Where(r => !refused.Contains(r)).ToList(), time, error);
+        }
+    }
+
+    // The rules below are shared with the one-shot scan (ProfileScan), so it lists what this loop writes.
+
+    /// <summary>One poll of a source; a poll that throws is a poll with that error and no readings.</summary>
+    internal static SourcePoll PollSafely(IReadingSource source)
+    {
+        try
+        {
+            return source.Poll();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new SourcePoll([], [ex.GetType().Name + ": " + ex.Message]);
+        }
+    }
+
+    /// <summary>One source listing one identity more than once: it cannot tell those sensors apart and
+    /// only one of them is written.</summary>
+    internal static string CollisionMessage(SourceSelection.Collision collision) =>
+        $"{LineProtocol.SourceTag(collision.Source)}: {collision.Readings} readings share the identity '{collision.MetricKey}'; one is kept and the rest are not written ({(collision.ValuesDiffer ? "their values differ" : "their values agree")}) - the source must tell its sensors apart.";
+
+    /// <summary>The reading's line (null when it has nothing to store now), or false with the reason when
+    /// line protocol refuses it (<see cref="LineProtocol.Format"/>): then it is not written, nor listed
+    /// in a profile.</summary>
+    internal static bool TryFormat(CanonicalReading reading, DateTimeOffset? at, out string? line, out string? refusal)
+    {
+        try
+        {
+            line = LineProtocol.Format(reading, at);
+            refusal = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            line = null;
+            refusal = ex.Message;
+            return false;
         }
     }
 
