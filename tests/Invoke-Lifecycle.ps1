@@ -23,6 +23,12 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
    collector (recorded as untrusted), which runs under execd and its health lines reach InfluxDB; a
    plain -Upgrade keeps collector mode (the manifest records the choice); failed upgrades keep a reused
    collector and put a replaced one back; a run killed after moving the collector aside is recovered.
+   The runner has no HWiNFO, so every 2.0 run here is one without it: the hardware profile comes from a scan
+   with the package's own collector (LibreHardwareMonitor on the runner's few sensors), and delivery is verified.
+   Also: the 1.x profile kept and recorded, -Repair, a rescan, a new 2.0 install and its uninstall.
+   Faked: scans that find nothing, crash or never end, and a collector that runs but writes nothing, are a test
+   double's (tests/CollectorDouble.cs, a package installed with -AllowUntrustedCollector); the installer has no
+   switch for it. Its scan, time limit, rollback and checks are the real ones.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -44,6 +50,9 @@ Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Uninstall.psm1') -Force     # Read-KeptRecord
+Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force  # Get-PcDashboardUid, Get-PcCaseDisplayUid
+Import-Module (Join-Path $repo 'src\scripts\SensorProfile.psm1') -Force # Read-SensorProfile
+Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force        # New-CollectorDouble
 $svc = 'wintelefluxana-telegraf'
 $trayTask = 'wintelefluxana-tray'
 $trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
@@ -122,7 +131,7 @@ $wrapper = Join-Path $work 'run-install.ps1'
 `$h = @{}
 for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     `$k = "`$(`$args[`$i])".TrimStart('-')
-    if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
+    if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' } elseif (`$v -eq '(empty)') { `$v = '' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
 }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
 & '$(Join-Path $repo 'src\install.ps1')' @h
@@ -637,7 +646,10 @@ try {
         $pkgSha = (Get-FileHash -LiteralPath (Join-Path $pkg 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower()
         $cdir = Join-Path $installDir 'collector'
         $installRoot = Split-Path -Parent $installDir
-        $c20 = @('-NonInteractive', '-ProfilePath', $profilePath, '-SkipVerify')
+        $c20 = @('-NonInteractive', '-SkipVerify')       # no -ProfilePath: the collector scans the runner
+        $pcName = [Net.Dns]::GetHostName()
+        $uid1x = Get-PcDashboardUid $pcName; $uid20 = Get-PcDashboardUid $pcName -Sensor
+        $readLog = { (Get-Content -LiteralPath (Join-Path $work ("run-{0}.log" -f ($results.Count + 1))) -Raw) -replace '\s+', ' ' }     # this step's last installer run
         # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
         # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
         $withWeakFile = {
@@ -674,6 +686,45 @@ try {
             & $noLeftovers
             'exit 2: not pinned, not signed, no opt-in; nothing changed'
         }
+        Test-Step '2.0: a hardware profile of the other generation is refused, -GenerateOnly runs no collector, -WhatIf copies and runs none' {
+            $mHash = (Get-FileHash $manifest).Hash; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $to20 = @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector')
+            $code = Invoke-Installer (@($to20) + @('-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-c20-p1')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'is a 1\.x one .*Nothing was changed') "a 1.x profile with -SensorSource: exit $code"
+            $example = Join-Path $repo 'examples\sensor-profile-lhm.json'
+            $gen = @('-GenerateOnly', '-InfluxUrl', $url, '-InfluxVersion', '1', '-NonInteractive')
+            $code = Invoke-Installer ($gen + @('-ProfilePath', $example, '-OutputDir', (Join-Path $work 'out-c20-p2'))) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'is a 2\.0 one') "a 2.0 profile without -SensorSource: exit $code"
+            $code = Invoke-Installer ($gen + @('-SensorSource', 'lhm', '-OutputDir', (Join-Path $work 'out-c20-g0'))) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match '-GenerateOnly does not run the collector') "-GenerateOnly without a profile: exit $code"
+            $genDir = Join-Path $work 'out-c20-g1'
+            $code = Invoke-Installer ($gen + @('-SensorSource', 'lhm', '-ProfilePath', $example, '-OutputDir', $genDir))
+            Assert ($code -eq 0) "-GenerateOnly with a 2.0 profile: exit $code"
+            Assert ((Get-Content (Join-Path $genDir 'dashboard.json') -Raw) -match 'wtf_sensor' -and (Get-Content (Join-Path $genDir 'telegraf.conf') -Raw) -match 'alias = "wtf"') '-GenerateOnly did not write the 2.0 files'
+            $code = Invoke-Installer (@($to20) + @('-WhatIf', '-OutputDir', (Join-Path $work 'out-c20-plan')) + $c20)
+            Assert ($code -eq 0 -and (& $readLog) -match "scan this PC's sensors with the collector") "-WhatIf: exit $code"
+            Assert (-not (Test-Path (Join-Path $work 'out-c20-plan\dashboard.json'))) '-WhatIf wrote a dashboard without a scan'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the manifest or the service changed'
+            Assert (-not (Test-Path $cdir)) 'a collector was installed'
+            & $noLeftovers
+            'both refused with exit 2; -GenerateOnly needs a 2.0 profile and writes from it; -WhatIf only lists the scan'
+        }
+        Test-Step '2.0: a scan that finds nothing, crashes or never ends fails the upgrade and leaves the 1.x install running, not even restarted (test double)' {
+            $files = @($manifest, (Join-Path $dataDir 'telegraf.conf'), (Join-Path $dataDir 'hardware-profile.json'), (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))
+            $before = @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' '; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $said = foreach ($case in @(@('none', 'found no sensors'), @('crash', 'stopped unexpectedly during the sensor scan'), @('hang', 'did not finish within \d+ s and was stopped'))) {
+                $double = New-CollectorDouble -Dir (Join-Path $work "double-$($case[0])") -Behaviour $case[0]
+                $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $double, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work "out-c20-$($case[0])")) + $c20) -ExpectExit 2
+                Assert ($code -eq 2 -and (& $readLog) -match "$($case[1]).*Nothing was changed\. The installed version keeps running") "$($case[0]): exit $code"
+                Assert ((@($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ') -eq $before) "$($case[0]): an installed file changed"
+                Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) "$($case[0]): the service was restarted or stopped"
+                Assert (-not (Test-Path $cdir)) "$($case[0]): the collector was installed"
+                Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) "$($case[0]): a collector process is still running"
+                & $noLeftovers
+                $case[0]
+            }
+            "$($said -join ', '): exit 2 with the reason, same files, same service process, nothing left"
+        }
         Test-Step '2.0: a failed upgrade to the collector rolls back: the 1.x plugin comes back, the new collector folder goes' {
             $plugHash = (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash; $mHash = (Get-FileHash $manifest).Hash
             $code = & $withWeakFile (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
@@ -682,12 +733,43 @@ try {
             Assert (-not (Test-Path $cdir)) 'the rollback left the collector folder this install created'
             Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
             Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            Assert ((Get-ProfileSchemaVersion -Path (Join-Path $dataDir 'hardware-profile.json')) -eq 1) 'the rollback did not put the 1.x hardware profile back'
+            Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) -and -not (Test-Path (Join-Path $dataDir 'collector-profile.json'))) 'the rollback left a 2.0 file in the data folder'
             & $noLeftovers
-            'exit 4; plugin restored, collector folder removed, manifest unchanged, running'
+            'exit 4; plugin and 1.x hardware profile restored, collector folder removed, manifest unchanged, running'
+        }
+        Test-Step '2.0: a collector that runs but writes no readings fails the delivery check and is rolled back (test double)' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $double = New-CollectorDouble -Dir (Join-Path $work 'double-silent') -Behaviour silent
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $double, '-AllowUntrustedCollector', '-NonInteractive', '-VerifyTimeoutSec', '45', '-OutputDir', (Join-Path $work 'out-c20-silent')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'runs, but wrote no sensor readings within 45 s \(its state: failed\)') "exit $code"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and -not (Test-Path $cdir) -and (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'not rolled back'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'its health lines arrived with written=0: exit 4, the 1.x install is back and running'
         }
         Test-Step '2.0: -Upgrade -SensorSource lhm -AllowUntrustedCollector replaces the 1.x plugin with the collector, which runs under execd and delivers its health lines' {
-            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20')) + $c20)
-            Assert ($code -in 0, 10) "exit $code"
+            # With delivery verified, into the folder that holds the 1.x dashboard. No HWiNFO, no -ProfilePath.
+            $out20 = Join-Path $work 'out-c20'; New-Item -ItemType Directory -Force -Path $out20 | Out-Null
+            Copy-Item -LiteralPath (Join-Path $work 'out\dashboard.json') -Destination $out20
+            $old = Read-WtfManifest -Path $manifest; $profile1x = (Get-FileHash -LiteralPath (Join-Path $dataDir 'hardware-profile.json')).Hash
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-NonInteractive', '-OutputDir', $out20)
+            Assert ($code -eq 0) "exit $code (0: the collector's readings were found in InfluxDB)"
+            $said = & $readLog
+            Assert ($said -match 'sensor readings from LibreHardwareMonitor' -and $said -match 'No values for: ') "the summary does not say what the scan found and missed: $said"
+            $p20 = Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')
+            Assert ($p20.Source -eq 'lhm' -and @($p20.Readings).Count -gt 0 -and $p20.ComputerName -eq $env:COMPUTERNAME) 'the installed profile is not this PC''s 2.0 one'
+            # The 1.x dashboard and profile stay, next to the 2.0 ones, and the manifest says where.
+            $kept1x = Join-Path $dataDir 'hardware-profile-1.x.json'
+            Assert ((Get-FileHash -LiteralPath $kept1x).Hash -eq $profile1x -and (Test-AdminOnlyAcl $kept1x)) 'the 1.x hardware profile was not kept, or is not admin-only'
+            $d20 = Get-Content (Join-Path $out20 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $d1x = Get-Content (Join-Path $out20 'dashboard-1.x.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d20.uid -eq $uid20 -and $d1x.uid -eq $uid1x -and $d20.title -ne $d1x.title) "dashboards: $($d20.uid) '$($d20.title)', $($d1x.uid) '$($d1x.title)'"
+            Assert (@($d20.links | Where-Object { $_.title -eq '1.x history' -and @($_.tags) -contains 'hwinfo' }).Count -eq 1 -and @($d1x.tags) -contains 'hwinfo') 'the 2.0 dashboard does not link the 1.x one'
+            Assert ((Get-Content (Join-Path $out20 'case-display.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -eq (Get-PcCaseDisplayUid $pcName)) 'the case display still has the uid the 1.x PCs share'
+            $m = Read-WtfManifest -Path $manifest; $h = $m.settings.upgradedFrom1x
+            Assert ($m.settings.hardwareProfileSchema -eq 2 -and $m.dashboardUid -eq $uid20) "manifest: schema $($m.settings.hardwareProfileSchema), dashboard $($m.dashboardUid)"
+            Assert ($h.dashboardUid -eq $uid1x -and $h.fromVersion -eq "$($old.version)" -and $h.upgradedAt -and $h.hardwareProfile -eq $kept1x -and $h.database -eq 'pcmetrics') "manifest: upgradedFrom1x $($h | ConvertTo-Json -Compress)"
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the collector upgrade'
             Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'the collector is not installed'
             & $noLeftovers
@@ -724,9 +806,13 @@ try {
             "the 1.x plugin is gone; the collector (recorded as untrusted) runs under execd and delivered $n health points"
         }
         Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
+            $scanned = (Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt
             $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
             Assert ($code -in 0, 10) "exit $code"
+            Assert ((Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt -ne $scanned) 'a plain upgrade did not scan again'
             $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid20 -and $m.settings.upgradedFrom1x.dashboardUid -eq $uid1x) 'a plain upgrade lost the 2.0 dashboard or the record of the 1.x one'
+            Assert (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) 'a plain upgrade removed the 1.x profile'
             Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
             Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'a plain upgrade lost the collector'
             Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "a plain upgrade recorded the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
@@ -736,6 +822,24 @@ try {
             Assert ($cfg -match 'inputs\.execd') 'a plain upgrade did not keep the execd config'
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the plain upgrade'
             'the manifest choice survives: collector mode kept, plugin gone, service running'
+        }
+        Test-Step '2.0: -Repair reuses the installed 2.0 profile; a rescan runs the installed collector and rebuilds the 2.0 dashboard, collection untouched' {
+            $installed = Join-Path $dataDir 'hardware-profile.json'
+            $hash = (Get-FileHash -LiteralPath $installed).Hash
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', (Join-Path $work 'out-c20-repair')) + $c20)
+            Assert ($code -in 0, 10 -and (Get-FileHash -LiteralPath $installed).Hash -eq $hash) "-Repair: exit $code, or it scanned again"
+            Assert ((Get-Service $svc).Status -eq 'Running' -and -not (Test-CollectorPackage -Path $cdir)) 'after -Repair the service does not run, or the collector is not intact'
+            $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -DashboardUpdate Copy *>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 3 -and $out -match 'the collector, LibreHardwareMonitor') "rescan: exit $LASTEXITCODE (3: done, the files to be imported by hand): $out"
+            $rescanned = Read-SensorProfile -Path $installed
+            Assert ((Get-FileHash -LiteralPath $installed).Hash -ne $hash -and $rescanned.Source -eq 'lhm') 'the rescan did not update the installed profile'
+            $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d.uid -eq $uid20 -and @($d.links | Where-Object title -eq '1.x history').Count -eq 1) "the rescan wrote dashboard $($d.uid)"
+            Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the rescan restarted the service'
+            & $noLeftovers
+            "repaired without a scan; rescanned with the installed collector: $(@($rescanned.Readings).Count) readings"
         }
         Test-Step '2.0: a failed plain -Upgrade keeps the collector it reused (the rollback deletes nothing it did not create)' {
             $mHash = (Get-FileHash $manifest).Hash
@@ -773,6 +877,20 @@ try {
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the recovery'
             & $noLeftovers
             'the partial copy was replaced by the one moved aside; running'
+        }
+        Test-Step '2.0: -Repair -SensorSource '''' goes back to 1.x: the kept 1.x profile, the plugin and the 1.x dashboard' {
+            $out = Join-Path $work 'out-c20-back'
+            $code = Invoke-Installer (@('-Repair', '-SensorSource', '(empty)', '-OutputDir', $out) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid1x -and (Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -eq $uid1x) "dashboard $($m.dashboardUid), expected the 1.x one, $uid1x"
+            Assert (-not $m.settings.PSObject.Properties['hardwareProfileSchema'] -and -not $m.settings.PSObject.Properties['upgradedFrom1x']) 'the manifest of a 1.x install records 2.0 settings'
+            Assert ((Get-ProfileSchemaVersion -Path (Join-Path $dataDir 'hardware-profile.json')) -eq 1) 'the installed profile is not the 1.x one'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the 1.x plugin is not back'
+            Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw) -match 'alias = "hwinfo"') 'the config does not run the 1.x plugin'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            & $noLeftovers
+            '1.x profile, plugin, config and dashboard uid; running'
         }
     } else {
         Write-Host 'The 2.0 collector steps did not run: pass -CollectorPackage with a wtf-collector-*.zip.'
@@ -853,6 +971,34 @@ try {
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
         'nothing left'
+    }
+    if ($CollectorPackage) {
+        # ---- a first 2.0 install, on a PC without HWiNFO and without a 1.x install ----
+        $fresh = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-Username', 'telegraf', '-NonInteractive', '-Tray', 'false', '-SensorSource', 'lhm', '-AllowUntrustedCollector')
+        $root = Join-Path $env:ProgramFiles 'wintelefluxana'
+        Test-Step '2.0: a first install whose scan finds nothing leaves nothing behind (test double)' {
+            $rootBefore = Test-Path $root
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', (Join-Path $work 'double-none'), '-OutputDir', (Join-Path $work 'out-f20-none'))) -WithPassword -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Test-Path $root) -eq $rootBefore -and -not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Get-Service $svc -ErrorAction SilentlyContinue)) 'something was left behind'
+            'exit 2; no program folder, service or manifest'
+        }
+        Test-Step '2.0: a first install without HWiNFO: collector, scan, dashboards, verified delivery; then uninstalled completely' {
+            $out = Join-Path $work 'out-f20'
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', $pkg, '-OutputDir', $out)) -WithPassword
+            Assert ($code -eq 0) "exit $code (0: the collector's readings were found in InfluxDB)"
+            Assert ((& $readLog) -notmatch 'HWiNFO64 is|Install HWiNFO|HWiNFO settings') 'the install dealt with HWiNFO'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid20 -and $m.settings.hardwareProfileSchema -eq 2 -and -not $m.settings.upgradedFrom1x) "manifest: $($m.dashboardUid), $($m.settings.upgradedFrom1x)"
+            $d = Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d.uid -eq $uid20 -and -not @($d.links | Where-Object title -eq '1.x history').Count) 'the dashboard links a 1.x one that does not exist'
+            Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json'))) 'a 1.x profile was recorded'
+            $code = & $uninstall @('-RemoveData') 'uninstall-f20.log'
+            Assert ($code -eq 0) "uninstall: exit $code"
+            Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $dataDir) -and -not (Test-Path $manifest)) 'the uninstall left something'
+            Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) 'a collector process is still running'
+            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; nothing left after the uninstall"
+        }
     }
     Test-Step 'legacy migration: an install from before 1.0 (service "telegraf") is replaced with -MigrateLegacy, its password reused, then uninstalled' {
         # What releases before 2026-12 left: telegraf.exe and a generated config in C:\Program Files\Telegraf, run as the service "telegraf".

@@ -42,6 +42,9 @@ Import-Module (Join-Path $repo 'src\scripts\Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Diagnostics.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force      # Get-PcDashboardUid, Get-PcCaseDisplayUid
+Import-Module (Join-Path $repo 'src\scripts\Dashboards.psm1') -Force        # New-WtfDashboardSet
+Import-Module (Join-Path $repo 'src\scripts\CollectorInstall.psm1') -Force  # ConvertFrom-CollectorHealth
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -597,7 +600,18 @@ foreach ($v in $Versions) {
         $q2 = Get-DeliveryCheckQuery -HostName $ours -Seconds 600
         $m2 = Invoke-WtfQuery -Connection $conn -Query $q2.Marker
         Assert ([bool]$m2.series -and [double]$m2.series[0].values[0][1] -eq 420) "this collector's marker not found: $($m2 | ConvertTo-Json -Compress -Depth 5)"
-        'foreign collector ignored; own marker found'
+        # The 2.0 collector must also say that it wrote readings: its health line is there without any.
+        $qh = (Get-DeliveryCheckQuery -HostName $ours -Seconds 600 -Source wtf).Health
+        $health = { param([long]$Readings, [long]$Written, [string]$State, [int]$Ago) ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags ([ordered]@{ host = $ours; source = 'lhm' }) `
+                -Fields ([ordered]@{ readings = $Readings; written = $Written; errors = [long]0; poll_ms = [long]5; state = $State }) -Timestamp (Get-Date).AddSeconds(-$Ago) }
+        Assert ($null -eq (ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh))) 'a health answer before any health line'
+        Write-WtfPoint -Connection $conn -Lines @(& $health 0 0 'failed' 20); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $h1 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
+        Assert ($h1 -and $h1.Written -eq 0 -and $h1.State -eq 'failed') "a collector that wrote nothing: $($h1 | ConvertTo-Json -Compress)"
+        Write-WtfPoint -Connection $conn -Lines @(& $health 9 7 'ok' 5); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $h2 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
+        Assert ($h2 -and $h2.Written -eq 7 -and $h2.Readings -eq 9 -and $h2.State -eq 'ok') "a collector that wrote 7 readings: $($h2 | ConvertTo-Json -Compress)"
+        'foreign collector ignored; own marker found; the 2.0 collector''s written count read (0, then 7)'
     }
 }
 
@@ -662,6 +676,31 @@ if ($Grafana -and $conns.ContainsKey('1')) {
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
+    $null = Test-Step 'Grafana: a PC''s 1.x and 2.0 dashboards and case displays exist side by side, and the 2.0 one finds the 1.x one by tag' -If ([bool]$gImported) -Body {
+        # What an upgrade from 1.x on a shared Grafana leaves: the 1.x set was sent before, the 2.0 set is sent next to it.
+        $pc = 'IT-SIDE'; $sets = @()
+        foreach ($gen in @{ Name = '1.x'; Profile = 'tests\fixtures\profiles\v1-rtx5090-amd.json'; Uid = (Get-PcDashboardUid $pc); Title = 'IT side'; More = @{} },
+            @{ Name = '2.0'; Profile = 'examples\sensor-profile-lhm.json'; Uid = (Get-PcDashboardUid $pc -Sensor); Title = 'IT side 2.0'; More = @{ CaseUid = (Get-PcCaseDisplayUid $pc); CaseHostName = $pc; LinkHistory = $true } }) {
+            $dir = Join-Path $WorkDir "side-$($gen.Name)"; [void][IO.Directory]::CreateDirectory($dir); $more = $gen.More
+            $f = New-WtfDashboardSet -ProfilePath (Join-Path $repo $gen.Profile) -OutputDir $dir -Title $gen.Title -Uid $gen.Uid -HostName $pc @more
+            foreach ($file in $f.Dashboard, $f.Case) {
+                $d = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+                $body = [Text.Encoding]::UTF8.GetBytes((@{ dashboard = $d; overwrite = $true } | ConvertTo-Json -Depth 100 -Compress))
+                $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body $body
+                Assert ($r.status -eq 'success') "import of $($d.uid): $($r | ConvertTo-Json -Compress)"
+                $sets += [pscustomobject]@{ Generation = $gen.Name; Uid = "$($d.uid)" }
+            }
+        }
+        Assert (@($sets | Group-Object Uid).Count -eq 4) "the four dashboards share a uid: $(($sets | ForEach-Object Uid) -join ', ')"
+        foreach ($s in $sets) {
+            $text = (Invoke-RestMethod -Uri "$gurl/api/dashboards/uid/$($s.Uid)" -Headers $gh).dashboard | ConvertTo-Json -Depth 100
+            Assert (($text -match 'wtf_sensor') -eq ($s.Generation -eq '2.0')) "$($s.Uid) is not the $($s.Generation) one"
+        }
+        $found = @(Invoke-RestMethod -Uri "$gurl/api/search?type=dash-db&tag=wintelefluxana&tag=hwinfo" -Headers $gh | ForEach-Object { $_ } | ForEach-Object uid)
+        Assert ($found -contains (Get-PcDashboardUid $pc) -and $found -notcontains (Get-PcDashboardUid $pc -Sensor)) "the 1.x history menu's tags find: $($found -join ', ')"
+        $null = $sets | ForEach-Object { Invoke-RestMethod -Method Delete -Uri "$gurl/api/dashboards/uid/$($_.Uid)" -Headers $gh }
+        "$(($sets | ForEach-Object Uid) -join ', ')"
+    }
     $null = Test-Step 'Grafana: each transition query draws one line across the upgrade (@grafana/data, as the browser)' -If ($gImported -and $transPanels.Count -gt 0) -Body {
         # The panel's own transformations, applied by Grafana's own code at the version shipped (tests/grafana-data) to
         # Grafana's answer for the panel's queries: each query must become one line, named as in 1.x, with the 1.x
