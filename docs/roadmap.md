@@ -235,6 +235,18 @@ weekly Security workflow.
    - dashboards for a transition period read both (the new schema, and 1.x data through the mapping) so a
      time range across the upgrade has no gap, then an optional, resumable conversion of old data into the
      new schema (dry run first; decided in phase 1 by data size and InfluxDB version);
+   - **After an upgrade (decided 2026-12-27):** the PC gets a new 2.0 dashboard, and its 1.x dashboard is kept
+     as a separate, linked history dashboard. The upgrade says so, and says when the 1.x history runs out,
+     from the retention the database really has. A later 2.x upgrade, once that time has passed, checks that
+     no `hwinfo` data of this PC is left and only then offers to delete the 1.x dashboard. It never deletes it
+     unasked (non-interactive runs keep it), and it keeps the dashboard when the check cannot be made. With
+     data kept forever there is no such offer.
+   - **Converting 1.x data (to be decided after a trial):** possible for the readings in the transition map,
+     which holds the unit conversion; the originals stay until retention removes them. Readings without a 2.0
+     equivalent stay 1.x only. With LHM, drives, board temperatures and fans, and add-ons are named
+     differently ([sensor mapping](sensor-mapping.md), Known limitations), so they would stay separate lines.
+     Most useful for long or unlimited retention; with the local default of 30 days the history dashboard
+     covers it. Measure time and disk use on InfluxDB 1/2/3 first;
    - benchmark sessions and their comparisons keep working across the change: results record which source
      measured them, and a comparison across sources says so;
    - tests: the same synthetic history queried through the 1.x and 2.0 dashboards gives the same values.
@@ -260,7 +272,9 @@ weekly Security workflow.
    per reading for the sensor queries ([data model](data-model.md#transition-reading-1x-history)),
    checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
    phase: the hand-written queries (throttling, PresentMon, drives, case display, alerts,
-   benchmarks), and the 2.0 dashboards a PC moves to once its 1.x data is gone. CI builds the app and runs these
+   benchmarks), and the 2.0 dashboard every 2.0 PC gets, built from the collector's
+   sensor list. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
+   counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
