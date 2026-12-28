@@ -1083,6 +1083,37 @@ function Get-WtfDependency {
     $d
 }
 
+function Test-CertificateSubjectName {
+    <# True when a certificate subject's CN or O is exactly $Name: the same characters, case included (not merely a subject containing it). #>
+    param([AllowEmptyString()][string]$Subject, [Parameter(Mandatory)][string]$Name)
+    if (-not $Subject) { return $false }
+    $lines = try { (New-Object Security.Cryptography.X509Certificates.X500DistinguishedName $Subject).Decode([Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split "`r?`n" } catch { @() }
+    foreach ($l in $lines) {
+        if ($l -match '^\s*(CN|O)=(.*)$') {
+            $v = $Matches[2].Trim()
+            if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2) }
+            if ($v -ceq $Name) { return $true }
+        }
+    }
+    $false
+}
+
+function Test-CollectorSigner {
+    <#
+    True when a certificate is the project's own: its subject's CN or O is exactly -Publisher, and it carries -Eku,
+    the ID Azure Artifact Signing puts in every certificate of one certificate profile and in no other. The name
+    alone would not do: someone else with the same name can get a valid certificate too. The certificates
+    themselves change daily, so there is no thumbprint to compare.
+    #>
+    param($Certificate, [Parameter(Mandatory)][string]$Publisher, [Parameter(Mandatory)][string]$Eku)
+    if (-not $Certificate -or -not (Test-CertificateSubjectName -Subject "$($Certificate.Subject)" -Name $Publisher)) { return $false }
+    foreach ($x in $Certificate.Extensions) {
+        if ($x -isnot [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) { continue }
+        foreach ($o in $x.EnhancedKeyUsages) { if ($o.Value -ceq $Eku) { return $true } }
+    }
+    $false
+}
+
 function Test-FileSignature {
     <# Fails closed: the file must carry a valid Authenticode signature whose subject contains Publisher. #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Publisher)
@@ -1304,6 +1335,6 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-WtfPackage, Get-InstallConflict, Get-DefaultOutputDirectory, Get-DefaultReportDirectory, Initialize-InstallRoot, Set-SetupFolderAccess, Switch-SetupFolderToPackage, Test-PathOverlap, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile
