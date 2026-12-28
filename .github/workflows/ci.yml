@@ -62,6 +62,7 @@ jobs:
         shell: pwsh
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Module ./tools/Release.psm1
@@ -69,9 +70,12 @@ jobs:
           $version = (Get-Content src/VERSION -Raw).Trim()
           $base = ''
           if ($env:BASE -and $env:BASE -notmatch '^0+$') { $base = "$(git show "$($env:BASE):src/VERSION" 2>$null)".Trim(); if (-not $base) { $base = "$(git show "$($env:BASE):VERSION" 2>$null)".Trim() } }   # VERSION was in the root before 1.1.1
-          $problems = @(Test-VersionBump -Version $version -BaseVersion $base -Tags @(git tag --list 'v*'))
+          # 2.0-beta never releases: merging master into it brings master's released version.
+          $merged = ''
+          if ($env:TARGET -ceq '2.0-beta') { $merged = "$(git show origin/master:src/VERSION)".Trim() }
+          $problems = @(Test-VersionBump -Version $version -BaseVersion $base -Tags @(git tag --list 'v*') -MergedVersion $merged)
           if ($problems.Count) { $problems | ForEach-Object { Write-Host "::error file=src/VERSION::$_" }; exit 1 }
-          if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } else { Write-Host "VERSION ${base} -> ${version}: merging releases v${version}." }
+          if ($version -eq $base) { Write-Host "VERSION $version unchanged: merging releases nothing." } elseif ($merged) { Write-Host "VERSION ${base} -> ${version}, merged from master: $($env:TARGET) releases nothing." } else { Write-Host "VERSION ${base} -> ${version}: merging releases v${version}." }
   # The traffic statistics collector (tools/traffic): synthetic data only, no token, no network.
   traffic-tools:
     name: Traffic statistics tools

@@ -279,7 +279,7 @@ Mixed-host sampling intervals, system-drive selections and hardware-specific thr
 
 | Deployment | What is included |
 |---|---|
-| Local (`-Local`, recommended for a first install) | Automated installation of InfluxDB 1.13.2 and Grafana 13.3.2 on the PC, authenticated database, provisioned datasource and dashboards, boot-start scheduled tasks running at below-normal CPU priority. |
+| Local (`-Local`, recommended for a first install) | Automated installation of InfluxDB 1.13.2 and Grafana 13.3.4 on the PC, authenticated database, provisioned datasource and dashboards, boot-start scheduled tasks running at below-normal CPU priority. |
 | Existing server (if you already run InfluxDB and Grafana elsewhere) | Connect the Windows collector to an existing InfluxDB and use an existing Grafana. History and dashboard remain accessible when the gaming PC is off, provided the server stays running. |
 | Docker Compose server | Separate examples for InfluxDB 1.x, 2.x and 3 Core with Grafana, pinned container images, persistent volumes, environment configuration and provisioning folders. |
 | Existing home server/NAS | Works with a compatible reachable InfluxDB and Grafana, including an existing Home Assistant InfluxDB add-on. No special Home Assistant integration is required or supplied. |
@@ -364,9 +364,9 @@ See [Customization](customization.md), [Development](development.md), and [Insta
 | HWiNFO | Supported 64-bit shared-memory interface; installed/portable discovery. Free is suitable for troubleshooting sessions up to 12 hours of shared-memory availability; Pro for continuous collection beyond that limit. |
 | CPU/GPU hardware | Hardware-aware AMD/Intel CPU and NVIDIA/AMD/Intel GPU readings as exposed by HWiNFO. NVIDIA-specific driver and PCIe data depends on compatible counters. Physical and synthetic validation are different; see Operations for the hardware matrix. |
 | InfluxDB | 1.x, 2.x and 3.x through InfluxQL for reads; integration tested against 1.13.2, 2.10.1 and 3.12.3 Core. Enterprise is a supported target in documentation, not the same as a separately tested Enterprise deployment. |
-| Grafana | Classic JSON dashboards, documented for Grafana 10+; current integration version 13.3.2. See the marker-rendering version note above. |
+| Grafana | Classic JSON dashboards, documented for Grafana 10+; current integration version 13.3.4. See the marker-rendering version note above. |
 | Telegraf | Pinned version 1.40.4; explicit override for other versions with signature checks, without implying equivalent integration coverage. |
-| Local stack | InfluxDB 1.13.2 and Grafana 13.3.2; tray (on by default), kiosk display and server-side Grafana alerts. |
+| Local stack | InfluxDB 1.13.2 and Grafana 13.3.4; tray (on by default), kiosk display and server-side Grafana alerts. |
 
 Performance is a design goal, not a universal guarantee. A documented 3.5-hour local-stack measurement on a Ryzen 9850X3D / RTX 5090 system recorded approximately 0.08% of whole-CPU utilization for Telegraf, InfluxDB and Grafana combined, excluding HWiNFO and its collector plugin. Their combined median working sets were approximately 460 MB. The optional PowerShell tray measured around 140 MB working set and under 0.01% of whole-CPU utilization over a short idle test. These measurements are machine- and workload-specific, and are not proof of zero gaming FPS or frame-time impact.
 
