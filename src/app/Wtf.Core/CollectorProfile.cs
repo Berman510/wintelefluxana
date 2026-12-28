@@ -57,13 +57,4 @@ public static class CollectorProfile
         var doc = new { schemaVersion = SchemaVersion, generatedUtc = generated.ToUniversalTime().ToString("O"), readings };
         return JsonSerializer.Serialize(doc, Json).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
     }
-
-    /// <summary>Writes the file whole or not at all (a reader never sees half a profile).</summary>
-    public static void WriteAtomically(string path, string content)
-    {
-        var full = Path.GetFullPath(path);
-        var temp = full + ".tmp";
-        File.WriteAllText(temp, content, new UTF8Encoding(false));
-        File.Move(temp, full, overwrite: true);
-    }
 }

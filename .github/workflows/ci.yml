@@ -197,7 +197,9 @@ jobs:
 
   app:
     # The 2.0 app (src/app, C# on .NET 10): restore exactly the packages in the lock files, build with
-    # warnings as errors, run its tests. No network beyond the SDK and NuGet; no credentials.
+    # warnings as errors, run its tests. The line protocol tests parse the collector's lines with the
+    # pinned Telegraf (downloaded and verified as the installer does). No network beyond the SDK, NuGet
+    # and that download; no credentials.
     name: App build and tests (.NET)
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -210,6 +212,13 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: src/app/global.json
+      - name: Download the pinned Telegraf (verified like the installer does)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\src\scripts\Wtf.Common.psm1
+          $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
+          "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore (locked)
         run: dotnet restore src/app/Wtf.slnx --locked-mode
       - name: Build

@@ -7,32 +7,125 @@ namespace Wtf.Core;
 /// each GPU gets. LHM numbers GPUs per vendor ("/gpu-nvidia/0", "/gpu-amd/0"), HWiNFO across the
 /// machine ("dGPU [#0]", "iGPU [#1]"), so the index is assigned once from every GPU LHM reports:
 /// discrete GPUs first, then integrated ones, each group in LHM's order. That is HWiNFO's numbering on
-/// the reference machine; a machine where it differs passes its own map.</summary>
+/// the reference machine; a machine where it differs passes its own map. Each physical GPU gets its
+/// own index: two identical cards share a name but not the instance number LHM puts in their sensor
+/// id ("/gpu-nvidia/0" against "/gpu-nvidia/1"), and grouping by name alone would give both the same
+/// index and lose one card's readings to a collision. Indices are kept for the whole run
+/// (<see cref="FromReadings(IEnumerable{SensorReading}, LhmContext?)"/>): a GPU that stops reporting
+/// does not move the others onto its index, and gets its own back when it returns.
+/// Drives are named by model; two drives of the same model also get LHM's drive number
+/// (<see cref="DriveId"/>), so neither is lost to a collision.</summary>
 public sealed class LhmContext
 {
+    const char Sep = '\0';
+
     readonly Dictionary<string, int> _gpuIndex;
+    readonly HashSet<string> _sharedDriveNames;
 
-    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByHardware) =>
-        _gpuIndex = new Dictionary<string, int>(gpuIndexByHardware, StringComparer.Ordinal);
+    /// <summary>Builds a context from GPU indices keyed the way <see cref="FromReadings(IEnumerable{SensorReading})"/> keys them:
+    /// a GPU's hardware name and the instance number from its sensor id, joined with a NUL. Prefer
+    /// <see cref="FromReadings(IEnumerable{SensorReading})"/>; this constructor is for tests and tools holding their own map.</summary>
+    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey)
+        : this(gpuIndexByKey, [])
+    {
+    }
 
-    /// <summary>The GPU index of an LHM hardware (by its name), or null when it is not a known GPU.</summary>
-    public int? GpuIndex(string? hardware) => hardware is not null && _gpuIndex.TryGetValue(hardware, out var i) ? i : null;
+    LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey, IEnumerable<string> sharedDriveNames)
+    {
+        _gpuIndex = new Dictionary<string, int>(gpuIndexByKey, StringComparer.Ordinal);
+        _sharedDriveNames = new HashSet<string>(sharedDriveNames, StringComparer.Ordinal);
+    }
+
+    /// <summary>A drive's <c>driveId</c>: its model, normalized; with " #" and LHM's drive number when
+    /// another drive of this snapshot has the same model.</summary>
+    public string DriveId(string? hardware, string? sensorId)
+    {
+        var name = HwinfoMapper.NormalizeName(hardware);
+        return _sharedDriveNames.Contains(name) ? name + "#" + Instance(sensorId) : name;
+    }
+
+    static string Instance(string? sensorId)
+    {
+        var segments = (sensorId ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 1 ? segments[1] : "";
+    }
+
+    /// <summary>The GPU index of an LHM GPU, or null when it is not a known GPU. With
+    /// <paramref name="sensorId"/> the instance number in the sensor id picks the exact GPU, so two
+    /// identical cards keep distinct indices; a name alone is ambiguous when several instances share
+    /// it, and then returns null rather than guessing.</summary>
+    public int? GpuIndex(string? hardware, string? sensorId = null)
+    {
+        if (hardware is null)
+        {
+            return null;
+        }
+
+        if (sensorId is not null)
+        {
+            var segments = sensorId.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var instance = segments.Length > 1 ? segments[1] : "";
+            return _gpuIndex.TryGetValue(KeyOf(hardware, instance), out var exact) ? exact : null;
+        }
+
+        var prefix = hardware + Sep;
+        var matches = _gpuIndex.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).Select(k => _gpuIndex[k]).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
 
     /// <summary>Assign GPU indices from every reading of one LHM snapshot.</summary>
-    public static LhmContext FromReadings(IEnumerable<SensorReading> readings)
+    public static LhmContext FromReadings(IEnumerable<SensorReading> readings) => FromReadings(readings, null);
+
+    /// <summary>Assign GPU indices from one LHM snapshot, keeping every index <paramref name="previous"/>
+    /// assigned (also to a GPU missing from this snapshot); a new GPU gets the lowest free index, in the
+    /// order of <see cref="FromReadings(IEnumerable{SensorReading})"/>.</summary>
+    public static LhmContext FromReadings(IEnumerable<SensorReading> readings, LhmContext? previous)
     {
         ArgumentNullException.ThrowIfNull(readings);
-        var gpus = readings
+        var list = readings as IReadOnlyCollection<SensorReading> ?? readings.ToList();
+        var fresh = Assign(list);
+        var gpus = new Dictionary<string, int>(previous?._gpuIndex ?? new Dictionary<string, int>(), StringComparer.Ordinal);
+        foreach (var key in fresh.OrderBy(kv => kv.Value).Select(kv => kv.Key).Where(k => !gpus.ContainsKey(k)))
+        {
+            var free = 0;
+            while (gpus.ContainsValue(free))
+            {
+                free++;
+            }
+
+            gpus[key] = free;
+        }
+
+        var shared = list
+            .Where(r => string.Equals(r.HardwareType?.Trim(), "Storage", StringComparison.OrdinalIgnoreCase))
+            .Select(r => (Name: HwinfoMapper.NormalizeName(r.Hardware), Instance: Instance(r.SensorId)))
+            .Distinct()
+            .GroupBy(d => d.Name, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key);
+        return new LhmContext(gpus, shared);
+    }
+
+    static Dictionary<string, int> Assign(IEnumerable<SensorReading> readings)
+    {
+        return readings
             .Where(r => LhmMapper.IsGpu(r.HardwareType))
-            .Select(r => (r.Hardware, Integrated: LhmMapper.IsIntegratedGpu(r.HardwareType, r.Hardware), Order: r.SensorId ?? ""))
-            .GroupBy(g => g.Hardware, StringComparer.Ordinal)
+            .Select(r =>
+            {
+                var id = r.SensorId ?? "";
+                var segments = id.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                return (Hardware: r.Hardware ?? "", Instance: segments.Length > 1 ? segments[1] : "",
+                        Integrated: LhmMapper.IsIntegratedGpu(r.HardwareType, r.Hardware), Order: id);
+            })
+            .GroupBy(g => (g.Hardware, g.Instance))
             .Select(g => g.First())
             .OrderBy(g => g.Integrated)
             .ThenBy(g => g.Order, StringComparer.Ordinal)
-            .Select((g, i) => (g.Hardware, i))
-            .ToDictionary(x => x.Hardware, x => x.i, StringComparer.Ordinal);
-        return new LhmContext(gpus);
+            .Select((g, i) => (Key: KeyOf(g.Hardware, g.Instance), i))
+            .ToDictionary(x => x.Key, x => x.i, StringComparer.Ordinal);
     }
+
+    static string KeyOf(string hardware, string instance) => hardware + Sep + instance;
 }
 
 /// <summary>Maps a LibreHardwareMonitor reading onto the 2.0 source-neutral schema, so the same
@@ -81,7 +174,7 @@ public static class LhmMapper
                 sensor = "cpu";
                 break;
             case ComponentKind.Gpu:
-                var gpuIndex = context?.GpuIndex(reading.Hardware)?.ToString(CultureInfo.InvariantCulture) ?? instanceIndex ?? "?";
+                var gpuIndex = context?.GpuIndex(reading.Hardware, reading.SensorId)?.ToString(CultureInfo.InvariantCulture) ?? instanceIndex ?? "?";
                 tags["gpuIndex"] = gpuIndex;
                 tags["gpuKind"] = IsIntegratedGpu(reading.HardwareType, reading.Hardware) ? "integrated" : "discrete";
                 sensor = "gpu[" + gpuIndex + "]";
@@ -97,7 +190,7 @@ public static class LhmMapper
                 sensor = "system";
                 break;
             case ComponentKind.Drive:
-                tags["driveId"] = HwinfoMapper.NormalizeName(reading.Hardware);
+                tags["driveId"] = context?.DriveId(reading.Hardware, reading.SensorId) ?? HwinfoMapper.NormalizeName(reading.Hardware);
                 sensor = "drive[" + tags["driveId"] + "]";
                 break;
             case ComponentKind.Network:
@@ -134,17 +227,18 @@ public static class LhmMapper
         }
 
         var logical = component == ComponentKind.Cpu && family == "usage" ? LogicalCpu.Match(name) : Match.Empty;
-        if (logical.Success)
+        if (logical.Success && int.TryParse(logical.Groups["n"].Value, CultureInfo.InvariantCulture, out var logicalN))
         {
-            // Per logical processor, 1-based: not a core index (16 of them on an 8-core SMT CPU).
-            var n = int.Parse(logical.Groups["n"].Value, CultureInfo.InvariantCulture);
-            tags["logicalIndex"] = (n - 1).ToString(CultureInfo.InvariantCulture);
-            resolveName = "Logical Processor " + (n - 1).ToString(CultureInfo.InvariantCulture);
+            // Per logical processor, 1-based: not a core index (16 of them on an 8-core SMT CPU). A
+            // number too large to fit (a corrupt name) leaves the reading without its index tag
+            // rather than failing the poll.
+            tags["logicalIndex"] = (logicalN - 1).ToString(CultureInfo.InvariantCulture);
+            resolveName = "Logical Processor " + (logicalN - 1).ToString(CultureInfo.InvariantCulture);
         }
-        else if (component == ComponentKind.Cpu && CoreIndex.Match(name) is { Success: true } core)
+        else if (component == ComponentKind.Cpu && CoreIndex.Match(name) is { Success: true } core
+            && int.TryParse(core.Groups["n"].Value, CultureInfo.InvariantCulture, out var coreN))
         {
-            tags["coreIndex"] = SensorNormalizer.NormalizeCoreIndex(
-                int.Parse(core.Groups["n"].Value, CultureInfo.InvariantCulture), oneBased: true)
+            tags["coreIndex"] = SensorNormalizer.NormalizeCoreIndex(coreN, oneBased: true)
                 .ToString(CultureInfo.InvariantCulture);
         }
 
@@ -176,9 +270,13 @@ public static class LhmMapper
     internal static bool IsGpu(string? hardwareType) =>
         hardwareType?.Trim().ToLowerInvariant() is "gpunvidia" or "gpuamd" or "gpuintel" or "gpu";
 
+    /// <summary>Intel's discrete cards: Arc A- and B-series (A310 to A770, B570, B580) and Arc Pro. The
+    /// integrated Arc GPUs carry no such model ("Intel(R) Arc(TM) Graphics", "Arc(TM) 140V GPU", "130T").</summary>
+    static readonly Regex DiscreteIntel = new(@"\bArc\(TM\)\s+(?:Pro\s+)?[AB]\d{2,3}\b", RegexOptions.IgnoreCase);
+
     internal static bool IsIntegratedGpu(string? hardwareType, string? hardware) => hardwareType?.Trim().ToLowerInvariant() switch
     {
-        "gpuintel" => true,
+        "gpuintel" => !DiscreteIntel.IsMatch((hardware ?? "").Trim()),
         "gpuamd" => IntegratedAmd.IsMatch((hardware ?? "").Trim()),
         _ => false,
     };

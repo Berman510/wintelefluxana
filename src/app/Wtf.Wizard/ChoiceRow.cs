@@ -3,7 +3,9 @@ namespace Wtf.Wizard;
 /// <summary>
 /// One clickable option row, matching the 1.x wizard's Label + Description menus: a check or radio
 /// box, a bold title and a grey description. Clicking anywhere on the row selects it; radio rows are
-/// made exclusive by the form that hosts them. Hover highlights the row.
+/// made exclusive by the form that hosts them. Hover highlights the row. The box carries the row's
+/// title and description as its accessible name and description: it has no text of its own, and is
+/// what keyboard and screen-reader users reach.
 /// </summary>
 internal sealed class ChoiceRow : Panel
 {
@@ -29,12 +31,12 @@ internal sealed class ChoiceRow : Panel
 
         if (multi)
         {
-            _check = new CheckBox { AutoSize = true, Checked = selected, Location = new Point(16, 18) };
+            _check = new CheckBox { AutoSize = true, Checked = selected, Location = new Point(16, 18), AccessibleName = title, AccessibleDescription = desc };
             _check.CheckedChanged += (_, _) => Changed?.Invoke(_check.Checked);
         }
         else
         {
-            _radio = new RadioButton { AutoSize = true, Checked = selected, Location = new Point(16, 18) };
+            _radio = new RadioButton { AutoSize = true, Checked = selected, Location = new Point(16, 18), AccessibleName = title, AccessibleDescription = desc };
             _radio.CheckedChanged += (_, _) => Changed?.Invoke(_radio.Checked);
         }
 
@@ -50,7 +52,6 @@ internal sealed class ChoiceRow : Panel
         {
             Text = desc,
             AutoSize = true,
-            MaximumSize = new Size(590, 0),
             Location = new Point(48, 30),
             Font = new Font("Segoe UI", 8.25f),
             ForeColor = Muted,
@@ -60,6 +61,8 @@ internal sealed class ChoiceRow : Panel
         else Controls.Add(_radio!);
         Controls.Add(_title);
         Controls.Add(_desc);
+
+        LayoutFor(Width);
         ApplyColors();
 
         Click += (_, _) => Toggle();
@@ -67,6 +70,20 @@ internal sealed class ChoiceRow : Panel
         _desc.Click += (_, _) => Toggle();
         MouseEnter += (_, _) => { _hover = true; ApplyColors(); };
         MouseLeave += (_, _) => { _hover = false; ApplyColors(); };
+    }
+
+    /// <summary>Lays the row out for <paramref name="width"/>: the description wraps inside the row, and
+    /// the labels are stacked by measured text height rather than fixed pixels (fonts are in points, so
+    /// at more than 100% display scaling the labels are taller and fixed positions would overlap).</summary>
+    public void LayoutFor(int width)
+    {
+        Width = width;
+        var wrap = Math.Max(120, width - _desc.Left - 12);
+        _desc.MaximumSize = new Size(wrap, 0);
+        _desc.Top = _title.Top + _title.GetPreferredSize(Size.Empty).Height;
+        Height = _desc.Top + _desc.GetPreferredSize(new Size(wrap, 0)).Height + 9;
+        Control box = _check is not null ? _check : _radio!;
+        box.Top = (Height - box.GetPreferredSize(Size.Empty).Height) / 2;
     }
 
     public bool IsMulti => _check is not null;

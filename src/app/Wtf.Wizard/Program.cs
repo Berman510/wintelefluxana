@@ -5,7 +5,9 @@ internal static class Program
     /// <summary>
     /// Runs the wizard. With <c>--snapshot &lt;dir&gt;</c> it renders each step to a PNG without
     /// showing a window (used to check the design); otherwise it opens the wizard normally.
+    /// WinForms needs a single-threaded apartment (clipboard, common dialogs, drag and drop are COM).
     /// </summary>
+    [STAThread]
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
@@ -36,6 +38,7 @@ internal static class Program
             return;
         }
 
-        Application.Run(new WizardForm());
+        using var wizard = new WizardForm();
+        Application.Run(wizard);
     }
 }

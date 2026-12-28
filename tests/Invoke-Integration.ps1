@@ -552,7 +552,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $gdata = Join-Path $PSScriptRoot 'grafana-data'
         Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
         $node = (Get-Command node -ErrorAction Stop).Source
-        $tEnd = (Get-Date)
+        # The window follows the fixture's own end, not the clock: a slow runner reaches this step minutes after the
+        # data was written, and a window ending "now" would cut off the start of the 20 minutes.
+        $tEnd = $script:end.AddMinutes(1)
         $from = [string](([DateTimeOffset]$tEnd.AddMinutes(-26)).ToUnixTimeMilliseconds()); $to = [string](([DateTimeOffset]$tEnd).ToUnixTimeMilliseconds())
         $bad = @(); $n = 0
         foreach ($p in $transPanels) {

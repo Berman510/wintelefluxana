@@ -28,12 +28,90 @@ public class LineProtocolTests
     public void Tag_values_are_escaped()
     {
         var r = new CanonicalReading(ComponentKind.Network, "nic[local_area_connection_2]", "nic_rate", CanonicalUnit.BytesPerSecond, SensorSource.Lhm, 10,
-            "x", "y", new Dictionary<string, string?> { ["nicName"] = "Local Area Connection* 2", ["op"] = "a,b=c", ["odd"] = "x\\", ["empty"] = "" });
+            "x", "y", new Dictionary<string, string?> { ["nicName"] = "Local Area Connection* 2", ["op"] = "a,b=c", ["empty"] = "" });
         var line = LineProtocol.Format(r);
 
         Assert.Equal(
-            "wtf_sensor,component=network,nicName=Local\\ Area\\ Connection*\\ 2,odd=x/,op=a\\,b\\=c,reading=nic_rate,sensor=nic[local_area_connection_2],source=lhm,unit=bytes_per_second value=10",
+            "wtf_sensor,component=network,nicName=Local\\ Area\\ Connection*\\ 2,op=a\\,b\\=c,reading=nic_rate,sensor=nic[local_area_connection_2],source=lhm,unit=bytes_per_second value=10",
             line);
+    }
+
+    [Fact]
+    public void A_backslash_is_written_as_is_unless_it_precedes_an_escaped_character()
+    {
+        // Telegraf (and InfluxDB) keep a backslash that does not precede a comma, equals sign or space:
+        // doubling it would store two (checked against the pinned Telegraf; Telegraf_parses_every_tag_back_unchanged).
+        var r = new CanonicalReading(ComponentKind.Network, "nic[local_area_connection_2]", "nic_rate", CanonicalUnit.BytesPerSecond, SensorSource.Lhm, 10,
+            "x", "y", new Dictionary<string, string?> { ["devicePath"] = "\\Device\\Ndis\\NIC", ["name"] = "a\\,b" });
+        var line = LineProtocol.Format(r);
+
+        Assert.Contains("devicePath=\\Device\\Ndis\\NIC,", line, StringComparison.Ordinal);
+        Assert.Contains(",name=a\\\\,b,", line, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("x\\")]
+    [InlineData("a\nb")]
+    [InlineData("a\rb")]
+    [InlineData("a\tb")]
+    [InlineData("a\u0001b")]
+    public void A_tag_line_protocol_cannot_carry_is_refused_not_altered(string value)
+    {
+        // Before, "x\\" was written as "x/" and line breaks as spaces: two different sensors could be
+        // stored as one series. Now the reading is refused with the reason.
+        var r = new CanonicalReading(ComponentKind.Drive, "drive", "drive_temp", CanonicalUnit.Celsius, SensorSource.Lhm, 30, "Drive", "Temp",
+            new Dictionary<string, string?> { ["driveId"] = value });
+        var ex = Assert.Throws<InvalidOperationException>(() => LineProtocol.Format(r));
+        Assert.Contains("cannot carry", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_time_line_protocol_cannot_carry_is_refused()
+    {
+        var r = new CanonicalReading(ComponentKind.Cpu, "cpu", "cpu_package_power", CanonicalUnit.Watt, SensorSource.Lhm, 1, "x", "y", new Dictionary<string, string?>());
+        Assert.EndsWith(" -9223372036854775800", LineProtocol.Format(r, LineProtocol.MinTime), StringComparison.Ordinal);
+        Assert.EndsWith(" 9223372036854775800", LineProtocol.Format(r, LineProtocol.MaxTime), StringComparison.Ordinal);
+        Assert.Throws<ArgumentOutOfRangeException>(() => LineProtocol.Format(r, DateTimeOffset.MaxValue));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LineProtocol.Format(r, new DateTimeOffset(1600, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+    }
+
+    [Fact]
+    public void Telegraf_parses_every_tag_back_unchanged()
+    {
+        if (TelegrafParser.Find() is not { } telegraf)
+        {
+            return;   // locally without WTF_TELEGRAF; CI always sets it (TelegrafParser.Find fails there without it)
+        }
+
+        var values = new[] { "a\\b", "a\\,b", "a\\ b", "a\\=b", "\\Device\\Ndis", "a,b=c d", "\u00b0C \u00e9", "x\\\\y", "=", ",", " lead", "trail " };
+        var readings = values.Select((v, i) => new CanonicalReading(ComponentKind.Drive, "drive " + v, "drive_temp", CanonicalUnit.Celsius, SensorSource.Lhm, i, "Drive", "Temp",
+            new Dictionary<string, string?> { ["driveId"] = v, ["k=" + i] = "v" })).ToList();
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_123).AddTicks(4567);
+        var parsed = TelegrafParser.Parse(telegraf, readings.Select(r => LineProtocol.Format(r, at)!));
+
+        Assert.Equal(readings.Count, parsed.Count);
+        foreach (var (r, p) in readings.Zip(parsed.OrderBy(p => p.Value)))
+        {
+            Assert.Equal(LineProtocol.Measurement, p.Name);
+            Assert.Equal(LineProtocol.Tags(r).ToDictionary(t => t.Key, t => t.Value), p.Tags);
+            Assert.Equal((at.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) * 100, p.TimestampNs);
+        }
+    }
+
+    [Fact]
+    public void Telegraf_parses_every_reference_line()
+    {
+        if (TelegrafParser.Find() is not { } telegraf)
+        {
+            return;
+        }
+
+        var lines = AllReferenceReadings().Select(r => LineProtocol.Format(r, DateTimeOffset.FromUnixTimeSeconds(1_765_000_000))).OfType<string>().ToList();
+        var parsed = TelegrafParser.Parse(telegraf, lines);
+        Assert.Equal(lines.Count, parsed.Count);
+        Assert.Equal(
+            AllReferenceReadings().Where(r => LineProtocol.Format(r) is not null).Select(r => string.Join(",", LineProtocol.Tags(r).Select(t => t.Key + "=" + t.Value))).Order(StringComparer.Ordinal),
+            parsed.Select(p => string.Join(",", p.Tags.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => t.Key + "=" + t.Value))).Order(StringComparer.Ordinal));
     }
 
     [Theory]

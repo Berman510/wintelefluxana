@@ -26,10 +26,11 @@ structure with its own sensor names; the rules below are what the mappers apply.
   unit; **tags** lists the tags that vary within the row, `–` meaning none.
 - Tags constant across a sensor are stated once above its table (for example `cpuIndex=0`); the
   per-row column repeats only what differs.
-- A reading's identity across sources is its `MetricKey`: component, sensor, quantity and the
-  sorted non-empty tags (`CanonicalReading.MetricKey`). Readings with the same `MetricKey` are the
-  same physical quantity whether LHM or HWiNFO reported them. This document covers the HWiNFO
-  side; `Wtf.Core.LhmMapper` resolves LHM readings onto the same keys.
+- A reading's identity across sources is its `MetricKey`: component, sensor, reading, unit and the
+  sorted non-empty tags (`CanonicalReading.MetricKey`), with `\`, `|` and `=` escaped. Readings with the
+  same `MetricKey` are the same physical quantity whether LHM or HWiNFO reported them; readings that
+  differ in component or unit are different quantities and never share a key. This document covers
+  the HWiNFO side; `Wtf.Core.LhmMapper` resolves LHM readings onto the same keys.
 - Each GPU, drive and board sensor has its own subsection, per the roadmap's phase 2 requirement.
 
 ## Mapping rules
@@ -688,7 +689,9 @@ and 92 keys are shared, each a quantity both report (the pairs are listed in
 can tell which reading is which:
 
 - **Drives.** HWiNFO names a drive by its letter (`driveId=C:`), LHM by its model, so the same
-  drive is two sensors. The collector knows both and will give one id.
+  drive is two sensors. The collector knows both and will give one id. Two drives of the same model
+  on LHM each get LHM's drive number after the model (`#0`, `#1`), so both keep their readings; a
+  model only one drive has keeps its plain id.
 - **Board temperatures and fans.** LHM's Super I/O names are positional; which `Temperature #N`
   or `Fan #N` is HWiNFO's `CPU`, `VRM` or `CPU_OPT` depends on the board. A per-board table can
   join them later; until then they are separate keys.
@@ -699,7 +702,14 @@ can tell which reading is which:
   processor is which core's thread depends on the CPU's topology, so they stay separate.
 - **GPU numbering.** LHM numbers GPUs per vendor. The LHM mapper numbers discrete GPUs first, then
   integrated ones (`LhmContext`), which matches HWiNFO's `dGPU [#0]`, `iGPU [#1]` on the reference
-  machine; a machine where HWiNFO numbers them otherwise needs the collector's own map.
+  machine; a machine where HWiNFO numbers them otherwise needs the collector's own map. Two
+  identical GPUs each get their own index: the instance number in LHM's sensor id
+  (`/gpu-nvidia/0` against `/gpu-nvidia/1`) tells the cards apart, so both keep their readings.
+  Discrete GPUs of different vendors are ordered by LHM's id (`gpu-amd`, `gpu-intel`, `gpu-nvidia`),
+  not by slot. An index stays with its GPU for the collector's run: a card that stops reporting
+  (a driver reset) does not move the others onto its index. Intel Arc A- and B-series and Arc Pro
+  cards are discrete (`gpuKind=discrete`); Intel's integrated GPUs, Arc-branded ones included
+  (`Arc(TM) Graphics`, `140V`), are integrated.
 
 **Corrected in the LHM mapper.** The NVIDIA load reading `GPU Power` is a percentage of the power
 limit (8.4 in the reference dump, while `GPU Package` drew 47.7 W), not watts typed as a load: it
