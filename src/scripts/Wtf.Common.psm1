@@ -633,8 +633,12 @@ function Move-SetupReport {
     $dest = Join-Path $to ('from-setup-folder-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
     if ([IO.Path]::GetPathRoot($reports) -eq [IO.Path]::GetPathRoot($to)) { [IO.Directory]::Move($reports, $dest) }
     else { Copy-Item -LiteralPath $reports -Destination $dest -Recurse; Remove-SafePath -Path $reports -Under @($full) }
-    $why = New-ProtectedInstallDirectory -Path $dest -Repair
-    if ($why) { return "Cannot protect ${dest}: $why" }
+    # They keep the permissions they had. New-ProtectedInstallDirectory -Repair is not enough: it leaves a folder alone
+    # that only administrators can change, also when every user can read it (as get.ps1 leaves the setup folder).
+    foreach ($e in @(Get-Item -LiteralPath $dest -Force) + @(Get-ChildItem -LiteralPath $dest -Recurse -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "Cannot protect ${dest}: $($e.FullName) is a link or junction" }
+        Set-Acl -LiteralPath $e.FullName -AclObject (New-AdminOnlySecurity -Directory:$e.PSIsContainer)
+    }
     $null
 }
 
