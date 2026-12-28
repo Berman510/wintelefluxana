@@ -309,7 +309,9 @@ so a time range across the upgrade has no gap.
 
 So far the sensor queries built from the 1.x profile read both measurements (93 queries on the
 reference machine). The hand-written queries (throttling shares, PresentMon, drive health, the
-case display, alerts, benchmarks) still read only `hwinfo`; they follow. A transition dashboard
+case display, benchmarks) still read only `hwinfo`; they follow. The All PCs overview and the
+[alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and `wtf_collector_health` next to `hwinfo`,
+for every PC on the server. A transition dashboard
 reads the PC's 1.x names, so it is a bridge: once a PC has no 1.x data left in the range anyone
 looks at, it should get a 2.0 dashboard without the 1.x subqueries, before its 1.x retention runs out.
 

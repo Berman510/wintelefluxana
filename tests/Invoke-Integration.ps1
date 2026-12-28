@@ -14,7 +14,9 @@ For each InfluxDB version:
    telemetry summary, Add-Annotation.ps1 (write + read back);
 5. writes three PCs with the 2.0 collector (wtf_sensor) to a second database that never holds the 1.x
    measurement hwinfo, and checks that every query of their 2.0 dashboards and case displays returns
-   the values of the readings it names, and no others.
+   the values of the readings it names, and no others;
+6. writes 1.x PCs, 2.0 PCs, and both with one upgraded PC (a database per mix), and checks that the All PCs
+   overview lists each PC once and that each alert rule is active for the PCs it should be and no other.
 With Grafana (1.x only), the dashboard is imported through the API and its queries are run
 through Grafana's own query endpoint, so Grafana's macro expansion ($timeFilter, $__interval) is
 exercised as well.
@@ -260,6 +262,133 @@ function Compare-SensorAnswer($Want, [object[]]$Got) {
 # Panels fed by Telegraf's own inputs and the collector's health line, which must have data as well.
 $mustHaveData20 = @(103, 104, 107, 702, 801, 802, 803, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1101, 1102, 1103, 1104, 5004)
 
+# ------------------------------------------------------------------ All PCs and the alert rules: 1.x PCs, 2.0 PCs, both
+# A database per mix: only 1.x PCs (hwinfo), only 2.0 PCs (hwinfo never existed there), and both, with one PC upgraded
+# from 1.x to 2.0. A PC's name says what it does: at its limits (HOT), just below them (WARM), stopped sending in one of
+# three ways, off since two hours, or upgraded four minutes ago (UP).
+# Each reading: 1.x sensor, reading and field; 2.0 component, sensor, reading, unit and tags; its value on a PC that is
+# fine, at its limit, and just below it. The last four are what no overview panel may read: a second GPU and dwm.exe.
+$mixReadings = @(
+    , @('CPU [#0]: Test CPU', 'CPU (Tctl/Tdie)', 'temp', 'cpu', 'cpu', 'cpu_package_temperature', 'celsius', @{ cpuIndex = '0' }, 60.0, 99.0, 94.5)
+    , @('CPU [#0]: Test CPU', 'CPU PPT', 'power', 'cpu', 'cpu', 'cpu_ppt_power', 'watt', @{ cpuIndex = '0' }, 80.0, 80.0, 80.0)
+    , @('dGPU [#0]: Test GPU', 'GPU Temperature', 'temp', 'gpu', 'gpu[0]', 'gpu_temperature', 'celsius', @{ gpuIndex = '0'; gpuKind = 'discrete' }, 55.0, 75.0, 74.0)
+    , @('dGPU [#0]: Test GPU', 'GPU Hot Spot Temperature', 'temp', 'gpu', 'gpu[0]', 'gpu_hot_spot_temperature', 'celsius', @{ gpuIndex = '0'; gpuKind = 'discrete' }, 70.0, 105.0, 99.5)
+    , @('dGPU [#0]: Test GPU', 'GPU Core Load', 'usage', 'gpu', 'gpu[0]', 'gpu_core_usage', 'percent', @{ gpuIndex = '0'; gpuKind = 'discrete' }, 40.0, 99.0, 99.0)
+    , @('dGPU [#0]: Test GPU', 'GPU Power', 'power', 'gpu', 'gpu[0]', 'gpu_power', 'watt', @{ gpuIndex = '0'; gpuKind = 'discrete' }, 200.0, 500.0, 480.0)
+    , @('Test Board', '+12V', 'volt', 'board', 'board', 'board_voltage', 'volt', @{ rail = '12v' }, 12.05, 11.0, 11.45)
+    , @('Thermal Grizzly WireView Pro II', 'Pin 1 Current', 'current', 'other', 'other[thermal_grizzly_wireview_pro_ii]', 'pin_1_current', 'ampere', @{}, 6.0, 10.0, 9.1)
+    , @('PresentMon [synthetic-game.exe]', 'Framerate Presented (avg)', 'other', 'other', 'other[presentmon_synthetic_game_exe]', 'framerate_presented_avg', 'fps', @{ process = 'synthetic-game.exe' }, 120.0, 90.0, 100.0)
+    , @('dGPU [#1]: Second GPU', 'GPU Temperature', 'temp', 'gpu', 'gpu[1]', 'gpu_temperature', 'celsius', @{ gpuIndex = '1'; gpuKind = 'discrete' }, 137.0, 137.0, 137.0)
+    , @('dGPU [#1]: Second GPU', 'GPU Core Load', 'usage', 'gpu', 'gpu[1]', 'gpu_core_usage', 'percent', @{ gpuIndex = '1'; gpuKind = 'discrete' }, 137.0, 137.0, 137.0)
+    , @('dGPU [#1]: Second GPU', 'GPU Power', 'power', 'gpu', 'gpu[1]', 'gpu_power', 'watt', @{ gpuIndex = '1'; gpuKind = 'discrete' }, 1370.0, 1370.0, 1370.0)
+    , @('PresentMon [dwm.exe]', 'Framerate Presented (avg)', 'other', 'other', 'other[presentmon_dwm_exe]', 'framerate_presented_avg', 'fps', @{ process = 'dwm.exe' }, 937.0, 937.0, 937.0)
+)
+# Panel id of the overview -> what the upgraded PC's line must hold: its 1.x value and, after the upgrade, 1 more.
+$mixPanelValue = @{ 10 = 60.0; 11 = 55.0; 13 = 40.0; 14 = 200.0; 15 = 80.0; 16 = 120.0 }
+$mixPcs = [ordered]@{
+    '1x'   = @('IT-V1-OK', 'IT-V1-HOT', 'IT-V1-STOP', 'IT-V1-OFF')
+    '20'   = @('IT-V2-OK', 'IT-V2-HOT', 'IT-V2-WARM', 'IT-V2-NOWRITE', 'IT-V2-SILENT', 'IT-V2-OFF')
+}
+$mixPcs['both'] = @($mixPcs['1x']) + @($mixPcs['20']) + 'IT-UP'
+function Get-MixKind([string]$Pc) { if ($Pc -eq 'IT-UP') { 'UP' } else { $Pc.Split('-')[-1] } }
+function New-MixFixture([string[]]$Pcs, [datetime]$Now = (Get-Date)) {
+    <# Line protocol up to 5 minutes ahead of -Now: what a rule or panel reads stays current while a slow runner gets to it. #>
+    $point = { param($m, $t, $f, [datetime]$at) ConvertTo-LineProtocol -Measurement $m -Tags $t -Fields $f -Timestamp $at }
+    foreach ($pc in $Pcs) {
+        $kind = Get-MixKind $pc
+        $level = switch ($kind) { 'HOT' { 9 } 'WARM' { 10 } default { 8 } }
+        # Minutes before -Now (negative: ahead of it) in which each thing was sent.
+        $old = @(40, 30); $on = @(30, -5)
+        $v1 = $null; $v2 = $null; $written0 = $null; $gather = $on; $agent = $on; $stuck = $false
+        switch -regex ($pc) {
+            '^IT-V1-' { $v1 = $on }
+            '^IT-V2-' { $v2 = $on }
+            '^IT-UP$' { $v1 = @(30, 4); $v2 = @(3.9, -5) }
+        }
+        if ($kind -in 'STOP', 'NOWRITE', 'SILENT') { if ($v1) { $v1 = $old }; if ($v2) { $v2 = $old } }
+        if ($kind -eq 'STOP' -or $kind -eq 'SILENT') { $gather = @(20, -5); $stuck = $true }
+        if ($kind -eq 'NOWRITE') { $written0 = @(29, -5) }
+        if ($kind -eq 'OFF') { $gather = $agent = @(120, 110); if ($v1) { $v1 = $gather }; if ($v2) { $v2 = $gather } }
+        for ($s = 120 * 60; $s -ge -300; $s -= 20) {
+            $at = $Now.AddSeconds(-$s); $min = $s / 60.0
+            $in = { param($w) $w -and $min -le $w[0] -and $min -ge $w[1] }
+            $counter = [long]([DateTimeOffset]$at).ToUnixTimeSeconds()
+            if (& $in $agent) { & $point 'internal_agent' @{ host = $pc } @{ metrics_gathered = $counter } $at }
+            if (& $in $gather) {
+                $alias = if ($pc -like 'IT-V1-*' -or ($pc -eq 'IT-UP' -and $min -ge 4)) { 'hwinfo' } else { 'wtf' }
+                & $point 'internal_gather' ([ordered]@{ host = $pc; input = 'execd'; alias = $alias }) @{ metrics_gathered = $(if ($stuck) { [long]5000 } else { $counter }); errors = [long]0 } $at
+            }
+            if (& $in $v1) {
+                foreach ($r in $mixReadings) { & $point 'hwinfo' ([ordered]@{ host = $pc; sensorName = $r[0]; readingName = $r[1] }) @{ $r[2] = [double]$r[$level] } $at }
+            }
+            if (& $in $v2) {
+                foreach ($r in $mixReadings) {
+                    $tags = [ordered]@{ host = $pc; component = $r[3]; sensor = $r[4]; reading = $r[5]; unit = $r[6]; source = 'hwinfo' }
+                    foreach ($k in $r[7].Keys) { $tags[$k] = $r[7][$k] }
+                    # The upgraded PC's 2.0 values are 1 higher, so its one line shows where each half is from.
+                    & $point 'wtf_sensor' $tags @{ value = [double]$r[$level] + $(if ($pc -eq 'IT-UP') { 1 } else { 0 }) } $at
+                }
+                & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]$mixReadings.Count; written = [long]$mixReadings.Count; errors = [long]0; state = 'ok' } $at
+            }
+            if (& $in $written0) { & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]0; written = [long]0; errors = [long]1; state = 'failed' } $at }
+        }
+    }
+}
+function Get-MixActive([string[]]$Pcs) {
+    <# Rule title -> the PCs of a mix it must be active for. A rule not named: none. #>
+    $want = @{}
+    $add = { param($title, $pc) if (-not $want.ContainsKey($title)) { $want[$title] = @() }; $want[$title] += $pc }
+    foreach ($pc in $Pcs) {
+        $two = if ($pc -like 'IT-V2-*') { ' (2.0)' } else { '' }
+        switch (Get-MixKind $pc) {
+            'HOT' { foreach ($t in 'GPU hot spot or memory at its limit', 'CPU at its temperature limit', '12 V rail below the ATX limit', 'GPU power connector pin above its rating') { & $add "$t$two" $pc } }
+            'STOP' { & $add 'HWiNFO data stopped' $pc }
+            'NOWRITE' { & $add 'Sensor readings stopped (2.0)' $pc }
+            'SILENT' { & $add 'Sensor collector stopped (2.0)' $pc }
+            'OFF' { & $add 'Collector offline' $pc }
+        }
+    }
+    $want
+}
+function Get-MixMissingRule([hashtable]$Want, [string[]]$Titles) {
+    <# Rules that must be active for a PC and are not there at all: comparing rule by rule would not notice them. #>
+    foreach ($t in @($Want.Keys | Sort-Object)) { if ($Titles -cnotcontains $t) { "no rule '$t' for [$($Want[$t] -join ', ')]" } }
+}
+function Compare-MixActive([hashtable]$Want, [string]$Title, [string[]]$Got) {
+    $w = @(if ($Want.ContainsKey($Title)) { $Want[$Title] }) | Sort-Object
+    $g = @($Got | Where-Object { $_ } | Sort-Object -Unique)
+    # 'Collector offline' counts in 5-minute steps of the clock: just after a step a running PC has no point yet.
+    $bad = if ($Title -eq 'Collector offline') { @($w | Where-Object { $g -cnotcontains $_ }).Count } else { ($w -join ',') -cne ($g -join ',') }
+    if ($bad) { "'$Title' active for [$($g -join ', ')], expected [$($w -join ', ')]" }
+}
+function Get-MixRuleHost($Connection, $Rule) {
+    <# The PCs a rule is over its threshold for: its query, reducer and threshold, evaluated as Grafana does. #>
+    $a = $Rule.data[0]; $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $r = Invoke-WtfQuery -Connection $Connection -Query $a.model.query.Replace('$timeFilter', "time >= $($now - 1000 * [long]$a.relativeTimeRange.from)ms and time <= $($now)ms")
+    $reducer = $Rule.data[1].model.reducer; $evaluator = $Rule.data[2].model.conditions[0].evaluator; $limit = [double]$evaluator.params[0]
+    foreach ($series in @(if ($r.PSObject.Properties['series']) { $r.series })) {
+        $values = @($series.values | ForEach-Object { $_[1] } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+        if (-not $values.Count) { continue }
+        $x = switch ($reducer) { 'sum' { ($values | Measure-Object -Sum).Sum } 'min' { ($values | Measure-Object -Minimum).Minimum } 'last' { $values[-1] } default { throw "reducer $reducer" } }
+        if (($evaluator.type -eq 'gt' -and $x -gt $limit) -or ($evaluator.type -eq 'lt' -and $x -lt $limit)) { "$($series.tags.host)" }
+    }
+}
+function New-ItDatabase([string]$Version, [string]$Url, [string]$Token, [string]$Name) {
+    # 2.x: a bucket and the mapping InfluxQL needs; 3.x creates a database on the first write.
+    if ($Version -eq '1') { $null = Invoke-InfluxQL -Url $Url -Query "CREATE DATABASE $Name" -Post }
+    elseif ($Version -eq '2') {
+        $h = @{ Authorization = "Token $Token" }
+        $b = Invoke-RestMethod -Method Post -Uri "$Url/api/v2/buckets" -Headers $h -ContentType 'application/json' -Body (@{ name = $Name; orgID = $script:org2.id; retentionRules = @() } | ConvertTo-Json)
+        $null = Invoke-RestMethod -Method Post -Uri "$Url/api/v2/dbrps" -Headers $h -ContentType 'application/json' -Body (@{ bucketID = $b.id; orgID = $script:org2.id; database = $Name; retention_policy = 'autogen'; default = $true } | ConvertTo-Json)
+    }
+}
+# The All PCs overview's panels that read sensors, by id: Last data, Collecting now and the graphs.
+$mixOverviewIds = 2, 3, 10, 11, 13, 14, 15, 16
+$mixOverview = Get-Content -LiteralPath $overviewPath -Raw -Encoding UTF8 | ConvertFrom-Json
+# Who the overview's "Collecting now" shows, and whether with data; who its graphs draw.
+function Get-MixCollecting([string[]]$Pcs) { @($Pcs | Where-Object { (Get-MixKind $_) -in 'OK', 'HOT', 'WARM', 'UP', 'NOWRITE' } | Sort-Object) }
+function Get-MixDrawn([string[]]$Pcs) { @($Pcs | Where-Object { (Get-MixKind $_) -in 'OK', 'HOT', 'WARM', 'UP' } | Sort-Object) }
+
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
 function Write-FixtureLine {
@@ -418,12 +547,7 @@ foreach ($v in $Versions) {
         "$n queries, both measurements, only their readings' values; $($allTrans.Count) other queries of the dashboard run"
     }
     $sensorDbUp = Test-Step "InfluxDB $v.x: a second database for the 2.0 collector" {
-        if ($v -eq '1') { $null = Invoke-InfluxQL -Url $url -Query "CREATE DATABASE $sensorDb" -Post }
-        elseif ($v -eq '2') {
-            $h = @{ Authorization = "Token $token" }
-            $b = Invoke-RestMethod -Method Post -Uri "$url/api/v2/buckets" -Headers $h -ContentType 'application/json' -Body (@{ name = $sensorDb; orgID = $script:org2.id; retentionRules = @() } | ConvertTo-Json)
-            $null = Invoke-RestMethod -Method Post -Uri "$url/api/v2/dbrps" -Headers $h -ContentType 'application/json' -Body (@{ bucketID = $b.id; orgID = $script:org2.id; database = $sensorDb; retention_policy = 'autogen'; default = $true } | ConvertTo-Json)
-        }
+        New-ItDatabase $v $url $token $sensorDb
         $script:conn20 = $conn.PSObject.Copy(); $script:conn20.Database = $sensorDb       # 3.x creates it on the first write
         $script:end20 = (Get-Date).AddSeconds(-20)
         $script:sl20 = $sl = @(New-SensorItFixture -End $script:end20)
@@ -502,6 +626,67 @@ foreach ($v in $Versions) {
         }
         Assert (-not $errors.Count) ("$($errors.Count) errors: " + ($errors -join ' | '))
         "$($alertRules.Count) rules"
+    }
+    $mixUp = Test-Step "InfluxDB $v.x: a database per mix of 1.x and 2.0 PCs" {
+        $script:mixConn = @{}; $now = Get-Date; $n = 0
+        foreach ($mix in $mixPcs.Keys) {
+            New-ItDatabase $v $url $token "mix$mix"
+            $c = $conn.PSObject.Copy(); $c.Database = "mix$mix"; $script:mixConn[$mix] = $c
+            $ml = @(New-MixFixture $mixPcs[$mix] -Now $now); $n += $ml.Count
+            Write-FixtureLine -Connection $c -Lines $ml
+        }
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        foreach ($check in @(@('20', 'hwinfo'), @('1x', 'wtf_sensor'), @('1x', 'wtf_collector_health'))) {
+            $names = @((Invoke-WtfQuery -Connection $script:mixConn[$check[0]] -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
+            Assert ($names -cnotcontains $check[1]) "mix$($check[0]) has the measurement $($check[1])"
+        }
+        "$n points: $(@($mixPcs.Keys | ForEach-Object { "$_ $($mixPcs[$_].Count) PCs" }) -join ', ')"
+    }
+    $null = Test-Step "InfluxDB $v.x: All PCs reads every PC of each mix, 1.x and 2.0" -If $mixUp -Body {
+        $bad = @(); $n = 0
+        foreach ($mix in $mixPcs.Keys) {
+            $pcs = @($mixPcs[$mix] | Sort-Object); $c = $script:mixConn[$mix]
+            $hostQuery = @($mixOverview.templating.list | Where-Object name -eq 'host')[0].query
+            $listed = @((Invoke-WtfQuery -Connection $c -Query $hostQuery).series | ForEach-Object { $_.values } | ForEach-Object { "$($_[1])" } | Sort-Object -Unique)
+            if (($listed -join ',') -cne ($pcs -join ',')) { $bad += "${mix}: the PC list is [$($listed -join ', ')]" }
+            $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $tf = "time >= $($toMs - 20 * 60000)ms and time <= $($toMs)ms"
+            foreach ($id in $mixOverviewIds) {
+                $panel = @($mixOverview.panels | Where-Object id -eq $id)[0]; $seen = @{}
+                foreach ($t in $panel.targets) {
+                    $n++
+                    $q = $t.query.Replace('/^$host$/', "/^($($listed -join '|'))$/").Replace('$timeFilter', $tf).Replace('$__interval', '30s')
+                    $r = Invoke-WtfQuery -Connection $c -Query $q
+                    foreach ($series in @(if ($r.PSObject.Properties['series']) { $r.series })) {
+                        $values = @($series.values | ForEach-Object { $_[1] } | Where-Object { $null -ne $_ })
+                        if ($values.Count) { $pcName = "$($series.tags.host)"; $seen[$pcName] = @($seen[$pcName] | Where-Object { $null -ne $_ }) + $values }
+                    }
+                }
+                $want = if ($id -eq 2) { $pcs } elseif ($id -eq 3) { Get-MixCollecting $pcs } else { Get-MixDrawn $pcs }
+                $got = @($seen.Keys | Sort-Object)
+                if (($got -join ',') -cne (@($want) -join ',')) { $bad += "$mix panel ${id}: [$($got -join ', ')], expected [$(@($want) -join ', ')]"; continue }
+                if ($id -eq 3) { foreach ($pc in $got) { $on = @($seen[$pc] | Where-Object { [double]$_ -gt 0 }).Count -gt 0; if ($on -eq ((Get-MixKind $pc) -eq 'NOWRITE')) { $bad += "$mix panel 3: $pc $($seen[$pc] -join ' ')" } } }
+                if ($id -ge 10) {
+                    foreach ($pc in $got) { if (@($seen[$pc] | Where-Object { [double]$_ -in 137.0, 1370.0, 937.0 }).Count) { $bad += "$mix panel ${id}: $pc reads a second GPU or dwm.exe" } }
+                    if ($got -ccontains 'IT-UP') { foreach ($x in $mixPanelValue[$id], ($mixPanelValue[$id] + 1)) { if (-not @($seen['IT-UP'] | Where-Object { Test-Near ([double]$_) $x }).Count) { $bad += "$mix panel ${id}: IT-UP lacks $x" } } }
+                }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 6) -join ' | '))
+        "$n queries in 3 mixes"
+    }
+    $null = Test-Step "InfluxDB $v.x: each alert rule is over its threshold for the right PCs, and no other" -If $mixUp -Body {
+        $bad = @(); $n = 0
+        foreach ($mix in $mixPcs.Keys) {
+            $want = Get-MixActive $mixPcs[$mix]
+            foreach ($problem in @(Get-MixMissingRule $want @($alertRules | ForEach-Object { $_.title }))) { $bad += "${mix}: $problem" }
+            foreach ($rule in $alertRules) {
+                $n++
+                $problem = Compare-MixActive $want $rule.title @(Get-MixRuleHost $script:mixConn[$mix] $rule)
+                if ($problem) { $bad += "${mix}: $problem" }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 6) -join ' | '))
+        "$n rule queries"
     }
     $common = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $db }
     if ($org) { $common.Organization = $org }
@@ -1008,6 +1193,107 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         }
         $firing = @($rules | Where-Object { $_.state -eq 'firing' -or $_.state -eq 'pending' } | ForEach-Object name)
         "$($rules.Count) rules via API and $($fileRules.Count) via provisioning file evaluated; active: $($firing -join ', ')"
+    }
+    $gMix = Test-Step 'Grafana: a datasource per mix of 1.x and 2.0 PCs' -If ([bool]$gImported) -Body {
+        $now = Get-Date
+        foreach ($mix in $mixPcs.Keys) {
+            New-ItDatabase '1' $conns['1'].Url '' "gmix$mix"
+            $c = $conns['1'].Conn.PSObject.Copy(); $c.Database = "gmix$mix"
+            Write-FixtureLine -Connection $c -Lines @(New-MixFixture $mixPcs[$mix] -Now $now)
+            $ds = @{ name = "IT mix $mix"; uid = "wtf-it-mix$mix"; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; jsonData = @{ dbName = "gmix$mix"; httpMode = 'GET'; version = 'InfluxQL' } }
+            $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/datasources" -Headers $gh -ContentType 'application/json' -Body ($ds | ConvertTo-Json -Depth 4)
+        }
+        "$($mixPcs.Count) datasources"
+    }
+    $null = Test-Step 'Grafana: All PCs has one row, tile and line per PC, also for an upgraded PC (@grafana/data, as the browser)' -If $gMix -Body {
+        $gdata = Join-Path $PSScriptRoot 'grafana-data'
+        Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
+        $node = (Get-Command node -ErrorAction Stop).Source
+        $bad = @(); $n = 0
+        foreach ($mix in $mixPcs.Keys) {
+            $pcs = @($mixPcs[$mix] | Sort-Object)
+            $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $from = [string]($toMs - 20 * 60000); $to = [string]$toMs
+            foreach ($id in $mixOverviewIds) {
+                $n++
+                $panel = @($mixOverview.panels | Where-Object id -eq $id)[0]
+                $qs = @(foreach ($t in $panel.targets) { @{ refId = $t.refId; datasource = @{ uid = "wtf-it-mix$mix"; type = 'influxdb' }; query = $t.query.Replace('/^$host$/', "/^($($pcs -join '|'))$/")
+                            rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
+                $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ from = $from; to = $to; queries = $qs } | ConvertTo-Json -Depth 10 -Compress)))
+                $in = Join-Path $WorkDir "mix$mix-$id.json"; $out = Join-Path $WorkDir "mix$mix-$id-out.json"
+                [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($panel.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
+                & $node (Join-Path $gdata 'transform.cjs') $in $out
+                Assert ($LASTEXITCODE -eq 0) "$mix panel ${id}: transform.cjs exited $LASTEXITCODE"
+                # Windows PowerShell returns a JSON array as one object: unrolled before counting.
+                $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
+                if ($frames.Count -ne 1) { $bad += "$mix panel ${id}: $($frames.Count) tables"; continue }
+                $fields = @($frames[0].fields)
+                if ($id -eq 2) {
+                    if (($fields.name -join ',') -cne 'PC,Last data') { $bad += "$mix panel 2: columns $($fields.name -join ', ')"; continue }
+                    if (($fields[0].values -join ',') -cne ($pcs -join ',')) { $bad += "$mix panel 2: rows [$($fields[0].values -join ', ')], expected [$($pcs -join ', ')]" }
+                    $age = @{}; for ($i = 0; $i -lt $fields[0].values.Count; $i++) { $age[$fields[0].values[$i]] = ($toMs - [double]$fields[1].values[$i]) / 60000 }
+                    # Each PC's newest data: a running or upgraded PC's is current, not from before its upgrade.
+                    foreach ($pc in @(Get-MixDrawn $pcs)) { if ($age[$pc] -gt 2) { $bad += "$mix panel 2: $pc last seen $([math]::Round($age[$pc], 1)) min ago" } }
+                    continue
+                }
+                $perPc = @($fields | Where-Object type -eq 'number')
+                $want = if ($id -eq 3) { Get-MixCollecting $pcs } else { Get-MixDrawn $pcs }
+                $got = @($perPc.name | Sort-Object)
+                if (($got -join ',') -cne (@($want) -join ',')) { $bad += "$mix panel ${id}: [$($got -join ', ')], expected [$(@($want) -join ', ')]"; continue }
+                foreach ($f in $perPc) {
+                    $values = @($f.values | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+                    if ($id -eq 3) {
+                        $max = ($values | Measure-Object -Maximum).Maximum
+                        if (($max -gt 0) -eq ((Get-MixKind $f.name) -eq 'NOWRITE')) { $bad += "$mix panel 3: $($f.name) is $max" }
+                    } else {
+                        if (@($values | Where-Object { $_ -in 137.0, 1370.0, 937.0 }).Count) { $bad += "$mix panel ${id}: $($f.name) reads a second GPU or dwm.exe" }
+                        if ($f.name -eq 'IT-UP') {
+                            foreach ($x in $mixPanelValue[$id], ($mixPanelValue[$id] + 1)) { if (-not @($values | Where-Object { Test-Near $_ $x }).Count) { $bad += "$mix panel ${id}: IT-UP lacks $x" } }
+                            # One unbroken line across the upgrade.
+                            $at = @(for ($i = 0; $i -lt $f.values.Count; $i++) { if ($null -ne $f.values[$i]) { $i } })
+                            if ($at.Count -ne ($at[-1] - $at[0] + 1)) { $bad += "$mix panel ${id}: the upgraded PC's line has gaps" }
+                        }
+                    }
+                }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 6) -join ' | '))
+        "$n panels in 3 mixes"
+    }
+    $null = Test-Step 'Grafana: with 1.x, 2.0 and upgraded PCs, each alert rule is active for the right PCs, and no other' -If $gMix -Body {
+        $h = $gh.Clone(); $h['X-Disable-Provenance'] = 'true'
+        $pushed = (Get-Date).ToUniversalTime()
+        foreach ($mix in $mixPcs.Keys) {
+            $file = Join-Path $WorkDir "alerts-mix$mix.yaml"
+            & (Join-Path $repo 'src\scripts\New-GrafanaAlerts.ps1') -DatasourceUid "wtf-it-mix$mix" -OutFile $file -WireView -ExpectOnline 6>$null | Out-Null
+            $rules = @((((Get-Content -LiteralPath $file -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n") | ConvertFrom-Json).groups[0].rules)
+            $folder = "wtf-it-mix$mix"
+            $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/folders" -Headers $gh -ContentType 'application/json' -Body (@{ uid = $folder; title = "IT mix $mix" } | ConvertTo-Json)
+            foreach ($r in $rules) { $r.uid = "$mix-$($r.uid)"; $r | Add-Member -NotePropertyName folderUID -NotePropertyValue $folder; $r | Add-Member -NotePropertyName ruleGroup -NotePropertyValue "mix $mix"; $r | Add-Member -NotePropertyName orgID -NotePropertyValue 1 }
+            $body = [ordered]@{ title = "mix $mix"; folderUid = $folder; interval = 60; rules = $rules } | ConvertTo-Json -Depth 20
+            $null = Invoke-RestMethod -Method Put -Uri "$gurl/api/v1/provisioning/folder/$folder/rule-groups/$([uri]::EscapeDataString("mix $mix"))" -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60
+        }
+        $deadline = (Get-Date).AddSeconds(240); $bad = @('not evaluated'); $n = 0
+        while ((Get-Date) -lt $deadline -and $bad.Count) {
+            Start-Sleep -Seconds 5
+            $groups = (Invoke-RestMethod -Uri "$gurl/api/prometheus/grafana/api/v1/rules" -Headers $gh -TimeoutSec 30).data.groups
+            $bad = @(); $n = 0
+            foreach ($mix in $mixPcs.Keys) {
+                $rules = @($groups | Where-Object { $_.name -eq "mix $mix" } | ForEach-Object { $_.rules })
+                if ($rules.Count -ne $alertRules.Count) { $bad += "${mix}: $($rules.Count) of $($alertRules.Count) rules"; continue }
+                if (@($rules | Where-Object { -not $_.lastEvaluation -or $_.lastEvaluation -like '0001-*' -or ([datetime]$_.lastEvaluation).ToUniversalTime() -lt $pushed }).Count) { $bad += "${mix}: not all evaluated"; continue }
+                $want = Get-MixActive $mixPcs[$mix]
+                foreach ($problem in @(Get-MixMissingRule $want @($rules | ForEach-Object { $_.name }))) { $bad += "${mix}: $problem" }
+                foreach ($rule in $rules) {
+                    $n++
+                    if ($rule.health -eq 'error') { $bad += "${mix}: '$($rule.name)': $($rule.lastError)"; continue }
+                    $active = @(@(if ($rule.PSObject.Properties['alerts']) { $rule.alerts }) | Where-Object { $_.state -match '^(Alerting|Pending|firing|pending)' } | ForEach-Object { $_.labels.host })
+                    $problem = Compare-MixActive $want $rule.name $active
+                    if ($problem) { $bad += "${mix}: $problem" }
+                }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 6) -join ' | '))
+        "$n rules over 3 mixes: active for the PCs at their limits or stopped, not for healthy, nearly-there or upgraded ones"
     }
 }# ------------------------------------------------------------------ teardown and summary
 if (-not $Keep) {
