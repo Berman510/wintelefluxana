@@ -78,7 +78,7 @@
         },
         {
           "dependency": "grafana",
-          "version": "13.3.3"
+          "version": "13.3.4"
         }
       ],
       "source": {
@@ -252,7 +252,7 @@
       "value": "http://localhost:3000",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| **Grafana 13.3.3** | **http://localhost:3000** (opens the PC dashboard)"
+        "quote": "| **Grafana 13.3.4** | **http://localhost:3000** (opens the PC dashboard)"
       }
     },
     {
@@ -856,10 +856,10 @@
     ],
     "stack": [
       {
-        "item": "Local install: InfluxDB 1.13.2 and Grafana 13.3.3",
+        "item": "Local install: InfluxDB 1.13.2 and Grafana 13.3.4",
         "level": "ok",
         "label": "Tested on real hardware",
-        "notes": "Installed by WTFA at these pinned versions. Real hardware ran Grafana 13.3.2; 13.3.3 is covered by automated tests.",
+        "notes": "Installed by WTFA at these pinned versions. Real hardware ran Grafana 13.3.2; 13.3.4 is covered by automated tests.",
         "source": {
           "file": "docs/operations.md",
           "quote": "InfluxDB 1.x (Home Assistant add-on) and the local 1.13"
@@ -898,11 +898,11 @@
       {
         "item": "Grafana 10 or later",
         "level": "partial",
-        "label": "Tested with 13.3.3",
+        "label": "Tested with 13.3.4",
         "notes": "Earlier 10.x to 12.x versions are expected to work, untested.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "| Grafana | 10+ | Tested: 13.3.3."
+          "quote": "| Grafana | 10+ | Tested: 13.3.4."
         }
       },
       {

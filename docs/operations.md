@@ -91,7 +91,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi and PCIe classification), AMD and Intel (HWiNFO readings only) | |
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
-| Grafana | 10+ | Tested: 13.3.3. Classic JSON dashboard model. |
+| Grafana | 10+ | Tested: 13.3.4. Classic JSON dashboard model. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
 | Deployment | local stack (recommended for a first install), a server you already run, Docker Compose server ([`deploy/`](../deploy/)) | |
 
