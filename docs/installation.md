@@ -629,7 +629,13 @@ every user of the PC can read that folder. A failed upgrade puts the previous fo
 
 ### With the Windows Installer package
 
-No release has this package yet; it is planned for 1.14.0.
+From 1.14.0 on, each [release](https://github.com/Berman510/wintelefluxana/releases/latest) has
+`wintelefluxana-<version>.msi` and its `.sha256`. The package and the PowerShell scripts in it are
+signed; the publisher is **Charles Berman**. Windows SmartScreen may still warn about a new release
+that few people have downloaded yet: check the publisher, or the [build
+provenance](security.md#checking-where-a-release-came-from), before you continue.
+
+It takes over an install made with `get.ps1` or the ZIP when you run its setup, and keeps its settings.
 
 **Installing or upgrading the package does not install or update the collector.** The package puts the
 setup files on the PC. The collector (the service that sends the data), the tray and the dashboards are

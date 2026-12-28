@@ -134,7 +134,7 @@ readable by users. If a user could change one, the tray would refuse it.
 
 ### An installer that Windows Installer owns
 
-No release has a Windows Installer package yet; the scripts already know how to run from one.
+Releases from 1.14.0 on have a signed [Windows Installer package](installation.md#with-the-windows-installer-package).
 A package owns only its own folder and the registry key `HKLM\SOFTWARE\wintelefluxana\Package`
 (`InstallFolder`, `Version`, `ProductCode`). `install.ps1` accepts the folder it runs from as the
 package only if that key names it, the version matches, no part of the path is a link, and only
