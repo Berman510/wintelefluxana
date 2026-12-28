@@ -26,13 +26,19 @@ This file does not verify the release's build attestation: see docs/security.md 
 download before running it. It never calls exit: piped into iex it runs in your own window.
 
 .PARAMETER Uninstall
-Runs uninstall.ps1 of the downloaded release instead of install.ps1. The setup folder is removed afterwards when that succeeds.
+Runs uninstall.ps1 of the downloaded release instead of install.ps1. The setup folder is removed afterwards when the
+install is gone (not after a cancelled uninstall, -WhatIf or -KeepFiles).
 
 .PARAMETER DownloadOnly
 Download, verify and extract; run nothing. Needs no administrator rights when -Destination is writable.
 
 .PARAMETER Version
 Another release than this get.ps1's own, for example 1.1.2. It is checked against that release's published .sha256.
+Not one older than what is installed: uninstall first to go back.
+
+.NOTES
+On a PC where wintelefluxana was installed as a Windows Installer package, only -DownloadOnly to a folder of your own
+works. Everything else stops before anything is downloaded.
 #>
 & {
     # No positional binding: a mistyped option (--Usernaame) must not become -Version or -Destination.
@@ -59,6 +65,46 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
     if (-not $isAdmin -and -not $DownloadOnly) {
         throw 'Run this in an elevated PowerShell: right-click PowerShell (or Terminal) > Run as administrator, then paste the same line again. Installing a Windows service needs it.'
     }
+
+    # ---- what is installed already: refused before anything is downloaded or changed. The same rules as install.ps1
+    # (Get-WtfPackage and Get-InstallConflict in scripts/Wtf.Common.psm1), written out here: nothing to import yet.
+    $dataFolder = Join-Path $env:ProgramData 'wintelefluxana'
+    $setupFolder = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
+    $packageHive = 'LocalMachine'
+    $packageKey = 'SOFTWARE\wintelefluxana\Package'
+    $Destination = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
+    $package = $null; $packageVersion = ''
+    $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$packageHive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $hive.OpenSubKey($packageKey)
+        if ($key) {
+            try {
+                $named = "$($key.GetValue('InstallFolder', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))"
+                # A record without its folder (a package removed by hand) does not block an install.
+                if ($named -match '^[A-Za-z]:\\[^\\]' -and $named.Substring(2) -notmatch '[:*?"<>|%]' -and [IO.File]::Exists((Join-Path $named 'install.ps1'))) {
+                    $package = [IO.Path]::GetFullPath($named).TrimEnd('\'); $packageVersion = "$($key.GetValue('Version', ''))"
+                }
+            } finally { $key.Dispose() }
+        }
+    } finally { $hive.Dispose() }
+    $manifestFile = Join-Path $dataFolder 'install-manifest.json'
+    # Not readable without administrator rights: then there is no version to compare (only -DownloadOnly gets this far).
+    $manifest = if (Test-Path -LiteralPath $manifestFile) { try { [IO.File]::ReadAllText($manifestFile) | ConvertFrom-Json } catch { $null } } else { $null }
+    if ($manifest -and $manifest.product -eq 'wintelefluxana' -and $manifest.paths.installRoot) { $setupFolder = Join-Path ([IO.Path]::GetFullPath("$($manifest.paths.installRoot)").TrimEnd('\')) 'setup' }
+    # -DownloadOnly only matters here when it would replace the installer an install uses.
+    $touchesInstall = -not $DownloadOnly -or $Destination -ieq $setupFolder
+    if ($package) {
+        $is = "wintelefluxana $packageVersion is installed on this PC as a Windows Installer package, in $package. Nothing was downloaded or changed."
+        if ($Uninstall) { throw "$is Remove it in Settings > Apps > Installed apps." }
+        if ("$Destination\".StartsWith("$package\", [StringComparison]::OrdinalIgnoreCase)) { throw "$is That folder belongs to the package: pass -Destination with another one." }
+        if ($touchesInstall) { throw "$is For a newer version, get its package: $repoUrl/releases$(if ($DownloadOnly) { ' (or pass -Destination with another folder)' })" }
+    }
+    if ($manifest -and $touchesInstall -and "$($manifest.version)" -match '^\d+\.\d+\.\d+$' -and [version]$Version -lt [version]"$($manifest.version)") {
+        $is = "wintelefluxana $($manifest.version) is installed, and this is the older $Version. Nothing was downloaded or changed."
+        if ($Uninstall) { throw "$is Uninstall with the installed version's own $(Join-Path $setupFolder 'uninstall.ps1'), or with -Version $($manifest.version)." }
+        throw "$is To go back to $Version, uninstall first (the local history is kept), then install $Version.$(if ($DownloadOnly) { ' To only download it, pass -Destination with another folder.' })"
+    }
+
     # Windows PowerShell 5.1 on older Windows may not offer TLS 1.2 by default (GitHub requires it).
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -102,7 +148,6 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
         [IO.Directory]::Delete($d, $false)
     }
 
-    $Destination = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
     $base = if ($BaseUrl) { $BaseUrl.TrimEnd('/') } else { "$repoUrl/releases/download/v$Version" }
     $zipName = "wintelefluxana-$Version.zip"
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('wtf-get-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -251,7 +296,12 @@ Another release than this get.ps1's own, for example 1.1.2. It is checked agains
         $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
         & $winPs -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
         $code = $LASTEXITCODE
-        if ($Uninstall -and $code -eq 0) {
+        if ($Uninstall -and $code -eq 3) {
+            Write-Host "Cancelled: nothing was removed. The uninstaller is in $Destination." -ForegroundColor DarkGray
+        } elseif ($Uninstall -and $code -eq 0 -and (Test-Path -LiteralPath $manifestFile)) {
+            # -WhatIf (also chosen in the menu) or -KeepFiles: the install is still there, and so is its installer.
+            Write-Host "The installer and its scripts are still in $Destination." -ForegroundColor DarkGray
+        } elseif ($Uninstall -and $code -eq 0) {
             if (-not (& $isLink $Destination)) { try { & $removeTree $Destination } catch { Write-Warning "Could not remove ${Destination}: $($_.Exception.Message)" } }
             $p = Split-Path -Parent $Destination
             if ((Test-Path -LiteralPath $p) -and -not (& $isLink $p) -and -not @(Get-ChildItem -LiteralPath $p -Force).Count) { [IO.Directory]::Delete($p, $false) }

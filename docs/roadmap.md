@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-28 (1.13.1).
+Last updated: 2026-12-28 (1.14.0).
 
 ## Next up
 
@@ -35,7 +35,7 @@ release instead of a hand-kept copy (first published with 1.13.0).
    [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
    [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
    failures become items here.
-4. **A local install next to an existing InfluxDB or Grafana** (1.14.0). Find an InfluxDB or
+4. **A local install next to an existing InfluxDB or Grafana** (1.15.0). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
@@ -61,6 +61,9 @@ release instead of a hand-kept copy (first published with 1.13.0).
 
 Agreed, not scheduled. Roughly in this order:
 
+- **Silent installs with settings through the MSI** (`msiexec /qn` with properties for the installer's
+  parameters). Until then a silent install is two steps: the package, then setup
+  ([commands](installation.md#with-the-windows-installer-package)).
 - **Alert rules from the installer** (`-GrafanaAlerts` for `-Local`): the rules in
   `scripts\New-GrafanaAlerts.ps1` exist but are never installed; an optional contact point such as
   a Home Assistant webhook; "HWiNFO data stopped" left out with HWiNFO Free. Then the remaining
@@ -95,6 +98,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
 | 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
 | 1.13.0 | 2026-12-12 | **The tray for every user**: `-TrayAllUsers` (or **Tray icon for every user** in the wizard) starts the tray at each person's sign-in, in their own session and not elevated, with pausing, benchmarks and diagnostics exports for each; every action that needs administrator rights still asks, and acts only for the account whose tray asked; a standard account's tray works with an administrator's password (its benchmarks kept in an admin-only folder it can read, listed by the tray and the benchmark scripts). The folder trust checks no longer count an entry that only allows reading as a problem. Works with nobody signed in (remote or scripted installs); upgrades keep it, `-TrayAllUsers:$false` goes back to one account. Each release now also publishes the [website content](website-content.md) (`website-content-1.13.0.*`, attested), checked against the docs and code. |
 | 1.12.3 | 2026-12-12 | Graph lines break where nothing was collected (PC off or asleep, collection paused, outages) instead of being drawn straight across; the gap follows the install's collection interval, which the telemetry coverage stat now uses too (it assumed 10 s). The benchmark table says `not recorded` for a start runs before 1.7.2 did not save. |
@@ -326,12 +330,12 @@ weekly Security workflow.
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
 5. **Installer, wizard and tray.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
-   The installer ships as a code-signed MSI (WiX Toolset). Under the compiled-app decision the wizard
+   The code-signed MSI came first, in 1.14.0; 2.0 builds on it. Under the compiled-app decision the wizard
    and the tray are compiled parts of the app; until each is proven on a real PC the MSI wraps the same
    scripts and the PowerShell installer stays the engine ([graphical installer](#graphical-installer-and-tray-app)).
    Signing uses Azure Artifact Signing (account and certificate profile set up 2026-12-14; a test
-   signature verified the same day), the same signature the phase 3 collector gets, so SmartScreen sees
-   a trusted publisher instead of a warning.
+   signature verified the same day), the same signature the phase 3 collector gets, so Windows shows
+   a verified publisher (a new download can still get a SmartScreen warning until it has a reputation).
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
@@ -372,8 +376,6 @@ design here), kept only where they help troubleshooting from history:
   notification from the tray.
 - **Updates that apply themselves (opt-in):** the tray already sees a new release; downloading it, verifying
   it (SHA-256, the release's checksums) and upgrading at the next sign-in or on request.
-- **Registered with Windows Apps:** an entry in **Settings > Apps** that runs the uninstaller, so people find
-  it where they look first.
 - **Footprint figures in the README:** CPU, memory and disk use per day of history, measured as in
   [performance](performance.md), stated up front.
 - **Running without admin rights** (read-only, for a standard account): investigate what can be collected
@@ -415,8 +417,8 @@ Today the dashboard is generated from the hardware profile with a few switches (
 
 ### Graphical installer and tray app
 
-Status: the tray is released (1.4.0 onwards, [System tray app](#system-tray-app)); the MSI installer is
-planned for [2.0 plan](#phases) phase 5, code-signed with Azure Artifact Signing (decided 2026-12-14).
+Status: the tray is released (1.4.0 onwards, [System tray app](#system-tray-app)); the signed MSI installer
+is released (1.14.0).
 The compiled-app decision (2026-12-14) moves the tray and the wizard into a compiled app ([2.0 plan](#20-plan)).
 
 - **Installer:** an MSI (WiX Toolset) wrapping the same scripts (an MSIX or winget package stays an
@@ -543,4 +545,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 4 of [Next up](#next-up). The compiled-app decision (2026-12-14) moves the tray into the compiled app for 2.0 — the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 7 of [Next up](#next-up). The compiled-app decision (2026-12-14) moves the tray into the compiled app for 2.0 — the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.

@@ -1,8 +1,9 @@
 # Development
 
 The installer and scripts are Windows PowerShell 5.1 (the version built into Windows), with no
-external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`).
-The 2.0 app (`src/app/`) is the exception: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
+external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`);
+nothing needs building except a release, [the Windows Installer package](#the-windows-installer-package)
+and the 2.0 app. The app (`src/app/`) is not PowerShell: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
 (needs the .NET 10 SDK) — it does not ship yet, the scripts remain the shipping mechanism until the
 app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)). Its NuGet packages are pinned
 in each project's `packages.lock.json` (CI restores with `--locked-mode`): after changing a package,
@@ -26,6 +27,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
 | `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`, not yet shipped |
+| `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
 | `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
@@ -41,6 +43,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `dotnet test src\app\Wtf.slnx` | The 2.0 app's build and unit tests (xUnit) | The .NET 10 SDK (`src/app/global.json`) |
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
+| `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
 
 Install the test tools once:
@@ -50,7 +53,9 @@ Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -SkipPublisherCh
 Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
 ```
 
-The unit tests need no admin rights and no network. The Telegraf-backed tests run Telegraf's
+The unit tests need no admin rights and no network. One exception: `tests/Msi.Tests.ps1` builds the
+Windows Installer package to read its tables, which needs the .NET SDK (and nuget.org the first
+time); without the SDK those tests are skipped, except in CI. The Telegraf-backed tests run Telegraf's
 own parser (`telegraf --test`) on generated configs and on the PCIe classifier, so escaping and
 Starlark behave as in production.
 
@@ -90,6 +95,8 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   `dependencies.json`.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
+- **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
+  not uploaded and are published nowhere.
 - **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
   same version and bytes the release will have. It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
@@ -128,6 +135,57 @@ Workflows have read-only permissions by default. Third-party actions are pinned 
 with the version in a comment. To update one, take the new tag's commit:
 `git ls-remote --tags https://github.com/actions/checkout.git`.
 
+## The Windows Installer package
+
+CI builds it unsigned, to test it. Releases from 1.14.0 on have it, signed
+([how](#the-signed-package)).
+
+It is per machine and x64, and thin: it puts the release's files (the ZIP's list, byte for byte) and
+`msi/scripts` in `C:\Program Files\wintelefluxana-setup`, records itself in
+`HKLM\SOFTWARE\wintelefluxana\Package` (what `Get-WtfPackage` reads), and adds a Start menu entry and
+its own entry in installed apps. It installs no collector: that is `install.ps1`, run from that
+folder. The UpgradeCode never changes, and the ProductCode is derived from the version.
+
+| Windows Installer | What runs |
+|---|---|
+| Install, repair, upgrade | No script with administrator rights, and the collector is not touched. With the full interface only, a checkbox on the last page opens setup, which asks for those rights itself |
+| Downgrade | Refused |
+| Uninstall (`msiexec /x`, also `/qn`) | For a collector the package set up (below), `uninstall.ps1 -NonInteractive` as SYSTEM before any file is removed; if it fails, so does the removal. Not when an upgrade removes the old version |
+| The Uninstall button in installed apps | `msi/Remove-Package.ps1`: for a collector the package set up, `uninstall.ps1 -Interactive`, then `msiexec /x` only if that succeeded and the manifest is gone. Otherwise only `msiexec /x` |
+
+Removing the package uninstalls only a collector it set up. `install.ps1` records
+`installedFromPackage` in the install manifest at the end of each install, upgrade or repair: true
+when it ran from the package's folder. So a collector installed from a ZIP or `get.ps1` stays, with
+its tray and setup folder, when the package is installed over it and removed without running setup,
+and after a take-over that did not finish. So does one recorded as newer than the package. The
+removal says what stays (in its window, or in the Windows Installer log).
+
+Both removal scripts look for the manifest in the default data folder and, for an install with its
+own `-DataDir`, beside the folder the collector service reads its config from. A collector service
+with no manifest is reported as possibly remaining. A manifest that cannot be read, or that
+non-administrators can change, stops the removal of the package.
+
+To build it you need the .NET SDK. [WiX Toolset](https://wixtoolset.org) is restored from nuget.org
+by the project, at the version and hashes it pins; nothing is installed on the machine. The project
+accepts WiX 7's licence (`AcceptEula`): read its terms before building it for something that earns
+money.
+
+```powershell
+.\tools\Build-Release.ps1 -OutDir output\release
+Import-Module .\tools\Msi.psm1
+$v = (Get-Content .\src\VERSION).Trim()
+New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-$v -Destination output\msi-payload
+.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi
+```
+
+The result is `wintelefluxana-<version>-unsigned.msi`, its `.sha256`, and `.payload.sha256` with the
+hash of every file in it. The package holds the payload folder as it is, so a release puts the signed
+scripts there before `Build-Msi.ps1`.
+
+A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
+`msi/wintelefluxana.wixproj`, then write the lock file again with
+`dotnet restore msi\wintelefluxana.wixproj --force-evaluate -p:RestoreLockedMode=false`.
+
 ## Releases
 
 ### Branches, pull requests and versions
@@ -153,8 +211,10 @@ its changes ship with the next release.
 Changes to Markdown files, screenshots in `docs/images`, `LICENSE` or the wiki workflow alone skip the long CI jobs (reported as
 skipped, so the PR can still merge); the secret scan of the git history always runs.
 
-A merge that bumps VERSION is released automatically by `.github/workflows/release.yml`, which
-runs `tools/Publish-Release.ps1`:
+A merge that bumps VERSION is released by `.github/workflows/release.yml`, which runs
+`tools/Publish-Release.ps1`: its `prepare` job steps 1 to 4, its `publish` job steps 5 to 7. Before
+1.14.0 that takes minutes and needs nobody. From 1.14.0 on the release has the signed Windows Installer
+package too, and [waits between the two for its signatures](#the-signed-package).
 
 1. **Trust.** One of two kinds of CI run, with every required job green, from
    `.github/workflows/ci.yml` of this repository (exactly that file). Required means every job of
@@ -203,7 +263,63 @@ runs `tools/Publish-Release.ps1`:
 7. **Check.** When the release is latest, the README quick start runs against the real download
    URL.
 
-Release runs queue (`queue: max`, up to 100 pending) instead of replacing each other.
+Release runs queue (`queue: max`, up to 100 pending) instead of replacing each other. A release that
+waits for an approval holds that queue: the runs of later merges start when it is done or rejected.
+
+### The signed package
+
+From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. Nothing is
+published until the package is signed and checked. A merge that does not change VERSION asks for no
+approval and starts no signing job, also when an earlier release is still unfinished.
+
+| Job | What it does | Rights |
+|---|---|---|
+| Prepare | Steps 1 to 4 above, and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
+| Sign the scripts | **Approval 1 of 2.** Signs the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
+| Build the package | Checks the signed scripts, builds the package from them, checks it | Reads the code |
+| Sign the package | **Approval 2 of 2.** Signs the `.msi` | The signing identity, nothing else |
+| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>` | Reads the code |
+| Publish | Steps 5 to 7, for all files together | Writes the release |
+
+The middle four are `.github/workflows/signed-msi.yml`. Its two signing jobs check out nothing and run no
+code of this repository: they check that they got exactly the files the job before made, sign them,
+and pass them on. No build tool runs next to the signing identity.
+
+**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the scripts*
+(**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
+package*. The CI run on `master` starts a second Release run for the same commit. It waits its turn,
+finds everything published, signs nothing and changes nothing.
+
+What is checked, by `tools/SignedMsi.psm1`:
+
+- **The scripts:** each is the release's script, byte for byte, plus one signature block at the end. Only
+  the package has signed scripts; the ZIP and `get.ps1` stay unsigned and reproducible.
+- **The signatures:** valid, by this project's certificate profile (its name and its identity in the
+  certificate), and with a timestamp. The certificates live about three days; without a timestamp the
+  signatures would end with them.
+- **The package:** the built one plus a signature, this version's product, and exactly the ZIP's files
+  and `msi/scripts`.
+
+A script must be plain ASCII and end with a new line, or the prepare job stops: a signature on other text
+may not be valid on every PC.
+
+**Waiting.** GitHub fails a job that nobody approved within
+[30 days](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments).
+Nothing is published then. In practice the limit is shorter: the files wait as workflow artifacts, which
+this repository keeps for 14 days (Settings > Actions > General). Approve within that time.
+
+#### Trying the signing without a release
+
+The **Signing pilot** workflow (by hand, on `master` only) sends the scripts of `master` through the
+same signing workflow, with both approvals, and keeps the result as an artifact:
+
+```powershell
+gh workflow run signing-pilot.yml
+```
+
+It cannot publish: no job of it can write to the repository. Its package has the version
+`0.0.<run number>`, lower than every release. It is really signed, so do not pass it on, and install it
+only on a throw-away machine.
 
 ### Recovering a failed release
 
@@ -212,6 +328,24 @@ Everything is safe to repeat: re-run the failed **Release** run, or start it by 
 ```powershell
 gh workflow run Release -f ci_run_id=<CI run id>
 ```
+
+Start it by hand on `master`. A release that signs is started by itself only for the merge that changed
+VERSION; when a later merge has to be released instead (a fix for a failed release), this is how.
+
+| From 1.14.0 on, this failed | Do |
+|---|---|
+| Prepare | Fix the cause, re-run all jobs |
+| You rejected an approval, or it ran out | Nothing was published. Re-run the failed jobs to be asked again. The second run for the same commit asks as well: reject or cancel it if there is to be no release |
+| Sign the scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
+| Build or Verify | Read what it found first. For a passing fault, re-run the failed jobs; otherwise fix it and release the fix |
+| Publish | Re-run the failed jobs. It uses the package signed before, with no approval |
+| "Artifact not found" (more than 14 days later) | Re-run the CI run of that commit, then re-run all jobs of the Release run (within 30 days of its start), or start it by hand |
+
+**A version is signed once.** A package built again for the same version is another package to Windows,
+which refuses it over the first one (error 1638). So every attempt looks for the package an earlier one
+made for this version and commit, in the workflow's artifacts and in the release, checks it again and
+uses it. If a published release has lost its package and no copy is left, the run stops: release a new
+version.
 
 The script picks up where the last attempt stopped:
 
@@ -229,7 +363,8 @@ Check with `gh attestation verify <file> --repo Berman510/wintelefluxana`.
 
 A "stop" means a release does not match its commit. Investigate before deleting anything. Never
 replace the assets of a published release. If a release is really wrong, delete it and its tag
-and re-run: the same version is rebuilt.
+and re-run: the same version is rebuilt. From 1.14.0 on, release a new version instead: PCs may have
+the package already.
 
 `.\tools\Publish-Release.ps1 -CiRunId <id> -Repository Berman510/wintelefluxana -DryRun` shows
 the decision without publishing (it needs `gh` logged in).
@@ -249,8 +384,8 @@ to the README, and rewrites Markdown links that point there.
 
 `install.ps1` takes a collector package without `-AllowUntrustedCollector` when it is a signed
 single-file build ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
-(`.github/workflows/sign-collector.yml`) makes one, with Azure Artifact Signing. It is the only
-workflow with a cloud identity. It is started by hand, runs on `2.0-beta` only, never for a push or a
+(`.github/workflows/sign-collector.yml`) makes one, with Azure Artifact Signing. It and
+[the signed package](#the-signed-package)'s `signed-msi.yml` are the only workflows with a cloud identity. It is started by hand, runs on `2.0-beta` only, never for a push or a
 pull request, and its result is a workflow artifact, not a release. Its three jobs keep the project's
 code and the identity apart:
 

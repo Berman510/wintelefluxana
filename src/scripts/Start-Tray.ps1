@@ -139,6 +139,8 @@ $miTitle.Font = New-Object Drawing.Font($miTitle.Font, [Drawing.FontStyle]::Bold
 $miCollector = Add-Item 'Collector: checking...' -Disabled
 $miHwinfo = Add-Item 'HWiNFO: checking...' -Disabled
 $miInflux = Add-Item 'InfluxDB: checking...' -Disabled
+$miFinish = Add-Item 'Finish the update...' { Open-PackageSetup }      # shown when the installed package is newer than the collector
+$miFinish.Visible = $false
 Add-Separator
 $miDash = Add-Item 'Open dashboard' { Open-Link $script:settings.DashboardUrl }
 $miCase = Add-Item 'Open case display' { Open-Link $script:settings.CaseDisplayUrl }
@@ -235,7 +237,7 @@ function Update-Health {
 }
 
 # ---------------------------------------------------------------- update check (background, bounded, cached)
-$script:update = $null; $script:updateUrl = $null
+$script:update = $null; $script:updateUrl = $null; $script:recheck = $false
 function Read-TrayState { try { if (Test-Path -LiteralPath $stateFile) { return Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } } catch { Write-Verbose "$_" }; $null }
 function Save-TrayState([hashtable]$Values) {
     # Merges into the per-user state (update check result, tray preferences).
@@ -248,17 +250,50 @@ function Save-TrayState([hashtable]$Values) {
         $s | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
     } catch { Write-Verbose "$_" }
 }
-function Set-UpdateResult([string]$Latest, [switch]$Manual) {
-    $cmp = if ($script:settings) { Compare-TrayVersion -Current $script:settings.Version -Latest $Latest } else { $null }
-    if ($cmp -eq 1) {
+function Set-UpdateResult([string]$Latest, [switch]$Manual, [switch]$Remembered) {
+    # -Remembered: the answer of an earlier check, up to a day old. A newer release may be out by now, so an update in it
+    # only changes the menu and is asked for again soon; the balloon waits for that answer.
+    $script:recheck = $false
+    $state = Get-TrayUpdateState -InstalledVersion $(if ($script:settings) { $script:settings.Version }) -Latest $Latest -Pending $script:pending
+    if ($state -eq 'Release') {
         $v = $Latest.TrimStart('v')
         $script:updateUrl = Get-TrayReleaseUrl $v
         $miUpdate.Text = "Update available: $v (open the release page)"
-        if (-not (Test-Quiet)) { $notify.ShowBalloonTip(8000, 'wintelefluxana', "Version $v is available. Updating needs administrator rights: see the release page.", 'Info') }
+        if ($Remembered) { $script:recheck = $true }
+        elseif (-not (Test-Quiet)) { $notify.ShowBalloonTip(8000, 'wintelefluxana', "Version $v is available. Updating needs administrator rights: see the release page.", 'Info') }
+    } elseif ($state -eq 'Setup') {
+        # Its files are here already: the release page would only offer the same download again.
+        $script:updateUrl = $null; $miUpdate.Text = 'Check for updates'
+        if ($Manual) { Show-Message "Version $($script:pending.Version) is on this PC already, but not set up yet: collection still runs version $version. Choose '$($miFinish.Text)' in this menu." }
     } elseif ($Manual) {
-        if ($null -eq $cmp) { Show-Message "Could not compare versions (installed: $version, latest: $Latest)." 'Warning' }
+        if ($state -eq 'Unknown') { Show-Message "Could not compare versions (installed: $version, latest: $Latest)." 'Warning' }
         else { Show-Message "You have the latest version ($version)." }
     }
+}
+# The Windows Installer package only brings the setup files. When it is newer than the collector (a silent install, or
+# setup closed or cancelled), the menu offers to finish, and a balloon says so once per tray start.
+$script:pending = $null; $script:pendingSaid = $null
+function Update-PendingSetup {
+    $was = if ($script:pending) { $script:pending.Version }
+    $script:pending = if ($script:settings) { Get-TrayPendingSetup -InstalledVersion $script:settings.Version }
+    $miFinish.Visible = [bool]$script:pending
+    if (-not $script:pending) { return }
+    $v = $script:pending.Version
+    $miFinish.Text = "Finish the update to $v..."
+    if ($was -ne $v -and $script:ticks) { $s = Read-TrayState; if ($s -and $s.latest) { Set-UpdateResult "$($s.latest)" -Remembered } }      # 'Update available' may be this version
+    if ($script:pendingSaid -ne $v -and -not (Test-Quiet)) {
+        $script:pendingSaid = $v
+        $notify.ShowBalloonTip(10000, 'wintelefluxana', "Version $v is on this PC, but not set up yet: collection still runs version $version. Choose '$($miFinish.Text)' in this menu.", 'Info')
+    }
+}
+function Open-PackageSetup {
+    if (-not $script:pending) { return }
+    [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::WaitCursor
+    try { $why = Find-TrayPathProblem -Path $script:pending.Folder } finally { [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::Default }
+    if ($why) { Show-Message "Setup was not started: $why.`n`nRepair or reinstall the wintelefluxana package." 'Warning'; return }
+    # Not elevated: Open-Setup.ps1 checks the package again and asks for administrator rights itself, as the Start menu entry does.
+    Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
+        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($script:pending.OpenSetup)`"")
 }
 function Start-UpdateCheck([switch]$Manual) {
     if ($script:update) { return }
@@ -291,6 +326,7 @@ function Complete-UpdateCheck {
     } finally { $u.PS.Dispose() }
 }
 function Test-UpdateDue {
+    if ($script:recheck) { return $true }
     $s = Read-TrayState
     if (-not $s -or -not $s.lastCheckUtc) { return $true }
     try { ([DateTime]::UtcNow - [DateTime]::Parse("$($s.lastCheckUtc)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()).TotalHours -ge 24 } catch { $true }
@@ -620,9 +656,10 @@ $timer.Interval = 15000
 $timer.add_Tick({
     try {
         Update-Health; Update-Benchmark
+        Update-PendingSetup
         Complete-UpdateCheck
         $script:ticks++
-        # First automatic check about 2 minutes after start, then daily; never while a game runs.
+        # First automatic check about 2 minutes after start, then daily (sooner to confirm a remembered update); never while a game runs.
         if ($script:ticks -ge 8 -and ($script:ticks % 40) -eq 8 -and -not $script:update -and -not (Test-Quiet) -and (Test-UpdateDue)) { Start-UpdateCheck }
     } catch { Write-Verbose "$_" }
 })
@@ -634,8 +671,9 @@ function Stop-Tray {
     foreach ($h in $script:handles) { [void][Wtf.TrayNative]::DestroyIcon($h) }
     [Windows.Forms.Application]::ExitThread()
 }
+try { Update-PendingSetup } catch { Write-Verbose "$_" }
 $s0 = Read-TrayState
-if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" }      # remembered result: no request needed
+if ($s0 -and $s0.latest) { Set-UpdateResult "$($s0.latest)" -Remembered }
 # A pause or resume ends within seconds: check for it twice a second, not only every 15 s.
 $fast = New-Object Windows.Forms.Timer
 $fast.Interval = 500

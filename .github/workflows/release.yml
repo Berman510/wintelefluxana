@@ -6,6 +6,13 @@ name: Release
 # Re-running a failed Release run (or dispatching it with the CI run id) finishes a partial release.
 # Fast path: on the push to master, a merge whose exact file tree a pull request's CI run tested is
 # released from that run right away; otherwise that run does nothing and the CI-completion run releases.
+#
+# From 1.14.0 on a release also has a signed Windows Installer package, and then the whole release waits for it:
+#   prepare   trust, build, decide. Every merge gets this far; one that does not change VERSION ends here.
+#   msi       .github/workflows/signed-msi.yml: the two signing jobs (the owner approves each), build and verify. Skipped
+#             for a version without the package, and when an earlier attempt already made this version's package.
+#   publish   publishes what prepare built and msi verified. Not reached when anything before it failed or was rejected.
+# docs/development.md#releases: the approvals, and what to do when a step fails.
 on:
   push:
     branches: [master]
@@ -23,17 +30,19 @@ permissions:
   contents: read
 
 # One release at a time, in order; queue: max keeps up to 100 pending runs instead of replacing them.
+# A release waiting for its approval holds the queue: the runs of later merges start when it is done, or rejected.
 concurrency:
   group: release
   queue: max
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
+    name: Prepare
     # Before any checked-out code runs: only successful pushes to master of this repository.
     # (Publish-Release.ps1 re-checks all of this, plus every required job, through the API.)
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'master' &&
@@ -41,10 +50,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
-      contents: write          # create the release and its tag
-      actions: read            # read the CI run, its jobs and its checksum artifact
-      id-token: write          # sign the build provenance (Sigstore, through GitHub's OIDC token)
-      attestations: write      # store it with the repository's attestations
+      contents: write          # only to see draft releases, which GitHub lists for nobody else; publishes nothing
+      actions: read            # read the CI run, its jobs and its checksum artifact, and an earlier attempt's package
+    outputs:
+      sha: ${{ steps.run.outputs.sha }}
+      version: ${{ steps.prepare.outputs.version }}
+      action: ${{ steps.prepare.outputs.action }}
+      msi: ${{ steps.prepare.outputs.msi }}
+      files-sha256: ${{ steps.prepare.outputs.files-sha256 }}
+      payload-sha256: ${{ steps.prepare.outputs.payload-sha256 }}
+      scripts-sha256: ${{ steps.prepare.outputs.scripts-sha256 }}
+      msi-sha256: ${{ steps.prepare.outputs.msi-sha256 }}
     steps:
       - name: Resolve the CI run
         id: run
@@ -70,21 +86,111 @@ jobs:
           ref: ${{ steps.run.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify, build, publish
-        id: publish
+      - name: Verify, build, decide
+        id: prepare
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.run.outputs.id }}
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if ($env:RUN_ID -eq '0') { .\tools\Publish-Release.ps1 -FromMergedPullRequest -OutDir dist }
-          else { .\tools\Publish-Release.ps1 -CiRunId ([long]$env:RUN_ID) -OutDir dist }
+          $o = @{ PrepareOnly = $true; Requested = $env:REQUESTED -eq 'true'; OutDir = 'dist'; HandoffDir = 'handoff' }
+          if ($env:RUN_ID -eq '0') { .\tools\Publish-Release.ps1 @o -FromMergedPullRequest }
+          else { .\tools\Publish-Release.ps1 @o -CiRunId ([long]$env:RUN_ID) }
           if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
+      # Artifacts live as long as the repository keeps them, so an approval must come before that (docs/development.md).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.action != 'skip'
+        with:
+          name: release-files
+          path: handoff/release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi == 'sign'
+        with:
+          name: unsigned-payload
+          path: handoff/payload
+          include-hidden-files: true      # .env.example and .gitkeep are part of a release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi == 'sign'
+        with:
+          name: unsigned-scripts
+          path: handoff/scripts
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi == 'reuse'
+        with:
+          name: verified-msi-${{ steps.prepare.outputs.version }}-${{ steps.run.outputs.sha }}
+          path: handoff/msi
+          if-no-files-found: error
+
+  msi:
+    name: Signed package
+    needs: prepare
+    if: needs.prepare.outputs.action != '' && needs.prepare.outputs.action != 'skip' && needs.prepare.outputs.msi == 'sign'
+    permissions:
+      contents: read
+      id-token: write          # for the two signing jobs of the called workflow
+    uses: ./.github/workflows/signed-msi.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      payload-sha256: ${{ needs.prepare.outputs.payload-sha256 }}
+      scripts-sha256: ${{ needs.prepare.outputs.scripts-sha256 }}
+
+  publish:
+    name: Publish
+    needs: [prepare, msi]
+    # !cancelled(): the msi job is skipped when there is nothing to sign, and that must not skip this one. So everything
+    # that has to have succeeded is named here.
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      needs.prepare.outputs.action != '' && needs.prepare.outputs.action != 'skip' &&
+      (needs.prepare.outputs.msi == 'none' || needs.prepare.outputs.msi == 'reuse' ||
+       (needs.prepare.outputs.msi == 'sign' && needs.msi.result == 'success'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write          # create the release and its tag
+      actions: read            # download this run's artifacts
+      id-token: write          # sign the build provenance (Sigstore, through GitHub's OIDC token)
+      attestations: write      # store it with the repository's attestations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: in/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.msi != 'none'
+        with:
+          name: verified-msi-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.sha }}
+          path: in/msi
+      - name: Check the files, publish
+        id: publish
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: ${{ needs.prepare.outputs.files-sha256 }}
+          MSI: ${{ needs.prepare.outputs.msi }}
+          MSI_SHA256: ${{ needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.msi-sha256 || needs.prepare.outputs.msi-sha256 }}
+        run: |
+          $o = @{ PreparedDir = 'in\release'; PreparedSha256 = $env:FILES; OutDir = 'dist' }
+          if ($env:MSI -ne 'none') { $o.MsiDir = 'in\msi'; $o.MsiSha256 = $env:MSI_SHA256 }
+          .\tools\Publish-Release.ps1 @o
+          if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       - name: Build provenance for the published files
         # Signed statement that these exact bytes came from this workflow, this commit and this repository:
         # gh attestation verify <file> --repo <owner>/wintelefluxana (docs/security.md). The files were
-        # already checked against the CI package job's hashes and against the uploaded assets.
-        if: steps.publish.outputs.action != 'skip'
+        # already checked against the CI package job's hashes (the package: signed and verified by this run, or an
+        # earlier one for this commit) and against the uploaded assets.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -94,8 +200,9 @@ jobs:
             dist/wintelefluxana-*.sbom.cdx.json
             dist/website-content-*.zip
             dist/website-content-*.manifest.json
+            ${{ needs.prepare.outputs.msi != 'none' && 'dist/wintelefluxana-*.msi' || '' }}
       - name: README quick start against the published latest release
-        if: steps.publish.outputs.latest == 'true' && steps.publish.outputs.action != 'skip'
+        if: steps.publish.outputs.latest == 'true'
         shell: powershell
         env:
           VERSION: ${{ steps.publish.outputs.version }}

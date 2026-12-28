@@ -1,0 +1,273 @@
+name: Signed MSI
+
+# Signs the scripts of the Windows Installer package, builds the package from them, signs it and checks the result
+# (docs/development.md#the-signed-package). Called by the Release workflow and by the Signing pilot, and it cannot start
+# any other way. It publishes nothing: its result is a workflow artifact, and no job here can write to the repository.
+#
+# Two jobs have the project's cloud identity, and signing is all they do: no checkout, no code of this repository or of a
+# dependency next to that identity. Each takes one artifact, checks that it holds exactly the files the job before made,
+# signs them and passes them on. The owner approves each of the two (the release-signing environment).
+#   sign-scripts   identity; the .ps1, .psm1 and .psd1 files of the package
+#   build          no identity; checks the signed scripts, builds the package from them (WiX runs here), checks it
+#   sign-msi       identity; the package
+#   verify         no identity; checks the signed package against the release's own files, runs them, keeps it
+# tests/ReleaseSigning.Tests.ps1 fails when any of this is loosened.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: 'Commit the package is built from'
+        required: true
+        type: string
+      version:
+        description: 'Version of the package (MAJOR.MINOR.PATCH)'
+        required: true
+        type: string
+      payload-sha256:
+        description: 'SHA-256 of the list of the package files (artifact unsigned-payload)'
+        required: true
+        type: string
+      scripts-sha256:
+        description: 'SHA-256 of the list of the scripts to sign (artifact unsigned-scripts)'
+        required: true
+        type: string
+    outputs:
+      msi-sha256:
+        description: 'SHA-256 of the list of artifact verified-msi-<version>-<sha>'
+        value: ${{ jobs.verify.outputs.msi-sha256 }}
+
+permissions: {}
+
+jobs:
+  sign-scripts:
+    name: Sign the scripts (approval 1 of 2)
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-2025          # what the signing action supports (windows-latest will move on)
+    timeout-minutes: 30            # the wait for the owner's approval does not count
+    environment: release-signing   # the owner approves; the Azure identity trusts this environment only
+    permissions:
+      id-token: write              # GitHub's OIDC token, exchanged for a short-lived Azure one: no stored secret
+    outputs:
+      signed-sha256: ${{ steps.signed.outputs.signed-sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-scripts
+          path: signing
+      - name: Only the files the job before made
+        shell: pwsh
+        env:
+          EXPECTED: ${{ inputs.scripts-sha256 }}
+          PATTERN: '[A-Za-z0-9._/-]+\.(ps1|psm1|psd1)'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EXPECTED -cnotmatch '^[0-9a-f]{64}$') { throw 'The job before gave no hash' }
+          $list = (Get-FileHash signing\files.sha256 -Algorithm SHA256).Hash.ToLower()
+          if ($list -cne $env:EXPECTED) { throw "The list of files is $list, the job before made $env:EXPECTED" }
+          $want = @{}
+          foreach ($line in [IO.File]::ReadAllLines("$PWD\signing\files.sha256")) {
+            if ($line -cnotmatch "^([0-9a-f]{64})  ($env:PATTERN)$") { throw "Not a file to sign: $line" }
+            $want[$Matches[2]] = $Matches[1]
+          }
+          $root = (Get-Item signing\files).FullName
+          $files = @(Get-ChildItem $root -Recurse -File -Force)
+          if (-not $want.Count -or $files.Count -ne $want.Count) { throw "$($want.Count) files are listed, $($files.Count) are there" }
+          foreach ($f in $files) {
+            $name = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+            $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($hash -cne $want[$name]) { throw "$name is $hash, not the listed file" }
+          }
+          Write-Host "$($files.Count) files, all as listed"
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://wus2.codesigning.azure.net/
+          signing-account-name: wtfa
+          certificate-profile-name: wtfa-public
+          files-folder: ${{ github.workspace }}\signing\files
+          files-folder-filter: ps1,psm1,psd1
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: wintelefluxana
+          description-url: https://github.com/Berman510/wintelefluxana
+          timeout: 900                             # seconds; the default of 300 is for all files together
+          exclude-environment-credential: true     # only the login above (Azure CLI) is used
+          cache-dependencies: false                # the signing tools never come from a cache other runs can write
+      - name: Record the signed files' hashes
+        id: signed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = foreach ($line in [IO.File]::ReadAllLines("$PWD\signing\files.sha256")) { $line.Substring(66) }
+          $lines = foreach ($name in $names) { "$((Get-FileHash -LiteralPath "signing\files\$name" -Algorithm SHA256).Hash.ToLower())  $name" }
+          [IO.File]::WriteAllText("$PWD\signing\files.sha256", (@($lines) -join "`n") + "`n")
+          "signed-sha256=$((Get-FileHash signing\files.sha256 -Algorithm SHA256).Hash.ToLower())" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-scripts
+          path: signing
+          if-no-files-found: error
+
+  build:
+    name: Build the package from the signed scripts
+    needs: sign-scripts
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      msi-sha256: ${{ steps.build.outputs.msi-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-payload
+          path: in/payload
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-scripts
+          path: in/scripts
+      - name: Check the signed scripts, build the package, check it
+        id: build
+        shell: powershell
+        env:
+          VERSION: ${{ inputs.version }}
+          PAYLOAD: ${{ inputs.payload-sha256 }}
+          SCRIPTS: ${{ needs.sign-scripts.outputs.signed-sha256 }}
+        run: |
+          .\tools\Build-SignedMsi.ps1 -Payload in\payload -PayloadSha256 $env:PAYLOAD -SignedScripts in\scripts -SignedScriptsSha256 $env:SCRIPTS -Version $env:VERSION -HandoffDir handoff
+          if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-msi
+          path: handoff/msi
+          if-no-files-found: error
+
+  sign-msi:
+    name: Sign the package (approval 2 of 2)
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release-signing
+    permissions:
+      id-token: write
+    outputs:
+      signed-sha256: ${{ steps.signed.outputs.signed-sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-msi
+          path: signing
+      - name: Only the files the job before made
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.build.outputs.msi-sha256 }}
+          PATTERN: 'wintelefluxana-[0-9]+\.[0-9]+\.[0-9]+\.msi'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EXPECTED -cnotmatch '^[0-9a-f]{64}$') { throw 'The job before gave no hash' }
+          $list = (Get-FileHash signing\files.sha256 -Algorithm SHA256).Hash.ToLower()
+          if ($list -cne $env:EXPECTED) { throw "The list of files is $list, the job before made $env:EXPECTED" }
+          $want = @{}
+          foreach ($line in [IO.File]::ReadAllLines("$PWD\signing\files.sha256")) {
+            if ($line -cnotmatch "^([0-9a-f]{64})  ($env:PATTERN)$") { throw "Not a file to sign: $line" }
+            $want[$Matches[2]] = $Matches[1]
+          }
+          $root = (Get-Item signing\files).FullName
+          $files = @(Get-ChildItem $root -Recurse -File -Force)
+          if (-not $want.Count -or $files.Count -ne $want.Count) { throw "$($want.Count) files are listed, $($files.Count) are there" }
+          foreach ($f in $files) {
+            $name = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+            $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
+            if ($hash -cne $want[$name]) { throw "$name is $hash, not the listed file" }
+          }
+          Write-Host "$($files.Count) files, all as listed"
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://wus2.codesigning.azure.net/
+          signing-account-name: wtfa
+          certificate-profile-name: wtfa-public
+          files-folder: ${{ github.workspace }}\signing\files
+          files-folder-filter: msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: wintelefluxana setup
+          description-url: https://github.com/Berman510/wintelefluxana
+          exclude-environment-credential: true
+          cache-dependencies: false
+      - name: Record the signed files' hashes
+        id: signed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = foreach ($line in [IO.File]::ReadAllLines("$PWD\signing\files.sha256")) { $line.Substring(66) }
+          $lines = foreach ($name in $names) { "$((Get-FileHash -LiteralPath "signing\files\$name" -Algorithm SHA256).Hash.ToLower())  $name" }
+          [IO.File]::WriteAllText("$PWD\signing\files.sha256", (@($lines) -join "`n") + "`n")
+          "signed-sha256=$((Get-FileHash signing\files.sha256 -Algorithm SHA256).Hash.ToLower())" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-msi
+          path: signing
+          if-no-files-found: error
+
+  verify:
+    name: Verify the signed package
+    needs: [sign-scripts, build, sign-msi]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      msi-sha256: ${{ steps.verify.outputs.msi-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-payload
+          path: in/payload
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-msi
+          path: in/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-msi
+          path: in/signed
+      - name: Check the signatures and the content, run the packaged files offline
+        id: verify
+        shell: powershell          # Windows PowerShell 5.1, as the installer runs
+        env:
+          VERSION: ${{ inputs.version }}
+          PAYLOAD: ${{ inputs.payload-sha256 }}
+          UNSIGNED: ${{ needs.build.outputs.msi-sha256 }}
+          SIGNED: ${{ needs.sign-msi.outputs.signed-sha256 }}
+        run: |
+          .\tools\Complete-SignedMsi.ps1 -Payload in\payload -PayloadSha256 $env:PAYLOAD -UnsignedMsi in\unsigned -UnsignedMsiSha256 $env:UNSIGNED -SignedMsi in\signed -SignedMsiSha256 $env:SIGNED -Version $env:VERSION -HandoffDir handoff
+          if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
+      # Kept as long as the repository keeps artifacts: a later attempt at the same release uses this package again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-msi-${{ inputs.version }}-${{ inputs.sha }}
+          path: handoff/verified
+          if-no-files-found: error

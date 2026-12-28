@@ -266,7 +266,70 @@ Describe 'The record of what an uninstall kept' {
     }
 }
 
-Describe 'uninstall.ps1 -WhatIf' {
+Describe 'Uninstalling without questions (-NonInteractive)' {
+    It 'never shows the menu, whatever else is given; without it the menu is as before' {
+        foreach ($console in $true, $false) { foreach ($n in 0, 1, 3) { Test-UninstallMenu -NonInteractive -OptionCount $n -Console $console | Should -BeFalse } }
+        Test-UninstallMenu -OptionCount 0 -Console $true | Should -BeTrue
+        Test-UninstallMenu -OptionCount 0 -Console $false | Should -BeFalse
+        Test-UninstallMenu -OptionCount 1 -Console $true | Should -BeFalse
+        Test-UninstallMenu -Interactive -OptionCount 2 -Console $false | Should -BeTrue      # uninstall.ps1 then says that it needs a console
+    }
+    It 'refuses the options that would ask something: <opt>' -TestCases @(@{ opt = 'Interactive' }, @{ opt = 'RemoveHWiNFO' }, @{ opt = 'ConfirmEachStep'; named = 'Confirm' }) {
+        $o = @{ $opt = $true }
+        Get-UninstallOptionProblem -NonInteractive @o | Should -Match "-$(if ($named) { $named } else { $opt })\b"
+        Get-UninstallOptionProblem @o | Should -BeNullOrEmpty
+        $o = @{ $opt = $false }
+        Get-UninstallOptionProblem -NonInteractive @o | Should -BeNullOrEmpty
+    }
+    It 'the defaults it goes by keep the history and HWiNFO' {
+        $f = New-FakeInstall -HwinfoInstalled ([pscustomobject]@{ id = 'REALiX.HWiNFO'; key = 'HKLM\x\HWiNFO64_is1'; installLocation = 'C:\HW'; version = '8.30' })
+        $c = @(Get-UninstallComponent -Manifest $f.Manifest -HwinfoEntries @([pscustomobject]@{ Key = 'HKLM\x\HWiNFO64_is1'; InstallLocation = 'C:\HW'; Version = '8.30' }))
+        $choice = Resolve-UninstallChoice -Components $c
+        $choice['localData'], $choice['hwinfo'] | Should -Be @('keep', 'keep')
+    }
+    It 'generated files in the data folder count as wintelefluxana''s, for removing all local data' {
+        $f = New-FakeInstall
+        [void][IO.Directory]::CreateDirectory("$($f.DataRoot)\output"); [void][IO.Directory]::CreateDirectory("$($f.DataRoot)\output-mine")
+        $e = Get-DataRootEntry -DataRoot $f.DataRoot
+        $e.Owned | Should -Contain "$($f.DataRoot)\output"
+        $e.Foreign | Should -Be @('output-mine')
+    }
+}
+
+Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
+    # These start the real uninstaller (against a fake install under TestDrive). On a PC with wintelefluxana installed,
+    # leave them to CI: Pester's ExcludeTag.
+    It '-NonInteractive goes by the defaults and removes the generated files of a package install' {
+        $f = New-FakeInstall
+        [void][IO.Directory]::CreateDirectory("$($f.DataRoot)\output")
+        $r = Invoke-UninstallWhatIf $f.DataRoot @('-NonInteractive')
+        $r.Code | Should -Be 0 -Because $r.Text
+        $r.Text | Should -Match 'Keep    Local history'
+        $r.Text | Should -Match ([regex]::Escape("on target `"$($f.DataRoot)\output`""))
+    }
+    It '-NonInteractive with an option that asks: exit code 2, nothing changed' {
+        $f = New-FakeInstall
+        foreach ($o in '-Interactive', '-RemoveHWiNFO') {
+            $r = Invoke-UninstallWhatIf $f.DataRoot @('-NonInteractive', $o)
+            $r.Code | Should -Be 2 -Because $r.Text
+            $r.Text | Should -Match 'Nothing was changed'
+        }
+    }
+    It 'cancelled in the menu (<at>): exit code 3, nothing changed' -TestCases @(@{ at = 'choosing the parts'; answers = '' }, @{ at = 'the last question'; answers = 'parts' }) {
+        $f = New-FakeInstall
+        # A copy of the package whose menu module answers instead of a person at a console.
+        $copy = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)); Copy-Item (Join-Path $PSScriptRoot '..\src') $copy -Recurse
+        [IO.File]::WriteAllText((Join-Path $copy 'scripts\Wtf.Tui.psm1'), @"
+function Test-TuiAvailable { `$true }
+function Show-TuiSummary { }
+function Read-TuiMenu { param([string]`$Title, [switch]`$Multi, [bool[]]`$Selected, [object[]]`$Options, [int]`$Default) if (`$Multi -and '$answers') { return , `$Selected }; `$null }
+Export-ModuleMember -Function *
+"@)
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $copy 'uninstall.ps1') -DataRoot $f.DataRoot -Interactive 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 3 -Because $out
+        $out | Should -Match 'Cancelled: nothing was changed'
+        foreach ($d in $f.Dirs.Values) { Test-Path -LiteralPath $d | Should -BeTrue }
+    }
     It 'shows the defaults: removes frame capture, the local InfluxDB and Grafana and reports, keeps the history' {
         $f = New-FakeInstall
         $r = Invoke-UninstallWhatIf $f.DataRoot
