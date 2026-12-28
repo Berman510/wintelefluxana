@@ -514,6 +514,34 @@ Describe 'The Uninstall button (Invoke-WtfPackageRemoval, Remove-Package.ps1)' {
         $r = Invoke-WtfPackageRemoval -ProductCode "$bad " -Plan $plan -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
         $r.Removed | Should -BeFalse; $script:ran | Should -BeFalse; $script:removed | Should -BeNullOrEmpty
     }
+    It 'pressed as Windows does, hidden and elevated already: the uninstaller''s menu gets a window that is not hidden (needs admin)' -Skip:(-not $script:Elevated) {
+        $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1'
+        $null = Write-Record (Join-Path $root 'data')
+        # The stand-in notes the process that runs it, and the answer 3 (cancelled) keeps everything.
+        [IO.File]::WriteAllText((Join-Path $root 'uninstall.ps1'), (@(
+            'param([switch]$NonInteractive, [switch]$Interactive, [string]$DataRoot)'
+            '$me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"; $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"'
+            '[IO.File]::WriteAllText("$PSScriptRoot\window.tmp", "$([bool]$Interactive)|$($up.ProcessId)|$($up.CommandLine)")'
+            'Move-Item "$PSScriptRoot\window.tmp" "$PSScriptRoot\window.txt"; exit 3') -join "`n"), $script:Utf8)
+        $button = Start-Process -FilePath $script:WinPs -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$root\msi\Remove-Package.ps1`"")
+        $null = $button.Handle; $window = $null
+        try {
+            $until = [DateTime]::UtcNow.AddSeconds(60); $note = Join-Path $root 'window.txt'
+            while (-not (Test-Path -LiteralPath $note) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 250 }
+            $interactive, $window, $line = (Get-Content -LiteralPath $note -Raw) -split '\|', 3
+            $interactive | Should -Be 'True'
+            [int]$window | Should -Not -Be $button.Id -Because 'the button''s own window is hidden'
+            $line | Should -Match '-InWindow'; $line | Should -Not -Match 'Hidden'
+        } finally {      # it waits for Enter, so that the result can be read
+            foreach ($id in $window, $button.Id) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } }
+        }
+    }
+    It 'opens that window elevated, by the full path of Windows PowerShell, and not from the package''s folder' {
+        $l = Get-WtfRemovalLaunch -Script 'C:\Program Files\wintelefluxana-setup\msi\Remove-Package.ps1' -SystemDirectory 'C:\Windows\System32'
+        $l.FilePath | Should -BeExactly 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+        $l.Verb, $l.WindowStyle, $l.WorkingDirectory | Should -Be @('RunAs', 'Normal', 'C:\Windows\System32')
+        $l.ArgumentList -join ' ' | Should -BeExactly '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\wintelefluxana-setup\msi\Remove-Package.ps1" -InWindow'
+    }
     It 'the script, not elevated and asked not to ask: exit 2, nothing run' -Skip:$script:Elevated {
         $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1'
         $null = Write-Record (Join-Path $root 'data')

@@ -3,32 +3,37 @@
 The Uninstall button of the entry in Windows' installed apps: WTFA's uninstaller, then the package.
 
 .DESCRIPTION
-Asks for administrator rights (the UAC prompt). For a collector that was set up or taken over by the package's
+Opens a window of its own, with administrator rights (the UAC prompt, unless Windows gave them already). For a collector that was set up or taken over by the package's
 installer, it runs uninstall.ps1 -Interactive, with its choices of what to keep, and removes the package (msiexec /x)
 only when that succeeded and the install manifest is gone: a cancelled or failed uninstall leaves the package and the
 entry, so it can be run again. Any other collector stays, and only the package is removed; the window says so. With
 nothing installed but the package, only the package is removed.
 
+.PARAMETER InWindow
+This is that window: do the work here.
+
 .PARAMETER NonInteractive
 Ask nothing: uninstall.ps1's defaults (the local history is kept), msiexec without a window. Needs to be elevated
 already. For scripts and tests.
 
-Exit codes: 0 removed | 2 not elevated (-NonInteractive) | 3 cancelled (nothing removed) | 1223 the administrator prompt
+Exit codes: 0 removed | 2 not elevated (-NonInteractive, -InWindow) | 3 cancelled (nothing removed) | 1223 the administrator prompt
 was cancelled | otherwise the uninstaller's or Windows Installer's exit code (the package stays).
 #>
 [CmdletBinding()]
-param([switch]$NonInteractive)
+param([switch]$NonInteractive, [switch]$InWindow)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $system = [Environment]::GetFolderPath('System')
 $winPs = "$system\WindowsPowerShell\v1.0\powershell.exe"
 $elevated = @([Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object { $_.Value }) -contains 'S-1-5-32-544'
-if (-not $elevated) {
-    if ($NonInteractive) { Write-Output 'Run from an elevated PowerShell.'; exit 2 }
-    try { $p = Start-Process -FilePath $winPs -Verb RunAs -WorkingDirectory $system -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") }
-    catch [ComponentModel.Win32Exception] { exit 1223 }
+if (-not $NonInteractive -and -not $InWindow) {
+    # Also when elevated already: the button starts this script hidden, and the uninstaller's menu has to be seen.
+    Import-Module (Join-Path $PSScriptRoot 'PackageActions.psm1') -Force
+    $launch = Get-WtfRemovalLaunch -Script $PSCommandPath -SystemDirectory $system
+    try { $p = Start-Process @launch -Wait -PassThru } catch [ComponentModel.Win32Exception] { exit 1223 }
     exit $p.ExitCode
 }
+if (-not $elevated) { Write-Output 'Run from an elevated PowerShell.'; exit 2 }
 $code = 1
 try {
     Set-Location -LiteralPath $system                 # not the package's folder, which is about to be removed
