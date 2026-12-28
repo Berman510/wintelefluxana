@@ -16,6 +16,8 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'tools\Msi.psm1') -Force
     Import-Module (Join-Path $script:Repo 'tools\SignedMsi.psm1') -Force
     $script:Utf8 = New-Object Text.UTF8Encoding $false
+    $script:Folders = New-Object System.Collections.Generic.List[string]
+    function New-Folder([string]$Name) { $d = New-TestDirectory $Name; $script:Folders.Add($d); $d }
     $script:Text = @{}
     foreach ($n in 'release', 'signed-msi', 'signing-pilot') { $script:Text[$n] = [IO.File]::ReadAllText((Join-Path $script:Repo ".github\workflows\$n.yml")).Replace("`r`n", "`n") }
 
@@ -190,11 +192,12 @@ BeforeAll {
     $script:Certificate = New-TestCertificate
     function Add-TestSignature([string]$Path) { $null = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $script:Certificate -HashAlgorithm SHA256 }
     function New-Tree([hashtable]$File) {
-        $d = New-TestDirectory 'relsign'
+        $d = New-Folder 'relsign'
         foreach ($k in $File.Keys) { $to = Join-Path $d $k; [void][IO.Directory]::CreateDirectory((Split-Path -Parent $to)); [IO.File]::WriteAllText($to, $File[$k], $script:Utf8) }
         $d
     }
 }
+AfterAll { foreach ($d in $script:Folders) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
 
 Describe 'The signing workflow (signed-msi.yml) keeps its reviewed shape' {
     It 'has nothing to report as it is' { @(Get-SignedMsiWorkflowProblem $script:Text['signed-msi']) | Should -BeNullOrEmpty }
@@ -315,7 +318,7 @@ Describe 'The check inside the signing jobs (run as the workflow runs it)' -Skip
             finally { $ErrorActionPreference = $eap; Pop-Location; $env:EXPECTED, $env:PATTERN, $env:GITHUB_OUTPUT = $saved }
         }
         function New-SigningInput([hashtable]$File = @{ 'a.ps1' = "1`n"; 'msi\scripts\b.psm1' = "2`n" }) {
-            $d = New-TestDirectory 'step'
+            $d = New-Folder 'step'
             [pscustomobject]@{ Dir = $d; Sha = New-Handoff -Source (New-Tree $File) -Destination "$d\signing" }
         }
     }
@@ -350,7 +353,7 @@ Describe 'The check inside the signing jobs (run as the workflow runs it)' -Skip
 }
 
 Describe 'Handing files to the next job' {
-    BeforeEach { $script:h = Join-Path (New-TestDirectory 'handoff') 'h'; $script:sha = New-Handoff -Source (New-Tree @{ 'b.txt' = 'b'; 'x\.env.example' = 'a' }) -Destination $script:h }
+    BeforeEach { $script:h = Join-Path (New-Folder 'handoff') 'h'; $script:sha = New-Handoff -Source (New-Tree @{ 'b.txt' = 'b'; 'x\.env.example' = 'a' }) -Destination $script:h }
     It 'lists every file, hidden ones too, in one order' {
         ([IO.File]::ReadAllText("$script:h\files.sha256").Split("`n") | Where-Object { $_ } | ForEach-Object { $_.Substring(66) }) | Should -Be @('b.txt', 'x/.env.example')
         Assert-Handoff -Path $script:h -ListSha256 $script:sha -What files | Should -Be "$script:h\files"
@@ -439,7 +442,7 @@ Describe 'The package''s files: the release''s, with signed scripts (New-SignedP
         $script:payload = New-Tree @{ 'a.ps1' = "'one'`r`n"; 'x\b.psm1' = "'two'`r`n"; 'x\.env.example' = 'e'; 'VERSION' = '1.14.0' }
         $script:signed = New-Tree @{ 'a.ps1' = "'one'`r`n"; 'x\b.psm1' = "'two'`r`n" }
         foreach ($f in 'a.ps1', 'x\b.psm1') { Add-TestSignature "$script:signed\$f" }
-        $script:to = Join-Path (New-TestDirectory 'merged') 'p'
+        $script:to = Join-Path (New-Folder 'merged') 'p'
         Mock Get-ReleaseSignatureProblem -ModuleName SignedMsi { '' }
     }
     It 'puts the signed scripts in place of the unsigned ones, and nothing else changes' {
@@ -473,7 +476,7 @@ Describe 'The package''s files: the release''s, with signed scripts (New-SignedP
 Describe 'A built and signed package (read, never installed)' -Skip:(-not $script:CanBuild) {
     BeforeAll {
         # The real files, scripts and package, signed with the test's certificate.
-        $script:v = '99.0.2'; $script:w = New-TestDirectory 'signed-msi'
+        $script:v = '99.0.2'; $script:w = New-Folder 'signed-msi'
         & (Join-Path $script:Repo 'tools\Build-Release.ps1') -Version $v -OutDir "$w\release" 6>$null 3>$null | Out-Null
         $script:in = & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage "$w\release\wintelefluxana-$v" -HandoffDir "$w\handoff" 6>$null
         # That script loaded the module again, so the names used from here on are the ones of this copy.

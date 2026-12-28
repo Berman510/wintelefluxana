@@ -253,10 +253,11 @@ Describe 'Publish-Release.ps1, its two phases (a stand-in repository, build and 
         Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
         $script:Utf8 = New-Object Text.UTF8Encoding $false
         $script:Tools = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools'
+        $script:Folders = New-Object System.Collections.Generic.List[string]
         function Invoke-GitIn([string]$Dir) { $ErrorActionPreference = 'Continue'; $o = & git -C $Dir -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.autocrlf=false @args 2>&1; if ($LASTEXITCODE) { throw "git $args failed: $o" }; "$o" }
         function New-StandInRepository([string]$Version, [string]$Before = '1.13.1') {
             # The scripts under test with two stand-ins: a build that writes one line per file, and a payload of one script.
-            $r = New-TestDirectory 'publish'
+            $r = New-TestDirectory 'publish'; $script:Folders.Add($r)
             foreach ($d in 'tools', 'src\scripts') { [void][IO.Directory]::CreateDirectory("$r\$d") }
             foreach ($f in 'Publish-Release.ps1', 'Release.psm1', 'SignedMsi.psm1', 'Msi.psm1') { Copy-Item (Join-Path $script:Tools $f) "$r\tools" }
             Copy-Item (Join-Path $script:Tools '..\src\scripts\*.psm1') "$r\src\scripts"
@@ -268,7 +269,7 @@ foreach ($n in @(Get-ReleaseAssetName $Version -WithoutMsi) + "wintelefluxana-$V
 '@, $script:Utf8)
             [IO.File]::WriteAllText("$r\tools\New-MsiSigningInput.ps1", @'
 param($ReleaseStage, $HandoffDir)
-$s = Join-Path ([IO.Path]::GetTempPath()) "stage-$([guid]::NewGuid().ToString('N'))"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::WriteAllText("$s\a.ps1", "1`n")
+$s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::WriteAllText("$s\a.ps1", "1`n")
 @{ 'payload-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\payload"; 'scripts-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\scripts" }
 '@, $script:Utf8)
             $null = Invoke-GitIn $r init -q -b master
@@ -305,6 +306,7 @@ Set-Location '$Repo'
         }
         $script:Prepare = '-PrepareOnly -CiRunId 5 -SkipCiArtifactCheck'
     }
+    AfterAll { foreach ($d in $script:Folders) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
     It 'a merge that changes no version ends at once: nothing built, nothing to sign, no approval' {
         $r = New-StandInRepository 1.14.0 -Before 1.14.0
         $x = Invoke-Publish $r $Prepare
