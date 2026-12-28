@@ -50,6 +50,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
 Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global      # also for the caller when Dashboards.psm1 runs this
+Import-Module (Join-Path $PSScriptRoot 'SharedPanels.psm1') -Force      # panels that do not depend on the sensor source; after DashboardKit
 $Profiles = @($ProfilePath | ForEach-Object { Read-HardwareProfile -Path $_ })
 $hwiv = ConvertTo-IntervalSecond $HwinfoInterval
 # Graph lines break where no sample arrived for three collection intervals (PC off or asleep, paused, outages).
@@ -85,20 +86,18 @@ $PCIE  = AnyProfile { $_.Gpu.HasPcieCounters -or @($_.Gpus | Where-Object HasPci
 $PM    = $PresentMon -or (AnyProfile { $_.PresentMon.Enabled })
 $EXC   = (@($Profiles | ForEach-Object { $_.PresentMon.Exclude }) + @(Get-DefaultPresentMonExclude) | Select-Object -Unique) -join '|'
 $GAME  = '"sensorName" =~ /^PresentMon \[.+\.exe\]$/ AND "sensorName" !~ /^PresentMon \[(' + $EXC + ')\.exe\]$/'
-$SYSDRIVES = '^(' + ((@($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.SystemDrive } else { 'C:' } }) | Select-Object -Unique | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
 $CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -eq 0) { 100 } else { 95 }
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
 $GPUTAG = '("gpu" =~ /^${gpu:regex}: / OR "gpu" = '''')'      # gpu_pcie_health points; older points have no gpu tag
 if ($TransitionMapPath) { $GPUTAG = '("gpu" =~ /^d?GPU \[#${gpu}\]: / OR "gpu" = '''')' }
-$CRASHSRC = '/^(nvlddmkm|amdkmdag|Display|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-Kernel-Power|EventLog|Application Error|Application Hang)$/'
 $RIGHT_V = @{ 'unit' = 'volt'; 'custom.axisPlacement' = 'right' }
 $DASHED = [ordered]@{ fill = 'dash'; dash = @(10, 10) }
 $OKBAD_MAP = @((ValueMap @{ '0' = @('OK', 'green') }), (RangeMap 0.5 1000000000 'FAIL' 'red' 1))
 $FRESH_MAP = @((RangeMap 0.5 1000000000000 'OK' 'green' 0), (ValueMap @{ '0' = @('NO RECENT DATA', 'red') }))
 $RX_CPU_TEMP_MAIN = '^CPU \(Tctl\/Tdie\)$|^CPU Package$'
 $RX_GPU_POWER     = '^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$'
-$NOTE_COVERAGE = ' Counts only cover time this PC was reporting: check "Telemetry coverage" and the Collector health row before reading 0 as "nothing happened".'
+$NOTE_COVERAGE = Get-CoverageNote
 
 # ======================================================================== 0. COLLECTOR / PIPELINE HEALTH
 $freshDesc = 'Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / "No data" = stale or missing: the collector, HWiNFO or the network is down (compare the two sources: Telegraf fresh + HWiNFO stale = HWiNFO stopped or its shared memory expired; both stale = Telegraf, the PC or the network is down). "Last seen" says how long ago.'
@@ -112,28 +111,7 @@ StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (s
     Q "SELECT last(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 30d" 'Telegraf' $true 'table'
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
-StatP 1003 'Telemetry coverage (range)' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
-    # Samples x interval / length of the selected range (${__from}/${__to}: epoch ms, filled in by Grafana from the dashboard's
-    # time range). Exact for any range: no partial first/last time buckets. Not $__range_s: Grafana 13 no longer fills that in for
-    # these queries (InfluxDB: "missing parameter: __range_s"). One sample more than fits (a sample on each edge) is shown as 100.
-    Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM ""win_system"" WHERE $TF" 'Coverage'
-) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA' @() 'auto' @([ordered]@{ type = 'range'; options = [ordered]@{ from = 100; to = 1000000; result = [ordered]@{ text = '100%'; color = 'green' } } })
-StatP 1004 'Dropped / failed writes (range)' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Dropped metrics'
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Write errors'
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""gather_errors"")) AS ""d"" FROM ""internal_agent"" WHERE $TF GROUP BY time(1m))" 'Gather errors'
-) 'none' 'green:0,orange:1,red:1000' 'lastNotNull' 'not collected' @() 'value_and_name'
-StatP 1005 'Windows uptime' 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' @(
-    Q "SELECT last(""System_Up_Time"") FROM ""win_system"" WHERE $TF" 'Uptime'
-) 's' 'text:0' 'lastNotNull' 'NO DATA'
-TS 1006 'Collector throughput' 'Metrics per second gathered by Telegraf and written to InfluxDB. Written dropping to 0 while gathered continues = InfluxDB/network problem (data is buffered until the buffer is full). Dropped (red) = data lost. A Telegraf restart resets its counters; that is not drawn as a drop.' @(
-    Q "SELECT non_negative_derivative(last(""metrics_gathered""), 1s) FROM ""internal_agent"" WHERE $TF GROUP BY time(`$__interval) fill(null)" 'Gathered /s'
-    Q "SELECT non_negative_derivative(last(""metrics_written""), 1s) FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Written /s'
-    Q "SELECT non_negative_derivative(last(""metrics_dropped""), 1s) FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval) fill(null)" 'Dropped /s'
-) 'short' 0 $null 'green:0' @( (Ov 'byName' 'Dropped /s' @{ 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } }) )
-TS 1007 'Output buffer fill' 'How full Telegraf''s output buffer is (peak per interval). It fills while InfluxDB is unreachable; at 100% the oldest metrics are dropped. The installer sizes it for about 5 minutes of outage.' @(
-    Q "SELECT max(""buffer_size"") * 100 / max(""buffer_limit"") FROM ""internal_write"" WHERE $TF AND ""output"" =~ /^influxdb/ GROUP BY time(`$__interval), ""output"" fill(null)" '$tag_output'
-) 'percent' 0 100 'green:0,orange:50,red:90'
+Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds
 TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature values received per interval. Zero or a missing stretch = a gap: HWiNFO closed or its shared memory expired (free version: 12 h), the plugin crashed, or the PC/collector was off.' @(
     Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'HWiNFO values'
 ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
@@ -164,25 +142,11 @@ StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO compute
     Q "SELECT mean(""other"") AS ""fps"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 102
-StatP 103 'GPU driver faults' ('GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which.' + $NOTE_COVERAGE) @(
-    Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ /^(nvlddmkm|amdkmdag|Display)$/" 'GPU faults'
-) 'none' 'green:0,red:1'
-StatP 104 'Hardware errors (WHEA)' ('WHEA-Logger events: errors reported by the hardware (CPU cache/fabric, memory controller, PCIe). Repeated ones while gaming suggest CPU/RAM/fabric overclock, PBO or undervolt instability; a single corrected error is not proof of a fault.' + $NOTE_COVERAGE) @(
-    Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TF AND ""Source"" = 'Microsoft-Windows-WHEA-Logger'" 'WHEA'
-) 'none' 'green:0,red:1'
-StatP 105 'App crashes / hangs / power loss' ('Application Error (crash), Application Hang, unexpected shutdown (EventLog 6008) and Kernel-Power 41 (Windows restarted without a clean shutdown: a hard crash, a forced power-off or a power loss - the event alone does not say which).' + $NOTE_COVERAGE) @(
-    Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TF AND (""Source"" =~ /^(Application Error|Application Hang)$/ OR (""Source"" = 'EventLog' AND ""EventID"" = '6008') OR (""Source"" = 'Microsoft-Windows-Kernel-Power' AND ""EventID"" = '41'))" 'events'
-) 'none' 'green:0,orange:1'
+Add-CrashStatPanel -TimeFilter $TF
 StatP 106 'Suspected PCIe recoveries under load' ('GPU PCIe link retrains while the GPU was busy (>= the load threshold) and the link was steady at its reference speed, from fresh readings (Telegraf starlark classifier). Recoveries during link-speed changes, at low load or without enough evidence are counted separately in the GPU row. Non-zero is a lead worth checking (reseat GPU, check riser/slot, try a lower PCIe gen), not proof of a hardware fault.' + $NOTE_COVERAGE) @(
     Q "SELECT sum(""recoveries_under_load"") FROM ""gpu_pcie_health"" WHERE $TF AND $GPUTAG" 'under load' $PCIE
 ) 'none' 'green:0,red:1'
-StatP 107 'PCIe link (best in range)' 'Highest PCIe generation and lane width each NVIDIA GPU''s link reached (nvidia-smi, per GPU index). Should be your slot''s maximum (e.g. Gen 5 x16) whenever the GPU was busy; lower at idle is normal power saving.' @(
-    Q "SELECT max(""pcie_link_gen_current"") FROM ""nvidia_smi"" WHERE $TF GROUP BY ""index""" 'GPU $tag_index Gen' $NV
-    Q "SELECT max(""pcie_link_width_current"") FROM ""nvidia_smi"" WHERE $TF GROUP BY ""index""" 'GPU $tag_index Lanes' $NV
-) 'none' 'text:0' 'lastNotNull' 'n/a' @(
-    (Ov 'byRegexp' '/Lanes/' @{ 'unit' = 'prefix: x' })
-    (Ov 'byRegexp' '/Gen/' @{ 'unit' = 'prefix: Gen ' })
-)
+Add-NvidiaLinkPanel -TimeFilter $TF -HasNvidiaSmi $NV
 StatP 108 'Peak power' 'Highest GPU board power and CPU package power in the range (HWiNFO), and the GPU''s current power limit as reported by the driver (nvidia-smi).' @(
     HV 'max' 'power' $GPU $RX_GPU_POWER 'GPU'
     HV 'max' 'power' $CPU '^CPU PPT$|^CPU Package Power$' 'CPU'
@@ -466,10 +430,7 @@ foreach ($s in $otherSensors) {
 TS 701 'SSD temperatures' 'NVMe/SATA drive temperatures (peak per interval). Most NVMe drives throttle around 70-80 C.' @(
     Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" =~ /^(S\.M\.A\.R\.T\.|Drive): / AND ""readingName"" =~ /^Drive Temperature( \d)?$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object { $_.Sensor -match '^(S\.M\.A\.R\.T\.|Drive): ' -and $_.Reading -match '^Drive Temperature' }))
 ) 'celsius' 0 $null 'green:0,orange:60,red:70'
-TS 702 'Disk I/O (system drive)' 'Read/write throughput on the Windows system drive. Heavy streaming right before a hitch/crash can indicate asset streaming or page-file pressure.' @(
-    Q "SELECT non_negative_derivative(mean(""read_bytes""), 1s) FROM ""diskio"" WHERE $TF AND ""name"" =~ /$SYSDRIVES/ GROUP BY time(`$__interval), ""name"" fill(null)" 'Read $tag_name'
-    Q "SELECT non_negative_derivative(mean(""write_bytes""), 1s) FROM ""diskio"" WHERE $TF AND ""name"" =~ /$SYSDRIVES/ GROUP BY time(`$__interval), ""name"" fill(null)" 'Write $tag_name'
-) 'Bps' 0 $null 'green:0'
+Add-DiskIoPanel -TimeFilter $TF -SystemDrive @($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.SystemDrive } else { 'C:' } })
 StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining Life / Available Spare should be high; Failure/Warning must read OK.' @(
     Q "SELECT last(""usage"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Remaining Life$|^Drive Available Spare$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Remaining Life$|^Drive Available Spare$' 'usage')
     Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Failure$|^Drive Warning$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Failure$|^Drive Warning$' 'other')
@@ -478,110 +439,16 @@ StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining Life / 
 ) 'value_and_name'
 
 # ======================================================================== 7b. NETWORK
-# Physical adapters only: virtual, tunnel and capture adapters would double-count or add noise.
-$NETF = '"instance" !~ /(?i)(isatap|teredo|6to4|ip-https|loopback|pseudo|virtual|hyper-v|vethernet|vpn|wan miniport|tap-|wireguard|tailscale|zerotier|npcap|bluetooth|kernel debug|vmware|virtualbox)/'
-TS 1101 'Network throughput per adapter' 'Bits per second per physical network adapter: received above the line, sent below it (negative). Virtual adapters (Hyper-V, VPN, loopback...) are hidden, and so are adapters without traffic. A game stuttering while the line spikes points at downloads or streaming competing with the game; lag with a quiet line points at the network or the server, not the PC.' @(
-    Q "SELECT mean(""Bytes_Received_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF AND ""Bytes_Received_persec"" > 0 GROUP BY time(`$__interval), ""instance"" fill(null)" 'In $tag_instance'
-    Q "SELECT mean(""Bytes_Sent_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF AND ""Bytes_Sent_persec"" > 0 GROUP BY time(`$__interval), ""instance"" fill(null)" 'Out $tag_instance'
-) 'bps' $null $null 'green:0' @(
-    (Ov 'byRegexp' '/^Out /' @{ 'custom.transform' = 'negative-Y' })
-)
-TS 1102 'Network errors & discards' 'Packets per interval that the adapter received or sent with errors, or discarded (for example for lack of buffers). Should stay at 0: errors point at a cable, port, driver or Wi-Fi signal problem; discards at an overloaded adapter or driver.' @(
-    Q "SELECT non_negative_difference(max(""e"")) FROM (SELECT ""Packets_Received_Errors"" + ""Packets_Outbound_Errors"" AS ""e"" FROM ""win_net"" WHERE $TF AND $NETF) WHERE `$timeFilter GROUP BY time(`$__interval), ""instance"" fill(null)" 'Errors $tag_instance'
-    Q "SELECT non_negative_difference(max(""d"")) FROM (SELECT ""Packets_Received_Discarded"" + ""Packets_Outbound_Discarded"" AS ""d"" FROM ""win_net"" WHERE $TF AND $NETF) WHERE `$timeFilter GROUP BY time(`$__interval), ""instance"" fill(null)" 'Discards $tag_instance'
-) 'short' 0 $null 'green:0,red:1' @() (TSCustom 'bars' 60)
-StatP 1103 'Network link speed' 'Speed each adapter negotiated with the switch, router or Wi-Fi access point (Windows "Current Bandwidth", latest in range), for adapters that carried traffic. A wired port at 100 Mbit/s instead of 1 Gbit/s or more usually means a damaged cable or a port/driver problem; Wi-Fi rates change with signal. Shown after the collector is upgraded to 1.3.0.' @(
-    Q "SELECT last(""Current_Bandwidth"") FROM ""win_net"" WHERE $TF AND $NETF AND ""Current_Bandwidth"" > 0 AND ""Bytes_Received_persec"" > 0 GROUP BY ""instance""" '$tag_instance'
-) 'bps' 'orange:0,green:1000000000' 'lastNotNull' 'n/a' @() 'value_and_name'
-StatP 1104 'Peak network throughput (range)' 'Highest received and sent rate of any physical adapter in the selected range.' @(
-    Q "SELECT max(""Bytes_Received_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF" 'Received'
-    Q "SELECT max(""Bytes_Sent_persec"") * 8 FROM ""win_net"" WHERE $TF AND $NETF" 'Sent'
-) 'bps' 'blue:0' 'max' '0' @() 'value_and_name'
+Add-NetworkPanel -TimeFilter $TF
 
 # ======================================================================== 8. EVENT LOG + CHANGES
-$tblMap = @([ordered]@{ type = 'value'; options = [ordered]@{
-            Critical = [ordered]@{ color = 'dark-red'; index = 0 }; Error = [ordered]@{ color = 'red'; index = 1 }; Warning = [ordered]@{ color = 'orange'; index = 2 } } })
-Add-Panel 801 'Windows Event Log (errors, GPU/hardware/power warnings)' 'System and Application errors/criticals, warnings from the GPU driver, Display (TDR), WHEA and Kernel-Power, and boot/shutdown events, newest first. Data_1/Data_2 hold details some drivers do not put in the message. Crash-relevant events are also drawn as red markers on every graph.' @(
-    Q "SELECT ""LevelText"" AS ""Level"", ""Channel"" AS ""Log"", ""Source"", ""EventID"", ""Message"", ""Data_1"", ""Data_2"" FROM ""win_eventlog"" WHERE $TF ORDER BY time DESC LIMIT 500" '' $true 'table'
-) 'table' ([ordered]@{ showHeader = $true; cellHeight = 'sm'; sortBy = @([ordered]@{ displayName = 'Time'; desc = $true }) }) `
-    ([ordered]@{ custom = [ordered]@{ align = 'auto'; cellOptions = [ordered]@{ type = 'auto' }; inspect = $true } }) @(
-    (Ov 'byName' 'Level' @{ 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'mappings' = $tblMap; 'custom.width' = 80 })
-    (Ov 'byName' 'Time' @{ 'custom.width' = 170 })
-    (Ov 'byName' 'EventID' @{ 'custom.width' = 80 })
-    (Ov 'byName' 'Log' @{ 'custom.width' = 100 })
-)
-TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver/BIOS/Windows/hardware/power-limit changes), newest first. Also drawn as blue markers on every graph.' @(
-    Q "SELECT ""title"" AS ""Change"", ""text"" AS ""Details"", ""kind"" AS ""Kind"", ""category"" AS ""Category"" FROM ""wtf_annotation"" WHERE $TF ORDER BY time DESC LIMIT 200" '' $true 'table'
-)
+Add-EventLogPanel -TimeFilter $TF
 
-# Benchmark sessions. Sampled FPS comes from HWiNFO in every run. The exact columns are filled only by a
-# PresentMon capture of every frame, so they are there only where benchmarks capture (-FrameCapture); a run
-# without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
-# size table columns to their content), and long headers wrap. Start and End in the same format.
-$bmCols = @(
-    @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235)
-    @('sampled_fps_avg', 'FPS avg (sampled)', 90), @('sampled_fps_1pct_low', '1% low (sampled)', 90)
-    @('fps_avg', 'FPS avg (exact)', 95, 'x'), @('fps_1pct_low', '1% low (exact)', 95, 'x'), @('frametime_p99_ms', 'Frame time p99 ms', 95, 'x'), @('stutters', 'Stutters', 95, 'x')
-    @('gpu_temp_max_c', 'GPU max C', 75), @('gpu_power_avg_w', 'GPU W avg', 75), @('cpu_temp_max_c', 'CPU max C', 75), @('coverage_pct', 'Coverage %', 85)
-) | Where-Object { $FrameCapture -or $_.Count -lt 4 }
-$bmOv = @((Ov 'byRegexp' '.*' @{ 'custom.wrapHeaderText' = $true })) + @(foreach ($c in $bmCols) {
-    $p = @{ 'custom.width' = $c[2] }
-    if ($c[1] -in 'Start', 'End') { $p.unit = 'dateTimeAsIso'; $p['custom.align'] = 'left' }
-    # Results written before 1.7.2 have no start_ms: say so instead of leaving the cell empty (Duration still has it).
-    if ($c[1] -eq 'Start') { $p.noValue = 'not recorded' }
-    if ($c[1] -eq 'Duration') { $p.unit = 's'; $p.decimals = 0 }
-    if ($c.Count -ge 4) { $p.noValue = 'no capture' }
-    Ov 'byName' $c[1] $p
-})
-$bmIndex = [ordered]@{}; $i = 0; foreach ($c in $bmCols) { $bmIndex[$(if ($c[1] -eq 'End') { 'Time' } else { $c[1] })] = $i++ }
-$bmSelect = (@($bmCols | Where-Object { $_[0] } | ForEach-Object { """$($_[0])"" AS ""$($_[1])""" })) -join ', '
-$bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO, one per second. ' +
-    $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
-      else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
-    'Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
-TableP 803 'Benchmark sessions' $bmDesc @(
-    Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TF AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
-) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })
+Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 # Legend and help: a collapsed row at the top (one line until opened).
-# Docs of the version that generated this dashboard (its release tag), so an older install does not
-# point at instructions for features it lacks; a development checkout links to master.
-$verFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'
-$docVer = if (Test-Path -LiteralPath $verFile) { "$(Get-Content -LiteralPath $verFile -TotalCount 1)".Trim() } else { '' }
-$docRef = if ($docVer -match '^\d+\.\d+\.\d+$') { "v$docVer" } else { 'master' }
-$docs = "https://github.com/Berman510/wintelefluxana/blob/$docRef/docs"
-# Marker colours as symbols (this file stays ASCII): red, blue, purple circles, a grey square and a slate square.
-$red, $blue, $purple, $grey, $slate = 0x1F534, 0x1F535, 0x1F7E3, 0x2B1C, 0x2B1B | ForEach-Object { [char]::ConvertFromUtf32($_) }
-TextP 1201 'Markers on the graphs' @"
-Markers and shaded regions come from the toggles at the top of the dashboard; hover one for details.
-
-| Marker | Meaning |
-|---|---|
-| $red **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |
-| $blue **Configuration changes** | Driver, BIOS, Windows and hardware changes found automatically, and notes you add with ``Add-Annotation.ps1`` |
-| $purple **Benchmark sessions** | A purple region from the start to the end of each benchmark run (to a Windows restart, if one cut it short) |
-| $purple **Benchmark start and stop** | Off by default: the older start and end lines of each run, with its results (runs before 1.7.0 have only these) |
-| $slate **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |
-| $grey **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |
-
-Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours), the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector & pipeline health** row helps distinguish these possibilities.
-"@
-TextP 1202 'How to use this dashboard' @"
-- **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.
-- **Host** and **GPU** (top left): which PC and graphics card. One dashboard serves all your PCs.
-- **Investigating a crash or stutter:** set the range around it, check the **Overview** counts, then follow the markers down through the rows. ``Get-IncidentReport.ps1`` writes the same window up as a report.
-- **Did a change help?** Add a note before and after (``Add-Annotation.ps1``) or run benchmark sessions and compare them (``Compare-Benchmark.ps1``).
-- A panel saying **No data** has no reading of that kind in the range; panels your hardware never reports are left out.
-"@
-TextP 1203 'Links' @"
-- [Dashboard guide]($docs/dashboard.md): every row explained
-- [Full feature list]($docs/features.md)
-- [Benchmarks]($docs/benchmarks.md), [change tracking]($docs/annotations.md), [incident reports]($docs/incidents.md)
-- [Tray icon]($docs/tray.md), [alerting]($docs/alerting.md)
-- [Troubleshooting]($docs/troubleshooting.md)
-- [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues
-"@
+Add-HelpPanel
 $layout = @(
     @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
@@ -605,40 +472,7 @@ $layout = @(
 $panels = New-DashboardLayout -Layout $layout
 
 # ------------------------------------------------------------------ dashboard
-$ds = Get-DsRef
-$annotations = @(
-    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'red'; name = 'Windows crash events'
-        query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC"
-        textColumn = 'win_eventlog.Message'; tagsColumn = 'win_eventlog.Source,win_eventlog.EventID' }
-    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'blue'; name = 'Configuration changes'
-        query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TF"
-        titleColumn = 'wtf_annotation.title'; textColumn = 'wtf_annotation.text'; tagsColumn = 'wtf_annotation.category' }
-    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
-        query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TF"
-        titleColumn = 'wtf_benchmark_span.title'; textColumn = 'wtf_benchmark_span.text'; tagsColumn = 'wtf_benchmark_span.benchmark,wtf_benchmark_span.status'; timeEndColumn = 'wtf_benchmark_span.time_end' }
-    [ordered]@{ datasource = $ds; enable = $false; hide = $false; iconColor = 'purple'; name = 'Benchmark start and stop'
-        query = "SELECT ""text"", ""benchmark"", ""status"" FROM ""wtf_benchmark"" WHERE $TF"
-        textColumn = 'wtf_benchmark.text'; tagsColumn = 'wtf_benchmark.benchmark,wtf_benchmark.status' }
-    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#5c6b7a'; name = 'PC off or asleep'
-        query = "SELECT ""title"", ""text"", ""time_end"", ""kind"" FROM ""wtf_downtime"" WHERE $TF"
-        titleColumn = 'wtf_downtime.title'; textColumn = 'wtf_downtime.text'; tagsColumn = 'wtf_downtime.kind'; timeEndColumn = 'wtf_downtime.time_end' }
-    [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = '#8e8e8e'; name = 'Collection paused'
-        query = "SELECT ""title"", ""text"", ""time_end"" FROM ""wtf_collection_pause"" WHERE $TF"
-        titleColumn = 'wtf_collection_pause.title'; textColumn = 'wtf_collection_pause.text'; timeEndColumn = 'wtf_collection_pause.time_end' }
-)
-# Column names: Grafana 13's InfluxDB plugin (grafana-influxdb-datasource, src/response_parser.ts) names each column of
-# an annotation query "<measurement>.<field>" and matches titleColumn and timeEndColumn exactly, textColumn and
-# tagsColumn by "contains" (tags first). So every mapping carries the full name: with a bare "time_end" every region
-# was drawn as a line, and the tag "benchmark" is contained in every "wtf_benchmark_span.*" column, text and end included.
-# Grafana's InfluxDB plugin (13.x) runs an annotation's `target`; it builds one from the older
-# top-level query/textColumn/tagsColumn only when a `target` exists without a query, so without
-# this no marker is drawn. Same shape as the plugin's own conversion, plus rawQuery (otherwise the
-# backend builds the query from empty builder fields and InfluxDB rejects it); the top-level fields stay
-# for older Grafana versions.
-foreach ($an in $annotations) {
-    $an.target = [ordered]@{ refId = 'Anno'; query = $an.query; rawQuery = $true; queryType = 'tags'; fromAnnotations = $true
-        textColumn = "$($an.textColumn)"; tagsColumn = "$($an.tagsColumn)"; titleColumn = "$($an.titleColumn)"; timeEndColumn = "$($an.timeEndColumn)"; name = $an.name }
-}
+$annotations = @(Get-DashboardAnnotation -TimeFilter $TF)
 $tags = @('gaming', 'hwinfo', 'telegraf', 'wintelefluxana')
 $links = @()
 if ($HostName) {

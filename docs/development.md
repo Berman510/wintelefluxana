@@ -18,7 +18,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Path | What |
 |---|---|
 | `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `HWiNFO`, `DashboardKit`, `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
 | `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
 | `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
