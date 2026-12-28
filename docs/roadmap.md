@@ -28,10 +28,13 @@ release instead of a hand-kept copy (first published with 1.13.0).
    - The PowerShell scripts in it are signed as well as the MSI, with Azure Artifact Signing.
    - Uninstalling from Windows' installed apps runs WTFA's uninstaller, with its choices of what to keep.
    - It takes over an install made with `get.ps1` or the ZIP, never leaving two copies; both stay supported.
-   - Signing needs the owner's approval of each release run, so a release no longer publishes by itself
-     on merge.
+   - Signing needs the owner's approval, once for the scripts and once for the MSI, so the build tools never
+     run next to the signing identity. The whole release waits for it and no longer publishes by itself on merge.
    - The docs do not promise the absence of SmartScreen warnings: a new download has to earn reputation.
-   - Check WiX Toolset's licence terms before choosing it. Tests: the MSI's lifecycle on a CI runner
+   - Built with WiX Toolset 7 (its licence is accepted; its fee does not apply to this project).
+   - The MSI owns only its own folder, `C:\Program Files\wintelefluxana-setup`; the PowerShell installer
+     keeps owning everything it installs. `get.ps1` and the ZIP refuse on a PC the MSI manages and link to it.
+   - Tests: the MSI's lifecycle on a CI runner
      (install, upgrade, take-over, repair, uninstall, failure at each step).
    - Left for a later 1.14.x: silent installs with settings (`msiexec /qn`).
    Unchanged in 1.14.0: the wizard, the tray, the collector and the dashboards. Those are 2.0.
