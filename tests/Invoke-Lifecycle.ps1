@@ -754,6 +754,7 @@ try {
             Copy-Item -LiteralPath (Join-Path $work 'out\dashboard.json') -Destination $out20
             $old = Read-WtfManifest -Path $manifest; $profile1x = (Get-FileHash -LiteralPath (Join-Path $dataDir 'hardware-profile.json')).Hash
             $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-NonInteractive', '-OutputDir', $out20)
+            Assert ((& $readLog) -match 'can show fewer sensors than HWiNFO, which is the default') 'the installer did not say that LibreHardwareMonitor alone can show fewer sensors'
             Assert ($code -eq 0) "exit $code (0: the collector's readings were found in InfluxDB)"
             $said = & $readLog
             Assert ($said -match 'sensor readings from LibreHardwareMonitor' -and $said -match 'No values for: ') "the summary does not say what the scan found and missed: $said"

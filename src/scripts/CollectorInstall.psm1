@@ -182,6 +182,23 @@ function Get-SensorGap {
     }
 }
 
+function Get-SensorSourceNote {
+    <#
+    What the chosen sensor source means for this PC, said before anything is changed. HWiNFO is the default and the
+    more complete one. LibreHardwareMonitor on its own is a choice, and the lines say what it can cost. -PawnIO: whether
+    the driver LibreHardwareMonitor reads the CPU and the motherboard through is installed.
+    #>
+    param([Parameter(Mandatory)][ValidateSet('lhm', 'hwinfo')][string]$Source, [bool]$PawnIO = (Test-PawnIOInstalled))
+    if ($Source -eq 'hwinfo') {
+        'Sensor source: HWiNFO (the default, and the most complete). It must be installed and running on this PC, as with 1.x.'
+        return
+    }
+    'Sensor source: LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.'
+    'Not available without HWiNFO: game FPS on the dashboards. Often missing: some CPU, GPU and memory temperatures, voltages and power readings.'
+    if (-not $PawnIO) { 'The PawnIO driver is not installed on this PC, so CPU temperatures and power, and the motherboard, fan and memory module sensors will be missing too (https://pawnio.eu).' }
+    'For the most sensors, use HWiNFO: -SensorSource hwinfo.'
+}
+
 function Get-SensorSummary {
     <#
     What a scan found, for the end of an install: one line with the counts, and when key readings are missing, which
@@ -287,4 +304,4 @@ function Get-CollectorDeliveryProblem {
 }
 
 Export-ModuleMember -Function Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
-    Test-PawnIOInstalled, Get-SensorGap, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem
+    Test-PawnIOInstalled, Get-SensorGap, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem
