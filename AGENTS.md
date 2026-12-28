@@ -21,5 +21,8 @@ file adds what agents tend to miss.
 - **Releases.** A change to `src/VERSION` releases on merge. Docs-only and `website/`-only changes
   need no version bump and build no release.
 - **Do not** add credentials, cloud permissions or write access to other repositories to this
-  repository's workflows, and do not change the website repository from here.
+  repository's workflows, and do not change the website repository from here. One exception:
+  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector with Azure
+  Artifact Signing. It is here only because GitHub starts manual workflows from the default branch;
+  its jobs run on `2.0-beta` only, where its tests and documentation are. Keep the copies identical.
 - Run `.\tests\Invoke-Tests.ps1 -Analyze` before opening a pull request.
