@@ -322,12 +322,14 @@ Describe 'Kiosk dashboard' {
             'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'x'; version = 1 } }
             'POST /api/dashboards/uid/wintelefluxana-kiosk-pc-1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p'; accessToken = 'tok123'; isEnabled = $true } }
         }
-        $case = [pscustomobject]@{ uid = 'wintelefluxana-case'; title = 'Case'
+        $case = [pscustomobject]@{ uid = 'wintelefluxana-case2-pc-1'; title = 'Case: PC-1'
             templating = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'host' }) }
             panels = @([pscustomobject]@{ datasource = [pscustomobject]@{ uid = '${ds}' }; targets = @([pscustomobject]@{ query = 'WHERE "host" =~ /^$host$/ AND "gpuIndex" = ''${gpu}''' }) }) }
         $null = Publish-KioskDashboard (New-TestConnection) -CaseDisplay $case -HostName 'PC-1' -Gpu 'gpu[1]' -DatasourceUid 'ds1' -Version '2.0.0'
         $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
         $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "gpuIndex" = ''1'''
+        $sent.dashboard.uid | Should -Be 'wintelefluxana-kiosk-pc-1' -Because 'the kiosk link stays the same after the upgrade'
+        $sent.dashboard.title | Should -Be 'Case (kiosk, PC-1)' -Because 'a 2.0 PC''s own case display already names the PC'
     }
     It 'refuses a GPU value that is not a sensor name (such as a whole profile object)' {
         New-FakeGrafana @{}

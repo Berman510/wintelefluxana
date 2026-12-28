@@ -42,6 +42,9 @@ Import-Module (Join-Path $repo 'src\scripts\Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Diagnostics.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force      # Get-PcDashboardUid, Get-PcCaseDisplayUid
+Import-Module (Join-Path $repo 'src\scripts\Dashboards.psm1') -Force        # New-WtfDashboardSet
+Import-Module (Join-Path $repo 'src\scripts\CollectorInstall.psm1') -Force  # ConvertFrom-CollectorHealth
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -259,6 +262,41 @@ $mustHaveData20 = @(103, 104, 107, 702, 801, 802, 803, 1001, 1002, 1003, 1004, 1
 
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
+function Write-FixtureLine {
+    <#
+    Loads test data. A busy CI runner can take longer than the 15 s a write gets, so: small batches, and one more try
+    after a timeout only (the same lines again are the same points). Any other error fails at once.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string[]]$Lines)
+    for ($i = 0; $i -lt $Lines.Count; $i += 2000) {
+        $batch = $Lines[$i..([math]::Min($i + 1999, $Lines.Count - 1))]
+        try { Write-WtfPoint -Connection $Connection -Lines $batch }
+        catch {
+            if ("$($_.Exception.Message)" -notmatch 'timed out|timeout') { throw }
+            Write-Host "  A write of $($batch.Count) test lines timed out; trying once more."
+            Start-Sleep -Seconds 5
+            Write-WtfPoint -Connection $Connection -Lines $batch
+        }
+    }
+}
+
+function Get-FreshStatusLine {
+    <#
+    The last sample a host has in -Lines of what the "Pipeline status (last 3 min)" panels read, with the time -At: what a
+    running collector would have sent by now. Loading the fixture and the queries before can take a slow runner longer
+    than those 3 minutes, and then "no recent data" is the right answer.
+    #>
+    param([Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][string[]]$Measurement, [DateTime]$At = (Get-Date).AddSeconds(-2))
+    $ns = "$(([DateTimeOffset]$At).ToUnixTimeMilliseconds())000000"
+    foreach ($m in $Measurement) {
+        # The panel counts the hwinfo field "temp", which only temperatures have.
+        $rx = "^$([regex]::Escape($m)),(\S*,)?host=$([regex]::Escape($HostName))[, ]$(if ($m -eq 'hwinfo') { '(.*[ ,])?temp=' })"
+        $last = @($Lines | Where-Object { $_ -match $rx }) | Select-Object -Last 1
+        Assert ([bool]$last) "the fixture has no $m for $HostName"
+        $last -replace ' \d+$', " $ns"
+    }
+}
+
 foreach ($v in $Versions) {
     Write-Host ''; Write-Host "InfluxDB $v.x" -ForegroundColor Cyan
     $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"; $data = Join-Path $WorkDir "influx$v"
@@ -322,13 +360,15 @@ foreach ($v in $Versions) {
     $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
     $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
         New-ItFixture 6>$null
-        for ($i = 0; $i -lt $lines.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $lines[$i..([math]::Min($i + 4999, $lines.Count - 1))] }
+        Write-FixtureLine -Connection $conn -Lines $lines
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
         $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]
         Assert ($n -ge 100) "only $n uptime points readable"
         "$($lines.Count) points"
     }
     $null = Test-Step "InfluxDB $v.x: every dashboard query runs" {
+        Write-WtfPoint -Connection $conn -Lines @(Get-FreshStatusLine -Lines $lines -HostName $hostName -Measurement 'hwinfo', 'internal_agent', 'win_cpu')
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $fromMs = $toMs - 30 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
         $errors = @(); $withData = @{}
@@ -347,8 +387,9 @@ foreach ($v in $Versions) {
     }
     $null = Test-Step "InfluxDB $v.x: transition queries read 1.x history and 2.0 data, in the 1.x unit" -If ($transPanels.Count -gt 0) -Body {
         $tEnd = (Get-Date).AddSeconds(-30)
+        if ($v -eq '1') { $script:transitionEnd = $tEnd }      # the Grafana step reads this data
         $tl = @(New-TransitionFixture -End $tEnd)
-        for ($i = 0; $i -lt $tl.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $tl[$i..([math]::Min($i + 4999, $tl.Count - 1))] }
+        Write-FixtureLine -Connection $conn -Lines $tl
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $toMs = ([DateTimeOffset]$tEnd.AddMinutes(1)).ToUnixTimeMilliseconds(); $fromMs = $toMs - 25 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
@@ -385,8 +426,8 @@ foreach ($v in $Versions) {
         }
         $script:conn20 = $conn.PSObject.Copy(); $script:conn20.Database = $sensorDb       # 3.x creates it on the first write
         $script:end20 = (Get-Date).AddSeconds(-20)
-        $sl = @(New-SensorItFixture -End $script:end20)
-        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $script:conn20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        $script:sl20 = $sl = @(New-SensorItFixture -End $script:end20)
+        Write-FixtureLine -Connection $script:conn20 -Lines $sl
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $names = @((Invoke-WtfQuery -Connection $script:conn20 -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
         Assert ($names -ccontains 'wtf_sensor') "measurements: $($names -join ', ')"
@@ -399,6 +440,8 @@ foreach ($v in $Versions) {
         $bad = @(); $n = 0; $checked = 0
         foreach ($pc in $sensorPcs) {
             $withData = @{}; $shown = @{}
+            Write-WtfPoint -Connection $script:conn20 -Lines @(Get-FreshStatusLine -Lines $script:sl20 -HostName $pc.Host -Measurement 'wtf_collector_health', 'internal_agent', 'win_cpu')
+            Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
             foreach ($t in $pc.Targets) {
                 $withData[$t.Id] = [bool]$withData[$t.Id]
                 foreach ($gpu in @(if ($t.Query.Contains('${gpu}')) { $pc.Gpus } else { '0' })) {
@@ -597,7 +640,18 @@ foreach ($v in $Versions) {
         $q2 = Get-DeliveryCheckQuery -HostName $ours -Seconds 600
         $m2 = Invoke-WtfQuery -Connection $conn -Query $q2.Marker
         Assert ([bool]$m2.series -and [double]$m2.series[0].values[0][1] -eq 420) "this collector's marker not found: $($m2 | ConvertTo-Json -Compress -Depth 5)"
-        'foreign collector ignored; own marker found'
+        # The 2.0 collector must also say that it wrote readings: its health line is there without any.
+        $qh = (Get-DeliveryCheckQuery -HostName $ours -Seconds 600 -Source wtf).Health
+        $health = { param([long]$Readings, [long]$Written, [string]$State, [int]$Ago) ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags ([ordered]@{ host = $ours; source = 'lhm' }) `
+                -Fields ([ordered]@{ readings = $Readings; written = $Written; errors = [long]0; poll_ms = [long]5; state = $State }) -Timestamp (Get-Date).AddSeconds(-$Ago) }
+        Assert ($null -eq (ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh))) 'a health answer before any health line'
+        Write-WtfPoint -Connection $conn -Lines @(& $health 0 0 'failed' 20); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $h1 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
+        Assert ($h1 -and $h1.Written -eq 0 -and $h1.State -eq 'failed') "a collector that wrote nothing: $($h1 | ConvertTo-Json -Compress)"
+        Write-WtfPoint -Connection $conn -Lines @(& $health 9 7 'ok' 5); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        $h2 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
+        Assert ($h2 -and $h2.Written -eq 7 -and $h2.Readings -eq 9 -and $h2.State -eq 'ok') "a collector that wrote 7 readings: $($h2 | ConvertTo-Json -Compress)"
+        'foreign collector ignored; own marker found; the 2.0 collector''s written count read (0, then 7)'
     }
 }
 
@@ -662,6 +716,31 @@ if ($Grafana -and $conns.ContainsKey('1')) {
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
+    $null = Test-Step 'Grafana: a PC''s 1.x and 2.0 dashboards and case displays exist side by side, and the 2.0 one finds the 1.x one by tag' -If ([bool]$gImported) -Body {
+        # What an upgrade from 1.x on a shared Grafana leaves: the 1.x set was sent before, the 2.0 set is sent next to it.
+        $pc = 'IT-SIDE'; $sets = @()
+        foreach ($gen in @{ Name = '1.x'; Profile = 'tests\fixtures\profiles\v1-rtx5090-amd.json'; Uid = (Get-PcDashboardUid $pc); Title = 'IT side'; More = @{} },
+            @{ Name = '2.0'; Profile = 'examples\sensor-profile-lhm.json'; Uid = (Get-PcDashboardUid $pc -Sensor); Title = 'IT side 2.0'; More = @{ CaseUid = (Get-PcCaseDisplayUid $pc); CaseHostName = $pc; LinkHistory = $true } }) {
+            $dir = Join-Path $WorkDir "side-$($gen.Name)"; [void][IO.Directory]::CreateDirectory($dir); $more = $gen.More
+            $f = New-WtfDashboardSet -ProfilePath (Join-Path $repo $gen.Profile) -OutputDir $dir -Title $gen.Title -Uid $gen.Uid -HostName $pc @more
+            foreach ($file in $f.Dashboard, $f.Case) {
+                $d = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+                $body = [Text.Encoding]::UTF8.GetBytes((@{ dashboard = $d; overwrite = $true } | ConvertTo-Json -Depth 100 -Compress))
+                $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body $body
+                Assert ($r.status -eq 'success') "import of $($d.uid): $($r | ConvertTo-Json -Compress)"
+                $sets += [pscustomobject]@{ Generation = $gen.Name; Uid = "$($d.uid)" }
+            }
+        }
+        Assert (@($sets | Group-Object Uid).Count -eq 4) "the four dashboards share a uid: $(($sets | ForEach-Object Uid) -join ', ')"
+        foreach ($s in $sets) {
+            $text = (Invoke-RestMethod -Uri "$gurl/api/dashboards/uid/$($s.Uid)" -Headers $gh).dashboard | ConvertTo-Json -Depth 100
+            Assert (($text -match 'wtf_sensor') -eq ($s.Generation -eq '2.0')) "$($s.Uid) is not the $($s.Generation) one"
+        }
+        $found = @(Invoke-RestMethod -Uri "$gurl/api/search?type=dash-db&tag=wintelefluxana&tag=hwinfo" -Headers $gh | ForEach-Object { $_ } | ForEach-Object uid)
+        Assert ($found -contains (Get-PcDashboardUid $pc) -and $found -notcontains (Get-PcDashboardUid $pc -Sensor)) "the 1.x history menu's tags find: $($found -join ', ')"
+        $null = $sets | ForEach-Object { Invoke-RestMethod -Method Delete -Uri "$gurl/api/dashboards/uid/$($_.Uid)" -Headers $gh }
+        "$(($sets | ForEach-Object Uid) -join ', ')"
+    }
     $null = Test-Step 'Grafana: each transition query draws one line across the upgrade (@grafana/data, as the browser)' -If ($gImported -and $transPanels.Count -gt 0) -Body {
         # The panel's own transformations, applied by Grafana's own code at the version shipped (tests/grafana-data) to
         # Grafana's answer for the panel's queries: each query must become one line, named as in 1.x, with the 1.x
@@ -669,9 +748,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $gdata = Join-Path $PSScriptRoot 'grafana-data'
         Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
         $node = (Get-Command node -ErrorAction Stop).Source
-        # The window follows the fixture's own end, not the clock: a slow runner reaches this step minutes after the
-        # data was written, and a window ending "now" would cut off the start of the 20 minutes.
-        $tEnd = $script:end.AddMinutes(1)
+        # The window follows this fixture's own end, not the clock and not the end of the main fixture ($script:end),
+        # which is written earlier: on a slow runner either would cut off a part of the 20 minutes.
+        $tEnd = $script:transitionEnd.AddMinutes(1)
         $from = [string](([DateTimeOffset]$tEnd.AddMinutes(-26)).ToUnixTimeMilliseconds()); $to = [string](([DateTimeOffset]$tEnd).ToUnixTimeMilliseconds())
         $bad = @(); $n = 0
         foreach ($p in $transPanels) {
@@ -709,7 +788,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # Written again: the window of the points from the InfluxDB steps may be minutes old by now.
         $c20 = $conns['1'].Conn.PSObject.Copy(); $c20.Database = $sensorDb
         $gEnd = (Get-Date).AddSeconds(-20); $sl = @(New-SensorItFixture -End $gEnd)
-        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $c20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        Write-FixtureLine -Connection $c20 -Lines $sl
         $fromMs = ([DateTimeOffset]$gEnd.AddMinutes(-25)).ToUnixTimeMilliseconds(); $toMs = ([DateTimeOffset]$gEnd.AddMinutes(1)).ToUnixTimeMilliseconds()
         $bad = @(); $n = 0; $renamed = 0
         foreach ($pc in $sensorPcs) {

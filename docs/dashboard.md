@@ -95,6 +95,12 @@ Grafana's menus and `autofitpanels` stretches the tiles to the screen, whatever 
 `&var-host=<PC>` when several PCs report to the same Grafana. A screen that nobody signs in on uses
 the kiosk link below.
 
+A PC with the 2.0 collector has a case display of its own on a shared Grafana, uid
+`wintelefluxana-case2-<name>`, because the shared one reads 1.x data: open it as
+`<Grafana>/d/wintelefluxana-case2-<name>?kiosk&autofitpanels` (the installer prints the uid), and give
+`Register-CaseDisplay.ps1` the address with `-Url` if you do not use the kiosk link. A local install
+keeps `wintelefluxana-case`.
+
 ### Kiosk mode setup
 
 A kiosk screen (a monitor in the case, a wall tablet) shows the case display without anyone signing

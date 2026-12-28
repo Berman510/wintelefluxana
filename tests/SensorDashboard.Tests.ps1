@@ -387,7 +387,7 @@ Describe 'Case display from a 2.0 profile' {
         @(Get-DashboardProblem $d $LhmProfile -CaseDisplay) -join "`n" | Should -BeNullOrEmpty
         @(Get-Panel $d | ForEach-Object title) | Should -Not -Contain 'FPS'
         @(Get-Panel $d).Count | Should -Be 6
-        $d.uid | Should -Be 'wintelefluxana-case'
+        $d.uid | Should -BeExactly 'wintelefluxana-case2' -Because 'the 1.x PCs on a shared Grafana use wintelefluxana-case'
         @($d.templating.list | Where-Object name -eq 'gpu')[0].query | Should -Match ' : 0'
         ($d | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo'
     }

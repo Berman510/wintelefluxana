@@ -47,10 +47,10 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
     Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
 function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
-function Install-Stack([switch]$Anonymous) {
+function Install-Stack([switch]$Anonymous, [string]$HomeDashboard) {
     # Sign-in required: the password is given. Anonymous: none given, the installer generates and saves one.
     $tx = @{}
-    $a = $args0.Clone(); $a.Transaction = $tx
+    $a = $args0.Clone(); $a.Transaction = $tx; if ($HomeDashboard) { $a.HomeDashboard = $HomeDashboard }
     if ($Anonymous) { $a.GrafanaAnonymous = $true } else { $a.GrafanaAdminPassword = (ConvertTo-SecureString $pw -AsPlainText -Force) }
     $null = & (Join-Path $repo 'src\scripts\Install-LocalStack.ps1') @a
     $tx.Tx
@@ -122,7 +122,8 @@ try {
         $exes = { @(Get-ChildItem (Join-Path $work 'program') -Recurse -Include 'influxd.exe', 'grafana-server.exe', 'grafana.exe' -ErrorAction SilentlyContinue) }
         $made = @{}; foreach ($f in & $exes) { $made[$f.FullName] = $f.CreationTimeUtc }
         Assert ($made.Count -ge 2) "test setup: found $($made.Count) program files"
-        $t = Install-Stack -Anonymous; Complete-LocalStack $t
+        $t = Install-Stack -Anonymous -HomeDashboard 'wintelefluxana2.json'; Complete-LocalStack $t      # as a 2.0 install does
+        Assert ((Get-Content (Join-Path $work 'data\grafana\grafana.ini') -Raw) -match 'default_home_dashboard_path = \S*/wintelefluxana2\.json') 'Grafana''s home page is not the 2.0 dashboard'
         $redone = @(& $exes | Where-Object { -not $made.ContainsKey($_.FullName) -or $made[$_.FullName] -ne $_.CreationTimeUtc } | ForEach-Object Name)
         Assert (-not $redone.Count) "reinstalled although unchanged: $($redone -join ', ')"
         $prev = @(Get-ChildItem (Join-Path $work 'program'), (Join-Path $work 'data') -Recurse -Filter '*.previous' -ErrorAction SilentlyContinue)

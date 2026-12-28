@@ -65,8 +65,11 @@ the pinned SHA-256 again, and the Go programs scanned for what is compiled into 
 
 The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#20-pre-release-the-collector))
 is a folder: `Wtf.Collector.exe`, the files it needs and `collector-manifest.json`, which lists
-every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, so the installer
-checks two separate things:
+every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, and the elevated
+installer and `rescan-hardware.ps1` run it once to scan the sensors: only from an administrators-only
+folder, after these checks (the files are checked again right before it starts), with a time limit
+and without the caller's `DOTNET_*` and profiler environment variables. The installer checks two
+separate things:
 
 - **Integrity** (the files are the ones the manifest lists): every entry is a relative path that
   stays inside the package (no drive, `:`, `..`, empty segment, device or short 8.3 name, no path

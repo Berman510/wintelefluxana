@@ -49,8 +49,9 @@ function Write-CollectorManifest {
 function Invoke-CollectorSmokeTest {
     <#
     Runs the packaged collector the way Telegraf will (execd, signal = "STDIN", one newline per gather)
-    and throws unless it exits 0 with one health line per gather and only its own measurements. Its
-    output goes to -LogDirectory, never into the package.
+    and throws unless it exits 0 with one health line per gather and only its own measurements. Then
+    runs the sensor scan an install starts with (Test-CollectorScan). Its output goes to -LogDirectory,
+    never into the package.
     #>
     param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$LogDirectory)
     $exe = Join-Path $Package 'Wtf.Collector.exe'
@@ -68,7 +69,37 @@ function Invoke-CollectorSmokeTest {
     if ($health.Count -lt 2) { throw "smoke test: expected 2 health lines, got $($health.Count)" }
     $bad = @($outLines | Where-Object { $_ -notmatch '^(wtf_sensor|wtf_collector_health),' })
     if ($bad.Count) { throw "smoke test: unexpected stdout line: $($bad[0])" }
-    "smoke ok: $($health.Count) health lines, $(@($outLines | Where-Object { $_ -like 'wtf_sensor,*' }).Count) sensor lines"
+    "smoke ok: $($health.Count) health lines, $(@($outLines | Where-Object { $_ -like 'wtf_sensor,*' }).Count) sensor lines; $(Test-CollectorScan -Package $Package -LogDirectory $LogDirectory)"
+}
+
+function Test-CollectorScan {
+    <#
+    Runs the packaged collector's one-shot sensor scan (Wtf.Collector profile --source lhm) as install.ps1 does,
+    with a time limit. Passes when it exits 0 and wrote a scan a 2.0 hardware profile can be made from, or when it
+    exits 1 with its documented "no readings" message and wrote nothing (a PC or runner without sensors).
+    Anything else throws. Returns one line saying which it was.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$LogDirectory, [int]$TimeoutSec = 120)
+    $scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts'
+    Import-Module (Join-Path $scripts 'Wtf.Common.psm1'); Import-Module (Join-Path $scripts 'SensorProfile.psm1'); Import-Module (Join-Path $scripts 'CollectorInstall.psm1')
+    # Elevated, the collector writes only into an administrators-only folder: one is made for it, and deleted after.
+    $own = if (Test-WtfElevated) { New-RestrictedDirectory -Path (Join-Path $env:ProgramData ('wtf-collector-smoke-' + [guid]::NewGuid().ToString('N'))) }
+    $dir = if ($own) { $own.FullName } else { [IO.Path]::GetFullPath($LogDirectory) }
+    $file = Join-Path $dir ('smoke-scan-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        $r = Invoke-BoundedProcess -Exe (Join-Path ([IO.Path]::GetFullPath($Package)) 'Wtf.Collector.exe') -Arguments @('profile', '--source', 'lhm', '--out', $file, '--seconds', '3') -TimeoutSec $TimeoutSec
+        $wrote = Test-Path -LiteralPath $file
+        $said = $r.Errors -join '; '
+        if ($r.TimedOut) { throw "smoke test: the sensor scan did not end within $TimeoutSec s; stderr: $said" }
+        if ($r.ExitCode -eq 1 -and -not $wrote -and @($r.Errors | Where-Object { $_ -match '^no readings from lhm; nothing was written' }).Count) { return 'scan ok: no sensors here, and it said so' }
+        if ($r.ExitCode -ne 0) { throw "smoke test: the sensor scan exited $($r.ExitCode)$(if ($wrote) { ' and left a file' }); stderr: $said" }
+        if (-not $wrote) { throw "smoke test: the sensor scan exited 0 and wrote no file; stderr: $said" }
+        try { $p = New-SensorProfile -ScanPath $file -HostFacts (Get-SensorProfileHostFact -NvidiaSmiAvailable $false) } catch { throw "smoke test: the sensor scan is not usable: $($_.Exception.Message)" }
+        "scan ok: a hardware profile with $(@($p.Readings).Count) readings"
+    } finally {
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+        if ($own) { Remove-Item -LiteralPath $own.FullName -Recurse -Force }
+    }
 }
 
 function Compress-CollectorPackage {
@@ -187,4 +218,4 @@ function Test-Rfc3161Timestamp {
     $script:Latin1.GetString($b, [int]$l.Table, [int]$l.Size).IndexOf($oid, [StringComparison]::Ordinal) -ge 0
 }
 
-Export-ModuleMember -Function Write-CollectorManifest, Invoke-CollectorSmokeTest, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp
+Export-ModuleMember -Function Write-CollectorManifest, Invoke-CollectorSmokeTest, Test-CollectorScan, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp

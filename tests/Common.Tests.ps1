@@ -205,6 +205,8 @@ Describe 'Pre-install input test (telegraf --test exits 0 even when inputs fail)
         $q = Get-DeliveryCheckQuery -HostName 'PC/1' -Seconds 30 -Source wtf
         $q.Marker | Should -Match '"alias" = ''wtf'''
         $q.Data | Should -Match '^SELECT count\(\*\) FROM "wtf_sensor"'
+        $q.Health | Should -Match '^SELECT sum\("written"\) .* FROM "wtf_collector_health" WHERE "host" =~ '
+        (Get-DeliveryCheckQuery -HostName 'PC/1' -Seconds 30).ContainsKey('Health') | Should -BeFalse
     }
 }
 
@@ -437,7 +439,7 @@ Describe 'Deletion never follows junctions or links' {
 Describe 'Get-UnownedEntry (only our files are deleted)' {
     It 'lists names wintelefluxana did not create, per folder kind' {
         $d = Join-Path $TestDrive 'data'; New-Item -ItemType Directory -Force -Path (Join-Path $d 'logs'), (Join-Path $d 'backups') | Out-Null
-        foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'config-state.json', 'family-photos.zip') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json', 'config-state.json', 'family-photos.zip') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
         Get-UnownedEntry -Path $d -Kind DataDir | Should -Be @('family-photos.zip')
         $i = Join-Path $TestDrive 'bin'; New-Item -ItemType Directory -Path $i | Out-Null
         foreach ($n in 'telegraf.exe', 'hwinfo-telegraf-plugin.exe', 'Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Set-Content -LiteralPath (Join-Path $i $n) -Value x }

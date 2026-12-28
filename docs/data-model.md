@@ -167,8 +167,9 @@ by this configuration* until the tray watches the collector's own health
 ## The 2.0 hardware profile
 
 The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
-`SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`); the installer does not run this yet. The
-[2.0 dashboard](#the-20-dashboard) is generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
+`SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`). `install.ps1 -SensorSource` and
+`rescan-hardware.ps1` do this ([installation](installation.md#20-pre-release-the-collector)); by hand
+it is the commands below. The [2.0 dashboard](#the-20-dashboard) is generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
 readers stay as they are, and each reader refuses the other's file (`Get-ProfileSchemaVersion` tells
 them apart). [`examples/sensor-profile-lhm.json`](../examples/sensor-profile-lhm.json) is the
 reference machine's with LHM.
@@ -228,7 +229,7 @@ with the profile's source; `-SensorSource` with another source is refused.
 
 `New-SensorDashboard.ps1` makes a PC's dashboard from its 2.0 hardware profile, with the rows of the
 1.x dashboard the PC has readings for. `New-CaseDisplayDashboard.ps1` makes the case display from
-either profile. The installer does not run them for 2.0 yet.
+either profile. The installer and the rescan run both.
 [`examples/sensor-dashboard-lhm.json`](../examples/sensor-dashboard-lhm.json) is the reference
 machine's with LHM.
 
