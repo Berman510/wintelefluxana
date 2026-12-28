@@ -152,6 +152,18 @@ replaces nothing; bad arguments exit 2 with the usage. Give it its own file, not
 }
 ```
 
+**Gather rate.** Each line Telegraf writes asks for one gather, and Telegraf writes one per
+collection interval (`-Interval`, default 10s): a 2.0 PC reports each sensor about every ten
+seconds, where the 1.x plugin polled the hardware every second. With `--source hwinfo` the
+readings are as fresh as HWiNFO's own polling: the collector copies the shared-memory block, it
+does not poll the hardware itself.
+
+**The tray's HWiNFO item** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`); the
+collector's input carries `alias = wtf`, so in collector mode the tray shows it as *not collected
+by this configuration* until the tray watches the collector's own health
+(`wtf_collector_health`) in the next increment. How the collector is installed is in
+[installation](installation.md#20-pre-release-the-collector).
+
 ## The 2.0 hardware profile
 
 The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
