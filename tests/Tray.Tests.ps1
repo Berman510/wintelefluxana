@@ -210,6 +210,32 @@ Describe 'A package that is newer than the collector (setup not run yet)' {
         $r[4] | Should -BeLike 'Version 1.15.0 is on this PC, but not set up yet: collection still runs version 1.14.0.*'
         $r[5] | Should -BeLike 'False|*|1'
     }
+    It 'asks GitHub again before it announces a remembered update, which a newer release may have replaced' {
+        $file = Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $code = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Set-UpdateResult', 'Test-UpdateDue' }, $true) | ForEach-Object { $_.Extent.Text })
+        $start = @([IO.File]::ReadAllLines($file) | Where-Object { $_ -match '^if \(\$s0 ' })      # what the tray does with it at start
+        $code.Count | Should -Be 2; $start.Count | Should -Be 1
+        $r = & {
+            param($code, $start, $module)
+            Import-Module $module
+            $script:settings = [pscustomobject]@{ Version = '1.12.0' }; $script:pending = $null; $script:updateUrl = $null; $script:recheck = $false
+            $balloons = New-Object Collections.Generic.List[string]
+            $notify = [pscustomobject]@{}; $notify | Add-Member ScriptMethod ShowBalloonTip { $balloons.Add("$($args[2])") }
+            $miUpdate = [pscustomobject]@{ Text = 'Check for updates' }
+            function Test-Quiet { $false }
+            function Read-TrayState { [pscustomobject]@{ latest = 'v1.13.0'; lastCheckUtc = [DateTime]::UtcNow.AddMinutes(-30).ToString('o') } }
+            foreach ($c in $code) { . ([scriptblock]::Create($c)) }
+            $look = { "$($miUpdate.Text)|$($balloons.Count)|$(Test-UpdateDue)" }
+            $s0 = Read-TrayState; . ([scriptblock]::Create($start)); & $look
+            Set-UpdateResult 'v1.13.1'; & $look; $balloons[0]
+            $script:settings.Version = '1.13.0'; . ([scriptblock]::Create($start)); & $look      # nothing remembered to announce: the daily check is enough
+        } $code $start[0] (Join-Path $PSScriptRoot '..\src\scripts\Tray.psm1')
+        $r[0] | Should -Be 'Update available: 1.13.0 (open the release page)|0|True'
+        $r[1] | Should -Be 'Update available: 1.13.1 (open the release page)|1|False'
+        $r[2] | Should -BeLike 'Version 1.13.1 is available.*'
+        $r[3] | Should -BeLike '*|1|False'
+    }
     It 'reads the registry key the package writes' {
         $src = Join-Path $PSScriptRoot '..'
         $key = 'SOFTWARE\wintelefluxana\Package'

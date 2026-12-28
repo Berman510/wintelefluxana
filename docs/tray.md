@@ -272,7 +272,9 @@ telemetry-dropped alert, count only the InfluxDB output, so this extra output do
 About two minutes after sign-in, and then at most once a day, it asks GitHub for the latest release
 (`api.github.com`, 15-second timeout; nothing about your PC is sent beyond what any web request
 reveals). The answer is remembered in `%LOCALAPPDATA%\wintelefluxana\tray-state.json`. A newer
-version changes the menu item to **Update available**, which opens the release page. The tray never
+version changes the menu item to **Update available**, which opens the release page, and a balloon says
+so. After a restart of the tray a remembered update is back in the menu at once, but the tray asks
+GitHub again before the balloon, because a newer release may be out by then. The tray never
 downloads or installs anything: updating needs administrator rights, see
 [installation](installation.md#upgrade-repair-and-rollback).
 
