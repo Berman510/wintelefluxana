@@ -91,7 +91,7 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi and PCIe classification), AMD and Intel (HWiNFO readings only) | |
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
-| Grafana | 10+ | Tested: 13.3.2. Classic JSON dashboard model. |
+| Grafana | 10+ | Tested: 13.3.3. Classic JSON dashboard model. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
 | Deployment | local stack (recommended for a first install), a server you already run, Docker Compose server ([`deploy/`](../deploy/)) | |
 
@@ -112,7 +112,7 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 | **Configuration change tracking:** drivers, BIOS, Windows, hardware, manual notes | the watcher run every 10 minutes by Telegraf 1.40.4 | snapshot comparison and line protocol unit tests |
 | **Reliable historical data:** collector health shows fresh / stale / missing | a staged 3-minute InfluxDB outage: no gap, buffer drained ([performance](performance.md)) | coverage panel exact on InfluxDB 1.x/2.x/3.x and through Grafana |
 | Outage buffer sized from your PC's real data rate | the same outage: 464 metrics/s with no game running, so the 140,000 limit covers 5.0 minutes (a game adds PresentMon readings: slightly less) | sizing tests: the limit covers 5 minutes at that measured rate; it scales with `-OutageMinutes`, within bounds |
-| Optional Grafana alerts | rules pushed to Grafana 13.3.2 and evaluated without errors | every rule query run on InfluxDB 1.x/2.x/3.x; a planted GPU driver event fires its alert; the provisioning file loads and evaluates; "Collector offline" fires for a silent synthetic PC |
+| Optional Grafana alerts | rules pushed to Grafana 13.3.3 and evaluated without errors | every rule query run on InfluxDB 1.x/2.x/3.x; a planted GPU driver event fires its alert; the provisioning file loads and evaluates; "Collector offline" fires for a silent synthetic PC |
 | **Flexible self-hosted deployment:** dry run, staged installs with rollback | `-Local` install, upgrades (1.0 to 1.3) and a reboot on the real PC | full lifecycle on a clean Windows runner: install, upgrade, failed upgrade rolled back, uninstall; local stack rollback incl. task definitions |
 | Uninstaller removes only what it installed, never another Telegraf | not on the real PC (it keeps its install) | lifecycle test: service, program folder and manifest gone; an install folder holding files it did not create is refused. No test with another Telegraf service installed |
 | Protected credentials and verified downloads; TLS with private CAs | ACLs and InfluxDB authentication checked on the real `-Local` install | ACL, download verification and secret escaping tests; gitleaks; CodeQL; release provenance attestation |
