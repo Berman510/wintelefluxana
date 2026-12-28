@@ -21,8 +21,8 @@ file adds what agents tend to miss.
 - **Releases.** A change to `src/VERSION` releases on merge. Docs-only and `website/`-only changes
   need no version bump and build no release.
 - **Do not** add credentials, cloud permissions or write access to other repositories to this
-  repository's workflows, and do not change the website repository from here. One exception, approved
-  by the owner: [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector
+  repository's workflows, and do not change the website repository from here. One exception:
+  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector
   with Azure Artifact Signing, through its `sign` job and the `release-signing` environment, and does
   nothing else in Azure ([signing](docs/development.md#signing-the-20-collector)). Do not give any
   other workflow, job or environment that identity, and do not widen this one:
