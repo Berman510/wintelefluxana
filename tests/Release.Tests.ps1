@@ -451,6 +451,97 @@ exit 7
         Test-Path "$fake\setup\stale.txt" | Should -BeFalse
         @(Get-ChildItem $fake | Where-Object Name -Match '^setup\.(new|old)-').Count | Should -Be 0     # no .new- or .old- folders left
     }
+    Context 'on a PC that already has an install' {
+        BeforeAll {
+            # The same script with its registry key, data folder and setup folder pointed at test ones.
+            function New-TestGet([string]$Dir, [string]$Key) {
+                $t = $getSrc
+                foreach ($r in @(@("`$packageHive = 'LocalMachine'", "`$packageHive = 'CurrentUser'"), @("`$packageKey = 'SOFTWARE\wintelefluxana\Package'", "`$packageKey = '$Key'"),
+                        @("Join-Path `$env:ProgramData 'wintelefluxana'", "'$Dir\pd'"), @("`$setupFolder = Join-Path `$env:ProgramFiles 'wintelefluxana\setup'", "`$setupFolder = '$Dir\pf\setup'"))) {
+                    ([regex]::Matches($t, [regex]::Escape($r[0]))).Count | Should -Be 1 -Because $r[0]
+                    $t = $t.Replace($r[0], $r[1])
+                }
+                [scriptblock]::Create($t)
+            }
+            function New-ManifestFile([string]$Dir, [string]$Version) {
+                [void][IO.Directory]::CreateDirectory("$Dir\pd")
+                [IO.File]::WriteAllText("$Dir\pd\install-manifest.json", (@{ product = 'wintelefluxana'; schemaVersion = 1; version = $Version; paths = @{ installRoot = "$Dir\pf" } } | ConvertTo-Json))
+            }
+            function New-EarlierSetup([string]$Dir) { [void][IO.Directory]::CreateDirectory("$Dir\pf\setup"); foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText("$Dir\pf\setup\$f", 'earlier') } }
+        }
+        BeforeEach {
+            $script:dir = New-TestDirectory 'wtf-get'; $script:rel = New-TestDirectory 'wtf-rel'; $script:u = New-FakeRelease $rel
+            $script:key = "Software\wintelefluxana-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+            $script:get = New-TestGet $dir $key
+            New-EarlierSetup $dir
+            function Set-Package([string]$Folder, [switch]$WithoutFolder) {
+                if (-not $WithoutFolder) { [void][IO.Directory]::CreateDirectory($Folder); [IO.File]::WriteAllText("$Folder\install.ps1", 'package') }
+                $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($key); $k.SetValue('InstallFolder', "$Folder\"); $k.SetValue('Version', '1.14.0'); $k.Dispose()
+            }
+        }
+        AfterEach { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key, $false); Remove-Item -LiteralPath $dir, $rel -Recurse -Force -ErrorAction SilentlyContinue }
+        It 'as a Windows Installer package: <what> stops before downloading or changing anything (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ what = 'an install'; opt = @{}; dest = 'pf\setup'; rx = '*Nothing was downloaded or changed*releases*' }
+            @{ what = '-Uninstall'; opt = @{ Uninstall = $true }; dest = 'pf\setup'; rx = '*Settings > Apps > Installed apps*' }
+            @{ what = '-DownloadOnly over the setup folder'; opt = @{ DownloadOnly = $true }; dest = 'pf\setup'; rx = '*pass -Destination with another folder*' }
+            @{ what = '-DownloadOnly into the package''s folder'; opt = @{ DownloadOnly = $true }; dest = 'pf\wintelefluxana-setup'; rx = '*belongs to the package*' }
+        ) {
+            Set-Package "$dir\pf\wintelefluxana-setup"
+            # A release address that does not exist: reaching the download would fail with another message.
+            { & $get -Version 9.9.9 -BaseUrl 'file:///C:/no-such-release' -Destination "$dir\$dest" @opt 6>$null } | Should -Throw $rx
+            [IO.File]::ReadAllText("$dir\pf\setup\install.ps1") | Should -Be 'earlier'
+            [IO.File]::ReadAllText("$dir\pf\wintelefluxana-setup\install.ps1") | Should -Be 'package'
+            @(Get-ChildItem "$dir\pf").Count | Should -Be 2
+        }
+        It 'as a Windows Installer package: -DownloadOnly to a folder of your own still works' {
+            Set-Package "$dir\pf\wintelefluxana-setup"
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\mine" 6>$null
+            [IO.File]::ReadAllText("$dir\mine\VERSION").Trim() | Should -Be '9.9.9'
+        }
+        It 'a record left by a package whose folder is gone does not block it' {
+            Set-Package "$dir\pf\wintelefluxana-setup" -WithoutFolder
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\pf\setup" 6>$null
+            [IO.File]::ReadAllText("$dir\pf\setup\VERSION").Trim() | Should -Be '9.9.9'
+        }
+        It 'of a newer version: <what> stops before downloading or changing anything (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ what = 'an install'; opt = @{}; rx = '*uninstall first (the local history is kept)*' }
+            @{ what = '-Uninstall'; opt = @{ Uninstall = $true }; rx = '*with -Version 10.0.0*' }
+            @{ what = '-DownloadOnly over the setup folder'; opt = @{ DownloadOnly = $true }; rx = '*pass -Destination with another folder*' }
+        ) {
+            New-ManifestFile $dir '10.0.0'      # newer than 9.9.9 as a version, older as text
+            { & $get -Version 9.9.9 -BaseUrl 'file:///C:/no-such-release' -Destination "$dir\pf\setup" @opt 6>$null } | Should -Throw $rx
+            [IO.File]::ReadAllText("$dir\pf\setup\install.ps1") | Should -Be 'earlier'
+        }
+        It 'of a newer version: -DownloadOnly to a folder of your own, and of an older or the same version: go on' {
+            New-ManifestFile $dir '10.0.0'
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\mine" 6>$null
+            Test-Path "$dir\mine\install.ps1" | Should -BeTrue
+            foreach ($v in '9.9.8', '9.9.9') {
+                New-ManifestFile $dir $v
+                & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\pf\setup" 6>$null
+                [IO.File]::ReadAllText("$dir\pf\setup\VERSION").Trim() | Should -Be '9.9.9'
+            }
+        }
+        It '-Uninstall: the setup folder goes only when the install is gone (<case>) (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ case = 'removed'; code = 0; removes = $true; stays = $false }
+            @{ case = 'cancelled'; code = 3; removes = $false; stays = $true }
+            @{ case = '-WhatIf or -KeepFiles: exit 0 with the install still there'; code = 0; removes = $false; stays = $true }
+            @{ case = 'failed'; code = 1; removes = $false; stays = $true }
+        ) {
+            New-ManifestFile $dir '9.9.9'
+            # A stand-in for uninstall.ps1, in the fake release.
+            Remove-Item "$rel\*.zip*"
+            [IO.File]::WriteAllText("$rel\pkg\wintelefluxana\uninstall.ps1", "param([switch]`$KeepFiles)`n$(if ($removes) { "Remove-Item -LiteralPath '$dir\pd\install-manifest.json'" })`nexit $code")
+            Compress-Archive -Path "$rel\pkg\wintelefluxana" -DestinationPath "$rel\wintelefluxana-9.9.9.zip"
+            [IO.File]::WriteAllText("$rel\wintelefluxana-9.9.9.zip.sha256", (Get-FileHash "$rel\wintelefluxana-9.9.9.zip" -Algorithm SHA256).Hash)
+            $prot = New-AdminOnlyDirectory
+            try {
+                & $get -Version 9.9.9 -BaseUrl $u -Uninstall -Destination "$prot\inner\setup" 3>$null 6>$null
+                $LASTEXITCODE | Should -Be $code
+                Test-Path "$prot\inner\setup\uninstall.ps1" | Should -Be $stays
+            } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+        }
+    }
     It 'starts Windows PowerShell by its full path in the Windows folder, not through PATH' {
         $getSrc | Should -Match "GetFolderPath\('System'\)\) 'WindowsPowerShell\\v1\.0\\powershell\.exe'"
         $getSrc | Should -Not -Match '(?m)^\s*&\s*powershell(\.exe)?\s'
