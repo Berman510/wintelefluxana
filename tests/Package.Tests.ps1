@@ -262,6 +262,9 @@ Describe 'Handing the tray over to a package (Switch-SetupFolderToPackage)' {
     }
     It 'keeps incident reports of earlier versions: <how> moves them to the administrators-only folder (needs admin)' -Skip:(-not $isAdminD) -TestCases @(@{ how = 'taking over' }, @{ how = 'replacing the folder from a download' }) {
         [void][IO.Directory]::CreateDirectory("$root\setup\output\incidents"); Set-Content "$root\setup\output\incidents\crash.md" 'report'
+        # As get.ps1 leaves the setup folder: only administrators can change it, every user can read it.
+        New-PublicReadDirectory -Path "$root\setup" | Should -BeNullOrEmpty
+        Test-UserReads "$root\setup\output\incidents\crash.md" | Should -BeTrue
         $s = if ($how -eq 'taking over') { Switch-SetupFolderToPackage -PackageFolder $pkg -InstallRoot $root -DataRoot $data }
              else { $src = Join-Path $base 'download'; New-Release $src '1.14.1'; Update-SetupFolder -Source $src -InstallRoot $root -DataRoot $data }
         Complete-SetupFolderUpdate -Step $s -InstallRoot $root
