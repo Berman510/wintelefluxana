@@ -79,16 +79,20 @@ Describe 'Fast path: releasing a merge from its pull request''s CI run' {
 Describe 'Required release jobs (one policy, kept in step with the CI workflow)' {
     It 'lists exactly the jobs of ci.yml, by display name' {
         $lines = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\.github\workflows\ci.yml'))
-        # Each job's first 4-space "name:" between its id line and the next job id line.
-        $names = New-Object System.Collections.Generic.List[string]; $inJobs = $false; $want = $false
+        # Each job's first 4-space "name:" between its id line and the next job id line. A matrix job counts once per entry.
+        $names = New-Object System.Collections.Generic.List[string]; $inJobs = $false; $want = $false; $matrix = $null
         foreach ($l in $lines) {
             if ($l -match '^jobs:\s*$') { $inJobs = $true; continue }
             if (-not $inJobs) { continue }
             if ($l -match '^\S') { break }
-            if ($l -match '^  [a-z][a-z0-9_-]*:\s*$') { $want = $true; continue }
-            if ($want -and $l -match '^    name:\s*(.+?)\s*$') { $names.Add($Matches[1].Trim("'", '"')); $want = $false }
+            if ($l -match '^  [a-z][a-z0-9_-]*:\s*$') { $want = $true; $matrix = $null; continue }
+            if ($want -and $l -match '^    name:\s*(.+?)\s*$') {
+                $name = $Matches[1].Trim("'", '"'); $want = $false
+                if ($name.Contains('${{ matrix.name }}')) { $matrix = $name } else { $names.Add($name) }
+            } elseif ($matrix -and $l -match '^          - \{ name: ([^,}]+),') { $names.Add($matrix.Replace('${{ matrix.name }}', $Matches[1].Trim())) }
         }
         @($names).Count | Should -BeGreaterThan 5
+        @($names | Where-Object { $_ -match '\$\{\{' }) | Should -HaveCount 0
         @($names | Sort-Object) | Should -Be @(Get-ReleaseRequiredJob | Sort-Object)
     }
     It 'includes both lifecycle jobs: the scripts'' and the Windows Installer package''s' {

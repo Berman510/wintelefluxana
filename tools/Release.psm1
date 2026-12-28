@@ -39,6 +39,7 @@ function Get-ReleaseRequiredJob {
     the workflow, so adding a CI job without deciding about it here fails the tests.
     #>
     @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
+        'Integration servers (InfluxDB 1 and Grafana)', 'Integration servers (InfluxDB 2)', 'Integration servers (InfluxDB 3)',
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
         'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
