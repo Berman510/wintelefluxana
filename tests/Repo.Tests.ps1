@@ -282,3 +282,18 @@ Describe 'Downloads and archives run without a progress bar' {
         @($out) | Should -Be @('SilentlyContinue', 'SilentlyContinue')
     }
 }
+
+Describe 'The integration check branch protection requires' {
+    It 'covers every InfluxDB version and Grafana, and passes only when each of its jobs did' {
+        $ci = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) '.github\workflows\ci.yml')) -replace "`r`n", "`n"
+        $servers = [regex]::Match($ci, '(?ms)^  integration-servers:\n.*?(?=^  \S)').Value
+        @([regex]::Matches($servers, "version: '(\d)', grafana: '(true|false)'") | ForEach-Object { $_.Groups[1].Value + $_.Groups[2].Value }) | Should -Be '1true', '2false', '3false'
+        $servers | Should -Not -Match 'continue-on-error'
+        $check = [regex]::Match($ci, '(?ms)^  integration:\n.*?(?=^  \S)').Value
+        $check | Should -Match '(?m)^    name: Integration \(InfluxDB 1/2/3, Grafana\)$'
+        $check | Should -Match 'needs: \[changes, integration-servers\]'
+        $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
+        $check | Should -Match 'RESULT: \$\{\{ needs\.integration-servers\.result \}\}'
+        $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+    }
+}

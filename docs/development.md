@@ -91,8 +91,9 @@ generator makes from that profile.
 A passing run's log has nothing to explain: no lint warnings, no retry noise, and the output of a
 step that tests a failure on purpose is labelled `expected |`. Only the deliberate skips remain (a
 test that cannot run elevated, an input Telegraf itself drops), and the run's summary lists them.
-- **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
-  `dependencies.json`.
+- **integration-servers**: `tests/Invoke-Integration.ps1`, one job per InfluxDB version (Grafana with
+  InfluxDB 1). Downloads are cached by the hash of `dependencies.json`. **integration** is the check
+  branch protection requires: it passes only when all of them do.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
 - **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
