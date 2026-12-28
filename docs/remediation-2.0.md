@@ -45,9 +45,10 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 - Evidence: Pester 951 passed / 0 failed / 3 skipped, 0 analyzer findings (Windows PowerShell 5.1, rerun
   by the coordinator); the 55 new tests fail on the previous module. Combined #75+#74: Pester 957/0/3,
   .NET 293/293, collector package builds and smoke-tests; locked restore works there.
-- Left: no release pinned and no publisher configured until the CI signing job exists, so every package
-  needs `-AllowUntrustedCollector` today; non-program files are covered by the pinned manifest hash only;
-  lifecycle steps added but run only in CI.
+- The publisher is configured since feat/2.0-collector-signing (WTFA-014); nothing is pinned.
+- Left: a real signed package accepted by a real install (after the first signing run); non-program
+  files are covered by the pinned manifest hash only; lifecycle steps added but run only in CI, and
+  only with the unsigned package.
 
 ### WTFA-013 (done, fix/2.0-review d78542a)
 - Classification by LHM HardwareType and HWiNFO sensor names (any board vendor; `System:` memory; Intel Arc
@@ -149,9 +150,17 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 - Done: Wtf.Core and Wtf.Collector lock files now include the win-x64 graph (`RuntimeIdentifiers`), so the
   self-contained collector publish restores `--locked-mode` and publishes `--no-restore`
   (`tools/Build-Collector.ps1`, #74). CI app job downloads the pinned, verified Telegraf.
-- Left: the collector package is not yet built by the release workflow (no attestation/SBOM entry for it, and no Authenticode
-  signing: the approved Azure signing exception has no workflow yet, see WTFA-002); .NET runtime packs come
-  from the SDK pinned in global.json, not the lock file.
+- Done (feat/2.0-collector-signing): `.github/workflows/sign-collector.yml` signs the collector with
+  Azure Artifact Signing ([signing](development.md#signing-the-20-collector)): build without an identity,
+  sign without a checkout behind the `release-signing` environment, verify without an identity. Manual,
+  `2.0-beta` only, artifact only. `Build-Collector.ps1 -SingleFile` makes the form signed trust needs
+  (one program file; the multi-file package for CI and the lifecycle test is unchanged apart from the
+  license texts it now carries and the unused `Mono.Posix` files it no longer does); the bundled
+  libraries are checked to be the published bytes. Tests: `tests/CollectorSigning.Tests.ps1` (25 ways of
+  loosening the workflow are each refused; SHA pins in every workflow; signed-copy, bundle, notices).
+- Left: the first real run (owner; the two steps in "Before the first run" come first); no
+  attestation/SBOM entry for the collector package; .NET runtime packs come from the SDK pinned in
+  global.json, not the lock file; the signing tools the action downloads are pinned by version, not hash.
 
 ### WTFA-015 (done, fix/2.0-review)
 - Wizard `Main` had no `[STAThread]`; option boxes had no accessible name/description; layout used fixed
@@ -177,10 +186,11 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
 Integrity (the manifest's per-file SHA-256) is not provenance. A collector package is accepted only when
 one of these holds, checked against the bytes staged in an administrators-only folder, before anything runs:
 1. its manifest digest is pinned in `src/dependencies.json` (the installer's own trust root, as for Telegraf);
-2. `Wtf.Collector.exe` carries a valid Authenticode signature from the expected publisher (available once the
-   CI signing job exists; see WTFA-014);
+2. `Wtf.Collector.exe` carries a valid Authenticode signature from the expected publisher (the **Sign
+   collector** workflow; see WTFA-014);
 3. the installer was run with an explicit, logged development opt-in.
-Until the CI signing job exists, option 2 cannot be exercised, so WTFA-002 stays `partial` after the code lands.
+Option 2 has been exercised with stand-in signatures only, so WTFA-002 stays `partial` until a package from
+a real signing run has been installed.
 
 ## Review follow-up (security, test coverage, silent-failure reviews, 2026-12-16)
 Fixed on fix/2.0-review:

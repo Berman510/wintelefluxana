@@ -624,11 +624,22 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
         $r.Problem | Should -BeLike '*-AllowUntrustedCollector*'
         $r.Trust | Should -BeNullOrEmpty
     }
-    It 'refuses it with the trust policy in dependencies.json today (nothing pinned, nothing signed)' {
+    It 'refuses it with the trust policy in dependencies.json today (nothing pinned, not signed by the publisher)' {
         $policy = Get-CollectorTrustPolicy
         @($policy.Pinned) | Should -HaveCount 0
-        $policy.Publisher | Should -BeNullOrEmpty
-        (Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg'))).Problem | Should -BeLike '*not a collector release this installer trusts*'
+        $policy.Publisher | Should -Not -BeNullOrEmpty
+        $r = Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg'))
+        $r.Problem | Should -BeLike '*not a collector release this installer trusts*not a signed build*'
+        $r.Trust | Should -BeNullOrEmpty
+    }
+    It 'accepts what the signing workflow makes with the trust policy in dependencies.json: one signed executable and license texts' {
+        # The subject of the certificates Azure Artifact Signing issues (CN and O are the publisher). Another subject is refused.
+        $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg') -ExtraFile @{ 'THIRD-PARTY-NOTICES.txt' = 'x'; 'licenses/MPL-2.0.txt' = 'x' }
+        $name = (Get-CollectorTrustPolicy).Publisher
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name, O=$name, L=Town, S=st, C=US" }
+        (Confirm-CollectorPackage -Path $p).Trust | Should -Be 'signed'
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name Ltd, O=$name Ltd, C=US" }
+        (Confirm-CollectorPackage -Path $p).Problem | Should -BeLike '*not a signed build*'
     }
     It 'accepts it with -AllowUntrusted, as untrusted' {
         $r = Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')) -Policy $script:noTrust -AllowUntrusted

@@ -12,7 +12,27 @@
 
   <ItemGroup>
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- LibreHardwareMonitorLib's package depends on this for Linux; its Windows build does not reference
+         it. Left out: its two native DLLs cannot go into a single-file executable, and nothing calls them. -->
+    <PackageReference Include="Mono.Posix.NETStandard" Version="1.0.0" ExcludeAssets="all" />
     <ProjectReference Include="..\Wtf.Core\Wtf.Core.csproj" />
   </ItemGroup>
+
+  <!-- The licences of what the package contains ship next to the executable, never inside it: MPL-2.0 and
+       LGPL-2.1 want recipients told where the source is, MIT and Apache-2.0 want their text kept. -->
+  <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="licenses\*.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- .NET's own licence and notices, from the runtime pack this publish really used. -->
+  <Target Name="AddRuntimeNotices" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_CorePack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <_RuntimeNotice Include="@(_CorePack->'%(PackageDirectory)\LICENSE.TXT')" TargetName="dotnet-LICENSE.txt" />
+      <_RuntimeNotice Include="@(_CorePack->'%(PackageDirectory)\THIRD-PARTY-NOTICES.TXT')" TargetName="dotnet-THIRD-PARTY-NOTICES.txt" />
+      <ResolvedFileToPublish Include="@(_RuntimeNotice)" RelativePath="licenses\%(_RuntimeNotice.TargetName)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 
 </Project>
