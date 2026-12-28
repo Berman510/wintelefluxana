@@ -5,6 +5,7 @@
 $script:Ctx = @{ Readings = @(); NoPrune = $false; DsRef = [ordered]@{ type = 'influxdb'; uid = '${ds}' }; TF = '$timeFilter'; GB = 'GROUP BY time($__interval), "readingName" fill(null)'
     GapMs = 120000; Transition = $null }
 $script:Panels = [ordered]@{}
+. (Join-Path $PSScriptRoot 'ReadingSchema.ps1')      # $ReadingComponents, $ReadingUnits, Get-ReadingTagProblem
 
 function Initialize-DashboardKit {
     <# -IntervalSeconds: the collection intervals of the data drawn (Telegraf's, HWiNFO's); they set where graph lines break. #>
@@ -103,8 +104,6 @@ function Test-TransitionMap($Map) {
     be counted twice in one panel.
     #>
     $fields = @('none', 'temp', 'volt', 'fan', 'current', 'power', 'clock', 'usage', 'other')
-    $components = @('cpu', 'gpu', 'board', 'memory', 'dimm', 'drive', 'system', 'network', 'addon', 'psu', 'battery', 'other')
-    $units = @('none', 'celsius', 'volt', 'ampere', 'watt', 'rpm', 'mhz', 'percent', 'bytes', 'bytes_per_second', 'ms', 's', 'fps', 'count')
     $reserved = @('component', 'sensor', 'reading', 'unit', 'source', 'host', 'hwinfoReading', 'time')
     if ($null -eq $Map -or -not $Map.PSObject.Properties['entries']) { return 'it has no entries list' }
     $seen = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal); $i = 0   # tags are case-sensitive in InfluxDB
@@ -114,19 +113,13 @@ function Test-TransitionMap($Map) {
             if (-not ($e.$k -is [string]) -or $e.$k.Trim() -eq '' -or $e.$k -match '[\x00-\x1f]') { "$at`: $k is missing, empty or has control characters" }
         }
         if ($fields -notcontains $e.field) { "$at`: field '$($e.field)' is not a 1.x field ($($fields -join ', '))" }
-        if ($components -notcontains $e.component) { "$at`: component '$($e.component)' is unknown" }
-        if ($units -notcontains $e.unit) { "$at`: unit '$($e.unit)' is unknown" }
+        if ($ReadingComponents -notcontains $e.component) { "$at`: component '$($e.component)' is unknown" }
+        if ($ReadingUnits -notcontains $e.unit) { "$at`: unit '$($e.unit)' is unknown" }
         foreach ($k in 'factor', 'offset') {
             $n = $e.$k
             if (-not ($n -is [double] -or $n -is [int] -or $n -is [long] -or $n -is [decimal]) -or [double]::IsNaN([double]$n) -or [double]::IsInfinity([double]$n)) { "$at`: $k is not a finite number" }
         }
-        if ($null -ne $e.tags) {
-            foreach ($p in $e.tags.PSObject.Properties) {
-                if ($p.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]{0,63}\z') { "$at`: tag key '$($p.Name)' is not a plain name (letters, digits, _)" }
-                elseif ($reserved -contains $p.Name) { "$at`: tag key '$($p.Name)' is reserved" }
-                if (-not ($p.Value -is [string]) -or $p.Value -eq '' -or $p.Value -match '[\x00-\x1f]') { "$at`: tag '$($p.Name)' has no text value" }
-            }
-        }
+        if ($null -ne $e.tags) { foreach ($problem in Get-ReadingTagProblem -Tags $e.tags -Reserved $reserved) { "$at`: $problem" } }
         $key = "$($e.sensorName)`n$($e.readingName)`n$($e.field)"
         if ($seen.ContainsKey($key)) { "$at`: the 1.x reading '$($e.sensorName)' / '$($e.readingName)' ($($e.field)) is listed twice (also $($seen[$key]))" } else { $seen[$key] = $at }
     }

@@ -276,7 +276,9 @@ weekly Security workflow.
    writing `wtf_sensor` and its own health, and the PC's 2.0 profile ([data model](data-model.md#the-collector));
    checked under the pinned Telegraf on the reference machine. One source per PC (decided
    2026-12-15): the wizard offers LHM (the default) or HWiNFO, not both. The HWiNFO source reads its
-   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. Next: the install
+   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. The scan now
+   becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
+   (`SensorProfile.psm1`); the installer does not run it yet. Next: the install
    (Telegraf config, the install transaction, signing), then the transition dashboards on the 2.0
    profile.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,

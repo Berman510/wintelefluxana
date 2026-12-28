@@ -110,7 +110,8 @@ over the profile, so a failed write keeps the previous one. The path must be abs
 or junction in it, and when the collector runs as SYSTEM or elevated, its folder must be
 administrators-only (as the installer makes the data folder); otherwise the log says why and the
 profile is not written. The dashboard generator reads it to decide which panels and lines a PC
-gets, as it reads the 1.x hardware profile today.
+gets; before the collector has run, the
+[2.0 hardware profile](#the-20-hardware-profile) is built from the scan below.
 
 Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
 (1.40.4), 452 readings per gather, no errors, every line parsed; with HWiNFO, its 459 readings, the
@@ -150,6 +151,63 @@ replaces nothing; bad arguments exit 2 with the usage. Give it its own file, not
   ]
 }
 ```
+
+## The 2.0 hardware profile
+
+The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
+`SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`); the installer does not run this yet. A native
+2.0 dashboard is to be generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
+readers stay as they are, and each reader refuses the other's file (`Get-ProfileSchemaVersion` tells
+them apart). [`examples/sensor-profile-lhm.json`](../examples/sensor-profile-lhm.json) is the
+reference machine's with LHM.
+
+```powershell
+Import-Module .\scripts\SensorProfile.psm1
+$p = New-SensorProfile -ScanPath <scan.json> -HostFacts (Get-SensorProfileHostFact)
+Write-SensorProfile -Profile $p -Path <hardware-profile.json>
+```
+
+| Property | What |
+|---|---|
+| `SchemaVersion`, `GeneratedBy`, `GeneratorVersion`, `GeneratedAt` | As in 1.x; `GeneratedAt` is the scan's time (UTC). |
+| `ComputerName`, `SystemDrive`, `LogicalProcessors` | Facts about the host, not read from the sensors (`Get-SensorProfileHostFact`). |
+| `Source` | `lhm` or `hwinfo`: the one source every reading came from. A scan that mixes them is refused. |
+| `Gpus` | Each GPU: `Sensor` (`gpu[0]`), `GpuIndex`, `Name`, `Vendor` (`NVIDIA`, `AMD`, `Intel`, `Unknown`), `Integrated`, `Readings` (how many), `HasPcieCounters`. |
+| `Gpu` | The primary GPU (the discrete one with the most readings, else any), with `ShortName` and `NvidiaSmi` (NVIDIA, and `nvidia-smi` answers). On a PC without a GPU its `Sensor` is `null`. |
+| `Cpu` | `Name`, `ShortName`, `Vendor` (`AMD`, `Intel`, `Unknown`), from the CPU readings' source names. |
+| `PresentMon` | `Enabled` (the scan saw per-process readings), `State` (`active`, `inactive`, `unavailable`) and `Exclude`, as in 1.x. |
+| `Readings` | The scan's readings (`metricKey`, `component`, `sensor`, `reading`, `unit`, `source`, `tags`, `sourceSensorName`, `sourceReadingName`, `hasValue`), in ordinal order of `metricKey`, without the per-process ones. |
+| `ProcessReadings` | The kinds (`component`, `sensor`, `reading`, `unit`) of the per-process readings (tag `process`: PresentMon). They come and go with the running app, so they are not listed as sensors, and no process name is kept. `sensor` is the family, `other[presentmon]`: stored series are `other[presentmon_<process>]`, so a query selects them by `component`, `reading`, `unit` and `process`, not by `sensor`. |
+
+Shortened:
+
+```json
+{
+  "SchemaVersion": 2,
+  "ComputerName": "MY-GAMING-PC",
+  "SystemDrive": "C:",
+  "LogicalProcessors": 16,
+  "Source": "lhm",
+  "Gpu": { "Sensor": "gpu[0]", "GpuIndex": 0, "Name": "NVIDIA GeForce RTX 5090", "ShortName": "RTX 5090",
+    "Vendor": "NVIDIA", "Integrated": false, "NvidiaSmi": true, "HasPcieCounters": false },
+  "Cpu": { "Name": "AMD Ryzen 7 9850X3D", "ShortName": "Ryzen 7 9850X3D", "Vendor": "AMD" },
+  "PresentMon": { "Enabled": false, "State": "unavailable", "Exclude": ["dwm", "explorer"] },
+  "Readings": [
+    { "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=0|cpuIndex=0", "component": "cpu", "sensor": "cpu",
+      "reading": "cpu_core_clock", "unit": "mhz", "source": "lhm", "tags": { "coreIndex": "0", "cpuIndex": "0" },
+      "sourceSensorName": "AMD Ryzen 7 9850X3D", "sourceReadingName": "Core #1", "hasValue": true }
+  ],
+  "ProcessReadings": []
+}
+```
+
+Its values end up in InfluxQL, so the profile is checked before it is written or used
+(`Test-SensorProfile`, as strict as the transition map's check and with the same lists,
+`src/scripts/ReadingSchema.ps1`): known components and units, tag keys of letters, digits and `_`,
+no control characters, no reading listed twice (keys compared case-sensitively, as InfluxDB compares
+tags), and one source. Quotes, slashes and backslashes in names are data and are kept: whatever
+builds a query must quote and escape them. The file holds the source's own sensor names, which with
+HWiNFO can include drive serial numbers, as the 1.x profile does.
 
 ## Transition: reading 1.x history
 
@@ -208,5 +266,6 @@ looks at, it should get a 2.0 dashboard without the 1.x subqueries, before its 1
 ## Changing the schema
 
 A new instance tag, unit or component is a change to this contract: update this page, the mapping,
-and the tag-count test in `LineProtocolTests`, and keep existing tags and values unchanged so
-stored history keeps matching the dashboards.
+the lists in `src/scripts/ReadingSchema.ps1` (a test compares them with the collector's) and the
+tag-count test in `LineProtocolTests`, and keep existing tags and values unchanged so stored history
+keeps matching the dashboards.
