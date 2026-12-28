@@ -350,6 +350,7 @@ foreach ($v in $Versions) {
     }
     $null = Test-Step "InfluxDB $v.x: transition queries read 1.x history and 2.0 data, in the 1.x unit" -If ($transPanels.Count -gt 0) -Body {
         $tEnd = (Get-Date).AddSeconds(-30)
+        if ($v -eq '1') { $script:transitionEnd = $tEnd }      # the Grafana step reads this data
         $tl = @(New-TransitionFixture -End $tEnd)
         for ($i = 0; $i -lt $tl.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $tl[$i..([math]::Min($i + 4999, $tl.Count - 1))] }
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
@@ -708,9 +709,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $gdata = Join-Path $PSScriptRoot 'grafana-data'
         Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
         $node = (Get-Command node -ErrorAction Stop).Source
-        # The window follows the fixture's own end, not the clock: a slow runner reaches this step minutes after the
-        # data was written, and a window ending "now" would cut off the start of the 20 minutes.
-        $tEnd = $script:end.AddMinutes(1)
+        # The window follows this fixture's own end, not the clock and not the end of the main fixture ($script:end),
+        # which is written earlier: on a slow runner either would cut off a part of the 20 minutes.
+        $tEnd = $script:transitionEnd.AddMinutes(1)
         $from = [string](([DateTimeOffset]$tEnd.AddMinutes(-26)).ToUnixTimeMilliseconds()); $to = [string](([DateTimeOffset]$tEnd).ToUnixTimeMilliseconds())
         $bad = @(); $n = 0
         foreach ($p in $transPanels) {
