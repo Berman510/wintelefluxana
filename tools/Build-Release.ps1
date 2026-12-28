@@ -40,6 +40,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo 'output\release' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $utf8 = New-Object Text.UTF8Encoding $false
+Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
 
 # ------------------------------------------------------------------ allowlist (repository-relative, / separators)
 # What ships lives in src/ and lands at the root of the package, so the package layout (install.ps1
@@ -190,10 +191,35 @@ Push-Location $repo
 try { $log = @(git log --no-merges --format='- %s (%h)' @range); if ($LASTEXITCODE) { throw "git log $range failed." } } finally { Pop-Location }
 if (-not $log.Count) { $log = @('- No changes listed.') }
 $depLines = foreach ($p in $deps.dependencies.PSObject.Properties) { "| $($p.Name) | $($p.Value.version) | $($p.Value.usedBy -join ', ') |" }
+# From 1.14.0 on the release has the signed Windows Installer package (Test-ReleaseHasMsi). It brings only the setup files,
+# and neither Windows nor a tray from before 1.14.0 says that the collector is still the old one, so the notes do, first.
+$guide = "https://github.com/Berman510/wintelefluxana/blob/v$Version/docs/installation.md"
+$msiNotes = if (Test-ReleaseHasMsi $Version) { @"
+### Windows Installer package (MSI): run setup after it
+
+**Installing or upgrading the package does not install or update the collector. Setup does.**
+``$name.msi`` puts the setup files on the PC; the collector is the service that sends the data.
+Leave **Open wintelefluxana setup now** ticked on its last page, or open **wintelefluxana setup** from the Start menu.
+Until setup has run, a PC that already has wintelefluxana keeps running its old collector, although Windows lists the new version.
+
+**A silent install (``msiexec /qn``) opens no setup window, so run both steps: the package, then setup**
+([commands]($guide#with-the-windows-installer-package)).
+
+The package and the scripts in it are signed. To check the download as well:
+
+``````powershell
+(Get-FileHash .\$name.msi -Algorithm SHA256).Hash   # must equal the hash in $name.msi.sha256
+gh attestation verify .\$name.msi --repo Berman510/wintelefluxana   # built by this repository's release workflow
+``````
+
+### Without the package
+
+
+"@ }
 $notes = @"
 ## wintelefluxana $Version
 
-Install or upgrade in one line, in an elevated PowerShell (downloads this version, checks its SHA-256, then starts the installer):
+${msiNotes}Install or upgrade in one line, in an elevated PowerShell (downloads this version, checks its SHA-256, then starts the installer):
 
 ``````powershell
 irm https://github.com/Berman510/wintelefluxana/releases/download/v$Version/get.ps1 | iex
@@ -235,16 +261,8 @@ if ($SmokeTest) {
     if ($got -ne $files.Count + 1) { throw "Smoke test: $got files extracted, expected $($files.Count + 1)." }
     $bad = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.Name -match '^\.env$|\.log$|\.Tests\.ps1$' -or $_.FullName -match '\\(tests|\.github|output)\\' })
     if ($bad.Count) { throw "Smoke test: files that must not ship: $($bad.FullName -join ', ')" }
-    $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Import-Module '$root\scripts\Wtf.Common.psm1'; Get-WtfVersion"
-    if ("$v".Trim() -ne $Version) { throw "Smoke test: the package reports version '$v', expected $Version." }
-    # Offline generation from the shipped example profile: config + dashboard, no network, no admin.
-    $gen = Join-Path $x 'gen'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\install.ps1" -GenerateOnly -NonInteractive -InfluxUrl http://192.0.2.10:8086 -InfluxVersion 1 `
-        -Username telegraf -ProfilePath "$root\examples\hardware-profile.json" -OutputDir $gen | Out-Null
-    if ($LASTEXITCODE) { throw "Smoke test: install.ps1 -GenerateOnly exited with $LASTEXITCODE." }
-    foreach ($f in 'telegraf.conf', 'dashboard.json') { if (-not (Test-Path -LiteralPath (Join-Path $gen $f))) { throw "Smoke test: -GenerateOnly did not write $f." } }
-    if ((Get-Content -LiteralPath (Join-Path $gen 'telegraf.conf') -TotalCount 1) -notmatch [regex]::Escape($Version)) { throw 'Smoke test: the generated config does not carry the release version.' }
-    $null = Get-Content -LiteralPath (Join-Path $gen 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # Version, and offline generation from the shipped example profile: config + dashboard, no network, no admin.
+    Invoke-PackageSmokeTest -Root $root -Version $Version -OutputDir (Join-Path $x 'gen')
     # The one-line installer, as published, against these files (download, verify, extract; no admin).
     $gx = Join-Path $x 'get'
     $gs = [IO.File]::ReadAllText((Join-Path $OutDir 'get.ps1'))

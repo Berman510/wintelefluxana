@@ -16,6 +16,15 @@ Fast path (-FromMergedPullRequest, on the push to master): when a successful CI 
 request tested exactly the merged file tree, that run is the evidence and the release does not wait for
 CI on master. Otherwise nothing happens here, and the release follows the master CI run as before.
 
+Two phases, in two jobs of the workflow, with the signing of the Windows Installer package between them
+(.github/workflows/signed-msi.yml; from 1.14.0 on, Test-ReleaseHasMsi):
+  -PrepareOnly   steps 0-5: trust, build, decide. Publishes nothing. Writes to -HandoffDir what the next
+                 jobs need: release\ (the built files), payload\ and scripts\ (the package's files, and
+                 those of them to sign), and msi\ when a package signed earlier for this version and
+                 commit is used again. Outputs msi=none|sign|reuse and the SHA-256 of each one's list.
+  -PreparedDir   steps 5-6 with those files and, from 1.14.0 on, the signed and verified package in
+                 -MsiDir. It builds nothing, and refuses to publish such a version without its package.
+
 Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f ci_run_id=<id>).
 
 .EXAMPLE
@@ -30,11 +39,20 @@ param(
     [string]$OutDir = 'dist',
     [string[]]$RequiredJobs,     # default: Get-ReleaseRequiredJob (every CI job)
     [switch]$SkipCiArtifactCheck,
+    [switch]$Requested,          # someone started this for this commit (not a merge): see step 0
+    [switch]$PrepareOnly,
+    [string]$HandoffDir = 'handoff',
+    [string]$PreparedDir, [string]$PreparedSha256,     # the prepare phase's release files, and the SHA-256 of their list
+    [string]$MsiDir, [string]$MsiSha256,               # the verified package (a handoff too)
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'SignedMsi.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
+if ($PreparedDir -and ($PrepareOnly -or $CiRunId -or $FromMergedPullRequest)) { throw '-PreparedDir publishes what an earlier -PrepareOnly made; it goes with no other mode.' }
+$OutDir, $HandoffDir = foreach ($d in $OutDir, $HandoffDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($d) }      # .NET has its own current folder
 if (-not $Repository) { throw 'Set -Repository or GITHUB_REPOSITORY (owner/name).' }
 if (-not $RequiredJobs) { $RequiredJobs = Get-ReleaseRequiredJob }
 if (-not $env:GH_TOKEN) { $env:GH_TOKEN = & { $ErrorActionPreference = 'Continue'; "$(& gh auth token 2>$null)".Trim() } }   # local dry runs
@@ -53,15 +71,31 @@ $sha = (& git -C $repo rev-parse HEAD).Trim()
 $version = ([IO.File]::ReadAllText((Join-Path $repo 'src\VERSION'))).Trim()
 if (-not (ConvertTo-ReleaseVersion $version)) { throw "VERSION '$version' is not MAJOR.MINOR.PATCH." }
 $tag = "v$version"
+$hasMsi = Test-ReleaseHasMsi $version
+$msiName = "wintelefluxana-$version.msi"
+if ($hasMsi -and -not $PreparedDir -and -not $PrepareOnly -and -not $DryRun) { throw "wintelefluxana $version is released with its signed package, which only the Release workflow makes. Use -DryRun to see the decision." }
 $null = Invoke-GitQuiet fetch --tags --force --quiet origin
 $tagSha = Invoke-GitQuiet rev-list -n 1 $tag
 if ($tagSha -and $tagSha -ne $sha -and (Test-Ancestor $tagSha $sha)) {
+    if ($PreparedDir) { throw "$tag was released from another commit ($tagSha) while this release waited; nothing was published." }
     Write-Host "VERSION is $version, already released as $tag at $($tagSha.Substring(0, 7)); this merge did not bump it, so nothing is released."
     Write-Output2 action skip; Write-Output2 latest false; return
 }
 
+if ($hasMsi -and -not ($Requested -or $PreparedDir -or $DryRun)) {
+    # A release that asks for approvals starts from the merge that changed VERSION, never from a later one: if that
+    # release was rejected or failed, an unrelated merge must not ask again (docs/development.md, recovering).
+    $before = Invoke-GitQuiet show "$sha^:src/VERSION"
+    if (-not (Test-VersionChanged -Version $version -Before $before)) {
+        Write-Host "This merge did not change VERSION ($version, not released yet), so nothing is released. To release it from this commit, start the Release workflow with its CI run id."
+        Write-Output2 action skip; Write-Output2 latest false; return
+    }
+}
+
 # ------------------------------------------------------------------ 1. trust the trigger
-if ($FromMergedPullRequest) {
+if ($PreparedDir) {
+    Write-Host 'The CI run was checked by the prepare phase, and its files are used as it made them.'
+} elseif ($FromMergedPullRequest) {
     # Which pull request was merged as this commit, and did one of its CI runs test exactly this tree?
     $tree = Invoke-GitQuiet rev-parse "$sha^{tree}"
     $prs = @(Invoke-Gh @('api', "repos/$Repository/commits/$sha/pulls") -Json | Where-Object { $_.merged_at -and $_.merge_commit_sha -eq $sha -and $_.base.ref -eq $Branch })
@@ -108,20 +142,26 @@ $releases = @(foreach ($r in $list) {
 
 
 # ------------------------------------------------------------------ 3. deterministic build
-$prev = Select-PreviousRelease -Sha $sha -Releases $releases -IsAncestor ${function:Test-Ancestor}
-$b = @{ Version = $version; OutDir = $OutDir; SmokeTest = $true }
-if ($prev) { $b.PreviousTag = $prev.Tag }
-& (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
-$zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
-if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
-$names = @("$($zip.Name)", "$($zip.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$version.sbom.cdx.json", 'get.ps1',
-    "website-content-$version.zip", "website-content-$version.zip.sha256", "website-content-$version.manifest.json")
+$names = @(Get-ReleaseAssetName $version -WithoutMsi)
+$notesName = "wintelefluxana-$version.notes.md"
+if ($PreparedDir) {
+    $from = Assert-Handoff -Path $PreparedDir -ListSha256 $PreparedSha256 -What 'release files'
+    [void][IO.Directory]::CreateDirectory($OutDir)
+    foreach ($n in $names + $notesName) { Copy-Item -LiteralPath (Join-Path $from $n) -Destination $OutDir -Force }
+} else {
+    $prev = Select-PreviousRelease -Sha $sha -Releases $releases -IsAncestor ${function:Test-Ancestor}
+    $b = @{ Version = $version; OutDir = $OutDir; SmokeTest = $true }
+    if ($prev) { $b.PreviousTag = $prev.Tag }
+    & (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
+    $zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
+    if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
+}
 $local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
-$zipHash = $local[$zip.Name]
+$zipHash = $local["wintelefluxana-$version.zip"]
 $webHash = $local["website-content-$version.zip"]
 
 # ------------------------------------------------------------------ 4. provenance: same bytes as the CI package job built and tested
-if (-not $SkipCiArtifactCheck) {
+if (-not $SkipCiArtifactCheck -and -not $PreparedDir) {
     $dl = Join-Path ([IO.Path]::GetTempPath()) "wtf-ci-$CiRunId"
     if (Test-Path $dl) { Remove-Item $dl -Recurse -Force }
     Invoke-Gh @('run', 'download', "$CiRunId", '--repo', $Repository, '--name', 'release-checksum', '--dir', $dl) | Out-Null
@@ -131,6 +171,13 @@ if (-not $SkipCiArtifactCheck) {
 }
 
 # ------------------------------------------------------------------ 5. what GitHub has for this tag
+function Save-GitHubFile([string]$Resource, [string]$Path) {
+    # A release asset or an artifact's ZIP, through the API (works for drafts too): the bytes are what matter.
+    # (.NET Framework drops the Authorization header on the redirect to the storage host.)
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/$Resource" -OutFile $Path `
+        -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'User-Agent' = 'wintelefluxana-release' }
+}
 function Get-RemoteState {
     $r = @($list | Where-Object { $_.tag_name -eq $tag })
     $ref = Invoke-Gh @('api', "repos/$Repository/git/ref/tags/$tag") -Json -AllowMissing
@@ -143,12 +190,8 @@ function Get-RemoteState {
         $d = Join-Path ([IO.Path]::GetTempPath()) "wtf-rel-$version-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
         New-Item -ItemType Directory -Path $d | Out-Null
         foreach ($a in @($r[0].assets)) {
-            # Download through the API (works for drafts too) and hash: the bytes are what matter.
             $p = Join-Path $d $a.name
-            # (.NET Framework drops the Authorization header on the redirect to the storage host.)
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases/assets/$($a.id)" -OutFile $p `
-                -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'User-Agent' = 'wintelefluxana-release' }
+            Save-GitHubFile "releases/assets/$($a.id)" $p
             $state.Assets[$a.name] = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower()
         }
         Remove-Item $d -Recurse -Force
@@ -156,12 +199,72 @@ function Get-RemoteState {
     $state
 }
 $remote = Get-RemoteState
+
+# ------------------------------------------------------------------ the signed package (1.14.0 and later)
+$msiSource = 'none'; $handed = @{}
+if ($PreparedDir -and $hasMsi) {
+    if (-not $MsiDir) { throw "wintelefluxana $version is not published without its signed package (-MsiDir)." }
+    $from = Assert-Handoff -Path $MsiDir -ListSha256 $MsiSha256 -What 'signed package files'
+    foreach ($n in $msiName, "$msiName.sha256") { Copy-Item -LiteralPath (Join-Path $from $n) -Destination $OutDir -Force }
+    $why = Get-ReleaseSignatureProblem -Path (Join-Path $OutDir $msiName)
+    if ($why) { throw "Not publishing ${msiName}: $why." }
+} elseif ($PreparedDir -and $MsiDir) {
+    throw "Releases before 1.14.0 have no package; $version was given one."
+} elseif ($hasMsi) {
+    if ($remote -and $remote.Sha -and $remote.Sha -ne $sha) { throw "Refusing to touch ${tag}: $((Get-ReleaseAction -Local $local -Remote $remote -Sha $sha).Reason). Investigate before deleting anything." }
+    $handed = & (Join-Path $PSScriptRoot 'New-MsiSigningInput.ps1') -ReleaseStage (Join-Path $OutDir "wintelefluxana-$version") -HandoffDir $HandoffDir
+    # A package signed for this version and commit before: by an earlier attempt, or on the release already.
+    $artifactName = Get-ReleaseMsiArtifactName -Version $version -Sha $sha
+    $artifacts = @((Invoke-Gh @('api', "repos/$Repository/actions/artifacts?name=$artifactName&per_page=100") -Json).artifacts)
+    $runs = @(foreach ($id in @($artifacts | Where-Object { $_ -and -not $_.expired } | ForEach-Object { $_.workflow_run.id } | Select-Object -Unique)) { Invoke-Gh @('api', "repos/$Repository/actions/runs/$id") -Json })
+    $artifact = Select-ReleaseMsiArtifact -Name $artifactName -Artifacts $artifacts -Runs $runs -Repository $Repository -Branch $Branch
+    $found = Join-Path ([IO.Path]::GetTempPath()) "wtf-signed-$([guid]::NewGuid().ToString('N'))"
+    [void][IO.Directory]::CreateDirectory("$found\msi")
+    $artifactHash = ''
+    if ($artifact) {
+        # By its id: a run whose jobs ran again can hold two artifacts of one name.
+        Save-GitHubFile "actions/artifacts/$($artifact.id)/zip" "$found\artifact.zip"
+        Expand-WtfZip -Path "$found\artifact.zip" -Destination "$found\artifact"
+        $why = Get-HandoffProblem -Path "$found\artifact" -AnyList
+        if ($why) { throw "The signed package kept by run $($artifact.workflow_run.id) is damaged: $why." }
+        $artifactHash = (Get-FileHash -LiteralPath "$found\artifact\files\$msiName" -Algorithm SHA256).Hash.ToLower()
+    }
+    $plan = Get-ReleaseMsiPlan -Version $version -Remote $remote -ArtifactSha256 $artifactHash
+    Write-Host "Signed package: $($plan.Source) ($($plan.Reason))"
+    if ($plan.Source -eq 'stop') { throw "Refusing to touch ${tag}: $($plan.Reason)." }
+    $msiSource = $plan.Source
+    if ($plan.Source -in 'artifact', 'release') {
+        $msi = Join-Path "$found\msi" $msiName
+        if ($plan.Source -eq 'artifact') { Copy-Item -LiteralPath "$found\artifact\files\$msiName" -Destination $msi }
+        else { Save-GitHubFile "releases/assets/$((@($list | Where-Object { $_.tag_name -eq $tag })[0].assets | Where-Object { $_.name -eq $msiName }).id)" $msi }
+        # Checked as if it had just been signed: nothing here depends on where it was found.
+        $why = Get-ReleaseMsiProblem -Path $msi -Payload (Join-Path $HandoffDir 'payload\files') -Version $version
+        if ($why) { throw "The signed package found for $version ($($plan.Source)) is not this release's: $why. Investigate; nothing was published." }
+        $h = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower()
+        [IO.File]::WriteAllText("$msi.sha256", "$h  $msiName`n", (New-Object Text.UTF8Encoding $false))
+        $handed['msi-sha256'] = New-Handoff -Source "$found\msi" -Destination (Join-Path $HandoffDir 'msi')
+        foreach ($n in $msiName, "$msiName.sha256") { Copy-Item -LiteralPath (Join-Path "$found\msi" $n) -Destination $OutDir -Force }
+        $msiSource = 'reuse'
+    }
+    Remove-Item -LiteralPath $found -Recurse -Force
+}
+if ($hasMsi -and $msiSource -ne 'sign') {
+    foreach ($n in $msiName, "$msiName.sha256") { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
+}
+
 $decision = Get-ReleaseAction -Local $local -Remote $remote -Sha $sha
 $latest = Test-ShouldBeLatest -Sha $sha -Releases @($releases | Where-Object { $_.Tag -ne $tag }) -IsAncestor ${function:Test-Ancestor}
 Write-Host "Release ${tag}: $($decision.Action) ($($decision.Reason)); latest=$latest"
 Write-Output2 version $version; Write-Output2 tag $tag; Write-Output2 latest "$latest".ToLower(); Write-Output2 action $decision.Action
 if ($decision.Action -eq 'conflict') { throw "Refusing to touch ${tag}: $($decision.Reason). Investigate before deleting anything." }
-if ($DryRun) { Write-Host "Dry run: would upload $($decision.Upload -join ', ')"; return }
+if ($PrepareOnly) {
+    # What the publish phase uploads is what was built and checked here. No file is built twice.
+    $handed['files-sha256'] = New-Handoff -Source $OutDir -Destination (Join-Path $HandoffDir 'release') -File ($names + $notesName)
+    foreach ($k in $handed.Keys) { Write-Output2 $k $handed[$k] }
+    Write-Output2 sha $sha; Write-Output2 msi $msiSource
+    Write-Host "Prepared $tag; signed package: $msiSource. Nothing was published."; return
+}
+if ($DryRun) { Write-Host "Dry run: would upload $($decision.Upload -join ', ')$(if ($msiSource -eq 'sign') { ', and the package once it is signed' })"; return }
 
 # ------------------------------------------------------------------ 6. publish
 $paths = @($decision.Upload | ForEach-Object { Join-Path $OutDir $_ })

@@ -18,11 +18,15 @@ file adds what agents tend to miss.
 - **Screenshots** are reviewed before use: no host or user names, paths, addresses, serial
   numbers, URLs or tokens. A changed image needs a new review entry and hash in
   `website/content.json`, with `review.owner.status` back to `pending`.
-- **Releases.** A change to `src/VERSION` releases on merge. Docs-only and `website/`-only changes
-  need no version bump and build no release.
+- **Releases.** A change to `src/VERSION` releases on merge; from 1.14.0 on the release then waits
+  for two approvals ([the signed package](docs/development.md#the-signed-package)). Docs-only and
+  `website/`-only changes need no version bump and build no release.
 - **Do not** add credentials, cloud permissions or write access to other repositories to this
-  repository's workflows, and do not change the website repository from here. One exception:
-  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector with Azure
-  Artifact Signing. It is here only because GitHub starts manual workflows from the default branch;
+  repository's workflows, and do not change the website repository from here. Two exceptions, both
+  signing with Azure Artifact Signing behind the `release-signing` environment:
+  [`signed-msi.yml`](.github/workflows/signed-msi.yml) signs a release's Windows Installer package
+  (`tests/ReleaseSigning.Tests.ps1` holds its shape), and
+  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector. The
+  second is here only because GitHub starts manual workflows from the default branch;
   its jobs run on `2.0-beta` only, where its tests and documentation are. Keep the copies identical.
 - Run `.\tests\Invoke-Tests.ps1 -Analyze` before opening a pull request.
