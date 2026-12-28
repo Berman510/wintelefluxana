@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-13 (1.13.0).
+Last updated: 2026-12-27 (1.13.1).
 
 ## Next up
 
@@ -95,6 +95,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
 | 1.13.0 | 2026-12-12 | **The tray for every user**: `-TrayAllUsers` (or **Tray icon for every user** in the wizard) starts the tray at each person's sign-in, in their own session and not elevated, with pausing, benchmarks and diagnostics exports for each; every action that needs administrator rights still asks, and acts only for the account whose tray asked; a standard account's tray works with an administrator's password (its benchmarks kept in an admin-only folder it can read, listed by the tray and the benchmark scripts). The folder trust checks no longer count an entry that only allows reading as a problem. Works with nobody signed in (remote or scripted installs); upgrades keep it, `-TrayAllUsers:$false` goes back to one account. Each release now also publishes the [website content](website-content.md) (`website-content-1.13.0.*`, attested), checked against the docs and code. |
 | 1.12.3 | 2026-12-12 | Graph lines break where nothing was collected (PC off or asleep, collection paused, outages) instead of being drawn straight across; the gap follows the install's collection interval, which the telemetry coverage stat now uses too (it assumed 10 s). The benchmark table says `not recorded` for a start runs before 1.7.2 did not save. |
 | 1.12.2 | 2026-12-12 | The uninstaller removes only what it can show is wintelefluxana's: the manifest and the record of kept parts must be changeable by administrators only; a service must run exactly the recorded program; a scheduled task or firewall rule must point at a program inside that part's own folders; HWiNFO is offered for removal only while the uninstall entry its install added is unchanged (same entry, folder and version). `-RemoveData` removes only what an install creates in the data folder and keeps the rest. An interrupted uninstall can be run again to finish, and a failed HWiNFO removal is recorded so a later run can retry. Whatever fails a check is kept, with the reason shown. |
