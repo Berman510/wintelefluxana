@@ -14,14 +14,18 @@ function Test-VersionBump {
     Checks the VERSION file of a change against the target branch and the released tags. Returns
     the problems (empty = fine). Not changing VERSION is fine: the merge then releases nothing.
     A changed VERSION must be MAJOR.MINOR.PATCH, higher than the branch's and than every release.
+    -MergedVersion is for a branch that never releases (2.0-beta) and only for it: master's VERSION.
+    Merging master back brings that already released version, so exactly that one is accepted.
     #>
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Version, [AllowEmptyString()][string]$BaseVersion, [string[]]$Tags = @())
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Version, [AllowEmptyString()][string]$BaseVersion, [string[]]$Tags = @(),
+        [AllowEmptyString()][string]$MergedVersion)
     $p = New-Object System.Collections.Generic.List[string]
     $v = ConvertTo-ReleaseVersion $Version
     if (-not $v) { $p.Add("VERSION '$Version' is not MAJOR.MINOR.PATCH (for example 1.4.0)"); return $p.ToArray() }
     if ($Version -eq $BaseVersion) { return $p.ToArray() }
     $base = ConvertTo-ReleaseVersion $BaseVersion
     if ($base -and $v -le $base) { $p.Add("VERSION $Version is not higher than the target branch's $BaseVersion") }
+    if ($MergedVersion -and $Version -eq $MergedVersion -and $Tags -contains "v$Version") { return $p.ToArray() }
     if ($Tags -contains "v$Version") { $p.Add("v$Version is already released") }
     $max = @($Tags | ForEach-Object { ConvertTo-ReleaseVersion $_ } | Where-Object { $_ } | Sort-Object -Descending) | Select-Object -First 1
     if ($max -and $v -le $max -and -not ($Tags -contains "v$Version")) { $p.Add("VERSION $Version is not higher than the latest release v$max") }
