@@ -18,6 +18,7 @@ The panels come from the readings the profile lists, and only from those:
 With -HostName, it is that PC's own dashboard: the host is fixed (no Host dropdown), the uid comes from the name
 (Get-PcDashboardUid -Sensor) unless -Uid is given, the title ends with the name, and a menu links the All PCs
 overview and the other PCs' dashboards. It never has the uid of the PC's 1.x dashboard, so it does not replace it.
+-LinkHistory adds a menu with the 1.x dashboards, for a PC that was upgraded from 1.x.
 
 With the profiles of several PCs (-ProfilePath a.json, b.json), a panel is kept when any of them has a reading for it.
 
@@ -36,6 +37,7 @@ param(
     [string]$Title = 'Gaming PC Health & Performance 2.0',
     [string]$Uid   = 'wintelefluxana-gaming2',
     [string]$HostName,       # this PC's own dashboard: the host fixed to this Telegraf host tag
+    [switch]$LinkHistory,    # this PC was upgraded from 1.x: link the 1.x dashboards, which keep its history
     [switch]$FrameCapture,   # benchmarks capture every frame (install.ps1 -FrameCapture): add the exact FPS and frame-time columns
     [string]$Datasource = 'PC Metrics',   # Grafana datasource selected by default in the InfluxDB dropdown
     [ValidateRange(0.001, 3600)][double]$CollectionIntervalSeconds = 10   # Telegraf [agent] interval, which is also how often the 2.0 collector reads the sensors
@@ -526,6 +528,7 @@ if ($HostName) {
     if (-not $PSBoundParameters.ContainsKey('Uid')) { $Uid = Get-PcDashboardUid $HostName -Sensor }
     $Title = "${Title}: $HostName"; $tags += Get-PcDashboardTag; $links = @(New-PcDashboardLink)
 }
+if ($LinkHistory) { $links += New-HistoryDashboardLink }
 $variables = @(
     (New-DatasourceVariable $Datasource)
     $(if ($HostName) { New-ConstantVariable 'host' $HostName } else { New-QueryVariable 'host' 'Host' 'SHOW TAG VALUES FROM "wtf_sensor" WITH KEY = "host"' })

@@ -1264,7 +1264,7 @@ function Remove-TreeNoFollow {
 # Names wintelefluxana creates in its folders. Anything else there is not ours to delete.
 $script:OwnedNames = @{
     InstallDir = '^(telegraf\.exe|hwinfo-telegraf-plugin\.exe|Watch-ConfigChanges\.ps1|ConfigSnapshot\.psm1|Sync-EventLog\.ps1|EventLog\.psm1|Get-CollectionEvent\.ps1|Get-DowntimeEvent\.ps1|collector|collector\.previous|\..+\.tmp)$'
-    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile\.json|collector-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|downtime-state\.json|logs|backups|buffer|\..+\.tmp)$'
+    DataDir    = '^(telegraf\.conf|influxdb-ca\.pem|hardware-profile(-1\.x)?\.json|collector-profile\.json|config-state\.json(\.tmp)?|eventlog-state\.json(\.tmp)?|downtime-state\.json|logs|backups|buffer|\..+\.tmp)$'
 }
 
 function Get-UnownedEntry {
@@ -1381,17 +1381,21 @@ function Get-DeliveryCheckQuery {
     tagged wtf_collector by the generated config - show its sensor source gathering, and arrived
     through the same output. Returns @{ Marker; Data } queries for the last -Seconds.
     -Source 'hwinfo' (default): the 1.x hwinfo-telegraf-plugin (alias "hwinfo", measurement "hwinfo").
-    -Source 'wtf': the 2.0 collector (alias "wtf", measurement "wtf_sensor"; docs/data-model.md).
+    -Source 'wtf': the 2.0 collector (alias "wtf", measurement "wtf_sensor"; docs/data-model.md). It also returns
+    Health, the collector's own account (wtf_collector_health): how many readings it wrote. Its health line alone
+    counts as gathered, so a collector that runs but reads nothing would pass without it.
     #>
     param([Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][int]$Seconds, [string]$Collector = 'wintelefluxana',
         [ValidateSet('hwinfo', 'wtf')][string]$Source = 'hwinfo')
     $hostRx = ('^' + [regex]::Escape($HostName) + '$') -replace '/', '\/'
     $w = """host"" =~ /(?i)$hostRx/ AND time > now() - ${Seconds}s"
     $measurement = if ($Source -eq 'wtf') { 'wtf_sensor' } else { 'hwinfo' }
-    @{
+    $q = @{
         Marker = "SELECT max(""metrics_gathered"") FROM ""internal_gather"" WHERE $w AND ""wtf_collector"" = '$($Collector.Replace("'", "\'"))' AND ""alias"" = '$Source'"
         Data   = "SELECT count(*) FROM ""$measurement"" WHERE $w"
     }
+    if ($Source -eq 'wtf') { $q.Health = "SELECT sum(""written"") AS ""written"", sum(""readings"") AS ""readings"", last(""state"") AS ""state"" FROM ""wtf_collector_health"" WHERE $w" }
+    $q
 }
 
 # ------------------------------------------------------------------ dependencies

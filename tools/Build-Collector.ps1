@@ -34,7 +34,9 @@ manifest again (docs/development.md#signing-the-20-collector).
 The smoke test runs the published collector the way Telegraf will - execd with signal = "STDIN",
 one newline per gather - and requires exit code 0 and one wtf_collector_health line per gather.
 A PC without sensor drivers must still produce them (the collector reports the open error on every
-gather instead of exiting), which is what the CI runner exercises too.
+gather instead of exiting), which is what the CI runner exercises too. It then runs the one-shot
+sensor scan an install starts with (Wtf.Collector profile): that must give a usable scan, or say that
+there are no sensors and write nothing.
 
 This is a test artifact, not the release: the 2.0 MSI phase will package the signed collector
 (docs/roadmap.md, phases 3 and 5).

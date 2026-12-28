@@ -93,6 +93,28 @@ function New-TestCollectorPackage {
     $Dir
 }
 
+function New-CollectorDouble {
+    <#
+    A collector package whose Wtf.Collector.exe is tests/CollectorDouble.cs, compiled here with the C# compiler that
+    comes with Windows: it can run, and does what -Behaviour says (listed there). It is unsigned, so only
+    -AllowUntrustedCollector (install.ps1) installs it. Returns the package folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [ValidateSet('ok', 'none', 'crash', 'hang', 'garbage', 'nofile', 'old', 'silent')][string]$Behaviour = 'ok')
+    $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $scan = [IO.File]::ReadAllText((Join-Path $script:Repo 'tests\fixtures\scans\lhm-reference-scan.json'))
+    $null = New-TestCollectorPackage -Dir $Dir -Tag "double-$Behaviour" -ExtraFile @{ 'behaviour.txt' = $Behaviour; 'scan.json' = $scan }
+    $exe = Join-Path $Dir 'Wtf.Collector.exe'
+    Remove-Item -LiteralPath $exe
+    $said = & $csc /nologo /target:exe /platform:x64 "/out:$exe" (Join-Path $script:Repo 'tests\CollectorDouble.cs')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the collector test double failed: $said" }
+    $mf = Join-Path $Dir 'collector-manifest.json'
+    $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json
+    $entry = @($m.files | Where-Object path -eq 'Wtf.Collector.exe')[0]
+    $entry.sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower(); $entry.bytes = (Get-Item -LiteralPath $exe).Length
+    [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
 function Get-TestManifestSha256([string]$Dir) { (Get-FileHash -LiteralPath (Join-Path $Dir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, New-TestCollectorPackage, Get-TestManifestSha256
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, New-TestCollectorPackage, New-CollectorDouble, Get-TestManifestSha256

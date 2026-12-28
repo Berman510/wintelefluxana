@@ -175,6 +175,15 @@ Describe 'The final privacy check of the archive' {
         @($id.Known | ForEach-Object { $_.Value }) | Should -Not -Contain 'telegraf'
         @($id.Secrets | ForEach-Object { $_.Value }) | Should -Contain 's3cret-pass-2'
     }
+    It 'knows the drive serial numbers in a 2.0 hardware profile, and in the 1.x one an upgrade kept' {
+        $root = Join-Path $TestDrive 'data-2.0'; $data = Join-Path $root 'telegraf'; [void][IO.Directory]::CreateDirectory($data)
+        Mock -ModuleName Diagnostics Read-WtfManifest { [pscustomobject]@{ settings = [pscustomobject]@{}; paths = [pscustomobject]@{ dataDir = $data } } }.GetNewClosure()
+        [IO.File]::WriteAllText((Join-Path $data 'hardware-profile.json'), '{"SchemaVersion":2,"Readings":[{"sensor":"drive[0]","sourceSensorName":"S.M.A.R.T.: WDC WD40 (WD-NEW2468)"}]}')
+        [IO.File]::WriteAllText((Join-Path $data 'hardware-profile-1.x.json'), '{"SchemaVersion":1,"Readings":[{"Sensor":"S.M.A.R.T.: WDC WD40 (WD-OLD1357)"}]}')
+        $known = @((Get-DiagnosticsIdentity -HostName 'TESTHOST-9' -DataRoot $root).Known | ForEach-Object { $_.Value })
+        $known | Should -Contain 'WD-NEW2468'
+        $known | Should -Contain 'WD-OLD1357'
+    }
     It 'records failures as a category, never the text of the error' {
         Get-DiagnosticsFailureKind 'InfluxDB answered HTTP 401: user alice at 192.168.7.20' | Should -BeExactly 'InfluxDB answered HTTP 401'
         Get-DiagnosticsFailureKind 'InfluxDB did not answer (Timeout).' | Should -BeExactly 'InfluxDB did not answer'

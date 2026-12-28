@@ -368,10 +368,21 @@ function Get-PcDashboardUid([Parameter(Mandatory)][string]$HostName, [switch]$Se
     $prefix = if ($Sensor) { 'wintelefluxana-pc2-' } else { 'wintelefluxana-pc-' }
     $prefix + $h.Substring(0, [Math]::Min(40 - $prefix.Length, $h.Length))
 }
+function Get-PcCaseDisplayUid([Parameter(Mandatory)][string]$HostName) {
+    # A 2.0 PC's own case display on a shared Grafana. All 1.x PCs share one (wintelefluxana-case, which reads the
+    # measurement hwinfo): a 2.0 PC sending its own under that uid would empty the other PCs' screens.
+    $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-'); $prefix = 'wintelefluxana-case2-'
+    $prefix + $h.Substring(0, [Math]::Min(40 - $prefix.Length, $h.Length))
+}
 function New-PcDashboardLink {
     [ordered]@{ title = 'All PCs'; type = 'dashboards'; tags = @($script:PcTag); asDropdown = $true; includeVars = $false; keepTime = $true
         targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
 }
+function New-HistoryDashboardLink {
+    # The 1.x dashboards, from a 2.0 one: found by the tag 'hwinfo', which only they carry (Grafana builds the links).
+    [ordered]@{ title = '1.x history'; type = 'dashboards'; tags = @('wintelefluxana', 'hwinfo'); asDropdown = $true; includeVars = $false; keepTime = $true
+        targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
+}
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

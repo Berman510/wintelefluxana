@@ -476,7 +476,8 @@ function Publish-KioskDashboard {
         }
         $values.gpu = $Matches[1]
     }
-    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$($case.title) (kiosk, $HostName)"
+    $name = "$($case.title)"; if ($name.EndsWith(": $HostName")) { $name = $name.Substring(0, $name.Length - $HostName.Length - 2) }      # a 2.0 PC's own already names it
+    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$name (kiosk, $HostName)"
     $folder = Get-DashboardFolderTarget -State (Get-GrafanaDashboardState $Connection -Uid $uid) -Dashboard $fixed -FolderUid $FolderUid
     $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -FolderUid $folder -Overwrite
     $p = Set-GrafanaPublicDashboard $Connection -Uid $uid

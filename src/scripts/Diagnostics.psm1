@@ -373,8 +373,10 @@ function Get-DiagnosticsIdentity {
     $sensors = @()
     try {
         if ($mf -and $mf.paths -and $mf.paths.dataDir) {
-            $pf = Join-Path $mf.paths.dataDir 'hardware-profile.json'
-            if (Test-Path -LiteralPath $pf) { $sensors += @((Get-Content -LiteralPath $pf -Raw -Encoding UTF8 | ConvertFrom-Json).Readings | ForEach-Object { "$($_.Sensor)" }) }
+            # A 2.0 profile keeps the source's own name (sourceSensorName); HWiNFO's drive names hold serial numbers in both.
+            foreach ($pf in 'hardware-profile.json', 'hardware-profile-1.x.json' | ForEach-Object { Join-Path $mf.paths.dataDir $_ }) {
+                if (Test-Path -LiteralPath $pf) { $sensors += @((Get-Content -LiteralPath $pf -Raw -Encoding UTF8 | ConvertFrom-Json).Readings | ForEach-Object { "$($_.Sensor)"; if ($_.PSObject.Properties['sourceSensorName']) { "$($_.sourceSensorName)" } }) }
+            }
         }
     } catch { Write-Verbose "$_" }
     if ($Connection) {
