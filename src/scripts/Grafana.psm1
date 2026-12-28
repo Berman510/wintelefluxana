@@ -46,6 +46,35 @@ function Get-GrafanaErrorText($Result) {
     if ($t) { $t } else { "HTTP $($Result.Status)" }
 }
 
+function Get-TlsCertificateProblem {
+    <#
+    Why this PC does not accept the certificate at an https address, in words, or $null: accepted, http, or no TLS there.
+    Only for the message after a failed connection: it connects once more, sends no request, and accepts nothing itself.
+    #>
+    param([Parameter(Mandatory)][string]$Url, [int]$TimeoutSec = 10)
+    $u = [uri]$Url
+    if ($u.Scheme -ne 'https') { return }
+    $seen = @{ Certificate = $null; Errors = [Net.Security.SslPolicyErrors]::None }
+    # Called with: sender, certificate, chain, errors.
+    $validate = { $seen.Errors = $args[3]; if ($args[1]) { $seen.Certificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $args[1] }; $args[3] -eq [Net.Security.SslPolicyErrors]::None }.GetNewClosure()
+    $client = New-Object Net.Sockets.TcpClient; $tls = $null
+    try {
+        if (-not $client.ConnectAsync($u.DnsSafeHost, $u.Port).Wait($TimeoutSec * 1000)) { return }
+        $client.ReceiveTimeout = $client.SendTimeout = $TimeoutSec * 1000
+        $tls = New-Object Net.Security.SslStream($client.GetStream(), $false, [Net.Security.RemoteCertificateValidationCallback]$validate)
+        $tls.AuthenticateAsClient($u.DnsSafeHost)
+    } catch { Write-Verbose "TLS to $($u.Authority): $($_.Exception.Message)" } finally { if ($tls) { $tls.Dispose() }; $client.Dispose() }
+    if (-not $seen.Certificate -or $seen.Errors -eq [Net.Security.SslPolicyErrors]::None) { return }
+    $day = { param($d) $d.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) }
+    $now = Get-Date
+    if ($seen.Certificate.NotAfter -lt $now) {
+        return "its certificate expired on $(& $day $seen.Certificate.NotAfter). Renew it; if it was renewed already, restart what serves it (such as the Grafana add-on in Home Assistant), which may still use the old one"
+    }
+    if ($seen.Certificate.NotBefore -gt $now) { return "its certificate is only valid from $(& $day $seen.Certificate.NotBefore). Check the date on this PC and on the server" }
+    if ($seen.Errors -band [Net.Security.SslPolicyErrors]::RemoteCertificateNameMismatch) { return "its certificate is for another name than $($u.DnsSafeHost). Use the host name the certificate is for" }
+    'this PC does not trust its certificate (self-signed, or from a private certificate authority Windows does not know)'
+}
+
 function New-GrafanaConnection {
     <#
     .SYNOPSIS
@@ -60,6 +89,10 @@ function New-GrafanaConnection {
     )
     if (-not $Token -and -not $Credential) { throw 'Give a Grafana service-account token or a user name and password.' }
     if (-not $Root) { $Root = Resolve-GrafanaRoot -Url $Url }
+    if (-not $Root) {
+        $why = Get-TlsCertificateProblem -Url (Protect-Url $Url)
+        if ($why) { throw "Grafana at $(Protect-Url $Url) was not used: $why." }
+    }
     if (-not $Root) { throw "No Grafana answered at $(Protect-Url $Url) (looked for its /api/health, following redirects)." }
     $headers = @{ Accept = 'application/json' }
     if ($Token) {
