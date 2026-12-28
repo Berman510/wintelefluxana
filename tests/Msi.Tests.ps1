@@ -11,30 +11,71 @@ BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     Import-Module (Join-Path $script:Repo 'tools\Msi.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\Uninstall.psm1') -Force
     Import-Module (Join-Path $script:Repo 'msi\scripts\PackageActions.psm1') -Force
     $script:WinPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     $script:Utf8 = New-Object Text.UTF8Encoding $false
     $script:StandIns = New-Object System.Collections.Generic.List[string]
 
     function New-StandInPackage {
-        <# A folder laid out like an installed package, with the real scripts under test and stand-ins for the rest. #>
-        param([string[]]$Scripts, [switch]$NotInFolder)
+        <#
+        A folder laid out like an installed package: the package's scripts under test with the engine's own Wtf.Common
+        and Uninstall modules, in which only what would reach this PC (the install record's place, the package record,
+        the services, the trust check, the public write) is replaced; uninstall.ps1 is a stand-in that notes its call.
+        #>
+        param([string[]]$Scripts, [switch]$NotInFolder, [string]$Version = '99.0.2')
         $base = New-TestDirectory 'wtf msi'; $script:StandIns.Add($base)
         $root = Join-Path $base 'package folder'      # with spaces, like C:\Program Files
         foreach ($d in 'msi', 'scripts') { [void][IO.Directory]::CreateDirectory((Join-Path $root $d)) }
         foreach ($s in $Scripts) { Copy-Item -LiteralPath (Join-Path $script:Repo "msi\scripts\$s") -Destination (Join-Path $root 'msi') }
-        [IO.File]::WriteAllText((Join-Path $root 'scripts\Wtf.Common.psm1'), (@(
-            'function Get-WtfManifestPath { Join-Path (Split-Path -Parent $PSScriptRoot) ''install-manifest.json'' }'
+        [IO.File]::WriteAllText((Join-Path $root 'VERSION'), "$Version`n", $script:Utf8)
+        $replace = {
+            param([string]$module, [string[]]$lines)
+            $text = [IO.File]::ReadAllText((Join-Path $script:Repo "src\scripts\$module"))
+            $at = $text.LastIndexOf('Export-ModuleMember')
+            [IO.File]::WriteAllText((Join-Path $root "scripts\$module"), $text.Substring(0, $at) + ($lines -join "`n") + "`n" + $text.Substring($at), (New-Object Text.UTF8Encoding $true))
+        }
+        & $replace 'Wtf.Common.psm1' @(
+            'function Get-WtfManifestPath { Join-Path (Split-Path -Parent $PSScriptRoot) ''data\install-manifest.json'' }'
             "function Get-WtfPackage { param(`$Folder) [pscustomobject]@{ IsPackage = `$true; InFolder = `$$(-not $NotInFolder); ProductCode = '{00000000-0000-4000-8000-000000000000}'; Problem = '' } }"
-        ) -join "`n"), $script:Utf8)
+            'function Get-WtfCollectorService { $f = Join-Path (Split-Path -Parent $PSScriptRoot) ''services.json''; if (Test-Path $f) { @(Get-Content $f -Raw | ConvertFrom-Json) | ForEach-Object { $_ } } }'
+            'function Write-PublicReadFile { param($Path, $Content) [IO.File]::WriteAllText($Path, $Content) }')
+        & $replace 'Uninstall.psm1' @('function Get-ProtectedFileProblem { param($Path) if (Test-Path "$Path.untrusted") { "$Path can be changed by non-administrators" } else { '''' } }')
         [IO.File]::WriteAllText((Join-Path $root 'uninstall.ps1'), (@(
-            'param([switch]$NonInteractive, [switch]$Interactive)'
-            'Add-Content -LiteralPath (Join-Path $PSScriptRoot ''calls.txt'') "NonInteractive=$([bool]$NonInteractive) Interactive=$([bool]$Interactive)"'
-            'exit [int](Get-Content -LiteralPath (Join-Path $PSScriptRoot ''exit.txt''))'
+            'param([switch]$NonInteractive, [switch]$Interactive, [string]$DataRoot)'
+            'if (-not $DataRoot) { $DataRoot = Join-Path $PSScriptRoot ''data'' }      # as the real one has a default'
+            'Add-Content -LiteralPath (Join-Path $PSScriptRoot ''calls.txt'') "NonInteractive=$([bool]$NonInteractive) Interactive=$([bool]$Interactive) DataRoot=$DataRoot"'
+            '$code = [int](Get-Content -LiteralPath (Join-Path $PSScriptRoot ''exit.txt''))'
+            'if (-not $code) { Remove-Item -LiteralPath (Join-Path $DataRoot ''install-manifest.json'') }'
+            'exit $code'
         ) -join "`n"), $script:Utf8)
         [IO.File]::WriteAllText((Join-Path $root 'exit.txt'), '0')
         $root
     }
+    function Write-Record {
+        <#
+        An install manifest as install.ps1 writes it, in <Folder>. -FromPackage $null leaves the field out, as every
+        release before the package did.
+        #>
+        param([string]$Folder, $FromPackage = $true, [string]$Version = '99.0.2', [hashtable]$Paths = @{}, [string]$Service = 'wintelefluxana-telegraf')
+        [void][IO.Directory]::CreateDirectory($Folder)
+        $m = New-WtfManifest -Paths $Paths -Services @([ordered]@{ name = $Service }) -InstalledFromPackage ([bool]$FromPackage)
+        $m.version = $Version
+        if ($null -eq $FromPackage) { $m.Remove('installedFromPackage') } else { $m.installedFromPackage = $FromPackage }
+        $path = Join-Path $Folder 'install-manifest.json'
+        [IO.File]::WriteAllText($path, ($m | ConvertTo-Json -Depth 10), $script:Utf8)
+        $path
+    }
+    function New-ServiceEntry([string]$DataDir, [string]$Name = 'wintelefluxana-telegraf') {
+        [void][IO.Directory]::CreateDirectory($DataDir)
+        [IO.File]::WriteAllText((Join-Path $DataDir 'telegraf.conf'), "# telegraf.conf generated by wintelefluxana for a test`n")
+        [pscustomobject]@{ Name = $Name; PathName = "`"C:\x\telegraf.exe`" --config `"$(Join-Path $DataDir 'telegraf.conf')`" --service-name $Name" }
+    }
+    function Get-Plan([object[]]$Records = @(), [string[]]$Unrecorded = @(), [string]$PackageVersion = '99.0.2') {
+        Get-WtfPackageRemovalPlan -Found ([pscustomobject]@{ Records = $Records; Unrecorded = $Unrecorded }) -PackageVersion $PackageVersion
+    }
+    function Get-Record([string]$Path) { [pscustomobject]@{ ManifestPath = $Path; DataRoot = (Split-Path -Parent $Path); Manifest = (Read-WtfManifest -Path $Path); Problem = '' } }
     function Get-Call([string]$Root) { if (Test-Path -LiteralPath (Join-Path $Root 'calls.txt')) { @(Get-Content -LiteralPath (Join-Path $Root 'calls.txt')) } else { @() } }
     function Invoke-Script([string]$Path, [string[]]$Arguments = @()) {
         $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -180,47 +221,248 @@ Describe 'Opening setup (Get-WtfSetupLaunch, Open-Setup.ps1)' {
     }
 }
 
+Describe 'What says a collector belongs to the package (the install manifest)' {
+    It 'records whether the install was run from the package''s folder: <value>' -ForEach @(@{ value = $true }, @{ value = $false }) {
+        $path = Join-Path $TestDrive "record-$value.json"
+        Write-WtfManifest -Manifest (New-WtfManifest -Paths @{} -InstalledFromPackage $value) -Path $path -SkipAcl
+        $have = (Read-WtfManifest -Path $path).installedFromPackage
+        $have | Should -BeOfType [bool]
+        $have | Should -Be $value
+    }
+    It 'is written by install.ps1 alone, from the folder it runs in, for every install, upgrade and repair' {
+        # One record is made, at the end of the transaction, whatever the mode: so -Repair and a take-over set it, an
+        # unfinished or rolled-back run leaves the previous one, and nothing else (a rescan) rewrites it without it.
+        $writers = @(Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Include *.ps1, *.psm1 |
+                Where-Object { $_.Name -ne 'Wtf.Common.psm1' -and [IO.File]::ReadAllText($_.FullName) -match 'Write-WtfManifest|New-WtfManifest' } | ForEach-Object Name)
+        $writers | Should -Be @('install.ps1')
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Repo 'src\install.ps1'), [ref]$null, [ref]$null)
+        $calls = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'New-WtfManifest' }, $true))
+        $calls.Count | Should -Be 1
+        $calls[0].Extent.Text | Should -Match '-InstalledFromPackage \$package\.IsPackage\b'
+    }
+}
+
+Describe 'Finding the install records (Get-WtfCollectorRecord, Get-WtfCollectorService)' {
+    BeforeEach { $script:base = New-TestDirectory 'records'; $script:default = Join-Path $base 'default\install-manifest.json'; $script:trusted = { '' } }
+    AfterEach { Remove-Item -LiteralPath $base -Recurse -Force }
+    It 'the record in the default data folder, and nothing when there is none' {
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted
+        $f.Records.Count, $f.Unrecorded.Count | Should -Be @(0, 0)
+        $null = Write-Record (Join-Path $base 'default')
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted -Service (New-ServiceEntry (Join-Path $base 'default\telegraf'))
+        $f.Records.Count, $f.Unrecorded.Count | Should -Be @(1, 0)
+        $f.Records[0].DataRoot | Should -Be (Join-Path $base 'default')
+        $f.Records[0].Manifest.installedFromPackage | Should -BeTrue
+    }
+    It 'the record of an install with its own -DataDir, found through its collector service (any service name)' {
+        $other = Write-Record (Join-Path $base 'own folder') -Service 'my-collector'
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted -Service (New-ServiceEntry (Join-Path $base 'own folder\telegraf') 'my-collector')
+        @($f.Records.ManifestPath) | Should -Be @($other)
+        $f.Records[0].DataRoot | Should -Be (Join-Path $base 'own folder')
+        $f.Unrecorded.Count | Should -Be 0
+    }
+    It 'a collector service without a record anywhere is named' {
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted -Service (New-ServiceEntry (Join-Path $base 'gone\telegraf') 'left-over')
+        $f.Records.Count | Should -Be 0
+        @($f.Unrecorded) | Should -Be @('left-over')
+    }
+    It 'a service whose config is on a drive that is gone does not stop the search' {
+        $free = @('Q', 'X', 'Y', 'Z', 'W' | Where-Object { -not (Test-Path "${_}:\") })[0]
+        $gone = [pscustomobject]@{ Name = 'left-over'; PathName = "`"C:\x\telegraf.exe`" --config `"${free}:\data\telegraf\telegraf.conf`"" }
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted -Service $gone
+        @($f.Unrecorded) | Should -Be @('left-over')
+    }
+    It 'a record that <case> is a problem, not an absence' -ForEach @(
+        @{ case = 'is not JSON'; text = '{ nope' }
+        @{ case = 'is another product''s'; text = '{ "product": "x", "schemaVersion": 1 }' }
+        @{ case = 'a newer manifest schema wrote'; text = '{ "product": "wintelefluxana", "schemaVersion": 99 }' }
+        @{ case = 'is empty'; text = '' }
+    ) {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $default))
+        [IO.File]::WriteAllText($default, $text)
+        $f = Get-WtfCollectorRecord -DefaultManifest $default -TrustProblem $trusted
+        $f.Records.Count | Should -Be 1
+        $f.Records[0].Problem | Should -Match 'cannot be read'
+    }
+    It 'trusted as uninstall.ps1 trusts it: a record non-administrators can change is a problem' {
+        $null = Write-Record (Join-Path $base 'default')
+        $acl = Get-Acl -LiteralPath $default
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Modify', 'Allow')))
+        Set-Acl -LiteralPath $default -AclObject $acl
+        $f = Get-WtfCollectorRecord -DefaultManifest $default      # the real check
+        $f.Records[0].Problem | Should -Match 'can be changed by non-administrators|cannot be read'
+        $f.Records[0].Manifest | Should -BeNullOrEmpty
+    }
+    It 'collector services are the default name and any that runs a config wintelefluxana generated' {
+        $ours = (New-ServiceEntry (Join-Path $base 'a\telegraf') 'renamed').PathName
+        [void][IO.Directory]::CreateDirectory((Join-Path $base 'b'))
+        [IO.File]::WriteAllText((Join-Path $base 'b\telegraf.conf'), "[agent]`n")
+        Mock -ModuleName Wtf.Common Get-CimInstance {
+            [pscustomobject]@{ Name = 'renamed'; PathName = $ours }
+            [pscustomobject]@{ Name = 'someone-else'; PathName = "`"C:\t\telegraf.exe`" --config `"$base\b\telegraf.conf`"" }
+            [pscustomobject]@{ Name = 'spooler'; PathName = 'C:\Windows\System32\spoolsv.exe' }
+            [pscustomobject]@{ Name = 'wintelefluxana-telegraf'; PathName = 'C:\gone\telegraf.exe' }
+        }
+        @((Get-WtfCollectorService).Name) | Should -Be @('renamed', 'wintelefluxana-telegraf')
+    }
+}
+
+Describe 'Which collector removing the package uninstalls (Get-WtfPackageRemovalPlan)' {
+    BeforeAll { $script:dir = New-TestDirectory 'plan' }
+    AfterAll { Remove-Item -LiteralPath $dir -Recurse -Force }
+    It '<case>: <uninstalls>' -ForEach @(
+        @{ case = 'set up from the package';                        flag = $true;  version = '99.0.2'; uninstalls = $true }
+        @{ case = 'the package upgraded, its setup not run yet';    flag = $true;  version = '99.0.1'; uninstalls = $true }
+        @{ case = 'installed by 1.13.1 (no field), package over it'; flag = $null;  version = '1.13.1'; uninstalls = $false }
+        @{ case = 'a take-over that was killed (record not rewritten)'; flag = $null; version = '1.13.1'; uninstalls = $false }
+        @{ case = 'installed from a ZIP or get.ps1';                flag = $false; version = '99.0.2'; uninstalls = $false }
+        @{ case = 'a field that is not a boolean';                  flag = 'true'; version = '99.0.2'; uninstalls = $false }
+        @{ case = 'a newer install, not the package''s';            flag = $false; version = '99.1.0'; uninstalls = $false }
+        @{ case = 'a newer install than this older package';        flag = $true;  version = '99.0.3'; uninstalls = $false }
+        @{ case = 'a newer minor version than this older package';  flag = $true;  version = '99.10.0'; uninstalls = $false }
+    ) {
+        $p = Get-Plan (Get-Record (Write-Record (Join-Path $dir ([guid]::NewGuid())) -FromPackage $flag -Version $version))
+        $p.Refuse | Should -Be ''
+        @($p.Uninstall).Count | Should -Be ([int]$uninstalls)
+        @($p.Keep).Count | Should -Be ([int](-not $uninstalls))
+        if (-not $uninstalls) { $p.Notes -join ' ' | Should -Match 'stays installed' }
+    }
+    It 'refuses everything when one record cannot be trusted, saying why' {
+        $good = Get-Record (Write-Record (Join-Path $dir 'good'))
+        $bad = [pscustomobject]@{ ManifestPath = 'C:\x\install-manifest.json'; DataRoot = 'C:\x'; Manifest = $null; Problem = 'C:\x\install-manifest.json can be changed by non-administrators' }
+        $p = Get-Plan @($good, $bad)
+        $p.Refuse | Should -Match 'can be changed by non-administrators.*the package is not removed'
+        (Invoke-WtfCollectorRemoval -Plan $p -Uninstall { throw 'ran' }).Code | Should -Be 1
+    }
+    It 'says a collector may remain when a service has no record, and that there is none only when there is none' {
+        (Get-Plan -Unrecorded 'my-collector').Notes -join ' ' | Should -Match "'my-collector' has no install record.*may remain.*-DataRoot"
+        (Get-Plan -Unrecorded 'my-collector').Notes -join ' ' | Should -Not -Match 'No collector install is recorded'
+        (Get-Plan).Notes -join ' ' | Should -Match 'No collector install is recorded'
+    }
+}
+
 Describe 'Before the package''s files are removed (Invoke-WtfCollectorRemoval, Remove-Collector.ps1)' {
-    It 'without an install manifest the uninstaller is not run' {
+    BeforeAll { $script:dir = New-TestDirectory 'ca'; $script:mine = Get-Record (Write-Record (Join-Path $dir 'mine')) }
+    AfterAll { Remove-Item -LiteralPath $dir -Recurse -Force }
+    It 'without an install record the uninstaller is not run' {
         $script:ran = $false
-        $r = Invoke-WtfCollectorRemoval -ManifestPath (Join-Path $TestDrive 'none.json') -Uninstall { $script:ran = $true; 1 }
+        $r = Invoke-WtfCollectorRemoval -Plan (Get-Plan) -Uninstall { $script:ran = $true; 1 }
         $r.Code | Should -Be 0; $script:ran | Should -BeFalse
     }
-    It 'with one it is, and its exit code <code> stops the removal unless it is 0' -ForEach @(@{ code = 0 }, @{ code = 1 }, @{ code = 2 }, @{ code = 3 }) {
-        $m = Join-Path $TestDrive 'm.json'; Set-Content -LiteralPath $m -Value '{}'
-        $script:ran = $false
-        $r = Invoke-WtfCollectorRemoval -ManifestPath $m -Uninstall { $script:ran = $true; $code }
-        $script:ran | Should -BeTrue
+    It 'for the package''s collector it is, in its data folder, and its exit code <code> stops the removal unless it is 0' -ForEach @(@{ code = 0 }, @{ code = 1 }, @{ code = 2 }, @{ code = 3 }) {
+        $script:ran = @()
+        $r = Invoke-WtfCollectorRemoval -Plan (Get-Plan $mine) -Uninstall { param($d) $script:ran += $d; $code }
+        $script:ran | Should -Be @($mine.DataRoot)
         $r.Code | Should -Be $code
+    }
+    It 'does not run the uninstaller again for a record an earlier run already removed' {
+        $a = Get-Record (Write-Record (Join-Path $dir 'twice-a'))
+        $b = Get-Record (Write-Record (Join-Path $dir 'twice-b'))
+        $script:ran = 0
+        $r = Invoke-WtfCollectorRemoval -Plan (Get-Plan @($a, $b)) -Uninstall { $script:ran++; Remove-Item -LiteralPath $a.ManifestPath, $b.ManifestPath; 0 }
+        $r.Code, $script:ran | Should -Be @(0, 1)
     }
     It 'the script: nothing to do, then uninstall.ps1 -NonInteractive, then its failure as the script''s' {
         $root = New-StandInPackage -Scripts 'Remove-Collector.ps1', 'PackageActions.psm1'
         $script = Join-Path $root 'msi\Remove-Collector.ps1'
         $r = Invoke-Script $script
         $r.Code | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match 'No collector install is recorded'
         Get-Call $root | Should -BeNullOrEmpty
-        Set-Content -LiteralPath (Join-Path $root 'install-manifest.json') -Value '{}'
+        $null = Write-Record (Join-Path $root 'data')
         $r = Invoke-Script $script
         $r.Code | Should -Be 0 -Because $r.Output
-        Get-Call $root | Should -Be @('NonInteractive=True Interactive=False')
+        Get-Call $root | Should -Be @("NonInteractive=True Interactive=False DataRoot=$root\data")
+        $null = Write-Record (Join-Path $root 'data')
         Set-Content -LiteralPath (Join-Path $root 'exit.txt') -Value '1'
         $r = Invoke-Script $script
         $r.Code | Should -Be 1 -Because $r.Output
         $r.Output | Should -Match 'the package is not removed'
     }
+    It 'the script leaves a collector the package did not set up, and says so: <case>' -ForEach @(
+        @{ case = 'installed before the package'; flag = $null; version = '1.13.1'; text = 'was not set up by this package' }
+        @{ case = 'from a ZIP'; flag = $false; version = '99.0.2'; text = 'was not set up by this package' }
+        @{ case = 'newer than the package'; flag = $true; version = '99.0.3'; text = 'newer than this package' }
+    ) {
+        $root = New-StandInPackage -Scripts 'Remove-Collector.ps1', 'PackageActions.psm1'
+        $m = Write-Record (Join-Path $root 'data') -FromPackage $flag -Version $version
+        $before = (Get-FileHash -LiteralPath $m).Hash
+        $r = Invoke-Script (Join-Path $root 'msi\Remove-Collector.ps1')
+        $r.Code | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match $text
+        Get-Call $root | Should -BeNullOrEmpty
+        (Get-FileHash -LiteralPath $m).Hash | Should -Be $before
+    }
+    It 'the script finds an install with its own -DataDir by its service' {
+        $root = New-StandInPackage -Scripts 'Remove-Collector.ps1', 'PackageActions.psm1'
+        $null = Write-Record (Join-Path $root 'own data') -Service 'my-collector'
+        ConvertTo-Json @(New-ServiceEntry (Join-Path $root 'own data\telegraf') 'my-collector') | Set-Content -LiteralPath (Join-Path $root 'services.json')
+        $r = Invoke-Script (Join-Path $root 'msi\Remove-Collector.ps1')
+        $r.Code | Should -Be 0 -Because $r.Output
+        Get-Call $root | Should -Be @("NonInteractive=True Interactive=False DataRoot=$root\own data")
+    }
+    It 'the script fails, and runs nothing, for a record it <case>' -ForEach @(@{ case = 'cannot read' }, @{ case = 'cannot trust' }) {
+        $root = New-StandInPackage -Scripts 'Remove-Collector.ps1', 'PackageActions.psm1'
+        $m = Write-Record (Join-Path $root 'data')
+        if ($case -eq 'cannot read') { [IO.File]::WriteAllText($m, '{ nope') } else { Set-Content -LiteralPath "$m.untrusted" -Value x }
+        $r = Invoke-Script (Join-Path $root 'msi\Remove-Collector.ps1')
+        $r.Code | Should -Be 1 -Because $r.Output
+        $r.Output | Should -Match 'the package is not removed'
+        Get-Call $root | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'A take-over that was killed, for a collector that stays (Restore-WtfTraySetupFolder)' {
+    BeforeEach {
+        $script:base = New-TestDirectory 'tray'; $script:install = Join-Path $base 'install'; $script:pkg = Join-Path $base 'package'
+        [void][IO.Directory]::CreateDirectory((Join-Path $install 'tray'))
+        $script:trayJson = Join-Path $install 'tray\tray.json'
+        $script:write = { param($path, $content) [IO.File]::WriteAllText($path, $content) }
+        function Set-Tray([string]$SetupDir) { [IO.File]::WriteAllText($trayJson, ([ordered]@{ version = '1.13.1'; setupDir = $SetupDir; serviceName = 's' } | ConvertTo-Json)) }
+        function Add-Setup([string]$Name) { $d = Join-Path $install $Name; [void][IO.Directory]::CreateDirectory($d); Set-Content -LiteralPath (Join-Path $d 'install.ps1') -Value '#'; $d }
+    }
+    AfterEach { Remove-Item -LiteralPath $base -Recurse -Force }
+    It 'puts the earlier setup folder back and points the tray at it' {
+        Set-Tray $pkg; $null = Add-Setup 'setup.old-0123abcd'
+        Restore-WtfTraySetupFolder -InstallRoot $install -PackageFolder $pkg -Write $write | Should -Match 'did not finish'
+        Test-Path -LiteralPath (Join-Path $install 'setup\install.ps1') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $install 'setup.old-0123abcd') | Should -BeFalse
+        $t = [IO.File]::ReadAllText($trayJson) | ConvertFrom-Json
+        $t.setupDir, $t.version, $t.serviceName | Should -Be @((Join-Path $install 'setup'), '1.13.1', 's')
+    }
+    It 'says what to do when there is no earlier setup folder' {
+        Set-Tray "$pkg\"
+        Restore-WtfTraySetupFolder -InstallRoot $install -PackageFolder $pkg -Write $write | Should -Match 'run install\.ps1 -Upgrade'
+    }
+    It 'changes nothing when the tray does not use the package''s folder' {
+        $setup = Add-Setup 'setup'; Set-Tray $setup; $null = Add-Setup 'setup.old-0123abcd'
+        $before = [IO.File]::ReadAllText($trayJson)
+        Restore-WtfTraySetupFolder -InstallRoot $install -PackageFolder $pkg -Write { throw 'wrote' } | Should -Be ''
+        [IO.File]::ReadAllText($trayJson) | Should -BeExactly $before
+        Test-Path -LiteralPath (Join-Path $install 'setup.old-0123abcd') | Should -BeTrue
+    }
+    It 'the script does it for a collector that stays' {
+        $root = New-StandInPackage -Scripts 'Remove-Collector.ps1', 'PackageActions.psm1'
+        $null = Write-Record (Join-Path $root 'data') -FromPackage $null -Version '1.13.1' -Paths @{ installRoot = $install }
+        Set-Tray $root; $null = Add-Setup 'setup.old-0123abcd'
+        $r = Invoke-Script (Join-Path $root 'msi\Remove-Collector.ps1')
+        $r.Code | Should -Be 0 -Because $r.Output
+        ([IO.File]::ReadAllText($trayJson) | ConvertFrom-Json).setupDir | Should -Be (Join-Path $install 'setup')
+        Test-Path -LiteralPath (Join-Path $install 'setup\install.ps1') | Should -BeTrue
+    }
 }
 
 Describe 'The Uninstall button (Invoke-WtfPackageRemoval, Remove-Package.ps1)' {
     BeforeEach {
-        $script:manifest = Join-Path (New-TestDirectory 'rm') 'install-manifest.json'
-        Set-Content -LiteralPath $manifest -Value '{}'
+        $script:manifest = Write-Record (New-TestDirectory 'rm')
+        $script:plan = Get-Plan (Get-Record $manifest)
         $script:removed = @()
         $script:remove = { param($c) $script:removed += $c; 0 }
         $script:pc = '{06D9822A-F375-5C87-BFEF-A11DC41F59CA}'
     }
     AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $manifest) -Recurse -Force }
     It 'removes the package after the uninstaller succeeded and the manifest is gone' {
-        $r = Invoke-WtfPackageRemoval -ProductCode $pc -ManifestPath $manifest -Uninstall { Remove-Item -LiteralPath $script:manifest; 0 } -RemovePackage $remove
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan $plan -Uninstall { Remove-Item -LiteralPath $script:manifest; 0 } -RemovePackage $remove
         $r.Code, $r.Removed | Should -Be @(0, $true)
         $script:removed | Should -Be @($pc)
     }
@@ -231,49 +473,85 @@ Describe 'The Uninstall button (Invoke-WtfPackageRemoval, Remove-Package.ps1)' {
         @{ case = 'it could not run'; exit = 2; gone = $false; want = 2; text = 'did not finish' }
         @{ case = 'it only showed what would be removed'; exit = 0; gone = $false; want = 1; text = 'still installed' }
     ) {
-        $r = Invoke-WtfPackageRemoval -ProductCode $pc -ManifestPath $manifest -Uninstall { if ($gone) { Remove-Item -LiteralPath $script:manifest }; $exit } -RemovePackage $remove
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan $plan -Uninstall { if ($gone) { Remove-Item -LiteralPath $script:manifest }; $exit } -RemovePackage $remove
         $r.Code, $r.Removed | Should -Be @($want, $false)
         $r.Message | Should -Match $text
         $script:removed | Should -BeNullOrEmpty
     }
     It 'only removes the package when there is no install' {
-        Remove-Item -LiteralPath $manifest
         $script:ran = $false
-        $r = Invoke-WtfPackageRemoval -ProductCode $pc -ManifestPath $manifest -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan (Get-Plan) -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
         $r.Removed | Should -BeTrue; $script:ran | Should -BeFalse; $script:removed | Should -Be @($pc)
-        Set-Content -LiteralPath $manifest -Value '{}'
+        $r.Message | Should -Match 'No collector install is recorded'
+    }
+    It 'only removes the package for a collector it did not set up, and says that the collector stays' {
+        $old = Get-Record (Write-Record (Split-Path -Parent $manifest) -FromPackage $null -Version '1.13.1')
+        $script:ran = $false
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan (Get-Plan $old) -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
+        $r.Code, $r.Removed | Should -Be @(0, $true)
+        $script:ran | Should -BeFalse; $script:removed | Should -Be @($pc)
+        $r.Message | Should -Match 'stays installed'
+        $r.Message | Should -Match 'The package was removed\.'
+        $r.Message | Should -Not -Match 'wintelefluxana was removed'
+        Test-Path -LiteralPath $manifest | Should -BeTrue
+    }
+    It 'removes nothing for a record that cannot be trusted' {
+        $script:ran = $false
+        $bad = [pscustomobject]@{ ManifestPath = $manifest; DataRoot = (Split-Path -Parent $manifest); Manifest = $null; Problem = "$manifest can be changed by non-administrators" }
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan (Get-Plan $bad) -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
+        $r.Code, $r.Removed | Should -Be @(1, $false)
+        $r.Message | Should -Match 'can be changed by non-administrators'
+        $script:ran | Should -BeFalse; $script:removed | Should -BeNullOrEmpty
     }
     It 'reports what Windows Installer answered: <msi>' -ForEach @(@{ msi = 1602; ok = $false }, @{ msi = 1603; ok = $false }, @{ msi = 3010; ok = $true }, @{ msi = 1641; ok = $true }) {
-        $r = Invoke-WtfPackageRemoval -ProductCode $pc -ManifestPath $manifest -Uninstall { Remove-Item -LiteralPath $script:manifest; 0 } -RemovePackage { $msi }
+        $r = Invoke-WtfPackageRemoval -ProductCode $pc -Plan $plan -Uninstall { Remove-Item -LiteralPath $script:manifest; 0 } -RemovePackage { $msi }
         $r.Removed | Should -Be $ok
         if (-not $ok) { $r.Code | Should -Be $msi }
-        Set-Content -LiteralPath $manifest -Value '{}'
+        $null = Write-Record (Split-Path -Parent $manifest)
     }
     It 'passes only a product code to Windows Installer, and uninstalls nothing without one: <bad>' -ForEach @(@{ bad = '' }, @{ bad = 'x' }, @{ bad = '{06D9822A-F375-5C87-BFEF-A11DC41F59CA} /qn REMOVE=ALL' }) {
         $script:ran = $false
-        $r = Invoke-WtfPackageRemoval -ProductCode "$bad " -ManifestPath $manifest -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
+        $r = Invoke-WtfPackageRemoval -ProductCode "$bad " -Plan $plan -Uninstall { $script:ran = $true; 0 } -RemovePackage $remove
         $r.Removed | Should -BeFalse; $script:ran | Should -BeFalse; $script:removed | Should -BeNullOrEmpty
     }
     It 'the script, not elevated and asked not to ask: exit 2, nothing run' -Skip:$script:Elevated {
         $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1'
-        Set-Content -LiteralPath (Join-Path $root 'install-manifest.json') -Value '{}'
+        $null = Write-Record (Join-Path $root 'data')
         (Invoke-Script (Join-Path $root 'msi\Remove-Package.ps1') @('-NonInteractive')).Code | Should -Be 2
         Get-Call $root | Should -BeNullOrEmpty
     }
     # Only paths that end before Windows Installer is called.
     It 'the script, elevated: a cancelled (3) and a failed (1) uninstaller are its exit code (needs admin)' -Skip:(-not $script:Elevated) {
         $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1'
-        Set-Content -LiteralPath (Join-Path $root 'install-manifest.json') -Value '{}'
+        $null = Write-Record (Join-Path $root 'data')
         foreach ($x in 3, 1) {
             Set-Content -LiteralPath (Join-Path $root 'exit.txt') -Value "$x"
             $r = Invoke-Script (Join-Path $root 'msi\Remove-Package.ps1') @('-NonInteractive')
             $r.Code | Should -Be $x -Because $r.Output
         }
-        Get-Call $root | Should -Be @('NonInteractive=True Interactive=False', 'NonInteractive=True Interactive=False')
+        Get-Call $root | Should -Be @("NonInteractive=True Interactive=False DataRoot=$root\data", "NonInteractive=True Interactive=False DataRoot=$root\data")
+    }
+    It 'the script, elevated: uninstalls only the package''s collector before the package (needs admin): <case>' -Skip:(-not $script:Elevated) -ForEach @(
+        @{ case = 'the package''s'; flag = $true; runs = 1; text = 'wintelefluxana was removed' }
+        @{ case = 'from before the package'; flag = $null; runs = 0; text = 'was not set up by this package' }
+    ) {
+        $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1'
+        # Windows Installer is never called here: the removal of the package is replaced by a note of it.
+        $module = Join-Path $root 'msi\PackageActions.psm1'
+        $patched = [IO.File]::ReadAllText($module).Replace('function Invoke-WtfPackageRemoval {', 'function Invoke-TheRealRemoval {')
+        $at = $patched.LastIndexOf('Export-ModuleMember')
+        $stub = "function Invoke-WtfPackageRemoval { param(`$ProductCode, `$Plan, `$Uninstall, `$RemovePackage) Invoke-TheRealRemoval -ProductCode `$ProductCode -Plan `$Plan -Uninstall `$Uninstall -RemovePackage { param(`$c) Add-Content -LiteralPath (Join-Path (Split-Path -Parent `$PSScriptRoot) 'msiexec.txt') `$c; 0 } }`n"
+        [IO.File]::WriteAllText($module, $patched.Substring(0, $at) + $stub + $patched.Substring($at), $script:Utf8)
+        $null = Write-Record (Join-Path $root 'data') -FromPackage $flag -Version '99.0.1'
+        $r = Invoke-Script (Join-Path $root 'msi\Remove-Package.ps1') @('-NonInteractive')
+        $r.Code | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match $text
+        @(Get-Call $root).Count | Should -Be $runs
+        Get-Content -LiteralPath (Join-Path $root 'msiexec.txt') | Should -Be '{00000000-0000-4000-8000-000000000000}'
     }
     It 'the script, elevated, outside the installed package''s folder: nothing run (needs admin)' -Skip:(-not $script:Elevated) {
         $root = New-StandInPackage -Scripts 'Remove-Package.ps1', 'PackageActions.psm1' -NotInFolder
-        Set-Content -LiteralPath (Join-Path $root 'install-manifest.json') -Value '{}'
+        $null = Write-Record (Join-Path $root 'data')
         (Invoke-Script (Join-Path $root 'msi\Remove-Package.ps1') @('-NonInteractive')).Code | Should -Be 1
         Get-Call $root | Should -BeNullOrEmpty
     }

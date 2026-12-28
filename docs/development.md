@@ -130,8 +130,20 @@ folder. The UpgradeCode never changes, and the ProductCode is derived from the v
 |---|---|
 | Install, repair, upgrade | No script with administrator rights, and the collector is not touched. With the full interface only, a checkbox on the last page opens setup, which asks for those rights itself |
 | Downgrade | Refused |
-| Uninstall (`msiexec /x`, also `/qn`) | With an install manifest, `uninstall.ps1 -NonInteractive` as SYSTEM before any file is removed; if it fails, so does the removal. Not when an upgrade removes the old version |
-| The Uninstall button in installed apps | `msi/Remove-Package.ps1`: `uninstall.ps1 -Interactive`, then `msiexec /x` only if that succeeded and the manifest is gone |
+| Uninstall (`msiexec /x`, also `/qn`) | For a collector the package set up (below), `uninstall.ps1 -NonInteractive` as SYSTEM before any file is removed; if it fails, so does the removal. Not when an upgrade removes the old version |
+| The Uninstall button in installed apps | `msi/Remove-Package.ps1`: for a collector the package set up, `uninstall.ps1 -Interactive`, then `msiexec /x` only if that succeeded and the manifest is gone. Otherwise only `msiexec /x` |
+
+Removing the package uninstalls only a collector it set up. `install.ps1` records
+`installedFromPackage` in the install manifest at the end of each install, upgrade or repair: true
+when it ran from the package's folder. So a collector installed from a ZIP or `get.ps1` stays, with
+its tray and setup folder, when the package is installed over it and removed without running setup,
+and after a take-over that did not finish. So does one recorded as newer than the package. The
+removal says what stays (in its window, or in the Windows Installer log).
+
+Both removal scripts look for the manifest in the default data folder and, for an install with its
+own `-DataDir`, beside the folder the collector service reads its config from. A collector service
+with no manifest is reported as possibly remaining. A manifest that cannot be read, or that
+non-administrators can change, stops the removal of the package.
 
 To build it you need the .NET SDK. [WiX Toolset](https://wixtoolset.org) is restored from nuget.org
 by the project, at the version and hashes it pins; nothing is installed on the machine. The project

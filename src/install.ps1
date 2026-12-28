@@ -910,7 +910,7 @@ try {
         }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
             -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
-            -DashboardUid $DashboardUid -Settings $settings -Previous $manifest
+            -DashboardUid $DashboardUid -Settings $settings -Previous $manifest -InstalledFromPackage $package.IsPackage
         $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
         Ok "Recorded the installation in $ManifestPath"

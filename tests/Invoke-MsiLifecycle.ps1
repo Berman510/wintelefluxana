@@ -10,7 +10,10 @@ the fixture hardware profile, and, for the take-over, by the published 1.13.1 (i
 by SHA-256). After each step: one copy of the installer, one entry in Windows' installed apps, the service's state.
 
 Forced failures use a copy of a built package with one more action that fails after the files are installed, a
-stand-in uninstaller, and an install manifest the uninstaller refuses.
+stand-in uninstaller, and an install manifest that is not trusted.
+
+A collector the package did not set up (1.13.1 with the package installed over it) must stay, as it was, when the
+package is removed; one the package's install.ps1 set up or took over is uninstalled.
 
 Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes packages and a real service under
 C:\Program Files, and runs msiexec as SYSTEM.
@@ -183,6 +186,10 @@ function Assert-State {
     $s = Get-Service $svc -ErrorAction SilentlyContinue
     if ($Service -eq 'Running') { Assert ($s -and $s.Status -eq 'Running') "the service is $(if ($s) { $s.Status } else { 'absent' }), expected running" }
     else { Assert (-not $s) "the service is still registered ($($s.Status))" }
+}
+function Get-TrayState {
+    <# The tray and the installer copy it runs: their files, its tray.json's setup folder among them, and its task. #>
+    @(Get-FileList $trayDir) + @(Get-FileList $setupDir) + @(Export-ScheduledTask -TaskName $trayTask) -join "`n"
 }
 function Get-FileList([string]$Folder) {
     $at = (Get-Item -LiteralPath $Folder).FullName.TrimEnd('\')
@@ -403,15 +410,16 @@ try {
         Assert ((Get-CollectorState) -eq $before) 'the collector changed'
         'files restored; collector untouched'
     }
-    Test-Step 'uninstaller error: msiexec /x fails and rolls back, and the Uninstall button keeps the package' {
+    Test-Step 'an install manifest that is not trusted: msiexec /x fails and rolls back, and the Uninstall button keeps the package' {
         $before = Get-CollectorState
         $acl = Get-Acl -LiteralPath $manifest
         $open = Get-Acl -LiteralPath $manifest
         $open.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Modify', 'Allow')))
-        Set-Acl -LiteralPath $manifest -AclObject $open          # the uninstaller refuses such a manifest
+        Set-Acl -LiteralPath $manifest -AclObject $open          # refused, as uninstall.ps1 refuses such a manifest
         try {
             $log = Invoke-Msi 'remove-refused' @('/x', (Get-WtfMsiProductCode $new)) -Expect 1603
             Assert-CollectorRemovalRan $log
+            Assert ((Get-LogText $log) -match 'can be changed by non-administrators') 'the action did not say why'
             Assert ((Get-LogText $log) -match 'the package is not removed') 'the action did not report the failure'
             Assert-State -Package $new -Service Running
             Assert-PackageFiles $payload[$new]
@@ -420,6 +428,20 @@ try {
         } finally { Set-Acl -LiteralPath $manifest -AclObject $acl }
         Assert ((Get-CollectorState) -eq $before) 'the collector changed'
         'exit 1603 and 1; nothing removed'
+    }
+    Test-Step 'uninstaller error: msiexec /x fails and rolls back, and the collector stays' {
+        $before = Get-CollectorState
+        $uninstaller = Join-Path $pkgDir 'uninstall.ps1'
+        [IO.File]::WriteAllText($uninstaller, "param([switch]`$NonInteractive, [string]`$DataRoot)`r`nexit 1`r`n", (New-Object Text.UTF8Encoding $false))
+        try {
+            $log = Invoke-Msi 'remove-failed-uninstall' @('/x', (Get-WtfMsiProductCode $new)) -Expect 1603
+            Assert-CollectorRemovalRan $log
+            Assert ((Get-LogText $log) -match 'uninstall\.ps1 did not finish') 'the action did not report the failure'
+        } finally { Copy-Item -LiteralPath (Join-Path $payload[$new] 'uninstall.ps1') -Destination $uninstaller -Force }
+        Assert-State -Package $new -Service Running
+        Assert-PackageFiles $payload[$new]
+        Assert ((Get-CollectorState) -eq $before) 'the collector changed'
+        'exit 1603; nothing removed'
     }
     Test-Step 'msiexec /x /qn uninstalls the collector first, then the package' {
         $log = Invoke-Msi 'remove' @('/x', (Get-WtfMsiProductCode $new))
@@ -445,6 +467,28 @@ try {
         Assert-State -Package $old -Setup -Service Running
         Assert ((Get-CollectorState) -eq $before) 'installing the package changed the collector'
         '1.13.1 running through both'
+    }
+    Test-Step 'removed again without setup (msiexec /x /qn): the 1.13.1 collector, its tray and setup folder stay as they were' {
+        $before = Get-CollectorState; $tray = Get-TrayState
+        $log = Invoke-Msi 'remove-not-ours' @('/x', (Get-WtfMsiProductCode $old))
+        Assert-CollectorRemovalRan $log
+        Assert ((Get-LogText $log) -match 'was not set up by this package') 'the action did not say the collector stays'
+        Assert-State -Package '' -Setup -Service Running
+        Assert ((Get-CollectorState) -eq $before) "collector changed: $before -> $(Get-CollectorState)"
+        Assert ((Get-TrayState) -eq $tray) 'the tray or its setup folder changed'
+        'package removed; 1.13.1 untouched'
+    }
+    Test-Step 'the same with the Uninstall button: only the package is removed, and it says so' {
+        $before = Get-CollectorState; $tray = Get-TrayState
+        $null = Invoke-Msi 'over-zip-again' @('/i', "`"$($msi[$old])`"")
+        $out = Invoke-UninstallButton
+        Assert ($out -match 'was not set up by this package' -and $out -notmatch 'wintelefluxana was removed') "output: $out"
+        Assert-State -Package '' -Setup -Service Running
+        Assert ((Get-CollectorState) -eq $before) "collector changed: $before -> $(Get-CollectorState)"
+        Assert ((Get-TrayState) -eq $tray) 'the tray or its setup folder changed'
+        $null = Invoke-Msi 'over-zip-takeover' @('/i', "`"$($msi[$old])`"")       # for the take-over that follows
+        Assert-State -Package $old -Setup -Service Running
+        'package removed; 1.13.1 untouched'
     }
     Test-Step 'the package''s installer takes it over: one installer copy, and get.ps1 now refuses this PC' {
         Invoke-Installer -Arguments $upgrade -Name 'takeover-zip'
@@ -510,6 +554,7 @@ try {
     Test-Step 'and msiexec /x /qn removes it all' {
         $log = Invoke-Msi 'remove-after-get' @('/x', (Get-WtfMsiProductCode $new))
         Assert-CollectorRemovalRan $log
+        Assert ((Get-LogText $log) -match 'The collector is uninstalled') 'the taken-over collector was not uninstalled'
         Assert-State -Package '' -Service absent
         Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir) -and -not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'something of the install is left'
         'nothing left'
