@@ -654,13 +654,14 @@ function Get-CollectorTrustPolicy {
     <#
     What makes a collector package trusted, from dependencies.json ("collector"): pinned releases (the
     SHA-256 of their collector-manifest.json) and the Authenticode publisher of signed builds (with the
-    publishers accepted for the other program files, such as Microsoft's runtime). Empty when nothing is
-    pinned or signed yet. Returns @{ Pinned; Publisher; OtherPublishers }.
+    publishers accepted for the other program files, such as Microsoft's runtime), with the ID of its signing
+    identity (PublisherEku). Empty when nothing is pinned or signed yet.
+    Returns @{ Pinned; Publisher; PublisherEku; OtherPublishers }.
     #>
     param([string]$Path = (Join-Path $script:RepoRoot 'dependencies.json'))
     $all = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     $c = if ($all.PSObject.Properties['collector']) { $all.collector } else { $null }
-    $pins = @(); $pub = $null; $others = @()
+    $pins = @(); $pub = $null; $eku = $null; $others = @()
     if ($c) {
         if ($c.PSObject.Properties['pinned']) {
             # A pin without a valid SHA-256 pins nothing: say which one, so a typo is not mistaken for a pin that works.
@@ -674,10 +675,11 @@ function Get-CollectorTrustPolicy {
         }
         if ($c.PSObject.Properties['signature'] -and $c.signature) {
             if ("$($c.signature.publisher)") { $pub = "$($c.signature.publisher)" }
+            if ($c.signature.PSObject.Properties['publisherEku'] -and "$($c.signature.publisherEku)") { $eku = "$($c.signature.publisherEku)" }
             if ($c.signature.PSObject.Properties['otherPublishers']) { $others = @(@($c.signature.otherPublishers) | Where-Object { "$_" } | ForEach-Object { "$_" }) }
         }
     }
-    [pscustomobject]@{ Pinned = $pins; Publisher = $pub; OtherPublishers = $others }
+    [pscustomobject]@{ Pinned = $pins; Publisher = $pub; PublisherEku = $eku; OtherPublishers = $others }
 }
 
 function Test-CertificateSubjectName {
@@ -695,10 +697,26 @@ function Test-CertificateSubjectName {
     $false
 }
 
+function Test-CollectorSigner {
+    <#
+    True when a certificate is the project's own: its subject's CN or O is exactly -Publisher, and it carries -Eku,
+    the ID Azure Artifact Signing puts in every certificate of one certificate profile and in no other. The name
+    alone would not do: someone else with the same name can get a valid certificate too. The certificates
+    themselves change daily, so there is no thumbprint to compare.
+    #>
+    param($Certificate, [Parameter(Mandatory)][string]$Publisher, [Parameter(Mandatory)][string]$Eku)
+    if (-not $Certificate -or -not (Test-CertificateSubjectName -Subject "$($Certificate.Subject)" -Name $Publisher)) { return $false }
+    foreach ($x in $Certificate.Extensions) {
+        if ($x -isnot [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) { continue }
+        foreach ($o in $x.EnhancedKeyUsages) { if ($o.Value -ceq $Eku) { return $true } }
+    }
+    $false
+}
+
 function Get-CollectorSignatureProblem {
     <#
     Why a package does not pass as a signed build ($null when it does): Wtf.Collector.exe carries a
-    valid Authenticode signature by -Publisher (Test-FileSignature, then the subject's CN or O exactly),
+    valid Authenticode signature by -Publisher (its exact name and -PublisherEku: Test-CollectorSigner),
     and so does every other program file (.exe, .dll) in it, by -Publisher or one of -OtherPublishers
     (Wtf.Collector.dll, the project's own code, by -Publisher only). A signed executable alone would
     not do: it loads the package's other program files, which a manifest written by anyone could swap.
@@ -708,7 +726,9 @@ function Get-CollectorSignatureProblem {
     a release by anything outside the package, so a package that lists any is not accepted as signed:
     signed trust needs a single-file publish. Such a package needs a pin or -AllowUntrustedCollector.
     #>
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Publisher, [string[]]$OtherPublishers = @())
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Publisher, [string]$PublisherEku, [string[]]$OtherPublishers = @())
+    # The form of a certificate profile's ID; not 1.3.6.1.4.1.311.97.1.0, which every Artifact Signing certificate has.
+    if ($PublisherEku -notmatch '^1\.3\.6\.1\.4\.1\.311\.97(\.\d+){4}\z') { return 'dependencies.json names no valid signing identity (collector.signature.publisherEku), so no signature can be accepted' }
     $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     foreach ($f in @($Manifest.files)) {
         if ((Split-Path -Leaf ($f.path.Replace('/', '\'))) -match '\.(runtimeconfig|runtimeconfig\.dev|deps)\.json$') {
@@ -716,19 +736,21 @@ function Get-CollectorSignatureProblem {
         }
     }
     $exe = Join-Path $root $script:CollectorExecutable
-    $subject = try { Test-FileSignature -Path $exe -Publisher $Publisher } catch { return "$($script:CollectorExecutable) is not signed by $Publisher ($($_.Exception.Message))" }
-    if (-not (Test-CertificateSubjectName -Subject "$subject" -Name $Publisher)) { return "$($script:CollectorExecutable) is signed by '$subject', not by $Publisher" }
-    $allowed = @($Publisher) + @($OtherPublishers)
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe
+    if ("$($sig.Status)" -ne 'Valid' -or -not $sig.SignerCertificate) { return "$($script:CollectorExecutable) carries no valid signature (status $($sig.Status))" }
+    $byUs = "$Publisher (signing identity $PublisherEku)"
+    if (-not (Test-CollectorSigner -Certificate $sig.SignerCertificate -Publisher $Publisher -Eku $PublisherEku)) { return "$($script:CollectorExecutable) is signed by '$($sig.SignerCertificate.Subject)', not by $byUs" }
     foreach ($f in @($Manifest.files)) {
         $rel = $f.path.Replace('/', '\')
         if ($rel -ieq $script:CollectorExecutable -or [IO.Path]::GetExtension($rel) -notin '.exe', '.dll') { continue }
         # The project's own code is signed by the project's publisher, never by one of the others (Microsoft's runtime files).
         $ownCode = (Split-Path -Leaf $rel) -ieq 'Wtf.Collector.dll'
-        $accept = if ($ownCode) { @($Publisher) } else { $allowed }
+        $others = if ($ownCode) { @() } else { @($OtherPublishers | Where-Object { $_ }) }
         $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $root $rel)
         $subj = if ($sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' }
         if ("$($sig.Status)" -ne 'Valid') { return "'$($f.path)' carries no valid signature (status $($sig.Status))" }
-        if (-not @($accept | Where-Object { Test-CertificateSubjectName -Subject $subj -Name $_ }).Count) { return "'$($f.path)' is signed by '$subj', not by $($accept -join ' or ')" }
+        if (Test-CollectorSigner -Certificate $sig.SignerCertificate -Publisher $Publisher -Eku $PublisherEku) { continue }
+        if (-not @($others | Where-Object { Test-CertificateSubjectName -Subject $subj -Name $_ }).Count) { return "'$($f.path)' is signed by '$subj', not by $((@($byUs) + $others) -join ' or ')" }
     }
     $null
 }
@@ -761,7 +783,7 @@ function Confirm-CollectorPackage {
     if ($pin) { $r.Trust = 'pinned'; $r.Detail = "pinned in dependencies.json$(if ($pin.PSObject.Properties['version'] -and $pin.version) { " (version $($pin.version))" })"; return $r }
     $sigWhy = $null
     if ($Policy.Publisher) {
-        $sigWhy = Get-CollectorSignatureProblem -Path $Path -Manifest $s.Manifest -Publisher $Policy.Publisher -OtherPublishers $Policy.OtherPublishers
+        $sigWhy = Get-CollectorSignatureProblem -Path $Path -Manifest $s.Manifest -Publisher $Policy.Publisher -PublisherEku "$($Policy.PublisherEku)" -OtherPublishers $Policy.OtherPublishers
         if (-not $sigWhy) { $r.Trust = 'signed'; $r.Detail = "signed by $($Policy.Publisher)"; return $r }
     }
     if ($AllowUntrusted) { $r.Trust = 'untrusted'; $r.Detail = 'neither pinned nor signed; accepted because -AllowUntrustedCollector was given'; return $r }

@@ -1,0 +1,90 @@
+Third-party software in the wintelefluxana collector (Wtf.Collector)
+====================================================================
+
+wintelefluxana is MIT-licensed (https://github.com/Berman510/wintelefluxana). Its collector contains
+the third-party components below, unmodified, as published on NuGet by their authors. In a
+single-file build they are inside Wtf.Collector.exe; a digital signature on that file is by
+wintelefluxana's publisher and does not mean that the authors below made or endorse the build.
+Your rights to each component's source code come from its own license and are not limited by
+wintelefluxana's.
+
+LibreHardwareMonitorLib 0.9.6
+  License: Mozilla Public License 2.0 (licenses/MPL-2.0.txt)
+  Source:  https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701 (tag v0.9.6)
+  Contains the signed PawnIO modules of release 0.1.6 (*.bin resources):
+    License: GNU Lesser General Public License 2.1 (licenses/LGPL-2.1.txt)
+    Source:  https://github.com/namazso/PawnIO.Modules/tree/0.1.6
+
+RAMSPDToolkit-NDD 1.4.2
+  License: Mozilla Public License 2.0 (licenses/MPL-2.0.txt)
+  Source:  https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce (tag 1.4.2)
+
+DiskInfoToolkit 1.1.2
+  License: Mozilla Public License 2.0 (licenses/MPL-2.0.txt)
+  Source:  https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea (tag 1.1.2)
+  Its own notice: "A big part of of this code was ported from CrystalDiskInfo", which is under the
+  MIT license below, Copyright (c) 2008-2023 hiyohiyo.
+  Contains the PCI ID list 2025.11.16 (https://pci-ids.ucw.cz), copyright Martin Mares and Albert
+  Pool, under the 3-clause BSD license below, and the USB ID list 2025.09.15
+  (http://www.linux-usb.org/usb-ids.html), maintained by Stephen J. Gowdy.
+
+BlackSharp.Core 1.0.7
+  License: Mozilla Public License 2.0 (licenses/MPL-2.0.txt), Copyright (c) 2025 Florian K.
+  Source:  https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+
+HidSharp 2.6.4
+  License: Apache License 2.0 (licenses/HidSharp-LICENSE.txt)
+  Copyright 2010-2025 James F. Bellinger, https://software.seekye.com/hidsharp
+
+.NET runtime and libraries (System.*, Microsoft.*)
+  License: MIT (licenses/dotnet-LICENSE.txt), Copyright (c) .NET Foundation and Contributors
+  Its own third-party notices: licenses/dotnet-THIRD-PARTY-NOTICES.txt
+  Source:  https://github.com/dotnet/dotnet
+
+--------------------------------------------------------------------
+MIT license (CrystalDiskInfo code in DiskInfoToolkit)
+
+Copyright (c) 2008-2023 hiyohiyo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------
+3-clause BSD license (PCI ID list in DiskInfoToolkit)
+
+Copyright (c) Martin Mares and Albert Pool
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions
+   and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of
+   conditions and the following disclaimer in the documentation and/or other materials provided
+   with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to
+   endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

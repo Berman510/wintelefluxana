@@ -609,8 +609,8 @@ changed), `1` anything else.
 ## 2.0 pre-release: the collector
 
 `2.0-beta` can run the project's own [collector](data-model.md#the-collector) instead of the 1.x
-HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, it is not code-signed
-yet, and the wizard does not offer it yet.
+HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, and the wizard does not
+offer it yet.
 
 The collector arrives as a package: a self-contained Windows x64 build with a manifest listing
 every file and its SHA-256. Take the `wtf-collector-*.zip` of a `2.0-beta` CI run (the **App build
@@ -619,6 +619,9 @@ and tests (.NET)** job's `wtf-collector` artifact), or build it from the checkou
 ```powershell
 .\tools\Build-Collector.ps1      # writes output\collector\wtf-collector-<version>-<commit>.zip (+ .sha256)
 ```
+
+Those two are not signed. The `wtf-collector-signed` artifact of a **Sign collector** run is, and
+installs without `-AllowUntrustedCollector`.
 
 Install it like any install (elevated, in the setup folder); this example upgrades an existing
 1.x install:
@@ -637,10 +640,10 @@ only when it is both intact and trusted:
 - **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
   SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
   (`collector.pinned`), or the package is a single-file build whose `Wtf.Collector.exe` and every
-  other program file in it carry a valid Authenticode signature by the publisher configured there
+  other program file in it carry a valid Authenticode signature by the publisher and signing identity configured there
   (a package listing `*.runtimeconfig.json` or `*.deps.json` is never accepted as signed), or you
   pass `-AllowUntrustedCollector`.
-  Nothing is pinned or signed yet, so every package, including the CI artifact, currently needs
+  Nothing is pinned yet, so every package that is not signed, including the CI artifact, needs
   `-AllowUntrustedCollector`: the installer prints a warning and records the opt-in and the
   package's trust (`untrusted`) in the manifest.
 
