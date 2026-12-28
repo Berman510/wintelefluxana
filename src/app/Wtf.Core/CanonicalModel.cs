@@ -100,28 +100,37 @@ public sealed record CanonicalReading(
     public string? DriveId => TagString("driveId");
 
     /// <summary>A stable identity for the measured quantity, shared by every source that reports it:
-    /// the sensor, the reading and the differentiating tags. Two readings from different sources
-    /// that describe the same physical quantity produce the same key, which is what lets a
-    /// transition-period dashboard read 1.x data and 2.0 data as one series.</summary>
+    /// the component, the sensor, the reading, the unit and the differentiating tags. Two readings
+    /// from different sources that describe the same physical quantity produce the same key, which is
+    /// what lets a transition-period dashboard read 1.x data and 2.0 data as one series. Readings
+    /// that differ in component or unit are different quantities and never share a key. The parts are
+    /// joined with "|", a tag part is <c>key=value</c>, and "\\", "|" and "=" are escaped in every name,
+    /// tag key and tag value, so no name or tag can forge a part or tag boundary: distinct identities
+    /// always give distinct keys. An empty tag value counts as absent, as it does in the stored line.</summary>
     public string MetricKey
     {
         get
         {
-            var parts = new List<string> { Sensor, Reading };
+            var parts = new List<string> { Component.ToString(), Sensor, Reading, Unit.ToString() };
             foreach (var key in Tags.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
                 var value = Tags[key];
                 if (!string.IsNullOrEmpty(value))
                 {
-                    parts.Add(key + "=" + value);
+                    parts.Add(EscapeKeyPart(key) + "=" + EscapeKeyPart(value));
                 }
             }
 
-            return string.Join("|", parts);
+            return string.Join("|", parts.Take(4).Select(EscapeKeyPart).Concat(parts.Skip(4)));
         }
     }
 
     int? TagInt(string key) => Tags.TryGetValue(key, out var v) && int.TryParse(v, out var i) ? i : null;
 
     string? TagString(string key) => Tags.TryGetValue(key, out var v) ? v : null;
+
+    /// <summary>Escapes the delimiters so a name, tag key or tag value containing them cannot forge a
+    /// boundary: the backslash first, then the pipe and the equals sign.</summary>
+    static string EscapeKeyPart(string part) =>
+        part.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal).Replace("=", "\\=", StringComparison.Ordinal);
 }

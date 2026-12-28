@@ -69,10 +69,14 @@ public static class Brand
         using var subFont = new Font("Segoe UI", 9f, FontStyle.Regular);
         using var titleBrush = new SolidBrush(Color.White);
         using var subBrush = new SolidBrush(Color.FromArgb(0xc9, 0xd6, 0xe4));
-        var titleY = subtitle.Length > 0 ? bounds.Height / 2f - 13 : bounds.Height / 2f - 10;
+        // Measured, not fixed offsets: fonts are in points, so at more than 100% scaling the text is
+        // taller in pixels and a fixed gap would let the subtitle overlap the title.
+        var titleHeight = g.MeasureString(title, titleFont).Height;
+        var subHeight = subtitle.Length > 0 ? g.MeasureString(subtitle, subFont).Height : 0f;
+        var titleY = (bounds.Height - titleHeight - subHeight) / 2f;
         g.DrawString(title, titleFont, titleBrush, textLeft, titleY);
         if (subtitle.Length > 0)
-            g.DrawString(subtitle, subFont, subBrush, textLeft + 1, titleY + 22);
+            g.DrawString(subtitle, subFont, subBrush, textLeft + 1, titleY + titleHeight - 2);
         g.Restore(state);
     }
 

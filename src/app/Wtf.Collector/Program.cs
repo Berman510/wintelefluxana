@@ -76,14 +76,14 @@ if (args.Length > 0 && args[0] == "run")
             var (vendor, family, model) = CpuIdentity();
             loop = new CollectorLoop(
                 [new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model))],
-                new CollectorOptions(SensorSource.Lhm, profileOut));
+                new CollectorOptions(SensorSource.Lhm, profileOut, Privileged()));
             break;
         case "hwinfo":
             // HWiNFO updates its table every polling interval (1 s by default); a minute without an
             // update means it is hung or paused, and its values are no longer current.
             loop = new CollectorLoop(
-                [new HwinfoReadingSource(HwinfoBlock.Read, TimeSpan.FromSeconds(60))],
-                new CollectorOptions(SensorSource.Hwinfo, profileOut));
+                [new HwinfoReadingSource(() => HwinfoSharedMemoryReader.Read(), TimeSpan.FromSeconds(60))],
+                new CollectorOptions(SensorSource.Hwinfo, profileOut, Privileged()));
             break;
         default:
             Console.Error.WriteLine($"unknown source '{sourceName}' (lhm or hwinfo)");
@@ -209,6 +209,14 @@ return 0;
 
 // CPU vendor, family and model from CPUID (leaf 0 and 1), extended family and model folded in as the
 // AMD and Intel manuals define them. Used to decide whether LHM's core VID can be trusted.
+// SYSTEM (the Telegraf service), or a token with Administrators enabled: the profile is then written
+// only into an administrators-only folder (ProfileFile).
+static bool Privileged()
+{
+    using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+    return id.IsSystem || (id.Groups?.Any(g => g.Value == "S-1-5-32-544") ?? false);
+}
+
 static (string Vendor, int Family, int Model) CpuIdentity()
 {
     if (!System.Runtime.Intrinsics.X86.X86Base.IsSupported)

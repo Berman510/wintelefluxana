@@ -49,69 +49,70 @@ static class LhmSensors
     }
 }
 
-/// <summary>The LHM library on this PC, opened once for the collector's run. A PC whose hardware cannot
-/// be opened (no sensor drivers, a driver that fails to load) is reported on every gather like any other
-/// source error: the collector keeps running so Telegraf keeps its health signal and the service does
-/// not restart-loop.</summary>
+/// <summary>LHM's hardware session, opened at the first poll and reopened after a failure
+/// (<see cref="Reopener{T}"/>), so a driver or device that is not ready when the service starts is
+/// reported in the health line and retried, not a crash loop.</summary>
 sealed class LhmHardware : IDisposable
 {
-    readonly Computer computer = new()
-    {
-        IsCpuEnabled = true,
-        IsGpuEnabled = true,
-        IsMemoryEnabled = true,
-        IsMotherboardEnabled = true,
-        IsControllerEnabled = true,
-        IsStorageEnabled = true,
-        IsNetworkEnabled = true,
-        IsBatteryEnabled = true,
-        IsPsuEnabled = true,
-        IsPowerMonitorEnabled = true,
-    };
+    readonly Reopener<Computer> session = new(Open, c => c.Close());
 
-    readonly string? openError;
-    readonly bool opened;
-
-    public LhmHardware()
+    static Computer Open()
     {
+        var computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = true,
+            IsMemoryEnabled = true,
+            IsMotherboardEnabled = true,
+            IsControllerEnabled = true,
+            IsStorageEnabled = true,
+            IsNetworkEnabled = true,
+            IsBatteryEnabled = true,
+            IsPsuEnabled = true,
+            IsPowerMonitorEnabled = true,
+        };
         try
         {
             computer.Open();
-            opened = true;
+            return computer;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch
         {
-            openError = "LibreHardwareMonitor: " + ex.Message;
+            computer.Close();
+            throw;
         }
     }
 
     public (IReadOnlyList<SensorReading> Readings, IReadOnlyList<string> Errors) Read()
     {
-        if (openError is not null)
+        var (computer, error) = session.Get();
+        if (computer is null)
         {
-            return ([], [openError]);
+            return ([], ["LHM " + error]);
         }
 
         var readings = new List<SensorReading>();
         var errors = new HashSet<string>(StringComparer.Ordinal);
-        LhmSensors.UpdateSensors(computer, readings, errors);
-        return (readings, errors.ToList());
-    }
-
-    public void Dispose()
-    {
-        if (!opened)
-        {
-            return;
-        }
-
         try
         {
-            computer.Close();
+            LhmSensors.UpdateSensors(computer, readings, errors);   // one hardware item failing is caught there
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Closing a library that only half opened can fail; the process is ending anyway.
+            session.Fail();
+            return ([], [$"LHM failed ({ex.GetType().Name}: {ex.Message}); it is reopened at the next poll."]);
         }
+
+        if (readings.Count == 0 && errors.Count > 0)
+        {
+            // Every hardware item failed (a driver lost across sleep, for one): the session as a whole
+            // is no longer usable, so it is reopened rather than failing the same way at every poll.
+            session.Fail();
+            errors.Add("LHM read nothing; it is reopened at the next poll.");
+        }
+
+        return (readings, errors.ToList());
     }
+
+    public void Dispose() => session.Dispose();
 }

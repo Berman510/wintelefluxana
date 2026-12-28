@@ -721,6 +721,62 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         [IO.File]::WriteAllText("$script:TDir\v2.json", '{"schemaVersion":2,"entries":[]}')
         { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -HostName 'PC' -TransitionMapPath "$script:TDir\v2.json" 6>$null } | Should -Throw '*schema version*'
     }
+    It 'refuses a map whose values would change the queries, or that lists a 1.x reading twice' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
+        function New-Row([hashtable]$Change) {
+            $r = [ordered]@{ sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU (Tctl/Tdie)'; field = 'temp'; factor = 1; offset = 0; component = 'cpu'; sensor = 'cpu'
+                reading = 'cpu_package_temperature'; unit = 'celsius'; tags = [ordered]@{ cpuIndex = '0' }; metricKey = 'x' }
+            foreach ($k in $Change.Keys) { $r[$k] = $Change[$k] }
+            [pscustomobject]$r
+        }
+        function Test-Row([hashtable]$Change) { @(Test-TransitionMap ([pscustomobject]@{ schemaVersion = 1; entries = @(New-Row $Change) | ConvertTo-Json -Depth 5 | ConvertFrom-Json })) }
+        @(Test-TransitionMap (Get-Content -LiteralPath $script:RefMap -Raw | ConvertFrom-Json)).Count | Should -Be 0
+        Test-Row @{} | Should -BeNullOrEmpty
+        Test-Row @{ tags = [ordered]@{ 'cpuIndex" = ''0'' OR "x' = '0' } } | Should -Match 'not a plain name'
+        Test-Row @{ tags = [ordered]@{ host = 'other' } } | Should -Match 'reserved'
+        Test-Row @{ tags = [ordered]@{ cpuIndex = '' } } | Should -Match 'no text value'
+        Test-Row @{ field = 'temp" FROM x' } | Should -Match 'not a 1.x field'
+        Test-Row @{ unit = 'kelvin' } | Should -Match 'unit'
+        Test-Row @{ component = 'toaster' } | Should -Match 'component'
+        Test-Row @{ factor = 'NaN' } | Should -Match 'factor is not a finite number'
+        Test-Row @{ sensor = '' } | Should -Match 'sensor is missing'
+        Test-Row @{ readingName = "a`nb" } | Should -Match 'control characters'
+        Test-Row @{ tags = [ordered]@{ "cpuIndex`n" = '0' } } | Should -Match 'not a plain name'   # $ would match before a final line break
+        # InfluxDB tags are case-sensitive: names that differ only by case are two readings, not one listed twice.
+        $cased = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{ readingName = 'cpu (tctl/tdie)' })) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        @(Test-TransitionMap $cased) | Should -BeNullOrEmpty
+        $twice = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{})) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        @(Test-TransitionMap $twice) | Should -Match 'listed twice'
+        [IO.File]::WriteAllText("$script:TDir\bad.json", ([ordered]@{ schemaVersion = 1; entries = @(New-Row @{ unit = 'kelvin' }) } | ConvertTo-Json -Depth 6))
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -HostName 'PC' -TransitionMapPath "$script:TDir\bad.json" 6>$null } | Should -Throw '*cannot be used*unit*'
+    }
+    It 'constrains every 2.0 identity tag, and reads a 2.0 series two 1.x names map to once' {
+        $qs = @($script:TPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
+        $qs.Count | Should -BeGreaterThan 0
+        foreach ($q in $qs) {
+            $subs = @([regex]::Matches($q, 'FROM "wtf_sensor" WHERE [^)]*') | ForEach-Object Value)
+            $subs.Count | Should -BeGreaterThan 0 -Because $q
+            foreach ($sub in $subs) {
+                $sub | Should -Match '"component" = ''[a-z]+'' AND "sensor" = ' -Because $sub
+                $sub | Should -Match ' AND "unit" = ''[a-z_]+''' -Because $sub
+            }
+        }
+        # A renamed 1.x reading: two 1.x rows, one 2.0 series. Both 1.x names are read, the 2.0 series once.
+        $a = [ordered]@{ sensorName = 'System: Test Board'; readingName = 'Vcore'; field = 'volt'; factor = 1; offset = 0; component = 'board'; sensor = 'board'
+            reading = 'board_vcore_voltage'; unit = 'volt'; tags = [ordered]@{}; metricKey = 'x' }
+        $b = [ordered]@{} + $a; $b.readingName = 'Vcore Voltage'
+        $rows = @([pscustomobject]$a, [pscustomobject]$b) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+        $sel = [pscustomobject]@{ Rx = '^System: '; Influx = '"sensorName" =~ /^System: /' }
+        $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
+        ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 1
+        ([regex]::Matches($q, 'FROM "hwinfo"')).Count | Should -Be 2
+        # Two 2.0 series that differ only by case are two series: both are read.
+        $c = [ordered]@{} + $a; $c.readingName = 'VCORE'; $c.tags = [ordered]@{ rail = 'Core' }
+        $d = [ordered]@{} + $a; $d.readingName = 'vcore'; $d.tags = [ordered]@{ rail = 'core' }
+        $rows = @([pscustomobject]$c, [pscustomobject]$d) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+        $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
+        ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 2
+    }
     It 'names queries past Z as AA, AB (a panel with a query per core)' {
         Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
         @(0, 25, 26, 27, 51, 52) | ForEach-Object { Get-RefId $_ } | Should -Be @('A', 'Z', 'AA', 'AB', 'AZ', 'BA')

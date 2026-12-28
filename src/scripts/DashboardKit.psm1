@@ -95,6 +95,47 @@ function ConvertTo-InfluxText([string]$s) { "'" + $s.Replace('\', '\\').Replace(
 # G17, not R: R's digits differ by runtime (PowerShell 5.1 writes 17 significant digits, PowerShell 7 the shortest
 # round-trip), so one map would generate different query text per shell. G17 is identical in both.
 function ConvertTo-InfluxNumber([double]$n) { $n.ToString('G17', [Globalization.CultureInfo]::InvariantCulture) }
+function Test-TransitionMap($Map) {
+    <#
+    Why a transition map (Wtf.Collector map-profile, or a hand-edited copy) cannot be used, one message per
+    problem; none means usable. Every value ends up in a query: names and tag values as quoted InfluxQL strings,
+    tag keys as identifiers (so only letters, digits and _), numbers as numbers. A 1.x reading listed twice would
+    be counted twice in one panel.
+    #>
+    $fields = @('none', 'temp', 'volt', 'fan', 'current', 'power', 'clock', 'usage', 'other')
+    $components = @('cpu', 'gpu', 'board', 'memory', 'dimm', 'drive', 'system', 'network', 'addon', 'psu', 'battery', 'other')
+    $units = @('none', 'celsius', 'volt', 'ampere', 'watt', 'rpm', 'mhz', 'percent', 'bytes', 'bytes_per_second', 'ms', 's', 'fps', 'count')
+    $reserved = @('component', 'sensor', 'reading', 'unit', 'source', 'host', 'hwinfoReading', 'time')
+    if ($null -eq $Map -or -not $Map.PSObject.Properties['entries']) { return 'it has no entries list' }
+    $seen = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal); $i = 0   # tags are case-sensitive in InfluxDB
+    foreach ($e in @($Map.entries)) {
+        $at = "entry $i"; $i++
+        foreach ($k in 'sensorName', 'readingName', 'sensor', 'reading') {
+            if (-not ($e.$k -is [string]) -or $e.$k.Trim() -eq '' -or $e.$k -match '[\x00-\x1f]') { "$at`: $k is missing, empty or has control characters" }
+        }
+        if ($fields -notcontains $e.field) { "$at`: field '$($e.field)' is not a 1.x field ($($fields -join ', '))" }
+        if ($components -notcontains $e.component) { "$at`: component '$($e.component)' is unknown" }
+        if ($units -notcontains $e.unit) { "$at`: unit '$($e.unit)' is unknown" }
+        foreach ($k in 'factor', 'offset') {
+            $n = $e.$k
+            if (-not ($n -is [double] -or $n -is [int] -or $n -is [long] -or $n -is [decimal]) -or [double]::IsNaN([double]$n) -or [double]::IsInfinity([double]$n)) { "$at`: $k is not a finite number" }
+        }
+        if ($null -ne $e.tags) {
+            foreach ($p in $e.tags.PSObject.Properties) {
+                if ($p.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_]{0,63}\z') { "$at`: tag key '$($p.Name)' is not a plain name (letters, digits, _)" }
+                elseif ($reserved -contains $p.Name) { "$at`: tag key '$($p.Name)' is reserved" }
+                if (-not ($p.Value -is [string]) -or $p.Value -eq '' -or $p.Value -match '[\x00-\x1f]') { "$at`: tag '$($p.Name)' has no text value" }
+            }
+        }
+        $key = "$($e.sensorName)`n$($e.readingName)`n$($e.field)"
+        if ($seen.ContainsKey($key)) { "$at`: the 1.x reading '$($e.sensorName)' / '$($e.readingName)' ($($e.field)) is listed twice (also $($seen[$key]))" } else { $seen[$key] = $at }
+    }
+}
+function Get-TransitionIdentity($row) {
+    <# The 2.0 series a map row reads (component, sensor, reading, unit, tags): two rows with one identity read the same series. #>
+    $keys = @(if ($row.tags) { $row.tags.PSObject.Properties.Name | Sort-Object })
+    (@($row.component, $row.sensor, $row.reading, $row.unit) + @($keys | ForEach-Object { "$_=$($row.tags.$_)" })) -join "`n"
+}
 function Get-TransitionRow($sel, [string]$rnRegex, [string]$field) {
     <# The PC's 1.x readings a selector and reading regex match, with their 2.0 identity (rows with no unit conversion left out). #>
     @($script:Ctx.Transition | Where-Object { $_.sensorName -match $sel.Rx -and $_.readingName -match $rnRegex -and $_.field -eq $field -and [double]$_.factor -ne 0 })
@@ -105,7 +146,10 @@ function Get-TransitionSubquery($row, [string]$field, $sel) {
     $v = '"value"'
     if ([double]$row.offset -ne 0) { $v = '("value" - ' + (ConvertTo-InfluxNumber $row.offset) + ')' }
     if ([double]$row.factor -ne 1) { $v += ' / ' + (ConvertTo-InfluxNumber $row.factor) }
-    $w = @(('"sensor" = ' + (ConvertTo-InfluxText $row.sensor)), ('"reading" = ' + (ConvertTo-InfluxText $row.reading)))
+    # Every identity tag is constrained (docs/data-model.md): another series that shares sensor and reading
+    # (another component or unit) cannot be blended in.
+    $w = @(('"component" = ' + (ConvertTo-InfluxText $row.component)), ('"sensor" = ' + (ConvertTo-InfluxText $row.sensor)),
+        ('"reading" = ' + (ConvertTo-InfluxText $row.reading)), ('"unit" = ' + (ConvertTo-InfluxText $row.unit)))
     $keys = @(if ($row.tags) { $row.tags.PSObject.Properties.Name | Sort-Object })
     foreach ($k in $keys) { $w += ('"' + $k + '" = ' + (ConvertTo-InfluxText $row.tags.$k)) }
     # The GPU picked in the dropdown (in transition mode its value is the GPU's index, the n of 1.x "GPU [#n]").
@@ -117,7 +161,15 @@ function Get-TransitionSubquery($row, [string]$field, $sel) {
         ' AND "readingName" = ' + (ConvertTo-InfluxText $row.readingName) + ')'
 }
 function New-TransitionQuery([string]$agg, [string]$field, $sel, [object[]]$rows, [string]$alias, [switch]$Series) {
-    $from = @($rows | ForEach-Object { Get-TransitionSubquery $_ $field $sel }) -join ', '
+    # Two 1.x names for one 2.0 series (a reading HWiNFO renamed between versions): its subquery is read once,
+    # or a sum or mean would count it twice.
+    $read = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)   # case-sensitive, as InfluxDB tags are
+    $from = @($rows | ForEach-Object {
+            $two, $one = Get-TransitionSubquery $_ $field $sel
+            $id = Get-TransitionIdentity $_
+            if ($read.Add($id)) { $two }
+            $one
+        }) -join ', '
     $query = "SELECT $agg(""v"") FROM $from WHERE `$timeFilter"
     if ($Series) { $query += ' GROUP BY time($__interval) fill(null)' }
     $q = Q $query $alias
@@ -325,5 +377,5 @@ function New-PcDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

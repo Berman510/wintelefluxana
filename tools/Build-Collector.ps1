@@ -64,12 +64,9 @@ if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Force
 [void][IO.Directory]::CreateDirectory($pkg)
 
 Write-Host "Publishing Wtf.Collector $version ($commit), win-x64 self-contained..."
-# The solution's lock files track the package graph without a runtime identifier, and locked mode
-# rejects the RID a self-contained publish needs (NU1004). This restore writes its own lock file
-# into the stage folder, leaving the repository's lock files untouched; the csproj pins every
-# package exactly, and pinning + signing the runtime packs for shipping is the MSI phase's job.
-$restoreLock = Join-Path $stage 'restore\packages.lock.json'
-& dotnet restore (Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj') -r win-x64 "--lock-file-path=$restoreLock"
+# Locked: the lock files pin the win-x64 graph a self-contained publish needs (RuntimeIdentifiers in
+# Wtf.Core and Wtf.Collector), so nothing is resolved that the repository has not recorded.
+& dotnet restore (Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj') --locked-mode
 if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed (exit $LASTEXITCODE)" }
 & dotnet publish (Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj') -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit"
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }

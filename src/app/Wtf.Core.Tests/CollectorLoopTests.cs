@@ -45,7 +45,7 @@ public class CollectorLoopTests
         Assert.Equal(2 * withValue, lines.Count(l => l.StartsWith("wtf_sensor,", StringComparison.Ordinal)));
         Assert.All(lines, l => Assert.EndsWith(" 1765000000000000000", l, StringComparison.Ordinal));
         Assert.DoesNotContain('\r', output);
-        Assert.Contains($"wtf_collector_health,source=lhm readings={ReferenceData.Lhm.Count}i,errors=0i,poll_ms=", output, StringComparison.Ordinal);
+        Assert.Contains($"wtf_collector_health,source=lhm readings={ReferenceData.Lhm.Count}i,written={withValue}i,errors=0i,poll_ms=", output, StringComparison.Ordinal);
         Assert.Equal("", error);
     }
 
@@ -65,7 +65,7 @@ public class CollectorLoopTests
 
         Assert.Single(error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("hwinfo: InvalidOperationException: shared memory is gone", error, StringComparison.Ordinal);
-        Assert.Contains("wtf_collector_health,source=hwinfo readings=0i,errors=1i", output, StringComparison.Ordinal);
+        Assert.Contains("wtf_collector_health,source=hwinfo readings=0i,written=0i,errors=1i", output, StringComparison.Ordinal);
         Assert.Contains("source=lhm", output, StringComparison.Ordinal);
     }
 
@@ -127,12 +127,134 @@ public class CollectorLoopTests
                 Assert.Equal(ReferenceData.Lhm.Count - 1, doc.RootElement.GetProperty("readings").GetArrayLength());
             }
 
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Single(Directory.GetFiles(dir.FullName));      // no temporary file left
             Assert.Equal("", error.ToString());
         }
         finally
         {
             dir.Delete(recursive: true);
         }
+    }
+}
+
+/// <summary>A profile that cannot be written is reported, the data still written, and the write tried
+/// again at the next gather.</summary>
+public class CollectorProfileFailureTests
+{
+    [Fact]
+    public void A_profile_the_collector_may_not_write_is_reported_and_retried()
+    {
+        var dir = Directory.CreateTempSubdirectory("wtf-profile-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "later", "profile-2.json");   // its folder does not exist yet
+            var loop = new CollectorLoop([new LhmReadingSource(() => (ReferenceData.Lhm, []))],
+                new CollectorOptions(SensorSource.Lhm, ProfilePath: path), () => DateTimeOffset.FromUnixTimeSeconds(1_765_000_000));
+            var output = new StringWriter();
+            var error = new StringWriter();
+            loop.Gather(output, error);
+            Assert.Contains("wtf_sensor,", output.ToString(), StringComparison.Ordinal);       // the data is still written
+            Assert.Contains("profile: not written:", error.ToString(), StringComparison.Ordinal);
+            Assert.False(File.Exists(path));
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            loop.Gather(output, error);                                                         // same readings: tried again
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_relative_profile_path_is_refused_without_ending_the_run()
+    {
+        var loop = new CollectorLoop([new LhmReadingSource(() => (ReferenceData.Lhm, []))],
+            new CollectorOptions(SensorSource.Lhm, ProfilePath: "relative.json"), () => DateTimeOffset.FromUnixTimeSeconds(1_765_000_000));
+        var output = new StringWriter();
+        var error = new StringWriter();
+        loop.Gather(output, error);
+        Assert.Contains("wtf_sensor,", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("profile: not written:", error.ToString(), StringComparison.Ordinal);
+    }
+}
+
+/// <summary>Readings the collector cannot write: refused one by one, counted in the health line,
+/// left out of the profile, and never the end of the run.</summary>
+public class CollectorRefusalTests
+{
+    sealed class FixedSource(IReadOnlyList<CanonicalReading> readings) : IReadingSource
+    {
+        public SensorSource Source => SensorSource.Lhm;
+
+        public SourcePoll Poll() => new(readings, []);
+    }
+
+    static CanonicalReading Reading(string reading, double? value, Dictionary<string, string?>? tags = null) =>
+        new(ComponentKind.Cpu, "cpu", reading, CanonicalUnit.Celsius, SensorSource.Lhm, value, "CPU", reading, tags ?? []);
+
+    [Fact]
+    public void A_reading_whose_tags_cannot_be_written_is_refused_even_without_a_value()
+    {
+        var dir = Directory.CreateTempSubdirectory("wtf-refuse-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "profile-2.json");
+            var readings = new[]
+            {
+                Reading("cpu_good_temperature", 40),
+                Reading("cpu_broken_temperature", null, new() { ["rail"] = "a\nb" }),        // no value now, a line break in a tag
+                Reading("cpu_reserved_temperature", null, new() { ["host"] = "other" }),     // no value now, a reserved tag
+            };
+            var loop = new CollectorLoop([new FixedSource(readings)], new CollectorOptions(SensorSource.Lhm, ProfilePath: path),
+                () => DateTimeOffset.FromUnixTimeSeconds(1_765_000_000));
+            var output = new StringWriter();
+            var error = new StringWriter();
+
+            loop.Gather(output, error);   // must not throw: a mapper defect is reported, not a crash loop
+
+            Assert.Contains("written=1i,errors=2i,", output.ToString(), StringComparison.Ordinal);
+            Assert.Contains("cannot carry", error.ToString(), StringComparison.Ordinal);
+            Assert.Contains("reserved tag", error.ToString(), StringComparison.Ordinal);
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var listed = doc.RootElement.GetProperty("readings");
+            Assert.Equal(1, listed.GetArrayLength());
+            Assert.Contains("cpu_good_temperature", listed[0].GetProperty("metricKey").GetString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+}
+
+public class ErrorReporterTests
+{
+    [Fact]
+    public void A_persisting_error_is_written_once_an_hour_with_its_numbers_masked()
+    {
+        var r = new ErrorReporter { Now = DateTimeOffset.FromUnixTimeSeconds(1_765_000_000) };
+        var e = new StringWriter();
+        Assert.True(r.Report(e, "hwinfo: not updated for 61 s"));
+        Assert.False(r.Report(e, "hwinfo: not updated for 62 s"));        // the same message with another number
+        r.Now += TimeSpan.FromMinutes(59);
+        Assert.False(r.Report(e, "hwinfo: not updated for 63 s"));
+        r.Now += TimeSpan.FromMinutes(2);
+        Assert.True(r.Report(e, "hwinfo: not updated for 64 s"));         // still failing an hour later: said again
+        Assert.Equal(2, e.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void Distinct_messages_are_remembered_up_to_a_bound()
+    {
+        var r = new ErrorReporter();
+        var e = new StringWriter();
+        for (var i = 0; i < ErrorReporter.Capacity * 4; i++)
+        {
+            r.Report(e, "error " + new string((char)('a' + (i % 26)), 1 + (i / 26)));
+        }
+
+        Assert.Equal(ErrorReporter.Capacity, r.Count);
     }
 }
