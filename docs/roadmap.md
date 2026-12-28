@@ -271,13 +271,25 @@ weekly Security workflow.
    compiled-app decision (2026-12-14) makes option (a) the expected path: the collector is the app's
    core, written in the app's language (C# on .NET 10, proposed) and hosting LHM as a library; phase 1
    confirms it.
-   Under way (2026-12-15): `Wtf.Collector run` is the collector on LHM, a Telegraf `execd` input
-   writing `wtf_sensor` and its own health, and the PC's 2.0 profile ([data model](data-model.md#the-collector));
+   Under way (2026-12-15): `Wtf.Collector run` is the collector on LHM and on HWiNFO's shared memory,
+   a Telegraf `execd` input writing `wtf_sensor` and its own health, and the PC's 2.0 profile
+   ([data model](data-model.md#the-collector));
    checked under the pinned Telegraf on the reference machine. One source per PC (decided
    2026-12-15): the wizard offers LHM (the default) or HWiNFO, not both. The HWiNFO source reads its
-   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. Next: the install
-   (Telegraf config, the install transaction, signing), then the transition dashboards on the 2.0
-   profile.
+   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. The install is
+   wired the same day: `-SensorSource lhm|hwinfo` with `-CollectorDir` installs the collector
+   package — a self-contained build with a per-file SHA-256 manifest the installer verifies before
+   touching anything — in the normal transaction, replacing the 1.x plugin; the manifest records the
+   source, so a plain `-Upgrade` keeps it
+   ([installation](installation.md#20-pre-release-the-collector)). CI builds the package on every
+   code run, and the elevated lifecycle run drives the 1.x to 2.0 upgrade end to end. The installer
+   accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
+   `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
+   release is pinned or signed, `-AllowUntrustedCollector` installs development builds
+   ([security](security.md#the-20-collector-package)). Remaining in this phase: signing the collector
+   in CI (then pinning or trusting its builds), the tray's collector health and the wizard's source
+   choice.
+   Next: the first install on a real PC without 1.x.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
