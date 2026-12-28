@@ -98,6 +98,7 @@ jobs:
           if ($env:RUN_ID -eq '0') { .\tools\Publish-Release.ps1 @o -FromMergedPullRequest }
           else { .\tools\Publish-Release.ps1 @o -CiRunId ([long]$env:RUN_ID) }
           if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       # Artifacts live as long as the repository keeps them, so an approval must come before that (docs/development.md).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.prepare.outputs.action != 'skip'
@@ -184,6 +185,7 @@ jobs:
           if ($env:MSI -ne 'none') { $o.MsiDir = 'in\msi'; $o.MsiSha256 = $env:MSI_SHA256 }
           .\tools\Publish-Release.ps1 @o
           if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       - name: Build provenance for the published files
         # Signed statement that these exact bytes came from this workflow, this commit and this repository:
         # gh attestation verify <file> --repo <owner>/wintelefluxana (docs/security.md). The files were
