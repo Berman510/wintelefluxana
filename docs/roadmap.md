@@ -30,6 +30,8 @@ release instead of a hand-kept copy (first published with 1.13.0).
    - It takes over an install made with `get.ps1` or the ZIP, never leaving two copies; both stay supported.
    - Signing needs the owner's approval, once for the scripts and once for the MSI, so the build tools never
      run next to the signing identity. The whole release waits for it and no longer publishes by itself on merge.
+   - The release workflow for this is in place ([how](development.md#the-signed-package)); the signing pilot
+     comes before the first release that uses it.
    - The docs do not promise the absence of SmartScreen warnings: a new download has to earn reputation.
    - Built with WiX Toolset 7 (its licence is accepted; its fee does not apply to this project).
    - The MSI owns only its own folder, `C:\Program Files\wintelefluxana-setup`; the PowerShell installer

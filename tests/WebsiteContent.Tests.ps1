@@ -275,7 +275,10 @@ Describe 'Website content in the release' {
     }
     It 'publishes, uploads for comparison and attests the website assets' {
         $pub = [IO.File]::ReadAllText((Join-Path $repo 'tools\Publish-Release.ps1'))
-        foreach ($n in 'website-content-$version.zip', 'website-content-$version.zip.sha256', 'website-content-$version.manifest.json') { $pub | Should -Match ([regex]::Escape("""$n""")) }
+        # What it uploads and compares is one list, for every version (Get-ReleaseAssetName).
+        $pub | Should -Match ([regex]::Escape('$names = @(Get-ReleaseAssetName $version -WithoutMsi)'))
+        $pub | Should -Match ([regex]::Escape('foreach ($n in $names) { $local[$n] ='))
+        foreach ($v in '1.13.2', '1.14.0') { foreach ($n in "website-content-$v.zip", "website-content-$v.zip.sha256", "website-content-$v.manifest.json") { @(Get-ReleaseAssetName $v -WithoutMsi) | Should -Contain $n } }
         $pub | Should -Match '-WebsiteZipHash \$webHash'
         $rel = [IO.File]::ReadAllText((Join-Path $repo '.github\workflows\release.yml'))
         $rel | Should -Match 'dist/website-content-\*\.zip\r?\n'

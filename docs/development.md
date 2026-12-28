@@ -118,7 +118,8 @@ with the version in a comment. To update one, take the new tag's commit:
 
 ## The Windows Installer package
 
-**No release has it yet.** CI builds it unsigned, to test it; signing and publishing are not done.
+**No release has it yet.** CI builds it unsigned, to test it. Releases from 1.14.0 on
+have it, signed ([how](#the-signed-package)).
 
 It is per machine and x64, and thin: it puts the release's files (the ZIP's list, byte for byte) and
 `msi/scripts` in `C:\Program Files\wintelefluxana-setup`, records itself in
@@ -159,8 +160,8 @@ New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-$v -Destination ou
 ```
 
 The result is `wintelefluxana-<version>-unsigned.msi`, its `.sha256`, and `.payload.sha256` with the
-hash of every file in it. The package holds the payload folder as it is, so signed scripts go in by
-signing them there before `Build-Msi.ps1`.
+hash of every file in it. The package holds the payload folder as it is, so a release puts the signed
+scripts there before `Build-Msi.ps1`.
 
 A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
 `msi/wintelefluxana.wixproj`, then write the lock file again with
@@ -184,8 +185,10 @@ its changes ship with the next release.
 Changes to Markdown files, screenshots in `docs/images`, `LICENSE` or the wiki workflow alone skip the long CI jobs (reported as
 skipped, so the PR can still merge); the secret scan of the git history always runs.
 
-A merge that bumps VERSION is released automatically by `.github/workflows/release.yml`, which
-runs `tools/Publish-Release.ps1`:
+A merge that bumps VERSION is released by `.github/workflows/release.yml`, which runs
+`tools/Publish-Release.ps1`: its `prepare` job steps 1 to 4, its `publish` job steps 5 to 7. Before
+1.14.0 that takes minutes and needs nobody. From 1.14.0 on the release has the signed Windows Installer
+package too, and [waits between the two for its signatures](#the-signed-package).
 
 1. **Trust.** One of two kinds of CI run, with every required job green, from
    `.github/workflows/ci.yml` of this repository (exactly that file). Required means every job of
@@ -234,7 +237,63 @@ runs `tools/Publish-Release.ps1`:
 7. **Check.** When the release is latest, the README quick start runs against the real download
    URL.
 
-Release runs queue (`queue: max`, up to 100 pending) instead of replacing each other.
+Release runs queue (`queue: max`, up to 100 pending) instead of replacing each other. A release that
+waits for an approval holds that queue: the runs of later merges start when it is done or rejected.
+
+### The signed package
+
+From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. Nothing is
+published until the package is signed and checked. A merge that does not change VERSION asks for no
+approval and starts no signing job, also when an earlier release is still unfinished.
+
+| Job | What it does | Rights |
+|---|---|---|
+| Prepare | Steps 1 to 4 above, and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
+| Sign the scripts | **Approval 1 of 2.** Signs the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
+| Build the package | Checks the signed scripts, builds the package from them, checks it | Reads the code |
+| Sign the package | **Approval 2 of 2.** Signs the `.msi` | The signing identity, nothing else |
+| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>` | Reads the code |
+| Publish | Steps 5 to 7, for all files together | Writes the release |
+
+The middle four are `.github/workflows/signed-msi.yml`. Its two signing jobs check out nothing and run no
+code of this repository: they check that they got exactly the files the job before made, sign them,
+and pass them on. No build tool runs next to the signing identity.
+
+**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the scripts*
+(**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
+package*. The CI run on `master` starts a second Release run for the same commit. It waits its turn,
+finds everything published, signs nothing and changes nothing.
+
+What is checked, by `tools/SignedMsi.psm1`:
+
+- **The scripts:** each is the release's script, byte for byte, plus one signature block at the end. Only
+  the package has signed scripts; the ZIP and `get.ps1` stay unsigned and reproducible.
+- **The signatures:** valid, by this project's certificate profile (its name and its identity in the
+  certificate), and with a timestamp. The certificates live about three days; without a timestamp the
+  signatures would end with them.
+- **The package:** the built one plus a signature, this version's product, and exactly the ZIP's files
+  and `msi/scripts`.
+
+A script must be plain ASCII and end with a new line, or the prepare job stops: a signature on other text
+may not be valid on every PC.
+
+**Waiting.** GitHub fails a job that nobody approved within
+[30 days](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments).
+Nothing is published then. In practice the limit is shorter: the files wait as workflow artifacts, which
+this repository keeps for 14 days (Settings > Actions > General). Approve within that time.
+
+#### Trying the signing without a release
+
+The **Signing pilot** workflow (by hand, on `master` only) sends the scripts of `master` through the
+same signing workflow, with both approvals, and keeps the result as an artifact:
+
+```powershell
+gh workflow run signing-pilot.yml
+```
+
+It cannot publish: no job of it can write to the repository. Its package has the version
+`0.0.<run number>`, lower than every release. It is really signed, so do not pass it on, and install it
+only on a throw-away machine.
 
 ### Recovering a failed release
 
@@ -243,6 +302,24 @@ Everything is safe to repeat: re-run the failed **Release** run, or start it by 
 ```powershell
 gh workflow run Release -f ci_run_id=<CI run id>
 ```
+
+Start it by hand on `master`. A release that signs is started by itself only for the merge that changed
+VERSION; when a later merge has to be released instead (a fix for a failed release), this is how.
+
+| From 1.14.0 on, this failed | Do |
+|---|---|
+| Prepare | Fix the cause, re-run all jobs |
+| You rejected an approval, or it ran out | Nothing was published. Re-run the failed jobs to be asked again. The second run for the same commit asks as well: reject or cancel it if there is to be no release |
+| Sign the scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
+| Build or Verify | Read what it found first. For a passing fault, re-run the failed jobs; otherwise fix it and release the fix |
+| Publish | Re-run the failed jobs. It uses the package signed before, with no approval |
+| "Artifact not found" (more than 14 days later) | Re-run the CI run of that commit, then re-run all jobs of the Release run (within 30 days of its start), or start it by hand |
+
+**A version is signed once.** A package built again for the same version is another package to Windows,
+which refuses it over the first one (error 1638). So every attempt looks for the package an earlier one
+made for this version and commit, in the workflow's artifacts and in the release, checks it again and
+uses it. If a published release has lost its package and no copy is left, the run stops: release a new
+version.
 
 The script picks up where the last attempt stopped:
 
@@ -260,7 +337,8 @@ Check with `gh attestation verify <file> --repo Berman510/wintelefluxana`.
 
 A "stop" means a release does not match its commit. Investigate before deleting anything. Never
 replace the assets of a published release. If a release is really wrong, delete it and its tag
-and re-run: the same version is rebuilt.
+and re-run: the same version is rebuilt. From 1.14.0 on, release a new version instead: PCs may have
+the package already.
 
 `.\tools\Publish-Release.ps1 -CiRunId <id> -Repository Berman510/wintelefluxana -DryRun` shows
 the decision without publishing (it needs `gh` logged in).

@@ -361,10 +361,8 @@ Describe 'Release notes: the package alone does not update the collector' {
         $with.IndexOf('does not install or update the collector') | Should -BeLessThan $with.IndexOf('irm https://')
     }
     It 'says nothing about a package a release does not have' { $without | Should -Not -Match '(?i)\.msi|msiexec|### Windows Installer|does not install or update|Without the package' }
-    It 'links to a part of the guide that exists when a release has the package' {
-        $version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\VERSION')).Trim()
-        if (Test-ReleaseHasMsi $version) { [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\installation.md')) | Should -Match '(?m)^#+ With the Windows Installer package\s*$' }
-        else { Set-ItResult -Skipped -Because "$version has no package yet" }
+    It 'links to a part of the guide that exists' {
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\installation.md')) | Should -Match '(?m)^#+ With the Windows Installer package\s*$'
     }
 }
 
