@@ -8,7 +8,8 @@ function Get-RepoRoot { $script:Repo }
 function Get-TestTelegraf {
     <# Path to a telegraf.exe for tests that run the real binary, or $null (those tests are skipped). #>
     foreach ($c in @($env:WTF_TELEGRAF, (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf\telegraf.exe'), (Join-Path $env:ProgramFiles 'Telegraf\telegraf.exe'))) {
-        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+        # A protected install (the product's normal state) denies a non-elevated run's Test-Path: that is "not here", not a failure.
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { return $c }
     }
     $null
 }
@@ -66,4 +67,32 @@ function Find-Secret {
     @($Text -split "`n" | Where-Object { $l = $_; @($Secrets | Where-Object { $_ -and $l.Contains($_) }).Count })
 }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret
+function New-TestCollectorPackage {
+    <#
+    A collector package shaped like what tools/Build-Collector.ps1 writes, with small stand-in files (no
+    .NET build): Wtf.Collector.exe and lib\Helper.dll, and collector-manifest.json listing both. -Tag
+    changes the bytes, so two packages differ (and so do their manifests' SHA-256). -Entries replaces the
+    manifest's file list (for manifests that must be refused). -ExtraFile (relative path -> text) adds
+    files to the package and its manifest, such as Wtf.Collector.runtimeconfig.json. Returns the folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries, [hashtable]$ExtraFile = @{})
+    [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'lib'))
+    $exe = Join-Path $Dir 'Wtf.Collector.exe'; [IO.File]::WriteAllText($exe, "exe $Tag")
+    $dll = Join-Path $Dir 'lib\Helper.dll'; [IO.File]::WriteAllText($dll, "dll $Tag")
+    if (-not $PSBoundParameters.ContainsKey('Entries')) {
+        $Entries = @(foreach ($f in @(@('Wtf.Collector.exe', $exe), @('lib/Helper.dll', $dll))) {
+            [pscustomobject]@{ path = $f[0]; sha256 = (Get-FileHash -LiteralPath $f[1] -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f[1]).Length }
+        })
+    }
+    foreach ($k in $ExtraFile.Keys) {
+        $f = Join-Path $Dir $k.Replace('/', '\'); [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f)); [IO.File]::WriteAllText($f, [string]$ExtraFile[$k])
+        $Entries = @($Entries) + [pscustomobject]@{ path = $k; sha256 = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f).Length }
+    }
+    $m = [ordered]@{ schemaVersion = 1; name = 'wtf-collector'; version = '1.13.0'; commit = $Tag; executable = 'Wtf.Collector.exe'; files = @($Entries) }
+    [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
+function Get-TestManifestSha256([string]$Dir) { (Get-FileHash -LiteralPath (Join-Path $Dir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() }
+
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, New-TestCollectorPackage, Get-TestManifestSha256

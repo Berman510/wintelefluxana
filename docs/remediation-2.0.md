@@ -47,8 +47,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   .NET 293/293, collector package builds and smoke-tests; locked restore works there.
 - Left: no release pinned and no publisher configured until the CI signing job exists, so every package
   needs `-AllowUntrustedCollector` today; non-program files are covered by the pinned manifest hash only;
-  lifecycle steps added but run only in CI. After #75 merges, #74 `Build-Collector.ps1` restores
-  `--locked-mode` (patch verified on the combined state).
+  lifecycle steps added but run only in CI.
 
 ### WTFA-013 (done, fix/2.0-review d78542a)
 - Classification by LHM HardwareType and HWiNFO sensor names (any board vendor; `System:` memory; Intel Arc
@@ -148,10 +147,9 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   scopes per job only; release builds a CycloneDX SBOM and Sigstore build provenance
   (`actions/attest-build-provenance`); NuGet restored `--locked-mode`; npm `ci --ignore-scripts`.
 - Done: Wtf.Core and Wtf.Collector lock files now include the win-x64 graph (`RuntimeIdentifiers`), so the
-  self-contained collector publish can restore locked (was an unlocked RID restore in
-  `tools/Build-Collector.ps1`, #74). CI app job downloads the pinned, verified Telegraf.
-- Left: #74 `Build-Collector.ps1` to restore `--locked-mode` and publish `--no-restore`; the collector
-  package is not yet built by the release workflow (no attestation/SBOM entry for it, and no Authenticode
+  self-contained collector publish restores `--locked-mode` and publishes `--no-restore`
+  (`tools/Build-Collector.ps1`, #74). CI app job downloads the pinned, verified Telegraf.
+- Left: the collector package is not yet built by the release workflow (no attestation/SBOM entry for it, and no Authenticode
   signing: the approved Azure signing exception has no workflow yet, see WTFA-002); .NET runtime packs come
   from the SDK pinned in global.json, not the lock file.
 
@@ -223,4 +221,3 @@ Left, needing a decision or more work:
 - The transition integration check queried a window ending at the step's own time; on a slow runner it
   cut off the fixture's first minutes. Anchored to the fixture's end (01946bb / 9050224); assertion
   unchanged.
-

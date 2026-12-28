@@ -189,6 +189,19 @@ Describe 'VERSION bump check (pull requests)' {
         @{ case = 'a version already released'; v = '1.2.0'; b = '1.1.0'; tags = @('v1.2.0'); rx = 'already released' }
         @{ case = 'a version below the latest release'; v = '1.2.1'; b = '1.2.0'; tags = @('v1.3.0'); rx = 'latest release v1.3.0' }
     ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags $tags) -join '; ') | Should -Match $rx }
+    It 'accepts the released version master brings into a branch that never releases' {
+        @(Test-VersionBump -Version '1.13.1' -BaseVersion '1.13.0' -Tags 'v1.13.0', 'v1.13.1' -MergedVersion '1.13.1') | Should -BeNullOrEmpty
+    }
+    It 'with a version merged from master, still rejects <case>' -TestCases @(
+        @{ case = 'another released version'; v = '1.13.0'; b = '1.12.0'; m = '1.13.1'; rx = 'already released' }
+        @{ case = 'going back below the branch'; v = '1.13.1'; b = '2.0.0'; m = '1.13.1'; rx = 'not higher than the target' }
+        @{ case = 'an unreleased version below the latest release'; v = '1.12.9'; b = '1.12.0'; m = '1.13.1'; rx = 'latest release' }
+    ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags 'v1.12.0', 'v1.13.0', 'v1.13.1' -MergedVersion $m) -join '; ') | Should -Match $rx }
+    It 'CI allows a merged version only when the target is 2.0-beta' {
+        $ci = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\.github\workflows\ci.yml'))
+        [regex]::Matches($ci, '\$merged = "').Count | Should -Be 1
+        $ci | Should -Match ([regex]::Escape("if (`$env:TARGET -ceq '2.0-beta') { `$merged = "))
+    }
     It 'the repository VERSION file is valid semver' {
         ConvertTo-ReleaseVersion ((Get-Content (Join-Path $PSScriptRoot '..\src\VERSION') -Raw).Trim()) | Should -Not -BeNullOrEmpty
     }

@@ -128,7 +128,9 @@ Pull requests are squash-merged, so each PR is one commit on `master`.
 2.0 work integrates on **`2.0-beta`**: feature branches and fixes for 2.0 open PRs against
 `2.0-beta` rather than `master`, which stays the 1.x release channel until 2.0 ships. Merging to
 `2.0-beta` never triggers a release — `release.yml` runs only for `master` and re-checks through
-the API — and 2.0 work leaves `src/VERSION` alone until it is ready to release.
+the API — and 2.0 work leaves `src/VERSION` alone until it is ready to release. Bring a 1.x release
+into `2.0-beta` with a PR merged by a merge commit, not a squash; the **Version check** accepts
+`master`'s released version there, and only there.
 
 The version is the `src/VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
 should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
