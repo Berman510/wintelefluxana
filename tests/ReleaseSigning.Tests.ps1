@@ -303,6 +303,37 @@ Describe 'Every workflow' {
     }
 }
 
+Describe 'The steps that run a tool of the repository (run as GitHub runs them)' {
+    BeforeDiscovery {
+        # Windows PowerShell steps that call .\tools\...ps1 and go on from its result.
+        $script:ToolSteps = foreach ($n in 'release', 'signed-msi') {
+            $lines = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot "..\.github\workflows\$n.yml"))
+            foreach ($i in 0..($lines.Count - 1)) { if ($lines[$i] -match '^\s*(?:else \{ )?\.\\tools\\([\w-]+)\.ps1') { @{ Workflow = $n; Tool = $Matches[1]; Line = $lines[$i].Trim() } } }
+        }
+    }
+    BeforeAll {
+        function Invoke-ToolStep([string]$Workflow, [string]$Line, [string]$Tool, [string]$Body) {
+            $yaml = ConvertFrom-WorkflowText $script:Text[$Workflow]
+            $run = @($yaml | Where-Object { $_.Path -like '*.run' -and ($_.Value -split "`n") -ccontains $Line })
+            $run | Should -HaveCount 1
+            $d = New-Folder 'toolstep'; [void][IO.Directory]::CreateDirectory("$d\tools")
+            [IO.File]::WriteAllText("$d\tools\$Tool.ps1", $Body, $script:Utf8)
+            # What GitHub puts around the text of a step with "shell: powershell".
+            [IO.File]::WriteAllText("$d\step.ps1", "`$ErrorActionPreference = 'stop'`n$($run[0].Value)`nif ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit `$LASTEXITCODE }", $script:Utf8)
+            $saved = $env:RUN_ID; $env:RUN_ID = $(if ($Line -like 'else*') { '5' } else { '0' })
+            Push-Location $d; $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $o = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$d\step.ps1" 2>&1 | Out-String; [pscustomobject]@{ Code = $LASTEXITCODE; Text = $o } }
+            finally { $ErrorActionPreference = $eap; Pop-Location; $env:RUN_ID = $saved }
+        }
+    }
+    It '<Workflow>: <Tool> that worked is a success, whatever its last git or gh call answered; one that threw is not (<Line>)' -ForEach $script:ToolSteps {
+        $ok = Invoke-ToolStep $Workflow $Line $Tool "& `$env:ComSpec /c exit 1`n'tool done'"      # as git merge-base --is-ancestor: 1 = no
+        $ok.Text | Should -Match 'tool done'; $ok.Code | Should -Be 0 -Because $ok.Text
+        (Invoke-ToolStep $Workflow $Line $Tool "throw 'refused'").Code | Should -Not -Be 0
+        (Invoke-ToolStep $Workflow $Line $Tool 'exit 3').Code | Should -Not -Be 0
+    }
+}
+
 Describe 'The check inside the signing jobs (run as the workflow runs it)' -Skip:(-not $script:HasPwsh) {
     BeforeAll {
         $y = ConvertFrom-WorkflowText $script:Text['signed-msi']

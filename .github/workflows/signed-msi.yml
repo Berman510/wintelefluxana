@@ -146,6 +146,7 @@ jobs:
         run: |
           .\tools\Build-SignedMsi.ps1 -Payload in\payload -PayloadSha256 $env:PAYLOAD -SignedScripts in\scripts -SignedScriptsSha256 $env:SCRIPTS -Version $env:VERSION -HandoffDir handoff
           if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-msi
@@ -263,6 +264,7 @@ jobs:
         run: |
           .\tools\Complete-SignedMsi.ps1 -Payload in\payload -PayloadSha256 $env:PAYLOAD -UnsignedMsi in\unsigned -UnsignedMsiSha256 $env:UNSIGNED -SignedMsi in\signed -SignedMsiSha256 $env:SIGNED -Version $env:VERSION -HandoffDir handoff
           if (-not $?) { exit 1 }
+          exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       # Kept as long as the repository keeps artifacts: a later attempt at the same release uses this package again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
