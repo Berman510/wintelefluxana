@@ -317,6 +317,18 @@ Describe 'Kiosk dashboard' {
         $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "sensorName" =~ /^dGPU \[#0\]: /'
         $sent.dashboard.panels[0].datasource.uid | Should -Be 'ds1'
     }
+    It 'fixes the GPU by its index for a 2.0 case display (Gpu.Sensor is gpu[0])' {
+        New-FakeGrafana @{
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'x'; version = 1 } }
+            'POST /api/dashboards/uid/wintelefluxana-kiosk-pc-1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p'; accessToken = 'tok123'; isEnabled = $true } }
+        }
+        $case = [pscustomobject]@{ uid = 'wintelefluxana-case'; title = 'Case'
+            templating = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'host' }) }
+            panels = @([pscustomobject]@{ datasource = [pscustomobject]@{ uid = '${ds}' }; targets = @([pscustomobject]@{ query = 'WHERE "host" =~ /^$host$/ AND "gpuIndex" = ''${gpu}''' }) }) }
+        $null = Publish-KioskDashboard (New-TestConnection) -CaseDisplay $case -HostName 'PC-1' -Gpu 'gpu[1]' -DatasourceUid 'ds1' -Version '2.0.0'
+        $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
+        $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "gpuIndex" = ''1'''
+    }
     It 'refuses a GPU value that is not a sensor name (such as a whole profile object)' {
         New-FakeGrafana @{}
         $case = [pscustomobject]@{ uid = 'c'; title = 'C'; panels = @() }

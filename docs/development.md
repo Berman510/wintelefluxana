@@ -18,8 +18,8 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Path | What |
 |---|---|
 | `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
-| `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-SensorDashboard` for a 2.0 profile, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
 | `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
 | `src/dependencies.json` | Every pinned third-party download and container image |
@@ -30,7 +30,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
 | `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
-| `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan), kept in git so changes show up in diffs |
+| `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
 
 ## Tests
@@ -64,12 +64,15 @@ After changing a generator, regenerate the examples and review the diff:
 ```powershell
 .\scripts\New-TelegrafConfig.ps1 -ProfilePath examples\hardware-profile.json -OutFile examples\telegraf.conf -InfluxUrl http://192.168.1.50:8086 -InfluxVersion 1 -Database pcmetrics -Username telegraf
 .\scripts\New-Dashboard.ps1 -ProfilePath examples\hardware-profile.json -OutFile examples\dashboard.json -WireView
+.\scripts\New-SensorDashboard.ps1 -ProfilePath examples\sensor-profile-lhm.json -OutFile examples\sensor-dashboard-lhm.json
 ```
 
 `examples/sensor-profile-lhm.json` is the 2.0 hardware profile of the same machine. Its scan is
 `tests/fixtures/scans/lhm-reference-scan.json`, kept in step with the collector by a .NET test
 (`$env:WTF_UPDATE_SENSOR_SCAN = '1'` rewrites it); `tests/SensorProfile.Tests.ps1` keeps the example
 in step with the scan (`$env:WTF_UPDATE_SENSOR_PROFILE = '1'` rewrites it). Review the diff.
+`tests/SensorDashboard.Tests.ps1` checks that `examples/sensor-dashboard-lhm.json` is what the
+generator makes from that profile.
 
 ## CI
 

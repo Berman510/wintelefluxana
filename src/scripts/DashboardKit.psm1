@@ -188,7 +188,8 @@ function Th([string]$s) {
     foreach ($p in $s.Split(',')) { $c, $v = $p.Split(':'); $steps += [ordered]@{ color = $c; value = $(if ([double]$v -eq 0 -and $steps.Count -eq 0) { $null } else { [double]$v }) } }
     [ordered]@{ mode = 'absolute'; steps = $steps }
 }
-function Ov([string]$matcher, [string]$opt, [hashtable]$props) {
+function Ov([string]$matcher, [string]$opt, [Collections.IDictionary]$props) {
+    # An [ordered] table keeps its order; a plain one with several keys is written in an order that can differ per run.
     $pl = @(); foreach ($k in $props.Keys) { $pl += [ordered]@{ id = $k; value = $props[$k] } }
     [ordered]@{ matcher = [ordered]@{ id = $matcher; options = $opt }; properties = $pl }
 }
@@ -360,15 +361,17 @@ function New-ConstantVariable([string]$Name, [string]$Value) {
 # behind a proxy that serves Grafana under a path, such as the Home Assistant add-on).
 $script:PcTag = 'wintelefluxana-pcs'
 function Get-PcDashboardTag { $script:PcTag }
-function Get-PcDashboardUid([Parameter(Mandatory)][string]$HostName) {
-    # One dashboard per PC (several PCs share a Grafana); Grafana uids are at most 40 characters.
+function Get-PcDashboardUid([Parameter(Mandatory)][string]$HostName, [switch]$Sensor) {
+    # One dashboard per PC (several PCs share a Grafana); Grafana uids are at most 40 characters. -Sensor: the PC's 2.0
+    # dashboard (New-SensorDashboard.ps1), with a uid of its own so it never replaces the PC's 1.x dashboard.
     $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-')
-    'wintelefluxana-pc-' + $h.Substring(0, [Math]::Min(22, $h.Length))
+    $prefix = if ($Sensor) { 'wintelefluxana-pc2-' } else { 'wintelefluxana-pc-' }
+    $prefix + $h.Substring(0, [Math]::Min(40 - $prefix.Length, $h.Length))
 }
 function New-PcDashboardLink {
     [ordered]@{ title = 'All PCs'; type = 'dashboards'; tags = @($script:PcTag); asDropdown = $true; includeVars = $false; keepTime = $true
         targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, New-PcDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

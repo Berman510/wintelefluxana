@@ -155,8 +155,8 @@ replaces nothing; bad arguments exit 2 with the usage. Give it its own file, not
 ## The 2.0 hardware profile
 
 The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
-`SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`); the installer does not run this yet. A native
-2.0 dashboard is to be generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
+`SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`); the installer does not run this yet. The
+[2.0 dashboard](#the-20-dashboard) is generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
 readers stay as they are, and each reader refuses the other's file (`Get-ProfileSchemaVersion` tells
 them apart). [`examples/sensor-profile-lhm.json`](../examples/sensor-profile-lhm.json) is the
 reference machine's with LHM.
@@ -208,6 +208,43 @@ no control characters, no reading listed twice (keys compared case-sensitively, 
 tags), and one source. Quotes, slashes and backslashes in names are data and are kept: whatever
 builds a query must quote and escape them. The file holds the source's own sensor names, which with
 HWiNFO can include drive serial numbers, as the 1.x profile does.
+
+`New-TelegrafConfig.ps1` takes either profile. A 2.0 one gives a config that runs the 2.0 collector
+with the profile's source; `-SensorSource` with another source is refused.
+
+## The 2.0 dashboard
+
+`New-SensorDashboard.ps1` makes a PC's dashboard from its 2.0 hardware profile, with the rows of the
+1.x dashboard the PC has readings for. `New-CaseDisplayDashboard.ps1` makes the case display from
+either profile. The installer does not run them for 2.0 yet.
+[`examples/sensor-dashboard-lhm.json`](../examples/sensor-dashboard-lhm.json) is the reference
+machine's with LHM.
+
+```powershell
+.\scripts\New-SensorDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <dashboard.json> -HostName <PC>
+.\scripts\New-CaseDisplayDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <case-display.json>
+```
+
+Its default uid is `wintelefluxana-gaming2`, and `wintelefluxana-pc2-<host>` with `-HostName`, so it
+never replaces a 1.x dashboard. Its queries (`src/scripts/SensorQuery.psm1`) follow these rules:
+
+- Each names one component, one unit and its readings, and filters by the PC. `source` is not used.
+- A line is one reading of one instance: every instance tag the profile knows is in `GROUP BY`. One
+  value for several instances is only ever their highest or lowest, never an average.
+- Names are data: quoted or escaped, and a name with `$` or `[[` in it is written so that Grafana does
+  not fill in a variable.
+- PresentMon readings are selected by component, reading, unit and `process`, not by `sensor`.
+
+What gets a panel:
+
+- A panel is made when at least one of its readings had a value in the scan (`hasValue`). The others
+  of its readings are in its queries, so they appear once they report.
+- Readings none of whose companions had a value get no panel. They are listed by name under **Sensors
+  without a value yet**; scan the hardware again once they report.
+- Every other reading without a panel of its own is in the collapsed row **All other sensors, by part
+  and unit**, under its name in the database.
+- There are no PCIe error panels: LHM has no error counters. With HWiNFO as the source, its counters
+  are in that last row as plain readings.
 
 ## Transition: reading 1.x history
 

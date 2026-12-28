@@ -11,7 +11,10 @@ For each InfluxDB version:
    PCIe recoveries, an annotation and a benchmark result;
 3. runs every query of the generated dashboard (0 errors required; key panels must return data);
 4. runs the scripts that read InfluxDB: Get-IncidentReport.ps1 (expected findings), the benchmark
-   telemetry summary, Add-Annotation.ps1 (write + read back).
+   telemetry summary, Add-Annotation.ps1 (write + read back);
+5. writes three PCs with the 2.0 collector (wtf_sensor) to a second database that never holds the 1.x
+   measurement hwinfo, and checks that every query of their 2.0 dashboards and case displays returns
+   the values of the readings it names, and no others.
 With Grafana (1.x only), the dashboard is imported through the API and its queries are run
 through Grafana's own query endpoint, so Grafana's macro expansion ($timeFilter, $__interval) is
 exercised as well.
@@ -188,6 +191,72 @@ function Get-TransitionConstant([string]$query) {
 }
 function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
 
+# ------------------------------------------------------------------ 2.0 dashboards (a database that never held 1.x data)
+# Three PCs with the 2.0 collector and a database of their own: the reference machine with LibreHardwareMonitor, one with
+# HWiNFO as its source (games, WireView, limits), and one whose device names hold quotes, slashes, regex characters and
+# Grafana variables. Every reading has its own constant value, so an answer says which readings a query really read.
+$sensorDb = 'pcmetrics20'
+$sensorPcs = @(
+    [pscustomobject]@{ Host = 'IT-LHM-PC'; Base = 1000.0; Path = Join-Path $repo 'examples\sensor-profile-lhm.json'; Readings = @() }
+    [pscustomobject]@{ Host = 'IT-HWINFO-PC'; Base = 5000.0; Path = Join-Path $WorkDir 'profile-hwinfo.json'; Readings = @(Get-HwinfoSensorReading) }
+    [pscustomobject]@{ Host = 'IT-NAMES-PC'; Base = 9000.0; Path = Join-Path $WorkDir 'profile-names.json'; Readings = @(Get-HostileSensorReading) }
+)
+foreach ($pc in $sensorPcs) {
+    if ($pc.Readings.Count) { New-SensorFixtureProfile -Path $pc.Path -Readings $pc.Readings -NvidiaSmi $true | Out-Null }
+    else { $pc.Readings = @((Get-Content -LiteralPath $pc.Path -Raw -Encoding UTF8 | ConvertFrom-Json).Readings) }
+    $targets20 = @()
+    foreach ($kind in 'Sensor', 'CaseDisplay') {
+        $file = Join-Path $WorkDir "$($pc.Host)-$kind.json"
+        & (Join-Path $repo "src\scripts\New-${kind}Dashboard.ps1") -ProfilePath $pc.Path -OutFile $file | Out-Null
+        $made = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($kind -eq 'Sensor') { $pc | Add-Member -NotePropertyName Dashboard -NotePropertyValue $made }
+        foreach ($p in @($made.panels) + @($made.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
+            if (-not $p.PSObject.Properties['targets']) { continue }
+            foreach ($t in $p.targets) { $targets20 += [pscustomobject]@{ Panel = "$kind $($p.id) '$($p.title)' $($t.refId)"; Id = $(if ($kind -eq 'Sensor') { $p.id } else { 5000 + $p.id }); Query = $t.query; Format = $t.resultFormat; Alias = $t.alias; Overrides = $p.fieldConfig.overrides } }
+        }
+    }
+    $pc | Add-Member -NotePropertyName Targets -NotePropertyValue $targets20
+    $pc | Add-Member -NotePropertyName Gpus -NotePropertyValue @(@($pc.Readings | ForEach-Object { Get-SensorTag $_ 'gpuIndex' } | Where-Object { $_ } | Select-Object -Unique) + '0' | Select-Object -Unique)
+}
+Write-Host "2.0 dashboards: $(@($sensorPcs | ForEach-Object { $_.Targets }).Count) queries for $($sensorPcs.Count) PCs"
+function New-SensorItFixture([datetime]$End) { foreach ($pc in $sensorPcs) { New-SensorFixtureTelemetry -Readings $pc.Readings -HostName $pc.Host -Base $pc.Base -Minutes 10 -StepSeconds 10 -End $End } }
+function Expand-SensorQuery($Pc, [string]$Query, [string]$Gpu, [long]$FromMs, [long]$ToMs) {
+    # The dashboard variables, as the browser fills them in.
+    $Query.Replace('/^$host$/', "/^$($Pc.Host)$/").Replace('${gpu}', $Gpu).Replace('${__from}', "$FromMs").Replace('${__to}', "$ToMs")
+}
+function Get-SensorExpectation($Pc, [string]$Query, [string]$Gpu) {
+    <#
+    What a query on wtf_sensor must answer: one value per series, from the readings its filters select (null when it is not
+    a query on wtf_sensor). Exact: whether each value can be compared, which arithmetic such as a unit factor prevents.
+    #>
+    $parts = @(Read-SensorQuery $Query)
+    if (-not $parts.Count) { return }
+    $s = $parts[0]
+    $rows = @(for ($i = 0; $i -lt $Pc.Readings.Count; $i++) {
+        $r = $Pc.Readings[$i]
+        if ($r.hasValue -and (Test-SensorQueryMatch $s $r $Gpu)) { [pscustomobject]@{ Series = @($s.GroupBy | ForEach-Object { Get-SensorTag $r $_ }) -join "`n"; Value = $Pc.Base + $i } }
+    })
+    $m = [regex]::Match($Query, '^SELECT (max|min|mean)\("value"\) FROM "wtf_sensor"')
+    [pscustomobject]@{ Exact = $m.Success; Keys = $s.GroupBy
+        Series = @($rows | Group-Object Series | ForEach-Object {
+            $values = $_.Group.Value | Measure-Object -Maximum -Minimum
+            $keep = if ($m.Groups[1].Value -eq 'min') { $values.Minimum } else { $values.Maximum }
+            if ($m.Groups[1].Value -eq 'mean' -and $_.Count -gt 1) { throw "a mean of $($_.Count) readings: $Query" }
+            [double]$keep }) }
+}
+function Compare-SensorAnswer($Want, [object[]]$Got) {
+    <# -Got: per returned series, its values. Returns what is wrong. #>
+    $have = @($Got | ForEach-Object { , @($_ | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) } | Where-Object { $_.Count })
+    if (-not $Want.Series.Count) { if ($have.Count) { return "$($have.Count) series where none was expected" } else { return } }
+    if (-not $have.Count) { return 'no data' }
+    if (-not $Want.Exact) { return }
+    foreach ($values in $have) { $first = $values[0]; if (@($values | Where-Object { -not (Test-Near $_ $first) }).Count) { return "one series holds several readings: $(@($values | Select-Object -Unique -First 3) -join ' ')" } }
+    $a = @($Want.Series | Sort-Object | ForEach-Object { [math]::Round($_, 3) }) -join ' '; $b = @($have | ForEach-Object { [math]::Round($_[0], 3) } | Sort-Object) -join ' '
+    if ($a -ne $b) { "values $b, expected $a" }
+}
+# Panels fed by Telegraf's own inputs and the collector's health line, which must have data as well.
+$mustHaveData20 = @(103, 104, 107, 702, 801, 802, 803, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1101, 1102, 1103, 1104, 5004)
+
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
 foreach ($v in $Versions) {
@@ -306,6 +375,54 @@ foreach ($v in $Versions) {
         }
         Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
         "$n queries, both measurements, only their readings' values; $($allTrans.Count) other queries of the dashboard run"
+    }
+    $sensorDbUp = Test-Step "InfluxDB $v.x: a second database for the 2.0 collector" {
+        if ($v -eq '1') { $null = Invoke-InfluxQL -Url $url -Query "CREATE DATABASE $sensorDb" -Post }
+        elseif ($v -eq '2') {
+            $h = @{ Authorization = "Token $token" }
+            $b = Invoke-RestMethod -Method Post -Uri "$url/api/v2/buckets" -Headers $h -ContentType 'application/json' -Body (@{ name = $sensorDb; orgID = $script:org2.id; retentionRules = @() } | ConvertTo-Json)
+            $null = Invoke-RestMethod -Method Post -Uri "$url/api/v2/dbrps" -Headers $h -ContentType 'application/json' -Body (@{ bucketID = $b.id; orgID = $script:org2.id; database = $sensorDb; retention_policy = 'autogen'; default = $true } | ConvertTo-Json)
+        }
+        $script:conn20 = $conn.PSObject.Copy(); $script:conn20.Database = $sensorDb       # 3.x creates it on the first write
+        $script:end20 = (Get-Date).AddSeconds(-20)
+        $sl = @(New-SensorItFixture -End $script:end20)
+        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $script:conn20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        $names = @((Invoke-WtfQuery -Connection $script:conn20 -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
+        Assert ($names -ccontains 'wtf_sensor') "measurements: $($names -join ', ')"
+        Assert ($names -cnotcontains 'hwinfo') 'the 2.0 database has the 1.x measurement hwinfo'
+        "$($sl.Count) points for $($sensorPcs.Count) PCs, no hwinfo measurement"
+    }
+    $null = Test-Step "InfluxDB $v.x: every 2.0 dashboard query returns its own readings" -If $sensorDbUp -Body {
+        $toMs = ([DateTimeOffset]$script:end20.AddMinutes(1)).ToUnixTimeMilliseconds(); $fromMs = $toMs - 30 * 60000
+        $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
+        $bad = @(); $n = 0; $checked = 0
+        foreach ($pc in $sensorPcs) {
+            $withData = @{}; $shown = @{}
+            foreach ($t in $pc.Targets) {
+                $withData[$t.Id] = [bool]$withData[$t.Id]
+                foreach ($gpu in @(if ($t.Query.Contains('${gpu}')) { $pc.Gpus } else { '0' })) {
+                    $n++
+                    $q = (Expand-SensorQuery $pc $t.Query $gpu $fromMs $toMs).Replace('$timeFilter', $tf).Replace('$__interval', '30s')
+                    try { $r = Invoke-WtfQuery -Connection $script:conn20 -Query $q } catch { $bad += "$($pc.Host) $($t.Panel): $(Get-HttpErrorText $_)"; continue }
+                    $series = @(if ($r.PSObject.Properties['series']) { $r.series })
+                    if ($series.Count) { $withData[$t.Id] = $true }
+                    $want = Get-SensorExpectation $pc $t.Query $gpu
+                    if (-not $want) { continue }
+                    $checked++; if ($want.Series.Count) { $shown[$t.Id] = $true }
+                    $problem = Compare-SensorAnswer $want @($series | ForEach-Object { , @($_.values | ForEach-Object { $_[1] }) })
+                    if ($problem) { $bad += "$($pc.Host) $($t.Panel) GPU ${gpu}: $problem" }
+                    # Legends are made from the tags, so a tag a reading does not have must still be in the answer.
+                    foreach ($s in $series) { foreach ($k in $want.Keys) { if (-not $s.PSObject.Properties['tags'] -or $null -eq $s.tags.PSObject.Properties[$k]) { $bad += "$($pc.Host) $($t.Panel): no tag $k in the answer" } } }
+                }
+            }
+            foreach ($id in $withData.Keys) {
+                if (-not $withData[$id] -and ($mustHaveData20 -contains $id -or $shown[$id])) { $bad += "$($pc.Host): no data in panel $id" }
+                if (-not $withData[$id] -and -not $shown[$id] -and @($pc.Targets | Where-Object { $_.Id -eq $id -and $_.Query -match 'FROM "wtf_sensor"' }).Count) { $bad += "$($pc.Host): panel $id has no reading" }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 5) -join ' | '))
+        "$n queries, $checked of them on wtf_sensor, every value from the readings its panel names"
     }
     $null = Test-Step "InfluxDB $v.x: telemetry coverage panel is exact (partial minutes, gaps, interval)" {
         # A host with one sample every 10 s (the dashboard's collection interval) over 20 min, except a 5-minute gap.
@@ -584,6 +701,49 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         }
         Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
         "$n queries in $($transPanels.Count) panels: one line each, 1.x and 2.0 halves joined"
+    }
+    $null = Test-Step 'Grafana: the 2.0 dashboards import, and every query returns its own readings through Grafana' -If ([bool]$gImported) -Body {
+        $ds20 = 'wtf-it-influx20'
+        $ds = @{ name = 'PC Metrics 2.0'; uid = $ds20; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; jsonData = @{ dbName = $sensorDb; httpMode = 'GET'; version = 'InfluxQL' } }
+        $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/datasources" -Headers $gh -ContentType 'application/json' -Body ($ds | ConvertTo-Json -Depth 4)
+        # Written again: the window of the points from the InfluxDB steps may be minutes old by now.
+        $c20 = $conns['1'].Conn.PSObject.Copy(); $c20.Database = $sensorDb
+        $gEnd = (Get-Date).AddSeconds(-20); $sl = @(New-SensorItFixture -End $gEnd)
+        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $c20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        $fromMs = ([DateTimeOffset]$gEnd.AddMinutes(-25)).ToUnixTimeMilliseconds(); $toMs = ([DateTimeOffset]$gEnd.AddMinutes(1)).ToUnixTimeMilliseconds()
+        $bad = @(); $n = 0; $renamed = 0
+        foreach ($pc in $sensorPcs) {
+            $d = $pc.Dashboard | ConvertTo-Json -Depth 100 | ConvertFrom-Json; $d.uid = "it20-$($pc.Host.ToLowerInvariant())"; $d.title = "IT 2.0 $($pc.Host)"
+            $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/dashboards/db" -Headers $gh -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ dashboard = $d; overwrite = $true } | ConvertTo-Json -Depth 100 -Compress)))
+            Assert ($r.status -eq 'success') "import: $($r | ConvertTo-Json -Compress)"
+            $names = @{}
+            foreach ($t in $pc.Targets) {
+                foreach ($gpu in @(if ($t.Query.Contains('${gpu}')) { $pc.Gpus } else { '0' })) {
+                    $n++
+                    $req = @{ from = "$fromMs"; to = "$toMs"; queries = @(@{ refId = 'A'; datasource = @{ uid = $ds20; type = 'influxdb' }; query = (Expand-SensorQuery $pc $t.Query $gpu $fromMs $toMs); rawQuery = $true
+                                resultFormat = $t.Format; alias = "$($t.Alias)"; intervalMs = 30000; maxDataPoints = 500 }) }
+                    try { $r = (Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))).results.A }
+                    catch { $bad += "$($pc.Host) $($t.Panel): $(Get-HttpErrorText $_)"; continue }
+                    if ($r.PSObject.Properties['error'] -and $r.error) { $bad += "$($pc.Host) $($t.Panel): $($r.error | ConvertTo-Json -Compress -Depth 4)"; continue }
+                    $want = Get-SensorExpectation $pc $t.Query $gpu
+                    if (-not $want) { continue }
+                    $frames = @($r.frames | Where-Object { @($_.schema.fields).Count -gt 1 })
+                    if ($t.Format -eq 'table') { if (-not $frames.Count -and $want.Series.Count) { $bad += "$($pc.Host) $($t.Panel): no data" }; continue }
+                    $problem = Compare-SensorAnswer $want @($frames | ForEach-Object { , @($_.data.values[1]) })
+                    if ($problem) { $bad += "$($pc.Host) $($t.Panel) GPU ${gpu}: $problem" }
+                    foreach ($f in $frames) { $names["$($t.Id)|$($f.schema.name)"] = $true }
+                }
+            }
+            # The friendlier names are given by the name Grafana builds from the tags: a series no override meets keeps its raw name.
+            foreach ($p in @($pc.Targets | Where-Object { $_.Id -in 701, 2001 } | Group-Object Id | ForEach-Object { $_.Group[0] })) {
+                foreach ($o in @($p.Overrides | Where-Object { $_.matcher.id -eq 'byName' -and @($_.properties | Where-Object id -eq 'displayName').Count })) {
+                    $renamed++
+                    if (-not $names.ContainsKey("$($p.Id)|$($o.matcher.options)")) { $bad += "$($pc.Host) panel $($p.Id): no series is called '$($o.matcher.options)'" }
+                }
+            }
+        }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 5) -join ' | '))
+        "$n queries, every value from the readings its panel names; $renamed renamed series found"
     }
     $null = Test-Step 'Grafana: every marker becomes an annotation, spans as regions (as the InfluxDB plugin maps them)' -If $gImported -Body {
         # What the plugin does (grafana-influxdb-datasource, src/response_parser.ts, transformAnnotationResponse): it sends the

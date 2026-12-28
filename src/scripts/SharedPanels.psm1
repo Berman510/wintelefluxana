@@ -1,7 +1,7 @@
 # The panels of the main dashboard that do not depend on the sensor source: collector health, Windows events and
 # annotations, the GPU's PCIe link as nvidia-smi sees it, disk, network, benchmark sessions, legend and help. None
 # queries the hwinfo measurement. -TimeFilter is the WHERE clause of every query (time picker and host).
-# Used by New-Dashboard.ps1. The panel helpers come from DashboardKit.psm1, which the generator imports globally and
+# Used by New-Dashboard.ps1 and New-SensorDashboard.ps1. The panel helpers come from DashboardKit.psm1, which the generator imports globally and
 # initializes first (not imported here: a second import could reset the panels already added).
 
 $script:NoteCoverage = ' Counts only cover time this PC was reporting: check "Telemetry coverage" and the Collector health row before reading 0 as "nothing happened".'
@@ -119,9 +119,13 @@ function Add-EventLogPanel {
 }
 
 function Add-BenchmarkPanel {
-    <# Panel 803: benchmark sessions; -FrameCapture adds the exact FPS and frame-time columns. #>
-    param([Parameter(Mandatory)][string]$TimeFilter, [switch]$FrameCapture)
-    # Benchmark sessions. Sampled FPS comes from HWiNFO in every run. The exact columns are filled only by a
+    <#
+    Panel 803: benchmark sessions; -FrameCapture adds the exact FPS and frame-time columns. -SampledSource: the
+    sentence that says where the sampled values come from (the 2.0 dashboard gives its own).
+    #>
+    param([Parameter(Mandatory)][string]$TimeFilter, [switch]$FrameCapture,
+        [string]$SampledSource = '"sampled" values come from HWiNFO, one per second.')
+    # Benchmark sessions. Sampled FPS comes from the sensors in every run. The exact columns are filled only by a
     # PresentMon capture of every frame, so they are there only where benchmarks capture (-FrameCapture); a run
     # without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
     # size table columns to their content), and long headers wrap. Start and End in the same format.
@@ -142,7 +146,7 @@ function Add-BenchmarkPanel {
     })
     $bmIndex = [ordered]@{}; $i = 0; foreach ($c in $bmCols) { $bmIndex[$(if ($c[1] -eq 'End') { 'Time' } else { $c[1] })] = $i++ }
     $bmSelect = (@($bmCols | Where-Object { $_[0] } | ForEach-Object { """$($_[0])"" AS ""$($_[1])""" })) -join ', '
-    $bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. "sampled" values come from HWiNFO, one per second. ' +
+    $bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. ' + $SampledSource + ' ' +
         $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
           else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
         'Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
@@ -152,8 +156,12 @@ function Add-BenchmarkPanel {
 }
 
 function Add-HelpPanel {
-    <# Panels 1201-1203: legend, how to use, links. -VersionFile picks the docs of that release. #>
-    param([string]$VersionFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'))
+    <#
+    Panels 1201-1203: legend, how to use, links. -VersionFile picks the docs of that release. -SensorGap: why the
+    sensors alone can go missing, as part of the sentence on gaps (the 2.0 dashboard gives its source's reason).
+    #>
+    param([string]$VersionFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION'),
+        [string]$SensorGap = 'HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours)')
     # Docs of the version that generated this dashboard (its release tag), so an older install does not
     # point at instructions for features it lacks; a development checkout links to master.
     $docVer = if (Test-Path -LiteralPath $VersionFile) { "$(Get-Content -LiteralPath $VersionFile -TotalCount 1)".Trim() } else { '' }
@@ -173,7 +181,7 @@ Markers and shaded regions come from the toggles at the top of the dashboard; ho
 | $slate **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |
 | $grey **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |
 
-Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, HWiNFO was closed or its shared memory expired (HWiNFO Free: 12 hours), the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector & pipeline health** row helps distinguish these possibilities.
+Gaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, $SensorGap, the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector & pipeline health** row helps distinguish these possibilities.
 "@
     TextP 1202 'How to use this dashboard' @"
 - **Time range** (top right): every panel, peak and count covers it. Drag across a graph to zoom in.
