@@ -116,6 +116,41 @@ Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned
 (1.40.4), 452 readings per gather, no errors, every line parsed; with HWiNFO, its 459 readings, the
 seven listed twice under one name told apart.
 
+`Wtf.Collector profile --source lhm|hwinfo --out <file> [--seconds 5]` lists the PC's readings once,
+without the collector having run: the installer uses it to decide what a PC gets. It reads the source
+about once a second for `--seconds` (1 to 120; at least twice) and writes every reading seen in any
+poll, in the profile's format with two additions: `"kind": "scan"` at the top (the collector's profile
+has no `kind`), and `hasValue` on each reading, true when any poll gave it a finite value. It leaves
+out what the collector leaves out, by the same code (core VID on AMD Zen 4 and Zen 5 with LHM, a
+second reading under one identity, tags line protocol cannot carry), and writes the file under the
+profile's rules above: an absolute path, and an administrators-only folder when run elevated. It
+exits 0 only when at least one reading was read and the file written; polls that failed are then
+warnings on standard error. Otherwise it exits 1 with one line on standard error and creates or
+replaces nothing; bad arguments exit 2 with the usage. Give it its own file, not the collector's
+`--profile-out`: a running collector rewrites that only when its readings change.
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "scan",
+  "generatedUtc": "2026-12-27T12:00:00.0000000+00:00",
+  "readings": [
+    {
+      "metricKey": "Cpu|cpu|cpu_core_clock|Mhz|coreIndex=0|cpuIndex=0",
+      "component": "cpu",
+      "sensor": "cpu",
+      "reading": "cpu_core_clock",
+      "unit": "mhz",
+      "source": "lhm",
+      "tags": { "coreIndex": "0", "cpuIndex": "0" },
+      "sourceSensorName": "<cpu name>",
+      "sourceReadingName": "Core #1",
+      "hasValue": true
+    }
+  ]
+}
+```
+
 ## Transition: reading 1.x history
 
 After the upgrade, 1.x history stays in `hwinfo`, and the dashboards read it alongside `wtf_sensor`

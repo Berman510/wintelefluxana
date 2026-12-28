@@ -67,34 +67,36 @@ if (args.Length > 0 && args[0] == "run")
         }
     }
 
-    CollectorLoop loop;
-    LhmHardware? lhm = null;
-    switch (sourceName)
+    if (sourceName is not ("lhm" or "hwinfo"))
     {
-        case "lhm":
-            lhm = new LhmHardware();
-            var (vendor, family, model) = CpuIdentity();
-            loop = new CollectorLoop(
-                [new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model))],
-                new CollectorOptions(SensorSource.Lhm, profileOut, Privileged()));
-            break;
-        case "hwinfo":
-            // HWiNFO updates its table every polling interval (1 s by default); a minute without an
-            // update means it is hung or paused, and its values are no longer current.
-            loop = new CollectorLoop(
-                [new HwinfoReadingSource(() => HwinfoSharedMemoryReader.Read(), TimeSpan.FromSeconds(60))],
-                new CollectorOptions(SensorSource.Hwinfo, profileOut, Privileged()));
-            break;
-        default:
-            Console.Error.WriteLine($"unknown source '{sourceName}' (lhm or hwinfo)");
-            return 2;
+        Console.Error.WriteLine($"unknown source '{sourceName}' (lhm or hwinfo)");
+        return 2;
     }
 
-    using var lhmScope = lhm;
+    var kind = sourceName == "lhm" ? SensorSource.Lhm : SensorSource.Hwinfo;
+    var (source, session) = CreateSource(kind);
+    using var sessionScope = session;
+    var loop = new CollectorLoop([source], new CollectorOptions(kind, profileOut, Privileged()));
     var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = false };
     loop.Run(Console.In, stdout, Console.Error);
     stdout.Flush();
     return 0;
+}
+
+// profile: the PC's sensor list, once, before the collector has run (docs/data-model.md), for the
+// installer. It reads the source's sensors for a few seconds and writes one file.
+if (args.Length > 0 && args[0] == "profile")
+{
+    if (ProfileScan.Parse(args[1..]) is not { } request)
+    {
+        Console.Error.WriteLine(ProfileScan.Usage);
+        return ProfileScan.BadArguments;
+    }
+
+    var (source, session) = CreateSource(request.Source);
+    using var sessionScope = session;
+    var scanTime = Stopwatch.StartNew();
+    return ProfileScan.Run(source, request, Privileged(), Console.Out, Console.Error, () => scanTime.Elapsed, Thread.Sleep);
 }
 
 string outPath = Path.Combine(Path.GetTempPath(), "wtfa-lhm-dump.json");
@@ -207,8 +209,21 @@ if (errors.Count > 0)
 
 return 0;
 
-// CPU vendor, family and model from CPUID (leaf 0 and 1), extended family and model folded in as the
-// AMD and Intel manuals define them. Used to decide whether LHM's core VID can be trusted.
+// A source as `run` and `profile` read it, with what to dispose when done (LHM's hardware session).
+static (IReadingSource Source, IDisposable? Session) CreateSource(SensorSource kind)
+{
+    if (kind == SensorSource.Hwinfo)
+    {
+        // HWiNFO updates its table every polling interval (1 s by default); a minute without an
+        // update means it is hung or paused, and its values are no longer current.
+        return (new HwinfoReadingSource(() => HwinfoSharedMemoryReader.Read(), TimeSpan.FromSeconds(60)), null);
+    }
+
+    var lhm = new LhmHardware();
+    var (vendor, family, model) = CpuIdentity();
+    return (new LhmReadingSource(lhm.Read, LhmReadingSource.IsUntrustedVidCpu(vendor, family, model)), lhm);
+}
+
 // SYSTEM (the Telegraf service), or a token with Administrators enabled: the profile is then written
 // only into an administrators-only folder (ProfileFile).
 static bool Privileged()
@@ -217,6 +232,8 @@ static bool Privileged()
     return id.IsSystem || (id.Groups?.Any(g => g.Value == "S-1-5-32-544") ?? false);
 }
 
+// CPU vendor, family and model from CPUID (leaf 0 and 1), extended family and model folded in as the
+// AMD and Intel manuals define them. Used to decide whether LHM's core VID can be trusted.
 static (string Vendor, int Family, int Model) CpuIdentity()
 {
     if (!System.Runtime.Intrinsics.X86.X86Base.IsSupported)

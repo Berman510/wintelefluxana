@@ -5,7 +5,9 @@ using System.Text.Json.Serialization;
 namespace Wtf.Core;
 
 /// <summary>One reading the collector writes for a PC: its 2.0 identity, the source that writes it,
-/// and the source's own names (for people reading the profile, and for troubleshooting).</summary>
+/// and the source's own names (for people reading the profile, and for troubleshooting).
+/// <c>HasValue</c> is set by the one-shot scan only (<see cref="ProfileScan"/>); the collector's
+/// profile leaves it out.</summary>
 public sealed record ProfileReading(
     string MetricKey,
     string Component,
@@ -15,7 +17,8 @@ public sealed record ProfileReading(
     string Source,
     IReadOnlyDictionary<string, string> Tags,
     string SourceSensorName,
-    string SourceReadingName);
+    string SourceReadingName,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasValue = null);
 
 /// <summary>The 2.0 hardware profile of a PC (docs/data-model.md): every reading the collector writes
 /// for it, after the one-source rule. The dashboard generator decides from it which panels and lines a
@@ -55,6 +58,10 @@ public static class CollectorProfile
     public static string ToJson(IReadOnlyList<ProfileReading> readings, DateTimeOffset generated)
     {
         var doc = new { schemaVersion = SchemaVersion, generatedUtc = generated.ToUniversalTime().ToString("O"), readings };
-        return JsonSerializer.Serialize(doc, Json).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+        return Serialize(doc);
     }
+
+    /// <summary>A profile document as JSON with LF line ends: the collector's and the scan's.</summary>
+    internal static string Serialize<T>(T document) =>
+        JsonSerializer.Serialize(document, Json).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
 }
