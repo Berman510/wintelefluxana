@@ -132,6 +132,31 @@ public class EquivalenceTableTests
         Assert.Equal(hw.Component, lhm.Component);
     }
 
+    // HWiNFO (sensor prefix, reading, type) and LHM (sensor type, name) of the same drive quantity. The two
+    // sources identify a drive differently (letter against model), so the name, unit and tags are compared.
+    [Theory]
+    [InlineData("S.M.A.R.T.: ", "Drive Remaining Life", "usage", "Level", "Life", "drive_remaining_life", CanonicalUnit.Percent, null)]
+    [InlineData("S.M.A.R.T.: ", "Drive Available Spare", "usage", "Level", "Available Spare", "drive_available_spare", CanonicalUnit.Percent, null)]
+    [InlineData("S.M.A.R.T.: ", "Total Host Reads", "other", "Data", "Data Read", "drive_host_data_total", CanonicalUnit.Bytes, "read")]
+    [InlineData("S.M.A.R.T.: ", "Total Host Writes", "other", "Data", "Data Written", "drive_host_data_total", CanonicalUnit.Bytes, "write")]
+    public void Both_sources_name_a_drive_quantity_the_same(string hwSensorPrefix, string hwReading, string hwType, string lhmSensorType, string lhmName,
+        string quantity, CanonicalUnit unit, string? op)
+    {
+        var hw = HwinfoMapper.ToCanonical(Assert.Single(ReferenceData.Hwinfo,
+            r => r.SensorName.StartsWith(hwSensorPrefix, StringComparison.Ordinal) && r.ReadingName == hwReading && r.Type == hwType));
+        var lhm = LhmMapper.ToCanonical(Assert.Single(ReferenceData.Lhm,
+            r => r.HardwareType == "Storage" && r.Hardware == "Samsung SSD 980 PRO 2TB" && r.SensorType == lhmSensorType && r.Name == lhmName),
+            ReferenceData.LhmContext);
+
+        Assert.All(new[] { hw, lhm }, r =>
+        {
+            Assert.Equal(ComponentKind.Drive, r.Component);
+            Assert.Equal(quantity, r.Reading);
+            Assert.Equal(unit, r.Unit);
+            Assert.Equal(op, r.Tags.GetValueOrDefault("op"));
+        });
+    }
+
     [Fact]
     public void Lhm_gpu_power_load_is_a_percentage_and_the_watts_are_gpu_package()
     {
