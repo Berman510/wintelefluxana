@@ -579,6 +579,13 @@
   "roadmap": {
     "recent": [
       {
+        "text": "**A signed Windows installer (MSI)** (1.14.0): a normal download from a verified publisher that opens the same setup wizard, with an entry in Windows' installed apps. The package brings the setup files; setup then installs or updates the collector. The one-line install stays ([how to install with it](docs/installation.md#with-the-windows-installer-package)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard"
+        }
+      },
+      {
         "text": "**The tray for every user** (1.13.0): everyone who signs in to the PC can get the tray, with pausing, benchmarks and diagnostics exports for each; actions that need administrator rights still ask ([tray for every user](docs/tray.md#for-every-user)).",
         "source": {
           "file": "docs/roadmap.md",
@@ -608,13 +615,6 @@
       }
     ],
     "next": [
-      {
-        "text": "**A signed Windows installer (MSI)** (planned for 1.14.0): a normal download from a verified publisher that opens the same setup wizard, with an entry in Windows' installed apps. The one-line install stays.",
-        "source": {
-          "file": "docs/roadmap.md",
-          "quote": "**A signed MSI installer** (1.14.0; decided 2026-12-27, brought forward from 2.0)."
-        }
-      },
       {
         "text": "**A documented reset for a forgotten local Grafana `admin` password.**",
         "source": {

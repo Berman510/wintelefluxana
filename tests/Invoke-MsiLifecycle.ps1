@@ -404,7 +404,23 @@ try {
             Assert-State -Package $new -Service Running
             Assert ((Get-CollectorState) -eq $before) 'the collector changed'
         }
-        'exit 3 and 1; package, entry and collector kept'
+        # The entry's own command, as Windows runs it: hidden and, here, elevated already. The menu must not be hidden with it.
+        $note = Join-Path $work 'button-window.txt'
+        [IO.File]::WriteAllText($uninstaller, (@('param([switch]$Interactive, [string]$DataRoot)'
+            '$me = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"; $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"'
+            "[IO.File]::WriteAllText('$note.tmp', `"`$([bool]`$Interactive)|`$(`$up.ProcessId)|`$(`$up.CommandLine)`"); Move-Item '$note.tmp' '$note'; exit 3") -join "`r`n"), (New-Object Text.UTF8Encoding $false))
+        $command = @(Get-InstalledAppsEntry | Where-Object { -not $_.Hidden })[0].UninstallString
+        Assert ($command -match '^"([^"]+)" (.+)$') "UninstallString: $command"
+        $button = Start-Process -FilePath $Matches[1] -ArgumentList $Matches[2] -PassThru; $window = $null
+        try {
+            $until = [DateTime]::UtcNow.AddSeconds(60)
+            while (-not (Test-Path -LiteralPath $note) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
+            Assert (Test-Path -LiteralPath $note) 'the button did not reach the uninstaller'
+            $interactive, $window, $line = (Get-Content -LiteralPath $note -Raw) -split '\|', 3
+            Assert ($interactive -eq 'True' -and $line -match '-InWindow' -and $line -notmatch 'Hidden') "the uninstaller's menu ran in: $line"
+        } finally { foreach ($id in $window, $button.Id) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+        Assert-State -Package $new -Service Running
+        'exit 3 and 1; package, entry and collector kept; the button opens the menu in a window of its own'
     }
     Test-Step 'repair restores changed and missing files and runs no uninstaller' {
         $before = Get-CollectorState

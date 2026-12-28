@@ -118,8 +118,8 @@ with the version in a comment. To update one, take the new tag's commit:
 
 ## The Windows Installer package
 
-**No release has it yet.** CI builds it unsigned, to test it. Releases from 1.14.0 on
-have it, signed ([how](#the-signed-package)).
+CI builds it unsigned, to test it. Releases from 1.14.0 on have it, signed
+([how](#the-signed-package)).
 
 It is per machine and x64, and thin: it puts the release's files (the ZIP's list, byte for byte) and
 `msi/scripts` in `C:\Program Files\wintelefluxana-setup`, records itself in

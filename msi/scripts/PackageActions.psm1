@@ -26,6 +26,21 @@ function Get-WtfSetupLaunch {
     }
 }
 
+function Get-WtfRemovalLaunch {
+    <#
+    How the Uninstall button's work is started: elevated, and always in a window of its own. The button's own window is
+    hidden, and Windows may start the button elevated already, so being elevated does not mean that anyone sees it.
+    #>
+    param([Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string]$SystemDirectory)
+    @{
+        FilePath         = "$SystemDirectory\WindowsPowerShell\v1.0\powershell.exe"
+        WorkingDirectory = $SystemDirectory
+        Verb             = 'RunAs'
+        WindowStyle      = 'Normal'
+        ArgumentList     = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Script`"", '-InWindow')
+    }
+}
+
 function Get-WtfCollectorRecord {
     <#
     Every collector install that removing the package has to consider: the record in the default data folder, and
@@ -168,4 +183,4 @@ function Restore-WtfTraySetupFolder {
     "An earlier setup run did not finish: the tray uses $setup again."
 }
 
-Export-ModuleMember -Function Test-WtfSetupSession, Get-WtfSetupLaunch, Get-WtfCollectorRecord, Get-WtfPackageRemovalPlan, Invoke-WtfCollectorRemoval, Invoke-WtfPackageRemoval, Restore-WtfTraySetupFolder
+Export-ModuleMember -Function Test-WtfSetupSession, Get-WtfSetupLaunch, Get-WtfRemovalLaunch, Get-WtfCollectorRecord, Get-WtfPackageRemovalPlan, Invoke-WtfCollectorRemoval, Invoke-WtfPackageRemoval, Restore-WtfTraySetupFolder
