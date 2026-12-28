@@ -262,6 +262,24 @@ $mustHaveData20 = @(103, 104, 107, 702, 801, 802, 803, 1001, 1002, 1003, 1004, 1
 
 # ------------------------------------------------------------------ per-version servers
 $conns = @{}
+function Write-FixtureLine {
+    <#
+    Loads test data. A busy CI runner can take longer than the 15 s a write gets, so: small batches, and one more try
+    after a timeout only (the same lines again are the same points). Any other error fails at once.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string[]]$Lines)
+    for ($i = 0; $i -lt $Lines.Count; $i += 2000) {
+        $batch = $Lines[$i..([math]::Min($i + 1999, $Lines.Count - 1))]
+        try { Write-WtfPoint -Connection $Connection -Lines $batch }
+        catch {
+            if ("$($_.Exception.Message)" -notmatch 'timed out|timeout') { throw }
+            Write-Host "  A write of $($batch.Count) test lines timed out; trying once more."
+            Start-Sleep -Seconds 5
+            Write-WtfPoint -Connection $Connection -Lines $batch
+        }
+    }
+}
+
 foreach ($v in $Versions) {
     Write-Host ''; Write-Host "InfluxDB $v.x" -ForegroundColor Cyan
     $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"; $data = Join-Path $WorkDir "influx$v"
@@ -325,7 +343,7 @@ foreach ($v in $Versions) {
     $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
     $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
         New-ItFixture 6>$null
-        for ($i = 0; $i -lt $lines.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $lines[$i..([math]::Min($i + 4999, $lines.Count - 1))] }
+        Write-FixtureLine -Connection $conn -Lines $lines
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
         $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]
         Assert ($n -ge 100) "only $n uptime points readable"
@@ -352,7 +370,7 @@ foreach ($v in $Versions) {
         $tEnd = (Get-Date).AddSeconds(-30)
         if ($v -eq '1') { $script:transitionEnd = $tEnd }      # the Grafana step reads this data
         $tl = @(New-TransitionFixture -End $tEnd)
-        for ($i = 0; $i -lt $tl.Count; $i += 5000) { Write-WtfPoint -Connection $conn -Lines $tl[$i..([math]::Min($i + 4999, $tl.Count - 1))] }
+        Write-FixtureLine -Connection $conn -Lines $tl
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $toMs = ([DateTimeOffset]$tEnd.AddMinutes(1)).ToUnixTimeMilliseconds(); $fromMs = $toMs - 25 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
@@ -390,7 +408,7 @@ foreach ($v in $Versions) {
         $script:conn20 = $conn.PSObject.Copy(); $script:conn20.Database = $sensorDb       # 3.x creates it on the first write
         $script:end20 = (Get-Date).AddSeconds(-20)
         $sl = @(New-SensorItFixture -End $script:end20)
-        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $script:conn20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        Write-FixtureLine -Connection $script:conn20 -Lines $sl
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $names = @((Invoke-WtfQuery -Connection $script:conn20 -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
         Assert ($names -ccontains 'wtf_sensor') "measurements: $($names -join ', ')"
@@ -749,7 +767,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # Written again: the window of the points from the InfluxDB steps may be minutes old by now.
         $c20 = $conns['1'].Conn.PSObject.Copy(); $c20.Database = $sensorDb
         $gEnd = (Get-Date).AddSeconds(-20); $sl = @(New-SensorItFixture -End $gEnd)
-        for ($i = 0; $i -lt $sl.Count; $i += 5000) { Write-WtfPoint -Connection $c20 -Lines $sl[$i..([math]::Min($i + 4999, $sl.Count - 1))] }
+        Write-FixtureLine -Connection $c20 -Lines $sl
         $fromMs = ([DateTimeOffset]$gEnd.AddMinutes(-25)).ToUnixTimeMilliseconds(); $toMs = ([DateTimeOffset]$gEnd.AddMinutes(1)).ToUnixTimeMilliseconds()
         $bad = @(); $n = 0; $renamed = 0
         foreach ($pc in $sensorPcs) {
