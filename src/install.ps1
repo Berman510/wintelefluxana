@@ -40,7 +40,8 @@ Modes (see docs/operations.md):
 Exit codes: 0 success (telemetry delivery verified) | 10 installed, delivery NOT verified (no read
 access; check Grafana) | 2 invalid parameters / preflight failed | 3 InfluxDB unreachable or rejected
 the credentials | 4 install failed and was rolled back | 5 install failed and the rollback was
-incomplete (manual action needed) | 6 conflict with an existing installation (nothing changed) | 1 other.
+incomplete (manual action needed) | 6 conflict with an existing installation (nothing changed) |
+7 the installed version is newer than this one (nothing changed) | 1 other.
 
 .EXAMPLE
 .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf
@@ -93,7 +94,7 @@ param(
     [string]$DataDir = (Join-Path $env:ProgramData 'wintelefluxana\telegraf'),
     [string]$TelegrafVersion,                       # default: the version pinned in dependencies.json
     [switch]$AllowUnpinnedTelegraf,                 # allow a -TelegrafVersion that is not pinned (signature still verified)
-    [string]$OutputDir,                             # default: .\output next to this script
+    [string]$OutputDir,                             # default: .\output next to this script (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
@@ -141,7 +142,6 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $Scripts = Join-Path $PSScriptRoot 'scripts'
-if (-not $OutputDir) { $OutputDir = Join-Path $PSScriptRoot 'output' }
 Import-Module (Join-Path $Scripts 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $Scripts 'Influx.psm1') -Force
 Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
@@ -183,6 +183,13 @@ try {
     $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
     $manifest = $null
     try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
+    # A Windows Installer package on this PC that is not this copy, or an install newer than this copy: refused before
+    # anything is asked or changed. Reading modes go on (-WhatIf says that a real run would stop).
+    $package = Get-WtfPackage
+    $conflict = Get-InstallConflict -Package $package -InstalledVersion $(if ($manifest) { "$($manifest.version)" })
+    if ($conflict -and $Plan) { Write-Warning "An install would stop here (exit code $($conflict.Code)): $($conflict.Message)" }
+    elseif ($conflict -and -not $GenerateOnly -and -not $Validate) { Fail $conflict.Code $conflict.Message }
+    elseif ($package.Problem) { Write-Warning "Not treated as an installed package: $($package.Problem)." }
     # What an earlier uninstall kept (-KeepLocalStack, -KeepFrameCapture, history, reports): this install takes it over.
     $keptRecord = $null
     if (-not $manifest) {
@@ -210,6 +217,7 @@ try {
         if ($answers.WhatIfPlan) { $Plan = $true; $answers.Remove('WhatIfPlan') }
         foreach ($k in @($answers.Keys)) { Set-Variable -Name $k -Value $answers[$k]; $PSBoundParameters[$k] = $answers[$k] }
         $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
+        if ($conflict -and -not ($Plan -or $GenerateOnly -or $Validate)) { Fail $conflict.Code $conflict.Message }     # the wizard can turn -GenerateOnly into an install
     }    if ($Upgrade -or $Repair) {
         if (-not $manifest) {
             Fail 2 "No wintelefluxana installation recorded in $ManifestPath. For a first install (or to move an install made before manifests existed, with -MigrateLegacy) pass -InfluxUrl or -Local."
@@ -246,6 +254,17 @@ try {
     if ($TrayAllUsers -and $PSBoundParameters.ContainsKey('TrayAllUsers') -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) { $Tray = [switch]$true }   # the tray for every user is still the tray
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
+    if (-not $OutputDir) {
+        $OutputDir = Get-DefaultOutputDirectory -Package $package -ScriptRoot $PSScriptRoot -DataRoot $DataRoot
+        if ($package.InFolder -and -not $Validate -and -not (Test-WtfElevated)) { Fail 2 "Generated files go to $OutputDir, where only administrators can write: run this elevated, or pass -OutputDir with a folder of yours." }
+    }
+    # Windows Installer owns the package's folder: nothing the engine writes or deletes may be in it, or around it.
+    if ($package.Folder) {
+        $engineDirs = @($InstallDir, $DataRoot) + @('tray', 'setup', 'presentmon', 'influxdb', 'grafana' | ForEach-Object { Join-Path $InstallRoot $_ })
+        $clash = @($engineDirs | Where-Object { Test-PathOverlap $_ $package.Folder }) | Select-Object -First 1
+        if ($clash) { Fail 2 "The installed package's folder ($($package.Folder)) and $clash overlap: choose another -InstallDir or -DataDir." }
+        if (Test-PathWithin -Path ([IO.Path]::GetFullPath($OutputDir)) -Roots @($package.Folder)) { Fail 2 "-OutputDir must not be in the installed package's folder ($($package.Folder))." }
+    }
     # A shared Grafana (remote): each PC gets its own dashboard, built from its own hardware, plus the shared All PCs
     # overview. The shared dashboard of earlier versions (one uid for every PC) moves to this PC's own uid, as does a
     # tray link to it. A local install has its own Grafana and one PC: one dashboard, as before.
@@ -555,7 +574,8 @@ try {
     }
 
     Step 'Hardware profile'
-    # Admin-only when it is in the setup folder the tray runs elevated (Initialize-OutputDirectory); again at the end.
+    # Changeable only by administrators in the setup folder the tray runs elevated, and in the data folder
+    # (Initialize-OutputDirectory); again at the end.
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { throw "Cannot protect ${OutputDir}: $why" }
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
@@ -683,6 +703,9 @@ try {
         # Created admin-only (parents too); an existing folder must already be admin-only, unless the
         # manifest records it as ours (then its ACL is repaired: older versions let it inherit).
         $ours = [bool]($manifest -and $manifest.paths -and "$($manifest.paths.installDir)" -and ([IO.Path]::GetFullPath("$($manifest.paths.installDir)").TrimEnd('\') -ieq [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')))
+        # The folder above it stays readable by Users, as Program Files is: the tray checks it (Initialize-InstallRoot).
+        $why = Initialize-InstallRoot -Path $InstallRoot
+        if ($why) { Fail 4 "Cannot prepare ${InstallRoot}: $why" }
         $why = New-ProtectedInstallDirectory -Path $InstallDir -Repair:$ours
         if ($why) { Fail 4 "$InstallDir can be modified by non-administrators ($why); the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
         Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
@@ -749,14 +772,19 @@ try {
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
-            # The tray runs the installer elevated from its setup folder: always the admin-only <InstallRoot>\setup,
-            # refreshed with this package when it runs from elsewhere (a download, a repository checkout).
-            $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot
-            if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $($transaction.SetupFolder.Directory) (copied from $PSScriptRoot)" }
+            # The tray runs the installer elevated from its setup folder: <InstallRoot>\setup, which only administrators
+            # can change, refreshed with this package when it runs from elsewhere (a download, a repository checkout).
+            # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
+            if ($package.IsPackage) { $setupDir = $package.Folder }
+            else {
+                $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot
+                $setupDir = $transaction.SetupFolder.Directory
+                if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $setupDir (copied from $PSScriptRoot)" }
+            }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
-                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $transaction.SetupFolder.Directory; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
@@ -778,6 +806,14 @@ try {
             $transaction.TrayTaskTouched = $true
             Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
             Ok "Tray prepared for $trayUserName (starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated); status in $StatusDir"
+        }
+
+        if ($package.IsPackage) {
+            # Retired with or without the tray, and only once the tray points at the package: at no point does it name a
+            # folder that is gone. Moved aside now, put back on a rollback, deleted after the commit.
+            $transaction.SetupFolder = Switch-SetupFolderToPackage -PackageFolder $package.Folder -InstallRoot $InstallRoot -DataRoot $DataRoot
+            if ($transaction.SetupFolder.Changed) { Ok "The earlier installer in $($transaction.SetupFolder.Home) is replaced by the package in $($package.Folder)" }
+            elseif ($transaction.SetupFolder.Kept) { Write-Warning "Left alone: $($transaction.SetupFolder.Kept)." }
         }
 
         $tgExe = Join-Path $InstallDir 'telegraf.exe'
@@ -1075,7 +1111,7 @@ try {
     } }
 
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
-    if ($why) { Write-Warning "The generated files in $OutputDir could not be made administrators-only: $why" }
+    if ($why) { Write-Warning "The generated files in $OutputDir could not be protected: $why" }
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
     Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"

@@ -91,7 +91,8 @@ ones, and refuses entries that would land outside the extraction folder. It extr
 - the extracted files are owned by Administrators and checked the same way, one by one.
 
 An earlier copy is replaced only if it is one of ours with no links in it; it is moved aside, not
-deleted, until the new one is in place, and put back if that fails. `install.ps1` runs in Windows
+deleted, until the new one is in place, and put back if that fails. Nothing is downloaded when a
+newer version is installed. `install.ps1` runs in Windows
 PowerShell started by its full path in the Windows folder, not whatever `powershell.exe` comes
 first on PATH. With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
 skips the administrator-only checks.
@@ -111,6 +112,8 @@ the signature.
 
 | Path | Contents | Access |
 |---|---|---|
+| `C:\Program Files\wintelefluxana` | the folders below | Users read; SYSTEM + Administrators change |
+| `C:\Program Files\wintelefluxana\setup` | the installer and its scripts, which the tray runs elevated (only files of a release, no secrets) | Users read; SYSTEM + Administrators change (checked). A file someone added to it stays unreadable to users when an upgrade repairs the folder's permissions |
 | `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin, the PowerShell helpers the service runs | SYSTEM + Administrators only (checked before use) |
 | `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
@@ -123,7 +126,29 @@ the signature.
 | `C:\ProgramData\wintelefluxana\incidents` | incident reports of an installed copy (they name events, programs and serial numbers) | SYSTEM + Administrators only |
 | `%LOCALAPPDATA%\wintelefluxana\exports\` | the tray's copies of diagnostics exports (checked against the export's SHA-256) | the user's (written by the tray, not elevated) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-benchmark.json` | the outcome of the last tray benchmark action (message only), for the tray to show | the user's (written by the elevated script, which refuses links in that folder) |
-| `output\` (next to the scripts) | generated files, no secrets | the user's |
+| `output\` (next to the scripts) | generated files, no secrets | the user's; in the setup folder, Users read and SYSTEM + Administrators change |
+
+The tray is not elevated, and checks its own folder and the setup folder before it starts anything
+elevated from them. It must be able to read them to do that, so both, and the folder above, are
+readable by users. If a user could change one, the tray would refuse it.
+
+### An installer that Windows Installer owns
+
+No release has a Windows Installer package yet; the scripts already know how to run from one.
+A package owns only its own folder and the registry key `HKLM\SOFTWARE\wintelefluxana\Package`
+(`InstallFolder`, `Version`, `ProductCode`). `install.ps1` accepts the folder it runs from as the
+package only if that key names it, the version matches, no part of the path is a link, and only
+SYSTEM, Administrators and TrustedInstaller own or can change it and everything in it (your own
+account does not count, as above). Otherwise it stops with exit code 6. From a package:
+
+- the tray runs the package's folder, and the setup folder is removed once the install succeeded
+  (put back when it fails);
+- nothing is written to or deleted from the package's folder;
+- generated files go to `C:\ProgramData\wintelefluxana\output`, which only administrators can
+  change. Users can read `dashboard.json`, `overview.json` and `case-display.json` there, because
+  importing one by hand is an upload from a browser that is not elevated. `telegraf.conf` (InfluxDB
+  address and user name) and `hardware-profile.json` are for administrators only;
+- a ZIP or `get.ps1` install on that PC is refused before anything is downloaded or changed.
 
 Before the service is started, every file and folder in both `telegraf` folders is checked: owner
 and permissions must leave changes to administrators only, and links are refused, because the

@@ -167,7 +167,7 @@ function Invoke-InstallWizard {
     if ($mode -eq 'remote' -and -not $changing) {
         $gi = Read-TuiMenu -Title 'Grafana dashboard' -Default $(if ($Current.GrafanaUrl) { 0 } else { 1 }) -Options @(
             @{ Label = 'Send it to my Grafana now'; Description = 'a service-account token or a user with the Editor role; checked before anything is installed' },
-            @{ Label = 'I will import output\dashboard.json myself'; Description = 'Dashboards > New > Import' })
+            @{ Label = 'I will import dashboard.json myself'; Description = 'Dashboards > New > Import; the end of the install says where the file is' })
         if ($null -eq $gi) { return $null }
         while ($gi -eq 0) {
             $r.GrafanaUrl = Read-TuiText -Prompt 'Grafana URL' -Default $(if ($r.GrafanaUrl) { $r.GrafanaUrl } elseif ($Current.GrafanaUrl) { $Current.GrafanaUrl } else { 'https://' }) `
@@ -200,7 +200,7 @@ function Invoke-InstallWizard {
             foreach ($p in $problems) { Write-Host "  $p" -ForegroundColor Yellow }
             $again = Read-TuiMenu -Title 'Grafana check failed' -Options @(
                 @{ Label = 'Try again'; Description = 'change the address, the account or the datasource name' },
-                @{ Label = 'I will import output\dashboard.json myself'; Description = 'the install goes on; the end of it says how' })
+                @{ Label = 'I will import dashboard.json myself'; Description = 'the install goes on; the end of it says how' })
             if ($null -eq $again) { return $null }
             if ($again -eq 1) { $r.Remove('GrafanaToken'); $r.Remove('GrafanaCredential'); $r.Remove('GrafanaUrl'); $gi = 1 }
         }

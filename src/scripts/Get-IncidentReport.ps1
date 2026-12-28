@@ -52,14 +52,14 @@ Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
 if ($PSCmdlet.ParameterSetName -eq 'Around') { $Start = $Time.AddMinutes(-$Before); $End = $Time.AddMinutes($After); $focus = $Time } else { $focus = $null }
 if ($End -le $Start) { throw '-End must be after -Start.' }
 if (-not $OutDir) {
-    # Reports of an installed copy go to an admin-only folder: the setup folder's output is readable by every user.
-    $mfDefault = try { Read-WtfManifest } catch { $null }
-    $installRoot = if ($mfDefault -and $mfDefault.paths -and $mfDefault.paths.installRoot) { [IO.Path]::GetFullPath("$($mfDefault.paths.installRoot)").TrimEnd('\') + '\' } else { $null }
-    if ($installRoot -and ([IO.Path]::GetFullPath($PSScriptRoot) + '\').StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase)) {
-        $OutDir = Join-Path "$($mfDefault.paths.dataRoot)" 'incidents'
+    $manifest = try { Read-WtfManifest } catch { $null }
+    $default = Get-DefaultReportDirectory -Package (Get-WtfPackage) -Manifest $manifest -ScriptRoot (Split-Path -Parent $PSScriptRoot)
+    $OutDir = $default.Path
+    if ($default.Protected) {
+        if (-not (Test-WtfElevated)) { throw "Reports go to $OutDir, where only administrators can write: run this from an elevated PowerShell, or pass -OutDir." }
         $why = New-ProtectedInstallDirectory -Path $OutDir
         if ($why) { throw "The reports folder $OutDir is not protected: $why. Pass -OutDir." }
-    } else { $OutDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'output\incidents' }
+    }
 }
 $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token
 

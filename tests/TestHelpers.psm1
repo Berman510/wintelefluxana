@@ -58,6 +58,53 @@ $star
     @(Invoke-TelegrafOnce -Telegraf $Telegraf -ConfigBody $body | Where-Object { $_.name -eq 'gpu_pcie_health' })
 }
 
+function Invoke-AsStandardUser {
+    <#
+    Runs a script block in this process as a standard user would run it: the thread gets a copy of this token with
+    Administrators disabled (used for denials only) and no privileges but bypass-traverse, as UAC gives a program that
+    is not elevated. Real access checks, no account needed. Modules the block uses must be imported before.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    if (-not ('WtfTest.StandardUser' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System; using System.ComponentModel; using System.Runtime.InteropServices; using System.Security.Principal;
+namespace WtfTest {
+    public static class StandardUser {
+        [StructLayout(LayoutKind.Sequential)] struct SidAndAttributes { public IntPtr Sid; public uint Attributes; }
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint disableCount, SidAndAttributes[] disable, uint deleteCount, IntPtr delete, uint restrictCount, IntPtr restrict, out IntPtr result);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attributes, int level, int type, out IntPtr result);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetThreadToken(IntPtr thread, IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool RevertToSelf();
+        static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
+        public static void Begin() {
+            IntPtr process = IntPtr.Zero, restricted = IntPtr.Zero, thread = IntPtr.Zero;
+            var sid = new SecurityIdentifier("S-1-5-32-544"); var bytes = new byte[sid.BinaryLength]; sid.GetBinaryForm(bytes, 0);
+            var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+            try {
+                Check(OpenProcessToken(GetCurrentProcess(), 0x000F01FF, out process));
+                Check(CreateRestrictedToken(process, 1, 1, new[] { new SidAndAttributes { Sid = pin.AddrOfPinnedObject() } }, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted));
+                Check(DuplicateTokenEx(restricted, 0x000F01FF, IntPtr.Zero, 2, 2, out thread));
+                Check(SetThreadToken(IntPtr.Zero, thread));
+            } finally {
+                pin.Free();
+                foreach (var h in new[] { thread, restricted, process }) if (h != IntPtr.Zero) CloseHandle(h);
+            }
+        }
+        public static void End() { if (!RevertToSelf()) Environment.FailFast("The test thread could not get its own token back."); }
+    }
+}
+"@
+    }
+    [WtfTest.StandardUser]::Begin()
+    try {
+        if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'The block would still run as an administrator.' }
+        & $Body
+    } finally { [WtfTest.StandardUser]::End() }
+}
+
 function Get-FixtureProfilePaths { Get-ChildItem (Join-Path $script:Repo 'tests\fixtures\profiles') -Filter *.json | Sort-Object Name }
 
 function Find-Secret {
@@ -66,4 +113,4 @@ function Find-Secret {
     @($Text -split "`n" | Where-Object { $l = $_; @($Secrets | Where-Object { $_ -and $l.Contains($_) }).Count })
 }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser
