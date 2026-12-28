@@ -516,9 +516,9 @@ builder, so a reading 1.x grouped one way lands in the same 2.0 component:
 
 | 1.x reading | type | 1.x unit | 2.0 reading | 2.0 unit | tags |
 |---|---|---|---|---|---|
-| Drive Available Spare | usage | % | drive_available_spare_usage | % | – |
+| Drive Available Spare | usage | % | drive_available_spare | % | – |
 | Drive Failure | other | Yes/No | drive_failure | count | – |
-| Drive Remaining Life | usage | % | drive_remaining_life_usage | % | – |
+| Drive Remaining Life | usage | % | drive_remaining_life | % | – |
 | Drive Temperature | temp | °C | drive_temperature | °C | – |
 | Drive Temperature 2 | temp | °C | drive_temperature_2_temperature | °C | – |
 | Drive Temperature 3 | temp | °C | drive_temperature_3_temperature | °C | – |
