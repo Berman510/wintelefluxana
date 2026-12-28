@@ -67,35 +67,35 @@ class Versions(unittest.TestCase):
         self.assertTrue(c.is_pseudo("1.9.2-0.20260616075434-82ef13993059"))
         self.assertTrue(c.is_pseudo("v0.0.0-20250114093457-36d6fad421fb"))
         self.assertFalse(c.is_pseudo("13.0.2"))
-        self.assertIsNone(c.in_range("13.3.3", "< 1.9.2-0.20260616075434-82ef13993059"))
+        self.assertIsNone(c.in_range("13.3.2", "< 1.9.2-0.20260616075434-82ef13993059"))
 
     def test_ranges(self):
         self.assertTrue(c.in_range("13.0.1", ">= 13.0.0, < 13.0.2"))
-        self.assertFalse(c.in_range("13.3.3", ">= 13.0.0, < 13.0.2"))
+        self.assertFalse(c.in_range("13.3.2", ">= 13.0.0, < 13.0.2"))
         self.assertTrue(c.in_range("9.0.0", "6.3.0-beta1 - 9.3.1"))         # repository advisories write A - B
-        self.assertFalse(c.in_range("13.3.3", "6.3.0-beta1 - 9.3.1"))
+        self.assertFalse(c.in_range("13.3.2", "6.3.0-beta1 - 9.3.1"))
         self.assertTrue(c.in_range("1.2.0", "1.2.0"))
         with self.assertRaises(c.Unknown):
             c.in_range("1.0.0", "~> 1.0")
 
     def test_patched_versions_close_open_repository_ranges(self):
-        self.assertTrue(c.patched_by("13.3.3", "9.3.4, 9.2.10"))      # newer than every patched release
+        self.assertTrue(c.patched_by("13.3.2", "9.3.4, 9.2.10"))      # newer than every patched release
         self.assertTrue(c.patched_by("9.2.11", "9.3.4, 9.2.10"))      # at or after its own line's fix
         self.assertFalse(c.patched_by("9.2.9", "9.3.4, 9.2.10"))
         self.assertFalse(c.patched_by("9.1.0", "9.3.4, 9.2.10"))      # a line with no fix listed, older than the fixes
-        self.assertFalse(c.patched_by("13.3.3", None))
-        self.assertFalse(c.patched_by("13.3.3", "n/a"))
+        self.assertFalse(c.patched_by("13.3.2", None))
+        self.assertFalse(c.patched_by("13.3.2", "n/a"))
 
 
 class OneSource(unittest.TestCase):
     def test_github_release_ranges_decide_and_pseudo_rows_do_not(self):
         adv = ghsa("GHSA-a", [("github.com/grafana/grafana", ">= 13.0.0, < 13.0.2", None, None),
                               ("github.com/grafana/grafana", "< 1.9.2-0.20260616075434-82ef13993059", "1.9.2-0.20260616075434-82ef13993059", None)])
-        self.assertEqual(c.eval_github(adv, "github.com/grafana/grafana", "13.3.3")["status"], "not-affected")
+        self.assertEqual(c.eval_github(adv, "github.com/grafana/grafana", "13.3.2")["status"], "not-affected")
         r = c.eval_github(adv, "github.com/grafana/grafana", "13.0.1")
         self.assertEqual((r["status"], r["fix"]), ("affected", "13.0.2"))
         only_pseudo = ghsa("GHSA-b", [("github.com/grafana/grafana", "< 1.9.2-0.20260616075434-82ef13993059", None, None)])
-        self.assertEqual(c.eval_github(only_pseudo, "github.com/grafana/grafana", "13.3.3")["status"], "unknown")
+        self.assertEqual(c.eval_github(only_pseudo, "github.com/grafana/grafana", "13.3.2")["status"], "unknown")
 
     def test_github_rows_for_other_packages_are_ignored(self):
         adv = ghsa("GHSA-c", [("github.com/influxdata/influxdb/v2", "< 2.7.2", "2.7.2", None)])
@@ -103,15 +103,15 @@ class OneSource(unittest.TestCase):
         # Repository advisories name products freely ('SAML'), but a row for another Go module still does not count.
         self.assertEqual(c.eval_github(adv, "github.com/influxdata/influxdb", "1.13.2", repository=True)["status"], "unknown")
         free = ghsa("GHSA-d", [("SAML", "6.3.0-beta1 - 9.3.1", None, "9.3.2")])
-        self.assertEqual(c.eval_github(free, "github.com/grafana/grafana", "13.3.3", repository=True)["status"], "not-affected")
+        self.assertEqual(c.eval_github(free, "github.com/grafana/grafana", "13.3.2", repository=True)["status"], "not-affected")
         self.assertEqual(c.eval_github(free, "github.com/grafana/grafana", "9.0.0", repository=True)["status"], "affected")
 
     def test_open_repository_range_closed_by_its_patched_versions(self):
         adv = ghsa("GHSA-e", [("", ">=8.3.0-beta1", None, "9.3.4, 9.2.10")])
-        self.assertEqual(c.eval_github(adv, "github.com/grafana/grafana", "13.3.3", repository=True)["status"], "not-affected")
+        self.assertEqual(c.eval_github(adv, "github.com/grafana/grafana", "13.3.2", repository=True)["status"], "not-affected")
         self.assertEqual(c.eval_github(adv, "github.com/grafana/grafana", "9.2.5", repository=True)["status"], "affected")
         no_fix = ghsa("GHSA-f", [("", ">=8.3.0-beta1", None, None)])
-        self.assertEqual(c.eval_github(no_fix, "github.com/grafana/grafana", "13.3.3", repository=True)["status"], "affected")
+        self.assertEqual(c.eval_github(no_fix, "github.com/grafana/grafana", "13.3.2", repository=True)["status"], "affected")
 
     def test_unreadable_range_leaves_it_unknown(self):
         adv = ghsa("GHSA-g", [("", "~> 1.0", None, None)])
@@ -120,8 +120,8 @@ class OneSource(unittest.TestCase):
         self.assertIn("cannot be read", r["why"])
 
     def test_go_database_open_ranges_decide_nothing(self):
-        self.assertEqual(c.eval_osv(osv("GO-1", "m", [{"introduced": "0"}]), "m", "13.3.3")["status"], "unknown")
-        self.assertEqual(c.eval_osv(osv("GO-2", "m", [{"introduced": "2.0.0-beta1+incompatible"}]), "m", "13.3.3")["status"], "unknown")
+        self.assertEqual(c.eval_osv(osv("GO-1", "m", [{"introduced": "0"}]), "m", "13.3.2")["status"], "unknown")
+        self.assertEqual(c.eval_osv(osv("GO-2", "m", [{"introduced": "2.0.0-beta1+incompatible"}]), "m", "13.3.2")["status"], "unknown")
         self.assertEqual(c.eval_osv(osv("GO-3", "m", [{"introduced": "0"}, {"fixed": "1.7.6"}]), "m", "1.13.2")["status"], "not-affected")
         r = c.eval_osv(osv("GO-4", "m", [{"introduced": "1.0.0"}, {"fixed": "1.14.0"}]), "m", "1.13.2")
         self.assertEqual((r["status"], r["fix"]), ("affected", "1.14.0"))
@@ -131,22 +131,22 @@ class OneSource(unittest.TestCase):
 
     def test_bitnami_ranges_by_release(self):
         e = osv("BIT-g-1", "grafana", [{"introduced": "11.6.0"}, {"fixed": "11.6.1"}, {"introduced": "13.3.0"}], ecosystem="Bitnami")
-        self.assertEqual(c.eval_osv(e, "grafana", "13.3.3", "Bitnami", "Bitnami", open_decides=True)["status"], "affected")
+        self.assertEqual(c.eval_osv(e, "grafana", "13.3.2", "Bitnami", "Bitnami", open_decides=True)["status"], "affected")
         self.assertEqual(c.eval_osv(e, "grafana", "12.0.0", "Bitnami", "Bitnami", open_decides=True)["status"], "not-affected")
-        self.assertEqual(c.eval_osv(e, "grafana", "13.3.3")["status"], "unknown")   # another ecosystem's entry: not read as Go
+        self.assertEqual(c.eval_osv(e, "grafana", "13.3.2")["status"], "unknown")   # another ecosystem's entry: not read as Go
 
     def test_nvd_ranges_evaluated_here(self):
         m = [{"vulnerable": True, "criteria": "cpe:2.3:a:grafana:grafana:*:*:*:*:*:*:*:*", "versionStartIncluding": "8.0.0", "versionEndExcluding": "8.3.5"},
              {"vulnerable": True, "criteria": "cpe:2.3:a:grafana:grafana:5.3.1:*:*:*:*:*:*:*"},
              {"vulnerable": False, "criteria": "cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*"}]
-        self.assertEqual(c.eval_nvd(nvd("CVE-1", m), "grafana:grafana", "13.3.3")["status"], "not-affected")
+        self.assertEqual(c.eval_nvd(nvd("CVE-1", m), "grafana:grafana", "13.3.2")["status"], "not-affected")
         r = c.eval_nvd(nvd("CVE-1", m), "grafana:grafana", "8.3.4")
         self.assertEqual((r["status"], r["fix"], r["severity"]), ("affected", "8.3.5", "high"))
         self.assertEqual(c.eval_nvd(nvd("CVE-1", m), "grafana:grafana", "5.3.1")["status"], "affected")
         everything = [{"vulnerable": True, "criteria": "cpe:2.3:a:grafana:grafana:*:*:*:*:*:*:*:*"}]
-        self.assertEqual(c.eval_nvd(nvd("CVE-2", everything), "grafana:grafana", "13.3.3")["status"], "unknown")
+        self.assertEqual(c.eval_nvd(nvd("CVE-2", everything), "grafana:grafana", "13.3.2")["status"], "unknown")
         other = [{"vulnerable": True, "criteria": "cpe:2.3:a:saml_project:saml:*:*:*:*:*:go:*:*", "versionEndExcluding": "0.4.9"}]
-        self.assertEqual(c.eval_nvd(nvd("CVE-3", other), "grafana:grafana", "13.3.3")["status"], "unknown")
+        self.assertEqual(c.eval_nvd(nvd("CVE-3", other), "grafana:grafana", "13.3.2")["status"], "unknown")
 
 
 class Issues(unittest.TestCase):
@@ -157,7 +157,7 @@ class Issues(unittest.TestCase):
         net = FakeNet(github={"advisories?": [ghsa("GHSA-a", [("github.com/grafana/grafana", ">= 13.0.0, < 13.0.2", None, None)], cve="CVE-2026-1")]},
                       osv={("Go", "github.com/grafana/grafana"): [osv("GO-2026-1", "github.com/grafana/grafana", [{"introduced": "0"}], aliases=["CVE-2026-1", "GHSA-a"])],
                            ("Bitnami", "grafana"): [osv("BIT-1", "grafana", [{"introduced": "13.3.0"}, {"fixed": "13.3.3"}], aliases=["CVE-2026-1"], ecosystem="Bitnami")]})
-        issues, _ = c.check_component("grafana", self.COMP, "13.3.3", net)
+        issues, _ = c.check_component("grafana", self.COMP, "13.3.2", net)
         self.assertEqual(len(issues), 1)
         i = issues[0]
         self.assertEqual((i["id"], i["status"], i["fix"]), ("CVE-2026-1", "affected", "13.3.3"))
@@ -166,27 +166,27 @@ class Issues(unittest.TestCase):
     def test_go_entry_decided_by_its_alias(self):
         net = FakeNet(github={"advisories?": [ghsa("GHSA-a", [("github.com/grafana/grafana", ">= 13.0.0, < 13.0.2", None, None)], cve="CVE-2026-1")]},
                       osv={("Go", "github.com/grafana/grafana"): [osv("GO-2026-1", "github.com/grafana/grafana", [{"introduced": "0"}], aliases=["CVE-2026-1"])]})
-        issues, _ = c.check_component("grafana", self.COMP, "13.3.3", net)
+        issues, _ = c.check_component("grafana", self.COMP, "13.3.2", net)
         self.assertEqual([(i["id"], i["status"]) for i in issues], [("CVE-2026-1", "not-affected")])
 
     def test_undecided_issue_looks_its_cve_up_in_nvd(self):
         m = [{"vulnerable": True, "criteria": "cpe:2.3:a:grafana:grafana:*:*:*:*:*:*:*:*", "versionStartIncluding": "11.6.0", "versionEndExcluding": "11.6.14"}]
         net = FakeNet(osv={("Go", "github.com/grafana/grafana"): [osv("GO-2026-2", "github.com/grafana/grafana", [{"introduced": "0"}], aliases=["CVE-2026-2"])]},
                       nvd_by_id={"CVE-2026-2": [nvd("CVE-2026-2", m)]})
-        issues, _ = c.check_component("grafana", self.COMP, "13.3.3", net)
+        issues, _ = c.check_component("grafana", self.COMP, "13.3.2", net)
         self.assertEqual([(i["id"], i["status"]) for i in issues], [("CVE-2026-2", "not-affected")])
         self.assertIn({"cveId": "CVE-2026-2"}, net.calls)
 
     def test_still_undecided_stays_unknown(self):
         net = FakeNet(osv={("Go", "github.com/grafana/grafana"): [osv("GO-2026-3", "github.com/grafana/grafana", [{"introduced": "0"}], aliases=["CVE-2026-3"])]})
-        issues, _ = c.check_component("grafana", self.COMP, "13.3.3", net)
+        issues, _ = c.check_component("grafana", self.COMP, "13.3.2", net)
         self.assertEqual([(i["id"], i["status"]) for i in issues], [("CVE-2026-3", "unknown")])
 
     def test_newer_upstream_release_of_the_same_major_is_a_warning(self):
         comp = dict(self.COMP, upstream={"repository": "grafana/grafana", "same_major": True})
-        rel = [{"tag_name": "v14.0.0"}, {"tag_name": "v13.4.0"}, {"tag_name": "v13.5.0-beta1", "prerelease": True}, {"tag_name": "v13.3.3"}]
+        rel = [{"tag_name": "v14.0.0"}, {"tag_name": "v13.4.0"}, {"tag_name": "v13.5.0-beta1", "prerelease": True}, {"tag_name": "v13.3.2"}]
         net = FakeNet(github={"repos/grafana/grafana/releases": rel})
-        _, warn = c.check_component("grafana", comp, "13.3.3", net)
+        _, warn = c.check_component("grafana", comp, "13.3.2", net)
         self.assertEqual(len(warn), 1)
         self.assertIn("13.4.0 is out upstream", warn[0])
 
@@ -235,7 +235,7 @@ class Downloads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             buf = Path(d) / "a.zip"
             with zipfile.ZipFile(buf, "w") as z:
-                z.writestr("grafana-13.3.3/bin/grafana.exe", b"MZ fake")
+                z.writestr("grafana-13.3.2/bin/grafana.exe", b"MZ fake")
                 z.writestr("../../evil.txt", b"x")
             data = buf.read_bytes()
             net = FakeNet(files={"https://dl/grafana.zip": data})

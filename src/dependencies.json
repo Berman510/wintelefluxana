@@ -54,7 +54,7 @@
     "grafana": {
       "version": "13.3.3",
       "url": "https://dl.grafana.com/oss/release/grafana-13.3.3.windows-amd64.zip",
-      "sha256": "29137867C59D769B256959B264EE82E02B11CF87E44403BC58EBD2F230302319",
+      "sha256": "BFF0EDDA21C73BBE75FD0C0FC7838D07F1BCCF72FEE43587AF8152E2064F2B59",
       "archive": "zip",
       "executable": "bin/grafana.exe",
       "signature": { "required": false, "publisher": null, "_note": "Grafana does not sign the Windows OSS zip; the pinned SHA-256 is the only check." },
@@ -92,6 +92,6 @@
     "influxdb1": "influxdb:1.13.2-alpine@sha256:4c5a9e4c2178365839e41c9d11dccd9690615873ee289127a07297a09884e91a",
     "influxdb2": "influxdb:2.10.1-alpine@sha256:6df3d6c5b8530ed149ecdd66086d251f40295330aa0620ae0bfdbbf3ddab4fdc",
     "influxdb3": "influxdb:3.12.3-core@sha256:f8cd424eff20b584ce41b1ee72959261c4d1b700d2a97c0d21ff1b173b9b1b81",
-    "grafana": "grafana/grafana:13.3.3@sha256:sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64"
+    "grafana": "grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64"
   }
 }

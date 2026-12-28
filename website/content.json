@@ -859,7 +859,7 @@
         "item": "Local install: InfluxDB 1.13.2 and Grafana 13.3.3",
         "level": "ok",
         "label": "Tested on real hardware",
-        "notes": "Installed by WTFA at these pinned versions.",
+        "notes": "Installed by WTFA at these pinned versions. Real hardware ran Grafana 13.3.2; 13.3.3 is covered by automated tests.",
         "source": {
           "file": "docs/operations.md",
           "quote": "InfluxDB 1.x (Home Assistant add-on) and the local 1.13"

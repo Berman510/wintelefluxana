@@ -175,7 +175,7 @@ try {
         $newFile = Join-Path $work 'case-new.json'; $n = Get-Content $case -Raw | ConvertFrom-Json; $n.description = 'next version'
         [IO.File]::WriteAllText($newFile, ($n | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
         $a1 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Keep -Version '0.0.0'
-        Start-Sleep 35      # three provisioner cycles (10 s): with 30 s, Grafana 13.3.3 reloaded the file over the edit here
+        Start-Sleep 35      # three provisioner cycles (10 s): with 30 s, Grafana 13.3.2 reloaded the file over the edit here
         Assert ($a1 -eq 'Kept' -and (& $live).panels[0].title -eq 'Mine') "Keep: $a1, title '$((& $live).panels[0].title)'; file written $((Get-Item $target).LastWriteTimeUtc.ToString('o')); versions: $(& $history)"
         $a2 = Update-ProvisionedDashboard -Connection $c -NewFile $newFile -TargetFile $target -Choice Replace -Version '0.0.0'
         $deadline = (Get-Date).AddSeconds(60); while ((& $live).description -ne 'next version' -and (Get-Date) -lt $deadline) { Start-Sleep 3 }

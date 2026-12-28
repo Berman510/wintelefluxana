@@ -632,15 +632,15 @@ Describe 'Faster upgrades: ZIP unpacking and unchanged local programs' {
     It 'treats a local program as current only with its executable and a stamp for this exact version and download' {
         $h = Join-Path $TestDrive 'grafana'; $exe = Join-Path $h 'bin\grafana.exe'
         New-Item -ItemType Directory (Split-Path $exe) -Force | Out-Null
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.3' -Sha256 'abc' | Should -BeFalse    # nothing installed
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # nothing installed
         Set-Content $exe 'x'
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.3' -Sha256 'abc' | Should -BeFalse    # installed before stamps: reinstall once
-        Set-StackProgramStamp -ProgramHome $h -Version '13.3.3' -Sha256 'abc'
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.3' -Sha256 'abc' | Should -BeTrue
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # installed before stamps: reinstall once
+        Set-StackProgramStamp -ProgramHome $h -Version '13.3.2' -Sha256 'abc'
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeTrue
         Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.4.0' -Sha256 'abc' | Should -BeFalse    # new pinned version
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.3' -Sha256 'def' | Should -BeFalse    # re-pinned download
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'def' | Should -BeFalse    # re-pinned download
         Remove-Item $exe
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.3' -Sha256 'abc' | Should -BeFalse    # executable gone
+        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # executable gone
     }
 }
 

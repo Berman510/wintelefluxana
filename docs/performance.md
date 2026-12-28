@@ -5,7 +5,7 @@
 ## Last measurement: `-Local`, 2026-12-08
 
 Measured on the author's PC: Ryzen 7 9850X3D (16 logical processors), RTX 5090, Windows 11.
-It ran wintelefluxana 1.0.1 to 1.1.0 with `-Local` (InfluxDB 1.13.2 and Grafana 13.3.3 on the PC),
+It ran wintelefluxana 1.0.1 to 1.1.0 with `-Local` (InfluxDB 1.13.2 and Grafana 13.3.2 on the PC),
 HWiNFO 8.60 at its default 2 s polling, and about 430 HWiNFO readings. The setup:
 
 - 3.5 hours sampled every 30 s, with each process's CPU time and working set read through `Get-Process`;
