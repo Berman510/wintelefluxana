@@ -4,30 +4,30 @@
 <text x="64" y="50" font-weight="bold">Downloads to date, by kind of asset</text>
 <rect x="64" y="56" width="820" height="150" fill="none" stroke="#d1d5db"/>
 <text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
-<text x="58" y="141.8" text-anchor="end" fill="#6b7280">138</text>
-<text x="58" y="73.6" text-anchor="end" fill="#6b7280">276</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,135.3 118.7,125.0 173.3,122.0"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="282.7,122.0 337.3,122.0 392.0,122.0 446.7,122.0 501.3,122.0 556.0,122.0 610.7,122.0 665.3,122.0 720.0,122.0 774.7,122.0 829.3,122.0 884.0,122.0"/>
+<text x="58" y="141.8" text-anchor="end" fill="#6b7280">146</text>
+<text x="58" y="73.6" text-anchor="end" fill="#6b7280">292</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,139.2 115.2,129.4 166.5,126.6"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="269.0,126.6 320.2,126.6 371.5,126.6 422.8,126.6 474.0,126.6 525.2,126.6 576.5,126.6 627.8,126.6 679.0,126.6 730.2,126.6 781.5,126.6 832.8,126.6 884.0,122.4"/>
 <text x="68" y="220" fill="#2563eb">bootstrap-script</text>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="64.0,92.9 118.7,77.0 173.3,69.6"/>
-<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="282.7,69.6 337.3,69.6 392.0,69.6 446.7,69.6 501.3,69.6 556.0,69.6 610.7,69.6 665.3,69.6 720.0,69.6 774.7,69.6 829.3,69.6 884.0,69.6"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="64.0,99.1 115.2,84.1 166.5,77.1"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="1.5" points="269.0,77.1 320.2,77.1 371.5,77.1 422.8,77.1 474.0,77.1 525.2,77.1 576.5,77.1 627.8,77.1 679.0,77.1 730.2,77.1 781.5,77.1 832.8,77.1 884.0,69.6"/>
 <text x="188" y="220" fill="#dc2626">checksum</text>
-<polyline fill="none" stroke="#059669" stroke-width="1.5" points="64.0,139.8 118.7,130.4 173.3,127.9"/>
-<polyline fill="none" stroke="#059669" stroke-width="1.5" points="282.7,127.9 337.3,127.9 392.0,127.9 446.7,127.9 501.3,127.9 556.0,127.9 610.7,127.9 665.3,127.9 720.0,127.9 774.7,127.9 829.3,127.9 884.0,127.9"/>
+<polyline fill="none" stroke="#059669" stroke-width="1.5" points="64.0,143.4 115.2,134.5 166.5,132.2"/>
+<polyline fill="none" stroke="#059669" stroke-width="1.5" points="269.0,132.2 320.2,132.2 371.5,132.2 422.8,132.2 474.0,132.2 525.2,132.2 576.5,132.2 627.8,132.2 679.0,132.2 730.2,132.2 781.5,132.2 832.8,132.2 884.0,129.4"/>
 <text x="252" y="220" fill="#059669">generic-zip</text>
-<circle cx="173.3" cy="203.0" r="2.5" fill="#d97706"/>
-<polyline fill="none" stroke="#d97706" stroke-width="1.5" points="282.7,203.0 337.3,203.0 392.0,203.0 446.7,203.0 501.3,203.0 556.0,203.0 610.7,203.0 665.3,203.0 720.0,203.0 774.7,203.0 829.3,203.0 884.0,203.0"/>
+<circle cx="166.5" cy="203.2" r="2.5" fill="#d97706"/>
+<polyline fill="none" stroke="#d97706" stroke-width="1.5" points="269.0,203.2 320.2,203.2 371.5,203.2 422.8,203.2 474.0,203.2 525.2,203.2 576.5,203.2 627.8,203.2 679.0,203.2 730.2,203.2 781.5,203.2 832.8,203.2 884.0,200.9"/>
 <text x="337" y="220" fill="#d97706">other</text>
-<circle cx="173.3" cy="203.0" r="2.5" fill="#7c3aed"/>
-<polyline fill="none" stroke="#7c3aed" stroke-width="1.5" points="282.7,203.0 337.3,203.0 392.0,203.0 446.7,203.0 501.3,203.0 556.0,203.0 610.7,203.0 665.3,203.0 720.0,203.0 774.7,203.0 829.3,203.0 884.0,203.0"/>
+<circle cx="166.5" cy="203.2" r="2.5" fill="#7c3aed"/>
+<polyline fill="none" stroke="#7c3aed" stroke-width="1.5" points="269.0,203.2 320.2,203.2 371.5,203.2 422.8,203.2 474.0,203.2 525.2,203.2 576.5,203.2 627.8,203.2 679.0,203.2 730.2,203.2 781.5,203.2 832.8,203.2 884.0,200.9"/>
 <text x="380" y="220" fill="#7c3aed">other-zip</text>
-<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="64.0,164.0 118.7,158.1 173.3,156.6"/>
-<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="282.7,156.6 337.3,156.6 392.0,156.6 446.7,156.6 501.3,156.6 556.0,156.6 610.7,156.6 665.3,156.6 720.0,156.6 774.7,156.6 829.3,156.6 884.0,156.6"/>
+<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="64.0,166.3 115.2,160.7 166.5,159.3"/>
+<polyline fill="none" stroke="#0891b2" stroke-width="1.5" points="269.0,159.3 320.2,159.3 371.5,159.3 422.8,159.3 474.0,159.3 525.2,159.3 576.5,159.3 627.8,159.3 679.0,159.3 730.2,159.3 781.5,159.3 832.8,159.3 884.0,157.4"/>
 <text x="451" y="220" fill="#0891b2">sbom</text>
-<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="64.0,135.8 118.7,126.5 173.3,124.0"/>
-<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="282.7,124.0 337.3,124.0 392.0,124.0 446.7,124.0 501.3,124.0 556.0,124.0 610.7,124.0 665.3,124.0 720.0,124.0 774.7,124.0 829.3,124.0 884.0,124.0"/>
+<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="64.0,139.7 115.2,130.8 166.5,128.5"/>
+<polyline fill="none" stroke="#4b5563" stroke-width="1.5" points="269.0,128.5 320.2,128.5 371.5,128.5 422.8,128.5 474.0,128.5 525.2,128.5 576.5,128.5 627.8,128.5 679.0,128.5 730.2,128.5 781.5,128.5 832.8,128.5 884.0,124.7"/>
 <text x="487" y="220" fill="#4b5563">versioned-zip</text>
 <text x="64" y="234" fill="#6b7280">2026-12-12</text>
-<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-27</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-28</text>
 <text x="64" y="250" fill="#6b7280">Downloads are not installations: one install fetches several assets; clients may be automated.</text>
 </svg>
