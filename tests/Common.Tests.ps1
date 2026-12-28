@@ -611,9 +611,13 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
     BeforeAll {
         $script:noTrust = [pscustomobject]@{ Pinned = @(); Publisher = $null; OtherPublishers = @() }
         $script:pub = 'Example Collector Publisher'
-        $script:signed = [pscustomobject]@{ Pinned = @(); Publisher = $script:pub; OtherPublishers = @('Microsoft Corporation') }
-        function New-Signature([string]$Subject, [string]$Status = 'Valid') {
-            [pscustomobject]@{ Status = $Status; SignerCertificate = $(if ($Subject) { [pscustomobject]@{ Subject = $Subject } } else { $null }) }
+        $script:eku = '1.3.6.1.4.1.311.97.11.22.33.44'
+        $script:signed = [pscustomobject]@{ Pinned = @(); Publisher = $script:pub; PublisherEku = $script:eku; OtherPublishers = @('Microsoft Corporation') }
+        function New-Signature([string]$Subject, [string]$Status = 'Valid', [string[]]$Eku = @($script:eku)) {
+            $oids = New-Object Security.Cryptography.OidCollection
+            foreach ($o in @('1.3.6.1.5.5.7.3.3', '1.3.6.1.4.1.311.97.1.0') + $Eku) { if ($o) { [void]$oids.Add((New-Object Security.Cryptography.Oid $o)) } }
+            $ext = New-Object Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension $oids, $false
+            [pscustomobject]@{ Status = $Status; SignerCertificate = $(if ($Subject) { [pscustomobject]@{ Subject = $Subject; Extensions = @($ext) } } else { $null }) }
         }
     }
     It 'refuses an intact package that is neither pinned nor signed, and says how to opt in' {
@@ -635,10 +639,11 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
     It 'accepts what the signing workflow makes with the trust policy in dependencies.json: one signed executable and license texts' {
         # The subject of the certificates Azure Artifact Signing issues (CN and O are the publisher). Another subject is refused.
         $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg') -ExtraFile @{ 'THIRD-PARTY-NOTICES.txt' = 'x'; 'licenses/MPL-2.0.txt' = 'x' }
-        $name = (Get-CollectorTrustPolicy).Publisher
-        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name, O=$name, L=Town, S=st, C=US" }
+        $policy = Get-CollectorTrustPolicy
+        $name = $policy.Publisher
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name, O=$name, L=Town, S=st, C=US" -Eku $policy.PublisherEku }
         (Confirm-CollectorPackage -Path $p).Trust | Should -Be 'signed'
-        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name Ltd, O=$name Ltd, C=US" }
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$name Ltd, O=$name Ltd, C=US" -Eku $policy.PublisherEku }
         (Confirm-CollectorPackage -Path $p).Problem | Should -BeLike '*not a signed build*'
     }
     It 'accepts it with -AllowUntrusted, as untrusted' {
@@ -669,6 +674,29 @@ Describe 'Collector package trust (Confirm-CollectorPackage): integrity is not p
         $r.Problem | Should -BeNullOrEmpty
         $r.Trust | Should -Be 'signed'
         Should -Invoke Get-AuthenticodeSignature -ModuleName Wtf.Common -Times 2 -Exactly      # the executable and lib\Helper.dll
+    }
+    It 'refuses a valid signature by someone else with the same name (<Name>)' -ForEach @(
+        @{ Name = 'another signing identity'; Eku = @('1.3.6.1.4.1.311.97.11.22.33.45') }
+        @{ Name = 'an ID that only starts the same'; Eku = @('1.3.6.1.4.1.311.97.11.22.33.440') }
+        @{ Name = 'no identity ID'; Eku = @() }
+    ) {
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub), O=$($script:pub), C=US" -Eku $Eku }
+        $r = Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')) -Policy $script:signed
+        $r.Problem | Should -BeLike "*Wtf.Collector.exe is signed by*not by $($script:pub) (signing identity $($script:eku))*"
+        $r.Trust | Should -BeNullOrEmpty
+    }
+    It 'refuses a DLL signed by someone else with the same name next to our signed executable' {
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub)" }
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common -ParameterFilter { $LiteralPath -like '*Helper.dll' } { New-Signature "CN=$($script:pub)" -Eku '1.3.6.1.4.1.311.97.11.22.33.45' }
+        (Confirm-CollectorPackage -Path (New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')) -Policy $script:signed).Problem | Should -BeLike "*'lib/Helper.dll' is signed by*"
+    }
+    It 'accepts no signature when the policy names no signing identity, or the ID every Artifact Signing certificate has' {
+        Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub)" }
+        $p = New-TestCollectorPackage -Dir (New-TestDirectory 'pkg')
+        foreach ($id in $null, '', '1.3.6.1.4.1.311.97.1.0', '1.3.6.1.5.5.7.3.3') {
+            $policy = [pscustomobject]@{ Pinned = @(); Publisher = $script:pub; PublisherEku = $id; OtherPublishers = @() }
+            (Confirm-CollectorPackage -Path $p -Policy $policy).Problem | Should -BeLike '*names no valid signing identity*' -Because "'$id'"
+        }
     }
     It 'refuses a signature by a publisher whose name only contains the configured one' {
         Mock Get-AuthenticodeSignature -ModuleName Wtf.Common { New-Signature "CN=$($script:pub) Evil, O=Someone Else" }

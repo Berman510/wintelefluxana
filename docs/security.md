@@ -78,7 +78,8 @@ checks two separate things:
   `collector-manifest.json` is pinned in `dependencies.json` (`collector.pinned`, a reviewed change
   like any pin), or when `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher
   configured there (`collector.signature.publisher`, matched exactly, case included, against the
-  certificate's CN or O) and every other `.exe` and `.dll` in it carries a valid signature by that
+  certificate's CN or O, and `collector.signature.publisherEku`, the ID of the project's own signing
+  identity: names are not unique, so someone else with the same name is refused) and every other `.exe` and `.dll` in it carries a valid signature by that
   publisher or one of `collector.signature.otherPublishers`; `Wtf.Collector.dll`, the project's own
   code, only by the publisher itself, never by one of the others. A signed executable alone is not
   enough: it loads the package's other program files, which anyone writing a manifest could swap.

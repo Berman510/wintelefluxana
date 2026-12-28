@@ -640,7 +640,7 @@ only when it is both intact and trusted:
 - **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
   SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
   (`collector.pinned`), or the package is a single-file build whose `Wtf.Collector.exe` and every
-  other program file in it carry a valid Authenticode signature by the publisher configured there
+  other program file in it carry a valid Authenticode signature by the publisher and signing identity configured there
   (a package listing `*.runtimeconfig.json` or `*.deps.json` is never accepted as signed), or you
   pass `-AllowUntrustedCollector`.
   Nothing is pinned yet, so every package that is not signed, including the CI artifact, needs

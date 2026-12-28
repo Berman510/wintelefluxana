@@ -262,8 +262,15 @@ the certificates' subject. Artifact Signing issues a new certificate about every
 three days (which is why the timestamp is required), all with the same subject:
 
 ```powershell
-az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].subjectName"
+az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].[subjectName, enhancedKeyUsage]"
 ```
+
+Someone else can have the same name, so `collector.signature.publisherEku` must match too: the ID
+(`1.3.6.1.4.1.311.97.` and four more numbers) that Artifact Signing puts in every certificate of one
+certificate profile, unchanged across renewals
+([Microsoft's description](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management)).
+**Do not delete the certificate profile:** a new one gets a new ID, and installers already released
+would refuse everything signed with it.
 
 **Before the first run** (once, by the owner):
 
