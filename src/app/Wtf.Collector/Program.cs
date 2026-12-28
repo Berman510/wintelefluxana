@@ -49,7 +49,7 @@ if (args.Length > 0 && args[0] == "map-profile")
 if (args.Length > 0 && args[0] == "run")
 {
     string? profileOut = null;
-    var sourceName = "lhm";
+    var sourceName = "hwinfo";      // the default source (docs/roadmap.md); the installer always names it
     for (int i = 1; i < args.Length; i++)
     {
         if (args[i] == "--profile-out" && i + 1 < args.Length)

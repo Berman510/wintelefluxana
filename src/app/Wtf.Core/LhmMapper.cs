@@ -129,8 +129,8 @@ public sealed class LhmContext
 }
 
 /// <summary>Maps a LibreHardwareMonitor reading onto the 2.0 source-neutral schema, so the same
-/// dashboards and alerts work whether the source is LHM (the 2.0 default) or HWiNFO (the 1.x and
-/// optional source). LHM differs from HWiNFO in ways this mapper absorbs:
+/// dashboards and alerts work whether the source is HWiNFO (the default, as in 1.x) or LHM (the
+/// option without HWiNFO). LHM differs from HWiNFO in ways this mapper absorbs:
 /// - LHM carries no unit per sensor, so the sensor type decides the unit, and its data sizes (Data in
 ///   GB, SmallData in MB) and rates convert to bytes;
 /// - LHM labels cores 1-based ("Core #1"), normalised here to the 0-based index HWiNFO uses, and its

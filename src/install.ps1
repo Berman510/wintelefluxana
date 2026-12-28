@@ -96,7 +96,7 @@ param(
     [string]$OutputDir,                             # default: .\output next to this script
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
-    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
     [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); required with -SensorSource on a new install, and on upgrades that change the collector
     [switch]$AllowUntrustedCollector,               # 2.0 pre-release: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
@@ -421,7 +421,7 @@ try {
             Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
         }
     }
-    if ($SensorSource -eq 'hwinfo' -and -not $Validate) { Info '-SensorSource hwinfo reads the sensors from HWiNFO: HWiNFO must be installed and running on this PC, as with 1.x. -SensorSource lhm works without it.' }
+    if ($SensorSource -and -not $Validate) { foreach ($line in Get-SensorSourceNote -Source $SensorSource) { Info $line } }      # HWiNFO is the default; LibreHardwareMonitor alone can show fewer sensors
     $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
     $hwinfoSetup = $null
     if ($needHwinfo) {

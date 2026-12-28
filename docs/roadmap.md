@@ -222,8 +222,10 @@ weekly Security workflow.
    - Cost is in the 1.x range: a 30-second elevated run under ~63% system CPU load used 2.1 s of CPU
      over 35 s wall (including start-up) and ~116 MB working set, against HWiNFO64's 4% / 171 MB
      baseline ([performance](performance.md)).
-   Decision: LHM as the default with HWiNFO kept as an option (the expected outcome), with the VID
-   caveat above and the HWiNFO-only readings documented as option-only until a later phase.
+   Decision (2026-12-28, replacing the one for LHM as the default): **HWiNFO stays the default source,
+   as in 1.x, and LHM is the option for PCs without it.** HWiNFO reads more sensors (422 readings against
+   310 on the dev PC). The installer says, before it changes anything, that LHM on its own can show
+   fewer sensors.
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
@@ -293,7 +295,8 @@ weekly Security workflow.
    a Telegraf `execd` input writing `wtf_sensor` and its own health, and the PC's 2.0 profile
    ([data model](data-model.md#the-collector));
    checked under the pinned Telegraf on the reference machine. One source per PC (decided
-   2026-12-15): the wizard offers LHM (the default) or HWiNFO, not both. The HWiNFO source reads its
+   2026-12-15): the wizard offers HWiNFO (first and
+   preselected, decided 2026-12-28) or LHM, with the notice that LHM can show fewer sensors, not both. The HWiNFO source reads its
    shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. The install is
    wired the same day: `-SensorSource lhm|hwinfo` with `-CollectorDir` installs the collector
    package — a self-contained build with a per-file SHA-256 manifest the installer verifies before

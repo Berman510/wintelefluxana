@@ -598,7 +598,7 @@ Other useful parameters:
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
-| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin, and scan this PC's sensors with it; `lhm` needs no HWiNFO ([details](#20-pre-release-the-collector)). |
+| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin, and scan this PC's sensors with it; `lhm` needs no HWiNFO but can show fewer sensors ([details](#20-pre-release-the-collector)). |
 | `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
 | `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 
@@ -633,7 +633,16 @@ Install it like any install (elevated, in the setup folder); this example upgrad
 ```
 
 `-SensorSource` is `lhm` (LibreHardwareMonitor) or `hwinfo` (HWiNFO's shared memory, the data
-source the 1.x plugin uses). `-CollectorDir` names the unzipped package. The installer accepts it
+source the 1.x plugin uses).
+
+**HWiNFO is the default source and the most complete one.** Without `-SensorSource`, a new install reads
+HWiNFO, and an upgrade keeps the source the PC has. `lhm` is the choice for a PC without HWiNFO, and it can
+show fewer sensors: on the reference PC HWiNFO gave 422 readings and LibreHardwareMonitor 310. Game FPS on the
+dashboards needs HWiNFO, and some CPU, GPU and memory temperatures, voltages and power readings are often
+missing. The installer says this before it changes anything, and lists the key sensors it did not find at
+the end ([missing sensors](#20-pre-release-the-collector)).
+
+`-CollectorDir` names the unzipped package. The installer accepts it
 only when it is both intact and trusted:
 
 - **Intact:** the manifest is well formed (relative file names inside the package only, each listed

@@ -140,6 +140,23 @@ Describe 'Which hardware profile a run may use' {
     }
 }
 
+Describe 'What the installer says about the sensor source' {
+    It 'says that LibreHardwareMonitor alone can show fewer sensors, and that HWiNFO is the default' {
+        $text = @(Get-SensorSourceNote -Source lhm -PawnIO $true) -join "`n"
+        $text | Should -BeLike '*LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.*'
+        $text | Should -BeLike '*game FPS*-SensorSource hwinfo.*'
+        $text | Should -Not -BeLike '*PawnIO*'
+    }
+    It 'adds what is missing without the PawnIO driver' {
+        @(Get-SensorSourceNote -Source lhm -PawnIO $false) -join "`n" | Should -BeLike '*PawnIO driver is not installed*CPU temperatures and power, and the motherboard, fan and memory module sensors*'
+    }
+    It 'says that HWiNFO must be there when it is the source, and nothing about fewer sensors' {
+        $text = @(Get-SensorSourceNote -Source hwinfo -PawnIO $false) -join "`n"
+        $text | Should -BeLike '*HWiNFO (the default, and the most complete)*installed and running*'
+        $text | Should -Not -Match 'fewer|PawnIO'
+    }
+}
+
 Describe 'What the summary says about missing sensors' {
     It 'names what has no value and the missing driver' {
         $p = New-ProfileWithout 'cpu celsius', 'cpu watt', 'cpu mhz', 'board celsius', 'board volt', 'board rpm', 'dimm celsius'
