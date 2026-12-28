@@ -17,14 +17,18 @@ database does not have answers with nothing, not with an error. InfluxDB cannot 
 into one series, so the panel's transformations do: one row, tile or line per PC, also for a PC that was
 upgraded from 1.x to 2.0 (tests/grafana-data runs them with Grafana's own code).
 
+The uid and title are not those of the 1.x overview (wintelefluxana-overview): a 1.x installer on the same
+Grafana sends that one, which reads 1.x data only, and would replace this one. The title differs too, because
+older Grafana versions refuse two dashboards of one title in a folder.
+
 .EXAMPLE
 .\New-OverviewDashboard.ps1 -OutFile ..\output\overview.json
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Title = 'wintelefluxana: All PCs',
-    [string]$Uid = 'wintelefluxana-overview',
+    [string]$Title = 'wintelefluxana: All PCs (1.x and 2.0)',
+    [string]$Uid = 'wintelefluxana-overview2',
     [string]$Datasource = 'PC Metrics',
     [double[]]$IntervalSeconds = @(10, 1)   # this install's Telegraf and HWiNFO intervals: where graph lines break
 )

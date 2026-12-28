@@ -421,21 +421,24 @@ function Set-GrafanaDashboardReplaced {
 function Move-GrafanaHomeDashboard {
     <#
     .SYNOPSIS
-    When the organization's home dashboard is the shared dashboard of earlier versions (replaced by the
-    per-PC dashboards), makes -To (the All PCs overview) the home instead. Grafana keeps the home as a uid
+    When the organization's home dashboard is one of -From (the shared dashboard of earlier versions, replaced
+    by the per-PC dashboards, and the 1.x All PCs overview, which does not read 2.0 PCs), makes -To (the All
+    PCs overview of this version) the home instead. Grafana keeps the home as a uid
     (homeDashboardUID, Grafana 9+) and, in older versions, as a numeric id (homeDashboardId): either is
     recognized. Changing it needs the organization's Admin role.
-    Returns 'Moved', 'NotAllowed' (it is the old one, but this account may not change it), or $null (the
+    Returns 'Moved', 'NotAllowed' (it is an old one, but this account may not change it), or $null (the
     home is another dashboard, or the preferences cannot be read).
     #>
-    param([Parameter(Mandatory)]$Connection, [string]$From = 'wintelefluxana-gaming', [string]$To = 'wintelefluxana-overview')
+    param([Parameter(Mandatory)]$Connection, [string[]]$From = @('wintelefluxana-gaming', 'wintelefluxana-overview'), [string]$To = 'wintelefluxana-overview2')
     $p = Invoke-GrafanaApi $Connection 'api/org/preferences'
     if ($p.Status -ne 200 -or -not $p.Data) { return $null }
     $uid = if ($p.Data.PSObject.Properties['homeDashboardUID']) { "$($p.Data.homeDashboardUID)" } else { '' }
-    $isOld = $uid -eq $From
+    $isOld = $uid -in $From
     if (-not $uid -and $p.Data.PSObject.Properties['homeDashboardId'] -and [int64]$p.Data.homeDashboardId -gt 0) {
-        $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$From"
-        $isOld = $d.Status -eq 200 -and $d.Data.dashboard -and [int64]$d.Data.dashboard.id -eq [int64]$p.Data.homeDashboardId
+        foreach ($f in $From) {
+            $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$f"
+            if ($d.Status -eq 200 -and $d.Data.dashboard -and [int64]$d.Data.dashboard.id -eq [int64]$p.Data.homeDashboardId) { $isOld = $true; break }
+        }
     }
     if (-not $isOld) { return $null }
     # PATCH changes only the home; where a Grafana has no PATCH, PUT the preferences as read with the new home.

@@ -289,7 +289,7 @@ dashboard from that PC's hardware ("Gaming PC Health & Performance: *PC name*", 
 `wintelefluxana-pc-<name>`): the PC is fixed (no Host dropdown), and every panel is one this PC's
 hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a WireView on one of
 them), each dashboard has the panels for its own hardware, and installing another PC never
-removes any. The shared **All PCs** overview shows every PC side by side: when each last sent data,
+removes any. The shared **All PCs (1.x and 2.0)** overview (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
 dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
 which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without

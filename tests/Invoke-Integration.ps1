@@ -1092,6 +1092,9 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # The shared dashboard of earlier versions, as an earlier install sent it.
         $old = $dash | ConvertTo-Json -Depth 100 | ConvertFrom-Json; $old.uid = 'wintelefluxana-gaming'; $old.title = 'Gaming PC Health & Performance'
         $null = Publish-GrafanaDashboard $c -Dashboard $old -Version '1.8.1' -Overwrite
+        # The 1.x overview, as a 1.x installer on the same Grafana sends it: this version's must stand next to it.
+        $ov1 = Get-Content -LiteralPath $overviewPath -Raw -Encoding UTF8 | ConvertFrom-Json; $ov1.uid = 'wintelefluxana-overview'; $ov1.title = 'wintelefluxana: All PCs'
+        $null = Publish-GrafanaDashboard $c -Dashboard $ov1 -Version '1.13.1' -FolderUid (Initialize-GrafanaFolder $c) -Overwrite
         $files = foreach ($h in $hostName, $otherHost) {
             $f = Join-Path $WorkDir "pc-$h.json"
             & (Join-Path $repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $profilePath -OutFile $f -HostName $h | Out-Null; $f
@@ -1099,14 +1102,14 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $sent = @(& (Join-Path $repo 'src\import-dashboard.ps1') -Connection $c -DashboardPath (@($files) + $overviewPath) -DashboardUpdate Copy 6>$null)
         Assert ($sent.Count -eq 3 -and -not @($sent | Where-Object Action -ne 'Created').Count) "sent: $(($sent | ForEach-Object { "$($_.Uid) $($_.Action)" }) -join ', ')"
         # Each one's own record says where it is (the search index may lag behind a save).
-        $want = @('wintelefluxana-overview', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost))
+        $want = @('wintelefluxana-overview', 'wintelefluxana-overview2', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost))
         $where = @(foreach ($u in $want) { "$u=$((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).meta.folderUid)" })
         Assert (-not @($where | Where-Object { $_ -notlike '*=wintelefluxana' }).Count) "folders: $($where -join ', ')"
-        # The menu and the overview's list find the dashboards by tag: the overview and both PCs.
+        # The menu and the overview's list find the dashboards by tag: the overviews and both PCs.
         # Windows PowerShell returns a JSON array as one object: unrolled before counting.
         $tagged = 0
-        for ($i = 0; $i -lt 20 -and $tagged -lt 3; $i++) { $tagged = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | Where-Object { $_.uid }).Count; if ($tagged -lt 3) { Start-Sleep -Milliseconds 500 } }
-        if ($tagged -ne 3) {
+        for ($i = 0; $i -lt 20 -and $tagged -lt 4; $i++) { $tagged = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | Where-Object { $_.uid }).Count; if ($tagged -lt 4) { Start-Sleep -Milliseconds 500 } }
+        if ($tagged -ne 4) {
             $found = @((Invoke-RestMethod "$gurl/api/search?tag=wintelefluxana-pcs" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object uid)
             $saved = @(foreach ($u in $want) { "$u [$(((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).dashboard.tags) -join ',')]" })
             $all = @((Invoke-RestMethod "$gurl/api/search?type=dash-db&limit=500" -Headers $gh) | ForEach-Object { $_ } | ForEach-Object { "$($_.uid) [$($_.tags -join ',')]" })
@@ -1121,12 +1124,15 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         $o = (Invoke-RestMethod "$gurl/api/dashboards/uid/wintelefluxana-gaming" -Headers $gh).dashboard
         Assert ($o.title -like '*(replaced by one dashboard per PC*' -and @($o.panels).Count -eq @($dash.panels).Count) "shared: '$($o.title)'"
         # The organization's home dashboard set to the shared one (as before 1.9) moves to All PCs; then nothing to do.
-        $null = Invoke-RestMethod "$gurl/api/org/preferences" -Method Put -Headers $gh -ContentType 'application/json' -Body (@{ homeDashboardUID = 'wintelefluxana-gaming' } | ConvertTo-Json)
-        Assert ((Move-GrafanaHomeDashboard $c) -eq 'Moved') 'the home dashboard was not moved'
-        $homeUid = (Invoke-RestMethod "$gurl/api/org/preferences" -Headers $gh).homeDashboardUID
-        Assert ($homeUid -eq 'wintelefluxana-overview') "home dashboard: '$homeUid'"
+        # The same from the 1.x overview.
+        foreach ($oldHome in 'wintelefluxana-gaming', 'wintelefluxana-overview') {
+            $null = Invoke-RestMethod "$gurl/api/org/preferences" -Method Put -Headers $gh -ContentType 'application/json' -Body (@{ homeDashboardUID = $oldHome } | ConvertTo-Json)
+            Assert ((Move-GrafanaHomeDashboard $c) -eq 'Moved') "the home dashboard was not moved from $oldHome"
+            $homeUid = (Invoke-RestMethod "$gurl/api/org/preferences" -Headers $gh).homeDashboardUID
+            Assert ($homeUid -eq 'wintelefluxana-overview2') "home dashboard: '$homeUid'"
+        }
         Assert ($null -eq (Move-GrafanaHomeDashboard $c)) 'moved again'
-        "folder holds the overview and 2 PCs (host fixed in each), 3 found by tag; the shared one kept and marked replaced once; the home moved to All PCs"
+        "folder holds the overview, the 1.x one next to it and 2 PCs (host fixed in each), 4 found by tag; the shared one kept and marked replaced once; the home moved to All PCs"
     }
     $null = Test-Step 'Grafana: kiosk link: the case display fixed to one PC opens and shows its data without a session' -If ([bool]$gImported) -Body {
         Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force

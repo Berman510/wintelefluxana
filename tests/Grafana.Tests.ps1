@@ -418,7 +418,7 @@ Describe 'Per-PC dashboards in a shared Grafana' {
             $pc.links[0].type | Should -Be 'dashboards'; $pc.links[0].tags | Should -Be @('wintelefluxana-pcs')
             @($pc.panels).Count | Should -Be @($sh.panels).Count -Because 'the same panels as the shared dashboard from the same profile'
             $sh.uid | Should -Be 'wintelefluxana-gaming'; ($sh.templating.list | Where-Object name -eq 'host').type | Should -Be 'query'; $sh.tags | Should -Not -Contain 'wintelefluxana-pcs'
-            $ov.uid | Should -Be 'wintelefluxana-overview'; $ov.tags | Should -Contain 'wintelefluxana-pcs'
+            $ov.uid | Should -Be 'wintelefluxana-overview2'; $ov.tags | Should -Contain 'wintelefluxana-pcs'
             ($ov.panels | Where-Object type -eq 'dashlist').options.tags | Should -Be @('wintelefluxana-pcs')
             $q = @($ov.panels | Where-Object { $_.PSObject.Properties['targets'] } | ForEach-Object { $_.targets.query })
             $q.Count | Should -BeGreaterThan 8
@@ -501,7 +501,7 @@ Describe 'The organization''s home dashboard after the shared one is replaced' {
         Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
         $w = @($script:Calls | Where-Object Method -eq 'PATCH')
         $w.Count | Should -Be 1
-        ($w[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        ($w[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview2'
         @(($w[0].Body | ConvertFrom-Json).PSObject.Properties.Name) | Should -Be @('homeDashboardUID') -Because 'theme and time zone stay as they are'
     }
     It 'recognizes the old dashboard by its numeric id (older Grafana), and uses PUT where there is no PATCH' {
@@ -513,10 +513,32 @@ Describe 'The organization''s home dashboard after the shared one is replaced' {
         }
         Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
         $put = ($script:Calls | Where-Object Method -eq 'PUT' | Select-Object -First 1).Body | ConvertFrom-Json
-        $put.homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        $put.homeDashboardUID | Should -Be 'wintelefluxana-overview2'
         $put.theme | Should -Be 'light'
         $put.timezone | Should -Be 'utc'
         $put.PSObject.Properties['homeDashboardId'] | Should -BeNullOrEmpty
+    }
+    It 'moves the home from the 1.x overview, by uid and by numeric id, and leaves this version''s own' {
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-overview' } }
+            'PATCH /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        (@($script:Calls | Where-Object Method -eq 'PATCH')[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview2'
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardId = 43 } }
+            'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = @{ id = 42 }; meta = @{} } }
+            'GET /api/dashboards/uid/wintelefluxana-overview' = @{ Status = 200; Body = @{ dashboard = @{ id = 43 }; meta = @{} } }
+            'PATCH /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        New-FakeGrafana @{ 'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-overview2' } } }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -BeNullOrEmpty
+    }
+    It 'moves only from the dashboards named: a 2.0 upgrade keeps a home on the shared 1.x dashboard' {
+        New-FakeGrafana @{ 'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-gaming' } } }
+        Move-GrafanaHomeDashboard (New-TestConnection) -From 'wintelefluxana-overview' | Should -BeNullOrEmpty
+        @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0
     }
     It 'leaves another home dashboard alone, and an unset one' {
         foreach ($prefs in @(@{ homeDashboardUID = 'my-own'; homeDashboardId = 0 }, @{ homeDashboardUID = ''; homeDashboardId = 0 }, @{ homeDashboardId = 7 })) {
