@@ -28,6 +28,7 @@ if (-not $isAdmin) { throw 'Run from an elevated shell.' }
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 Import-Module (Join-Path $repo 'tools\Msi.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force      # Invoke-AsStandardUser
@@ -370,13 +371,18 @@ try {
         Assert-State -Package $new -Service Running
         Assert-PackageFiles $payload[$new]
         Assert ((Get-CollectorState) -eq $before) "collector changed: $before -> $(Get-CollectorState)"
-        "$new; one entry; service, manifest and config untouched"
+        # What the tray goes by: the package is newer than the collector, so setup still has to run.
+        $pending = Get-TrayPendingSetup -InstalledVersion "$((Read-WtfManifest -Path $manifest).version)"
+        Assert ($pending -and $pending.Version -eq $new) "the tray would not offer to finish the update (pending: '$($pending.Version)')"
+        Assert (-not (Find-TrayPathProblem -Path $pending.Folder)) "the tray would refuse the package's folder: $(Find-TrayPathProblem -Path $pending.Folder)"
+        "$new; one entry; service, manifest and config untouched; the tray offers to finish the update"
     }
     Test-Step 'then the new package''s install.ps1 -Upgrade' {
         Invoke-Installer -Arguments $upgrade -Name 'upgrade'
         Assert-State -Package $new -Service Running
         Assert ((Read-WtfManifest -Path $manifest).version -eq $new) "manifest version $((Read-WtfManifest -Path $manifest).version)"
-        "collector upgraded to $new"
+        Assert (-not (Get-TrayPendingSetup -InstalledVersion $new)) 'the tray still offers to finish the update'
+        "collector upgraded to $new; nothing left to finish"
     }
     Test-Step 'a downgrade is refused with a message, and nothing changes' {
         $before = Get-CollectorState

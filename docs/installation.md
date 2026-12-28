@@ -627,6 +627,34 @@ version from there, never from a folder your account can change. Only the files 
 copied (not your generated files, a `.env` you made in `deploy`, or anything you added), because
 every user of the PC can read that folder. A failed upgrade puts the previous folder back.
 
+### With the Windows Installer package
+
+No release has this package yet; it is planned for 1.14.0.
+
+**Installing or upgrading the package does not install or update the collector.** The package puts the
+setup files on the PC. The collector (the service that sends the data), the tray and the dashboards are
+installed and updated by setup, which can undo its own changes if something fails. Until setup has run:
+
+- a new PC collects nothing;
+- a PC that already has wintelefluxana keeps running its old version, although Windows' installed apps
+  lists the new one.
+
+**By hand:** leave **Open wintelefluxana setup now** ticked on the installer's last page, or open
+**wintelefluxana setup** from the Start menu later. From 1.14.0 on, the tray also offers
+**Finish the update to *version*...** ([tray](tray.md#updates)).
+
+**Silently** (`msiexec /qn`) no window opens, so run both steps, elevated:
+
+```powershell
+$p = Start-Process msiexec.exe -ArgumentList '/i', '"C:\path\to\wintelefluxana.msi"', '/qn', '/norestart' -Wait -PassThru
+if ($p.ExitCode -notin 0, 3010) { throw "The package was not installed (exit code $($p.ExitCode))" }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\wintelefluxana-setup\install.ps1" -Upgrade -NonInteractive
+```
+
+On a new PC, replace `-Upgrade` with the settings of the install, such as `-Local`
+([parameters](#modes-parameters-and-exit-codes)). Check the second command's
+[exit code](#modes-parameters-and-exit-codes) too: it says whether the collector was updated.
+
 ### Going back to an older version
 
 `install.ps1` and `get.ps1` refuse to install an older version over a newer one, because it may not

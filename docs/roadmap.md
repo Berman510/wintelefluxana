@@ -37,7 +37,10 @@ release instead of a hand-kept copy (first published with 1.13.0).
    - Tests: the MSI's lifecycle on a CI runner
      (install, upgrade, take-over, repair, uninstall, failure at each step).
    - Left for a later 1.14.x: silent installs with settings (`msiexec /qn`).
-   Unchanged in 1.14.0: the wizard, the tray, the collector and the dashboards. Those are 2.0.
+   - The package alone does not update the collector; setup does. The tray says when setup still has to run
+     (2026-12-28), and [the docs](installation.md#with-the-windows-installer-package) give both steps for
+     silent installs. The tray of 1.13.1 and older cannot say it, so **the 1.14.0 release notes must**.
+   Otherwise unchanged in 1.14.0: the wizard, the tray, the collector and the dashboards. Those are 2.0.
 2. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
    `-GrafanaAdminPassword` applies only at Grafana's first start. A documented procedure (Grafana's
    `grafana cli admin reset-admin-password` against the install's data folder and config, run
