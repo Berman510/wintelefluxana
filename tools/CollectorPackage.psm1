@@ -1,0 +1,190 @@
+# The 2.0 collector package: what tools/Build-Collector.ps1 (build) and tools/Complete-SignedCollector.ps1
+# (after signing) share, and the checks on a signed single-file build. Reads files; signs nothing.
+# Whether a package may be installed is decided by Confirm-CollectorPackage (src/scripts/Wtf.Common.psm1).
+Set-StrictMode -Version 2
+
+$script:Latin1 = [Text.Encoding]::GetEncoding(28591)      # one character per byte: fast searches in large files
+$script:BundleMarker = [byte[]](0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38, 0x72, 0x7b, 0x93, 0x02, 0x14, 0xd7, 0xa0, 0x32,
+    0x13, 0xf5, 0xb9, 0xe6, 0xef, 0xae, 0x33, 0x18, 0xee, 0x3b, 0x2d, 0xce, 0x24, 0xb3, 0x6a, 0xae)
+
+function Write-CollectorManifest {
+    <#
+    Writes collector-manifest.json (the install contract) for the files in -Package as they are now, so
+    it is always written last: signing changes the executable. Returns the number of files listed.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Runtime)
+    $root = [IO.Path]::GetFullPath($Package).TrimEnd('\')
+    $target = Join-Path $root 'collector-manifest.json'
+    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+    $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
+        [pscustomobject]@{
+            path   = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()
+            bytes  = $_.Length
+        }
+    } | Sort-Object path)
+    if ($files.Count -lt 2) { throw "The package holds only $($files.Count) file(s)" }
+    # Fixed text, sorted entries. Paths use / separators and are simple names, so no JSON escaping is
+    # needed; the manifest is written with LF and no BOM.
+    $m = New-Object System.Collections.Generic.List[string]
+    $m.Add('{')
+    $m.Add('  "schemaVersion": 1,')
+    $m.Add('  "name": "wtf-collector",')
+    $m.Add(('  "version": "{0}",' -f $Version))
+    $m.Add(('  "commit": "{0}",' -f $Commit))
+    $m.Add(('  "builtUtc": "{0}",' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')))
+    $m.Add(('  "runtime": "{0}",' -f $Runtime))
+    $m.Add('  "executable": "Wtf.Collector.exe",')
+    $m.Add('  "files": [')
+    for ($i = 0; $i -lt $files.Count; $i++) {
+        $comma = if ($i -lt $files.Count - 1) { ',' } else { '' }
+        $m.Add(('    {{ "path": "{0}", "sha256": "{1}", "bytes": {2} }}{3}' -f $files[$i].path, $files[$i].sha256, $files[$i].bytes, $comma))
+    }
+    $m.Add('  ]')
+    $m.Add('}')
+    [IO.File]::WriteAllText($target, ($m -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+    $files.Count
+}
+
+function Invoke-CollectorSmokeTest {
+    <#
+    Runs the packaged collector the way Telegraf will (execd, signal = "STDIN", one newline per gather)
+    and throws unless it exits 0 with one health line per gather and only its own measurements. Its
+    output goes to -LogDirectory, never into the package.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$LogDirectory)
+    $exe = Join-Path $Package 'Wtf.Collector.exe'
+    $smokeOut = Join-Path $LogDirectory 'smoke-out.txt'
+    $smokeErr = Join-Path $LogDirectory 'smoke-err.txt'
+    # The exit code decides, not a line on stderr (which Windows PowerShell turns into an error under 'Stop').
+    $ErrorActionPreference = 'Continue'
+    "`n`n" | & $exe run --source lhm 1>$smokeOut 2>$smokeErr
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $out = Get-Content -LiteralPath $smokeOut -Raw
+    if ($code -ne 0) { throw "smoke test: collector exited $code; stderr: $(Get-Content -LiteralPath $smokeErr -Raw)" }
+    $outLines = @($out -split "`r?`n" | Where-Object { $_ })
+    $health = @($outLines | Where-Object { $_ -like 'wtf_collector_health,source=lhm*' })
+    if ($health.Count -lt 2) { throw "smoke test: expected 2 health lines, got $($health.Count)" }
+    $bad = @($outLines | Where-Object { $_ -notmatch '^(wtf_sensor|wtf_collector_health),' })
+    if ($bad.Count) { throw "smoke test: unexpected stdout line: $($bad[0])" }
+    "smoke ok: $($health.Count) health lines, $(@($outLines | Where-Object { $_ -like 'wtf_sensor,*' }).Count) sensor lines"
+}
+
+function Compress-CollectorPackage {
+    <# Zips the package folder's content to -Zip, with a .sha256 next to it. Returns the ZIP's SHA-256. #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Zip)
+    if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
+    # Compress-Archive writes backslash entry names on Windows PowerShell; the package is consumed on
+    # Windows only (install.ps1), so this is fine.
+    $ProgressPreference = 'SilentlyContinue'
+    Compress-Archive -Path (Join-Path $Package '*') -DestinationPath $Zip -CompressionLevel Optimal
+    $hash = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLower()
+    [IO.File]::WriteAllText("$Zip.sha256", "$hash  $(Split-Path -Leaf $Zip)`n", (New-Object Text.UTF8Encoding $false))
+    $hash
+}
+
+function Get-Sha256Hex([byte[]]$Bytes, [long]$Offset, [long]$Count) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { ([BitConverter]::ToString($sha.ComputeHash($Bytes, [int]$Offset, [int]$Count)) -replace '-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+}
+
+function Get-SingleFileBundleEntry {
+    <#
+    The files inside a .NET single-file executable: Path, Size, Compressed and Sha256 of each. The bundle
+    header's offset is the 8 bytes before a fixed 32-byte marker in the .NET host, as dotnet/runtime's
+    Microsoft.NET.HostModel writes it (header version 6, .NET 6 and later).
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $at = $script:Latin1.GetString($bytes).IndexOf($script:Latin1.GetString($script:BundleMarker), [StringComparison]::Ordinal)
+    $header = if ($at -ge 8) { [BitConverter]::ToInt64($bytes, $at - 8) } else { 0 }
+    if ($header -le 0 -or $header -ge $bytes.Length) { throw "$(Split-Path -Leaf $Path) is not a single-file bundle." }
+    $r = New-Object IO.BinaryReader((New-Object IO.MemoryStream(, $bytes)), [Text.Encoding]::UTF8)
+    try {
+        $r.BaseStream.Position = $header
+        $major = $r.ReadUInt32(); [void]$r.ReadUInt32()
+        if ($major -ne 6) { throw "$(Split-Path -Leaf $Path) has bundle header version $major; only 6 is understood." }
+        $count = $r.ReadInt32()
+        [void]$r.ReadString()                                    # bundle id
+        [void]$r.ReadBytes(40)                                   # where deps.json and runtimeconfig.json are, and flags
+        for ($i = 0; $i -lt $count; $i++) {
+            $offset = $r.ReadInt64(); $size = $r.ReadInt64(); $compressed = $r.ReadInt64(); [void]$r.ReadByte(); $name = $r.ReadString()
+            $stored = if ($compressed) { $compressed } else { $size }
+            if ($offset -lt 0 -or $stored -lt 0 -or $offset + $stored -gt $bytes.Length) { throw "Bundle entry '$name' lies outside the file." }
+            [pscustomobject]@{ Path = $name; Size = $size; Compressed = [bool]$compressed; Sha256 = (Get-Sha256Hex $bytes $offset $stored) }
+        }
+    } finally { $r.Dispose() }
+}
+
+function Get-BundledLibraryProblem {
+    <#
+    Whether the third-party libraries went into the single-file executable exactly as their authors
+    published them ($null when they did): each one's bundled bytes equal a file of that name in its
+    NuGet package. Trimming, ReadyToRun or compression would each change them.
+      -Library: name.dll -> folder of the NuGet package (id\version)
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][hashtable]$Library)
+    $entries = @(Get-SingleFileBundleEntry -Path $Path)
+    foreach ($name in $Library.Keys) {
+        $e = @($entries | Where-Object { $_.Path -ieq $name })
+        if ($e.Count -ne 1) { return "$name is not in the bundle" }
+        $published = @(Get-ChildItem -LiteralPath $Library[$name] -Recurse -File -Filter $name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() })
+        if (-not $published.Count) { return "$($Library[$name]) holds no $name to compare with" }
+        if ($published -notcontains $e[0].Sha256) { return "$name in the bundle is not the file its NuGet package holds" }
+    }
+    $null
+}
+
+function Get-PeSignatureLayout([byte[]]$Bytes) {
+    # Where a PE file keeps what signing changes: the checksum field, the certificate table's directory
+    # entry, and the table itself (its "address" is a file offset; Size 0 = not signed).
+    if ($Bytes.Length -lt 256 -or $Bytes[0] -ne 0x4D -or $Bytes[1] -ne 0x5A) { throw 'not a PE file' }
+    $pe = [BitConverter]::ToInt32($Bytes, 0x3C)
+    if ($pe -lt 0x40 -or $pe + 200 -gt $Bytes.Length -or [BitConverter]::ToUInt32($Bytes, $pe) -ne 0x4550) { throw 'not a PE file' }
+    $opt = $pe + 24
+    $dir = switch ([BitConverter]::ToUInt16($Bytes, $opt)) { 0x10B { $opt + 96 } 0x20B { $opt + 112 } default { throw 'not a PE file' } }
+    [pscustomobject]@{
+        Checksum = $opt + 64; Directory = $dir + 32
+        Table = [long][BitConverter]::ToUInt32($Bytes, $dir + 32); Size = [long][BitConverter]::ToUInt32($Bytes, $dir + 36)
+    }
+}
+
+function Get-SignedCopyProblem {
+    <#
+    Whether -Signed is -Unsigned plus one Authenticode signature and nothing else ($null when it is).
+    Signing appends the certificate table (after zero padding to 8 bytes) and sets the checksum and the
+    table's directory entry; every other byte must be the same, so whatever ran in the signing job
+    cannot have changed the program.
+    #>
+    param([Parameter(Mandatory)][string]$Unsigned, [Parameter(Mandatory)][string]$Signed)
+    $u = [IO.File]::ReadAllBytes($Unsigned); $s = [IO.File]::ReadAllBytes($Signed)
+    try { $ul = Get-PeSignatureLayout $u; $sl = Get-PeSignatureLayout $s } catch { return "$_" }
+    if ($ul.Size -or $ul.Table) { return 'the unsigned file already carries a signature' }
+    if (-not $sl.Size) { return 'the signed file carries no signature' }
+    $padded = [long]([math]::Ceiling($u.Length / 8) * 8)
+    if ($sl.Table -ne $padded) { return "the signature starts at $($sl.Table), not right after the unsigned file's $($u.Length) bytes" }
+    if ($sl.Table + $sl.Size -ne $s.Length) { return 'the signed file holds data after its signature' }
+    for ($i = $u.Length; $i -lt $padded; $i++) { if ($s[$i]) { return 'the padding before the signature is not empty' } }
+    foreach ($x in @(@($u, $ul), @($s, $sl))) {
+        [Array]::Clear($x[0], $x[1].Checksum, 4); [Array]::Clear($x[0], $x[1].Directory, 8)
+    }
+    if ((Get-Sha256Hex $u 0 $u.Length) -ne (Get-Sha256Hex $s 0 $u.Length)) { return 'the signed file differs from the unsigned one in more than its signature' }
+    $null
+}
+
+function Test-Rfc3161Timestamp {
+    <#
+    True when the file's signature carries an RFC 3161 timestamp: the attribute szOID_RFC3161_counterSign
+    (1.3.6.1.4.1.311.3.3.1) in its certificate table. That it is a valid one is Windows' check
+    (Get-AuthenticodeSignature); this tells it from the older, non-RFC 3161 kind.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $b = [IO.File]::ReadAllBytes($Path)
+    $l = Get-PeSignatureLayout $b
+    if (-not $l.Size -or $l.Table + $l.Size -gt $b.Length) { return $false }
+    $oid = $script:Latin1.GetString([byte[]](0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x03, 0x03, 0x01))
+    $script:Latin1.GetString($b, [int]$l.Table, [int]$l.Size).IndexOf($oid, [StringComparison]::Ordinal) -ge 0
+}
+
+Export-ModuleMember -Function Write-CollectorManifest, Invoke-CollectorSmokeTest, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp

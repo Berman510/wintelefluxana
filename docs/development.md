@@ -28,7 +28,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`, not yet shipped |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
+| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
@@ -105,6 +105,8 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **traffic-tools**: the unit tests of `tools/traffic/traffic_stats.py` (synthetic data, no token).
   The collector itself runs from `.github/workflows/traffic-stats.yml`, daily and on the default
   branch only, and writes to the `traffic-stats` branch, never to `master`.
+
+`.github/workflows/sign-collector.yml` is started by hand only ([signing the 2.0 collector](#signing-the-20-collector)).
 
 Repository settings (Settings > Actions > General):
 
@@ -242,6 +244,78 @@ A new file under `src/`, `docs/`, `examples/` or `deploy/` fails the build until
 to the allowlist in `tools/Build-Release.ps1`. This is deliberate: nothing ships by accident.
 The build puts `src/` at the top of the package, `.github/SECURITY.md` and `CONTRIBUTING.md` next
 to the README, and rewrites Markdown links that point there.
+
+## Signing the 2.0 collector
+
+`install.ps1` takes a collector package without `-AllowUntrustedCollector` when it is a signed
+single-file build ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
+(`.github/workflows/sign-collector.yml`) makes one, with Azure Artifact Signing. It is the only
+workflow with a cloud identity. It is started by hand, runs on `2.0-beta` only, never for a push or a
+pull request, and its result is a workflow artifact, not a release. Its three jobs keep the project's
+code and the identity apart:
+
+| Job | Has | Does |
+|---|---|---|
+| **build** | read access to the code | `tools/Build-Collector.ps1 -SingleFile`: one unsigned executable and the license texts, smoke-tested; records their SHA-256 |
+| **sign** | the `release-signing` environment and GitHub's OIDC token (`id-token: write`); no checkout | after the owner's approval: checks that the one file it got has the build job's hash, signs it with an RFC 3161 timestamp, records the new hash |
+| **verify** | read access to the code | `tools/Complete-SignedCollector.ps1`: the file is the built one plus a signature and nothing else, Windows finds the signature valid and timestamped, `collector-manifest.json` is written over the signed files, `Confirm-CollectorPackage` accepts it as signed, smoke test; then uploads `wtf-collector-signed` |
+
+No secret is stored: the job exchanges GitHub's token for a short-lived Azure one, and that identity
+can only sign with the project's one certificate profile. The repository variables `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` name it. `tests/CollectorSigning.Tests.ps1` fails when the
+triggers, permissions, environment, steps or signing inputs change, or when any workflow uses an
+action without a full commit SHA. Changing the design means changing that test in the same pull request.
+
+**The publisher** is `collector.signature.publisher` in `src/dependencies.json`, exactly the CN or O of
+the certificates' subject. Artifact Signing issues a new certificate about every day, each valid for
+three days (which is why the timestamp is required), all with the same subject:
+
+```powershell
+az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].[subjectName, enhancedKeyUsage]"
+```
+
+Someone else can have the same name, so `collector.signature.publisherEku` must match too: the ID
+(`1.3.6.1.4.1.311.97.` and four more numbers) that Artifact Signing puts in every certificate of one
+certificate profile, unchanged across renewals
+([Microsoft's description](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management)).
+**Do not delete the certificate profile:** a new one gets a new ID, and installers already released
+would refuse everything signed with it.
+
+**Before the first run** (once, by the owner):
+
+1. GitHub starts a workflow by hand only when its file is on the default branch too. Put the same
+   file on `master` in a pull request of its own; its jobs still run on `2.0-beta` only.
+2. The Azure app registration's federated credential must name the subject GitHub really sends. This
+   repository uses GitHub's immutable form, which includes the owner's and the repository's numeric ids:
+
+   ```powershell
+   (gh api repos/Berman510/wintelefluxana/actions/oidc/customization/sub --jq .sub_claim_prefix) + ':environment:release-signing'
+   ```
+
+   A credential for `repo:Berman510/wintelefluxana:environment:release-signing` does not match it, and
+   the login fails with `AADSTS700213`.
+
+**Each run:** wait until CI is green on the `2.0-beta` commit, then
+
+```powershell
+gh workflow run sign-collector.yml --ref 2.0-beta
+```
+
+The build job runs; the run then waits for approval (**Review deployments** on its page). Check there
+that it is the commit you mean before approving. `wtf-collector-signed` holds the ZIP and its
+`.sha256`.
+
+**Third-party code in the signed file.** The executable contains LibreHardwareMonitorLib and its
+dependencies exactly as published: the build compares each with its NuGet package, so trimming,
+ReadyToRun and compression, which would change them, stay off. They are not signed one by one. Their
+licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next to the executable;
+`src/app/Wtf.Collector/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test
+checks). `Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference,
+is left out.
+
+**What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
+Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.
+Signed packages have no build provenance attestation yet: that needs `id-token` in another job.
 
 ## Updating a dependency
 

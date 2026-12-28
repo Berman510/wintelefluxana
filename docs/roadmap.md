@@ -302,8 +302,10 @@ weekly Security workflow.
    accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
    `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
    release is pinned or signed, `-AllowUntrustedCollector` installs development builds
-   ([security](security.md#the-20-collector-package)). Remaining in this phase: signing the collector
-   in CI (then pinning or trusting its builds), the tray's collector health and the wizard's source
+   ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
+   ([signing](development.md#signing-the-20-collector)) signs a single-file build in CI, by hand and
+   with the owner's approval; its first real run is still to come. Remaining in this phase: that run,
+   the tray's collector health and the wizard's source
    choice.
    The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
    (`SensorProfile.psm1`), and the Telegraf config and the dashboards can be generated from it; the

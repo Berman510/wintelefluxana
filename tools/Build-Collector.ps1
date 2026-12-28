@@ -2,7 +2,7 @@
 .SYNOPSIS
 Builds the 2.0 collector (Wtf.Collector) into an installable package for pre-release testing: a
 self-contained win-x64 publish, collector-manifest.json (the per-file SHA-256 install.ps1 verifies)
-and a ZIP with its .sha256.
+and a ZIP with its .sha256. -SingleFile makes the form the signing workflow signs.
 
 .DESCRIPTION
 The collector is built in-house (docs/roadmap.md, 2.0 phase 3), so it is not one of the pinned
@@ -11,7 +11,8 @@ third-party downloads in src/dependencies.json. CI runs this script in the "App 
 
 The package (a folder, or the ZIP's content) is what install.ps1 -CollectorDir expects:
     Wtf.Collector.exe + the .NET 10 runtime files (self-contained; no trimming, LHM loads its
-    hardware providers by reflection) and collector-manifest.json:
+    hardware providers by reflection), THIRD-PARTY-NOTICES.txt and licenses\, and
+    collector-manifest.json:
     { schemaVersion, name, version, commit, builtUtc, runtime, executable, files[] }
 The manifest is the install contract: install.ps1 checks every listed file's size and SHA-256 and
 fails closed on a mismatch, a missing or extra file, an unsafe path or an unknown schema. That is
@@ -22,28 +23,39 @@ listing *.runtimeconfig.json or *.deps.json is never accepted as signed), or wit
 -AllowUntrustedCollector (docs/security.md#the-20-collector-package). Builds from this script are
 neither, so they install with -AllowUntrustedCollector.
 
+-SingleFile puts everything in Wtf.Collector.exe: the only program file, with no *.runtimeconfig.json
+or *.deps.json, which is what signed trust needs. The .NET host loads it from memory; nothing is
+extracted to a temporary folder. The third-party libraries inside must be byte for byte the ones
+their NuGet packages hold (LibreHardwareMonitorLib ships unmodified), so nothing is trimmed,
+precompiled or compressed; the script checks that. It is still unsigned: only
+.github/workflows/sign-collector.yml signs it, and tools/Complete-SignedCollector.ps1 then writes the
+manifest again (docs/development.md#signing-the-20-collector).
+
 The smoke test runs the published collector the way Telegraf will - execd with signal = "STDIN",
 one newline per gather - and requires exit code 0 and one wtf_collector_health line per gather.
 A PC without sensor drivers must still produce them (the collector reports the open error on every
 gather instead of exiting), which is what the CI runner exercises too.
 
-This is a test artifact, not the release: the signed 2.0 MSI phase will package and sign the
-collector with its own tooling (docs/roadmap.md, phases 3 and 5).
+This is a test artifact, not the release: the 2.0 MSI phase will package the signed collector
+(docs/roadmap.md, phases 3 and 5).
 
 .EXAMPLE
 .\tools\Build-Collector.ps1                        # output\collector
 .\tools\Build-Collector.ps1 -OutDir dist -NoSmoke  # package only, no run
+.\tools\Build-Collector.ps1 -SingleFile            # output\collector, one executable (what gets signed)
 #>
 [CmdletBinding()]
 param(
     [string]$OutDir,
+    [switch]$SingleFile,
     [switch]$NoSmoke
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'CollectorPackage.psm1') -Force
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo 'output\collector' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
-$utf8 = New-Object Text.UTF8Encoding $false
+$project = Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj'
 
 $version = (Get-Content -LiteralPath (Join-Path $repo 'src\VERSION') -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "src\VERSION must be semver MAJOR.MINOR.PATCH, got '$version'" }
@@ -57,79 +69,59 @@ try {
 }
 
 # ------------------------------------------------------------------ publish
-$stage = Join-Path $OutDir ('wtf-collector-' + $version + '-' + $commit)
+$name = 'wtf-collector-' + $(if ($SingleFile) { 'single-' }) + $version + '-' + $commit
+$stage = Join-Path $OutDir $name
 $pkg = Join-Path $stage 'package'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Force $OutDir | Out-Null }
 [void][IO.Directory]::CreateDirectory($pkg)
 
-Write-Host "Publishing Wtf.Collector $version ($commit), win-x64 self-contained..."
+Write-Host "Publishing Wtf.Collector $version ($commit), win-x64 self-contained$(if ($SingleFile) { ', single file' })..."
 # Locked: the lock files pin the win-x64 graph a self-contained publish needs (RuntimeIdentifiers in
 # Wtf.Core and Wtf.Collector), so nothing is resolved that the repository has not recorded.
-& dotnet restore (Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj') --locked-mode
+& dotnet restore $project --locked-mode
 if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed (exit $LASTEXITCODE)" }
-& dotnet publish (Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj') -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit"
+# Each of these is .NET's default today; said here because signed trust and the unmodified libraries rest on them.
+$single = @(if ($SingleFile) {
+    '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=false', '-p:IncludeAllContentForSelfExtract=false'
+    '-p:EnableCompressionInSingleFile=false', '-p:PublishTrimmed=false', '-p:PublishReadyToRun=false', '-p:DebugType=embedded'
+})
+& dotnet publish $project -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit" @single
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
 if (-not (Test-Path -LiteralPath (Join-Path $pkg 'Wtf.Collector.exe'))) { throw 'publish produced no Wtf.Collector.exe' }
 
-# ------------------------------------------------------------------ manifest (the install contract)
-$files = @(Get-ChildItem -LiteralPath $pkg -Recurse -File | ForEach-Object {
-    [pscustomobject]@{
-        path   = $_.FullName.Substring($pkg.Length + 1).Replace('\', '/')
-        sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()
-        bytes  = $_.Length
-    }
-} | Sort-Object path)
-if ($files.Count -lt 2) { throw "publish produced only $($files.Count) file(s)" }
-
-# Fixed text, sorted entries: same commit, same manifest bytes. Paths use / separators and are
-# simple names, so no JSON escaping is needed; the manifest is written with LF and no BOM.
-$m = New-Object System.Collections.Generic.List[string]
-$m.Add('{')
-$m.Add('  "schemaVersion": 1,')
-$m.Add('  "name": "wtf-collector",')
-$m.Add(('  "version": "{0}",' -f $version))
-$m.Add(('  "commit": "{0}",' -f $commit))
-$m.Add(('  "builtUtc": "{0}",' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')))
-$m.Add('  "runtime": "win-x64 self-contained .NET 10",')
-$m.Add('  "executable": "Wtf.Collector.exe",')
-$m.Add('  "files": [')
-for ($i = 0; $i -lt $files.Count; $i++) {
-    $comma = if ($i -lt $files.Count - 1) { ',' } else { '' }
-    $m.Add(('    {{ "path": "{0}", "sha256": "{1}", "bytes": {2} }}{3}' -f $files[$i].path, $files[$i].sha256, $files[$i].bytes, $comma))
+foreach ($f in 'THIRD-PARTY-NOTICES.txt', 'licenses\MPL-2.0.txt', 'licenses\dotnet-LICENSE.txt', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt') {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkg $f))) { throw "publish produced no $f (the package must carry the licenses of what it contains)" }
 }
-$m.Add('  ]')
-$m.Add('}')
-[IO.File]::WriteAllText((Join-Path $pkg 'collector-manifest.json'), ($m -join "`n") + "`n", $utf8)
 
-# ------------------------------------------------------------------ smoke test (the way Telegraf runs it)
+if ($SingleFile) {
+    $loose = @(Get-ChildItem -LiteralPath $pkg -Recurse -File | Where-Object { $_.Extension -ne '.txt' -and $_.Name -ne 'Wtf.Collector.exe' } | ForEach-Object Name)
+    if ($loose.Count) { throw "single-file publish left files next to the executable: $($loose -join ', ')" }
+    # The bundled libraries are the published ones, unmodified. Versions come from the lock file.
+    $nuget = @(& dotnet msbuild $project -getProperty:NuGetPackageRoot)[0]
+    if ($LASTEXITCODE -or -not $nuget) { throw 'dotnet msbuild did not say where the NuGet packages are' }
+    $lock = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $project) 'packages.lock.json')) | ConvertFrom-Json
+    $locked = @($lock.dependencies.PSObject.Properties)[0].Value
+    $library = @{}
+    foreach ($id in 'LibreHardwareMonitorLib', 'RAMSPDToolkit-NDD', 'DiskInfoToolkit', 'BlackSharp.Core', 'HidSharp') {
+        $library["$id.dll"] = Join-Path "$nuget".Trim() "$($id.ToLowerInvariant())\$($locked.$id.resolved)"
+    }
+    $why = Get-BundledLibraryProblem -Path (Join-Path $pkg 'Wtf.Collector.exe') -Library $library
+    if ($why) { throw "The single-file executable does not hold the third-party libraries as published: $why" }
+    Write-Host "Bundled unmodified: $((@($library.Keys) | Sort-Object) -join ', ')"
+}
+
+# ------------------------------------------------------------------ manifest (the install contract), smoke test, zip
+$runtime = 'win-x64 self-contained ' + $(if ($SingleFile) { 'single-file ' }) + '.NET 10'
+$count = Write-CollectorManifest -Package $pkg -Version $version -Commit $commit -Runtime $runtime
 if (-not $NoSmoke) {
     Write-Host 'Smoke test: two gathers over stdin, as Telegraf execd (signal = "STDIN") will...'
-    $exe = Join-Path $pkg 'Wtf.Collector.exe'
-    $smokeOut = Join-Path $stage 'smoke-out.txt'
-    $smokeErr = Join-Path $stage 'smoke-err.txt'
-    "`n`n" | & $exe run --source lhm 1>$smokeOut 2>$smokeErr
-    $code = $LASTEXITCODE
-    $out = Get-Content -LiteralPath $smokeOut -Raw
-    if ($code -ne 0) { throw "smoke test: collector exited $code; stderr: $(Get-Content -LiteralPath $smokeErr -Raw)" }
-    $outLines = @($out -split "`n" | Where-Object { $_ })
-    $health = @($outLines | Where-Object { $_ -like 'wtf_collector_health,source=lhm*' })
-    if ($health.Count -lt 2) { throw "smoke test: expected 2 health lines, got $($health.Count)" }
-    $bad = @($outLines | Where-Object { $_ -notmatch '^(wtf_sensor|wtf_collector_health),' })
-    if ($bad.Count) { throw "smoke test: unexpected stdout line: $($bad[0])" }
-    Write-Host "smoke ok: $($health.Count) health lines, $(@($outLines | Where-Object { $_ -like 'wtf_sensor,*' }).Count) sensor lines"
+    Write-Host (Invoke-CollectorSmokeTest -Package $pkg -LogDirectory $stage)
 }
-
-# ------------------------------------------------------------------ zip
-$zip = Join-Path $OutDir ('wtf-collector-' + $version + '-' + $commit + '.zip')
-if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-# Compress-Archive writes backslash entry names on Windows PowerShell; the package is consumed on
-# Windows only (install.ps1), so this is fine for a test artifact.
-Compress-Archive -Path (Join-Path $pkg '*') -DestinationPath $zip -CompressionLevel Optimal
-$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
-[IO.File]::WriteAllText("$zip.sha256", "$hash  $(Split-Path -Leaf $zip)`n", $utf8)
+$zip = Join-Path $OutDir "$name.zip"
+$hash = Compress-CollectorPackage -Package $pkg -Zip $zip
 
 $mb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
-Write-Host "Collector package: $zip ($($files.Count + 1) files, $mb MB)"
+Write-Host "Collector package: $zip ($($count + 1) files, $mb MB)"
 Write-Host "SHA-256: $hash"
 Write-Host "Manifest: $(Join-Path $pkg 'collector-manifest.json') (version $version, commit $commit)"

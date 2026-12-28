@@ -78,7 +78,8 @@ checks two separate things:
   `collector-manifest.json` is pinned in `dependencies.json` (`collector.pinned`, a reviewed change
   like any pin), or when `Wtf.Collector.exe` carries a valid Authenticode signature by the publisher
   configured there (`collector.signature.publisher`, matched exactly, case included, against the
-  certificate's CN or O) and every other `.exe` and `.dll` in it carries a valid signature by that
+  certificate's CN or O, and `collector.signature.publisherEku`, the ID of the project's own signing
+  identity: names are not unique, so someone else with the same name is refused) and every other `.exe` and `.dll` in it carries a valid signature by that
   publisher or one of `collector.signature.otherPublishers`; `Wtf.Collector.dll`, the project's own
   code, only by the publisher itself, never by one of the others. A signed executable alone is not
   enough: it loads the package's other program files, which anyone writing a manifest could swap.
@@ -86,17 +87,20 @@ checks two separate things:
   .NET host also reads `*.runtimeconfig.json` and `*.deps.json` to decide what is loaded (the
   runtimeconfig's `configProperties` can name startup hooks: code outside the package, run as
   SYSTEM). Those files cannot be signed and the manifest that lists them is vouched for by nothing
-  outside the package, so a package that lists any of them is never accepted as signed: the CI
-  signing job must publish a single-file executable (`PublishSingleFile`, nothing but the signed
-  program and `collector-manifest.json`). Such a package (a normal multi-file publish) needs a pin
+  outside the package, so a package that lists any of them is never accepted as signed: the
+  signing workflow publishes a single-file executable (`PublishSingleFile`: the signed program,
+  license texts and `collector-manifest.json`). A normal multi-file publish needs a pin
   or `-AllowUntrustedCollector`. Otherwise the package installs only with
   `-AllowUntrustedCollector`, for development builds: the installer warns, and the manifest records
   the opt-in and the collector's trust (`untrusted`). A pinned entry in `dependencies.json` whose
   `manifestSha256` is not 64 hexadecimal digits pins nothing: the installer warns, naming the
   entry, and ignores it.
 
-Today nothing is pinned and no collector build is signed (the signing workflow does not exist yet),
-so every collector package is a development build that needs `-AllowUntrustedCollector`.
+Today nothing is pinned. The packages the **Sign collector** workflow makes
+([signing](development.md#signing-the-20-collector)) are signed by the configured publisher; every other
+one, CI's `wtf-collector` artifact included, is a development build that needs
+`-AllowUntrustedCollector`. The signed executable contains third-party libraries (LibreHardwareMonitorLib
+and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources.
 
 The checks run on the bytes that are installed: the package is copied from the folder you name,
 one listed file at a time (never a wildcard copy, never more than the recorded size), into a new
