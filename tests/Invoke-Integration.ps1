@@ -280,6 +280,23 @@ function Write-FixtureLine {
     }
 }
 
+function Get-FreshStatusLine {
+    <#
+    The last sample a host has in -Lines of what the "Pipeline status (last 3 min)" panels read, with the time -At: what a
+    running collector would have sent by now. Loading the fixture and the queries before can take a slow runner longer
+    than those 3 minutes, and then "no recent data" is the right answer.
+    #>
+    param([Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][string[]]$Measurement, [DateTime]$At = (Get-Date).AddSeconds(-2))
+    $ns = "$(([DateTimeOffset]$At).ToUnixTimeMilliseconds())000000"
+    foreach ($m in $Measurement) {
+        # The panel counts the hwinfo field "temp", which only temperatures have.
+        $rx = "^$([regex]::Escape($m)),(\S*,)?host=$([regex]::Escape($HostName))[, ]$(if ($m -eq 'hwinfo') { '(.*[ ,])?temp=' })"
+        $last = @($Lines | Where-Object { $_ -match $rx }) | Select-Object -Last 1
+        Assert ([bool]$last) "the fixture has no $m for $HostName"
+        $last -replace ' \d+$', " $ns"
+    }
+}
+
 foreach ($v in $Versions) {
     Write-Host ''; Write-Host "InfluxDB $v.x" -ForegroundColor Cyan
     $port = Get-FreeTcpPort; $url = "http://127.0.0.1:$port"; $data = Join-Path $WorkDir "influx$v"
@@ -350,6 +367,8 @@ foreach ($v in $Versions) {
         "$($lines.Count) points"
     }
     $null = Test-Step "InfluxDB $v.x: every dashboard query runs" {
+        Write-WtfPoint -Connection $conn -Lines @(Get-FreshStatusLine -Lines $lines -HostName $hostName -Measurement 'hwinfo', 'internal_agent', 'win_cpu')
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $fromMs = $toMs - 30 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
         $errors = @(); $withData = @{}
@@ -407,7 +426,7 @@ foreach ($v in $Versions) {
         }
         $script:conn20 = $conn.PSObject.Copy(); $script:conn20.Database = $sensorDb       # 3.x creates it on the first write
         $script:end20 = (Get-Date).AddSeconds(-20)
-        $sl = @(New-SensorItFixture -End $script:end20)
+        $script:sl20 = $sl = @(New-SensorItFixture -End $script:end20)
         Write-FixtureLine -Connection $script:conn20 -Lines $sl
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $names = @((Invoke-WtfQuery -Connection $script:conn20 -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
@@ -421,6 +440,8 @@ foreach ($v in $Versions) {
         $bad = @(); $n = 0; $checked = 0
         foreach ($pc in $sensorPcs) {
             $withData = @{}; $shown = @{}
+            Write-WtfPoint -Connection $script:conn20 -Lines @(Get-FreshStatusLine -Lines $script:sl20 -HostName $pc.Host -Measurement 'wtf_collector_health', 'internal_agent', 'win_cpu')
+            Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
             foreach ($t in $pc.Targets) {
                 $withData[$t.Id] = [bool]$withData[$t.Id]
                 foreach ($gpu in @(if ($t.Query.Contains('${gpu}')) { $pc.Gpus } else { '0' })) {
