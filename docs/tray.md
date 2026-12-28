@@ -276,6 +276,12 @@ version changes the menu item to **Update available**, which opens the release p
 downloads or installs anything: updating needs administrator rights, see
 [installation](installation.md#upgrade-repair-and-rollback).
 
+**Finish the update to *version*...** appears when the installed Windows Installer package is newer
+than the collector: the package brings the setup files, and the collector is updated by setup
+([why](installation.md#with-the-windows-installer-package)). It opens that setup, with the normal UAC
+prompt, and a balloon says so once each time the tray starts. It is gone once setup has finished. The
+tray is updated by setup too, so a tray from before 1.14.0 does not have this item.
+
 ## Settings
 
 **Settings...** opens the installer's settings window (the installed `install.ps1 -ChangeSettings`,
@@ -294,6 +300,7 @@ can run the installer yourself from an elevated PowerShell.
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
 | Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install), or your Grafana. A remote install links only to the address you give it (**Settings...** or `-DashboardLink`); without one the item reads **Dashboard: open it in your Grafana**, greyed out |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
+| Finish the update | **wintelefluxana setup** in the Start menu |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
 | Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
