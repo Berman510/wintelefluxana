@@ -206,7 +206,7 @@ try {
         $pcUid = $pcUid.Substring(0, [Math]::Min(40, $pcUid.Length))
         $hv = $pcDash.templating.list | Where-Object name -eq 'host'
         Assert ($pcDash.uid -eq $pcUid -and $m.dashboardUid -eq $pcUid -and $hv.type -eq 'constant' -and $hv.query -eq [Net.Dns]::GetHostName()) "dashboard: uid $($pcDash.uid) (manifest $($m.dashboardUid)), host $($hv.type) '$($hv.query)'"
-        Assert ((Get-Content (Join-Path $work 'out\overview.json') -Raw | ConvertFrom-Json).uid -eq 'wintelefluxana-overview') 'no All PCs overview'
+        Assert ((Get-Content (Join-Path $work 'out\overview.json') -Raw | ConvertFrom-Json).uid -eq 'wintelefluxana-overview2') 'no All PCs overview'
         "exit $code; this PC's own dashboard $pcUid and the All PCs overview"
     }
     Test-Step 'the service delivers its own metrics to InfluxDB' {

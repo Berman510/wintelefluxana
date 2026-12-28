@@ -1264,13 +1264,15 @@ try {
         if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
         }
-        # Grafana's home page still opening the replaced dashboard hides the new ones: the home moves to All PCs.
-        if ($perPc -and -not $SensorSource) {
+        # Grafana's home page still opening a dashboard that does not show every PC: the home moves to this version's All PCs.
+        # A 2.0 upgrade does not replace the shared 1.x dashboard, so there only the 1.x overview gives way.
+        if ($perPc) {
+            $oldHome = if ($SensorSource) { @('wintelefluxana-overview') } else { @('wintelefluxana-gaming', 'wintelefluxana-overview') }
             try {
-                switch (Move-GrafanaHomeDashboard $grafanaConn) {
-                    'Moved' { Ok 'Grafana''s home dashboard was the replaced shared one: it is All PCs now (Administration > Default preferences)' }
-                    'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still the replaced shared one, and this account may not change it (it needs the Admin role). ' +
-                        'An admin can choose All PCs in Administration > Default preferences > Home dashboard.') }
+                switch (Move-GrafanaHomeDashboard $grafanaConn -From $oldHome) {
+                    'Moved' { Ok 'Grafana''s home dashboard was one of an earlier version: it is All PCs (1.x and 2.0) now (Administration > Default preferences)' }
+                    'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still one of an earlier version, and this account may not change it (it needs the Admin role). ' +
+                        'An admin can choose All PCs (1.x and 2.0) in Administration > Default preferences > Home dashboard.') }
                 }
             } catch { Write-Warning "Grafana's home dashboard was not checked: $($_.Exception.Message)" }
         }

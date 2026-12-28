@@ -399,7 +399,7 @@ Preview first, without changing anything:
 With your own Grafana (a remote install), each PC has **its own dashboard**, built from its own
 hardware: `output\dashboard.json`, named after the PC (uid `wintelefluxana-pc-<name>`), with no
 Host dropdown and no panels for hardware it lacks. Next to it, `output\overview.json` is the
-shared **All PCs** overview: every PC side by side, 1.x and 2.0 (when it last sent data,
+shared **All PCs (1.x and 2.0)** overview: every PC side by side (when it last sent data,
 temperatures, load, power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
 folder in Grafana (created when missing). Installing another PC adds its own dashboard and never
 changes this one. A local install has one PC and its own Grafana: one dashboard, as before.
@@ -434,8 +434,9 @@ nvidia-smi input); the rescan says so when it happens.
 first upgrade that sends to Grafana keeps that dashboard, with any edits, and adds "(replaced by one
 dashboard per PC: see All PCs)" to its title. Delete it when you no longer need it. A tray link to
 it is moved to this PC's dashboard. If it is your organization's home dashboard (what Grafana's home
-page opens), the home becomes **All PCs**, on every upgrade that finds it still set. Changing it
-needs the token's Admin role; with less, the installer says so, and an admin can choose All PCs in
+page opens), the home becomes **All PCs (1.x and 2.0)**, on every upgrade that finds it still set; so does
+a home that is still the 1.x overview. Changing it
+needs the token's Admin role; with less, the installer says so, and an admin can choose All PCs (1.x and 2.0) in
 **Administration > Default preferences > Home dashboard**. A home dashboard set per user or per
 team is theirs and is not changed.
 
@@ -710,9 +711,10 @@ collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
 - The tray's dashboard link moves to the 2.0 dashboard. The case display's kiosk link stays the same
   and shows the 2.0 one once the installer can send it to Grafana; it says so when it could not.
 - The All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read both: an upgraded PC
-  is one row, tile and line, across the upgrade. On a shared Grafana the overview is the one the last
-  install, upgrade or rescan sent: after one from an older version it shows 1.x data only, until a PC
-  with this version sends it again. Alert rules installed before need the script run again.
+  is one row, tile and line, across the upgrade. The overview is a dashboard of its own, **All PCs (1.x
+  and 2.0)** (uid `wintelefluxana-overview2`). The 1.x overview (**All PCs**, uid `wintelefluxana-overview`)
+  stays as it is: PCs still on 1.x keep sending it, and it shows 1.x data only. Delete it once no PC
+  runs 1.x. If it was your organization's home dashboard, the new one becomes the home. Alert rules installed before need the script run again.
 - Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
   1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
 
