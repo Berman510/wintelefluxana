@@ -470,7 +470,10 @@ function Publish-KioskDashboard {
     $values = @{ host = $HostName; ds = $DatasourceUid }
     if ($Gpu) {
         # The variable holds "dGPU [#0]"; the profile's GPU sensor is "dGPU [#0]: <model>".
-        if ($Gpu -notmatch '^((?:d|i)?GPU \[#\d+\])') { throw "Not a GPU sensor name: '$Gpu' (expected such as 'dGPU [#0]: <model>')." }
+        # A 2.0 profile's is "gpu[0]", and the 2.0 dashboards' variable holds the index.
+        if ($Gpu -cnotmatch '^gpu\[(\d+)\]\z' -and $Gpu -notmatch '^((?:d|i)?GPU \[#\d+\])') {
+            throw "Not a GPU sensor name: '$Gpu' (expected such as 'dGPU [#0]: <model>' or 'gpu[0]')."
+        }
         $values.gpu = $Matches[1]
     }
     $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$($case.title) (kiosk, $HostName)"

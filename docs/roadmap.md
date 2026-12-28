@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-27 (1.13.1).
+Last updated: 2026-12-28 (1.13.1).
 
 ## Next up
 
@@ -271,9 +271,10 @@ weekly Security workflow.
    a PC's dashboard generated with its transition map reads 1.x history and 2.0 data as one line
    per reading for the sensor queries ([data model](data-model.md#transition-reading-1x-history)),
    checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
-   phase: the hand-written queries (throttling, PresentMon, drives, case display, alerts,
-   benchmarks), and the 2.0 dashboard every 2.0 PC gets, built from the collector's
-   sensor list. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
+   phase: the hand-written 1.x queries (throttling, PresentMon, drives), and the alerts, benchmarks and
+   All PCs overview on 2.0 data. The dashboard and the case display every 2.0 PC gets are built from its
+   2.0 hardware profile (2026-12-28, [data model](data-model.md#the-20-dashboard)); the installer and the
+   rescan do not make them yet. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
    counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
@@ -306,7 +307,11 @@ weekly Security workflow.
    with the owner's approval; its first real run is still to come. Remaining in this phase: that run,
    the tray's collector health and the wizard's source
    choice.
-   Next: the first install on a real PC without 1.x.
+   The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
+   (`SensorProfile.psm1`), and the Telegraf config and the dashboards can be generated from it; the
+   installer does not run any of this yet.
+   Next: the installer using them, the transition dashboards on the 2.0 profile, then the first
+   install on a real PC without 1.x.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.

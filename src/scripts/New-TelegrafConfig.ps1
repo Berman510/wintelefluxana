@@ -19,6 +19,7 @@ second. -BufferLimit 0 (default) sizes Telegraf's in-memory buffer to ride out a
 2.0 collector (Wtf.Collector, docs/data-model.md), run as a Telegraf execd input with
 signal = "STDIN". It gathers once per -Interval (the [agent] interval, default 10 s), so
 the sensor rate is the reading count per interval, and -HwinfoInterval does not apply.
+A 2.0 hardware profile (SchemaVersion 2) always means this mode, with the profile's own source.
 The collector is installed by install.ps1 -SensorSource <source> -CollectorDir <package>;
 this script only writes the config that runs it.
 #>
@@ -52,7 +53,15 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'EventLog.psm1') -Force
-$P = Read-HardwareProfile -Path $ProfilePath
+Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1') -Force
+if ((Get-ProfileSchemaVersion -Path $ProfilePath) -ge 2) {
+    # A 2.0 hardware profile (docs/data-model.md) is of one sensor source, so it is for collector mode with that source.
+    $P = Read-SensorProfile -Path $ProfilePath
+    if ($SensorSource -and $SensorSource -ne $P.Source) { throw "The hardware profile $ProfilePath lists the sensors of '$($P.Source)', not of '$SensorSource'. Use a profile made from that source, or leave -SensorSource out." }
+    $SensorSource = $P.Source
+} else {
+    $P = Read-HardwareProfile -Path $ProfilePath
+}
 function TomlStr([string]$s) { ConvertTo-TomlString $s }
 function Seconds([string]$d) { if ($d -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($d -match '^(\d+)s$') { [double]$Matches[1] } else { [double]($d -replace 'm$', '') * 60 } }
 
@@ -67,7 +76,8 @@ if ($SensorSource) {
 }
 # Metrics per second: HWiNFO readings at the plugin rate + ~1 metric per CPU thread/disk/NIC/etc. per interval.
 $hwReadings = [math]::Max(@($P.Readings).Count, 100)
-$otherPerInterval = 120 + 2 * [math]::Max(@($P.Readings | Where-Object { $_.Reading -match '^Core \d+ T\d+ Usage$|^P-core \d+ T\d Usage$|^E-core \d+ (T\d )?Usage$' }).Count, 16)
+$threads = if ($P.PSObject.Properties['LogicalProcessors']) { $P.LogicalProcessors } else { @($P.Readings | Where-Object { $_.Reading -match '^Core \d+ T\d+ Usage$|^P-core \d+ T\d Usage$|^E-core \d+ (T\d )?Usage$' }).Count }
+$otherPerInterval = 120 + 2 * [math]::Max($threads, 16)
 if ($SensorSource) {
     $rate = ($hwReadings + $otherPerInterval) / (Seconds $Interval)
 } else {

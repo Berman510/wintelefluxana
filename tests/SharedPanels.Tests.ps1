@@ -46,6 +46,17 @@ Describe 'Shared dashboard panels' {
         (Get-DashboardPanels).Contains('p107') | Should -BeFalse
         (Get-DashboardPanels)['p803'].targets[0].query | Should -Not -Match '"fps_avg"'
     }
+    It 'names HWiNFO only for the generators that read it: a 2.0 dashboard says what its source is' {
+        # The defaults are the 1.x dashboards' text, which must not change.
+        $script:Panels['p803'].description | Should -Match '"sampled" values come from HWiNFO, one per second\.'
+        $script:Panels['p1201'].options.content | Should -Match 'HWiNFO was closed or its shared memory expired \(HWiNFO Free: 12 hours\)'
+        Initialize-DashboardKit -NoPrune
+        Add-BenchmarkPanel -TimeFilter $script:Filter -SampledSource 'SAMPLED TEXT'
+        Add-HelpPanel -SensorGap 'GAP TEXT'
+        foreach ($id in 'p803', 'p1201') { (Get-DashboardPanels)[$id] | ConvertTo-Json -Depth 20 | Should -Not -Match 'HWiNFO' }
+        (Get-DashboardPanels)['p803'].description | Should -Match 'SAMPLED TEXT'
+        (Get-DashboardPanels)['p1201'].options.content | Should -Match 'GAP TEXT'
+    }
     It 'links the docs of the release named in -VersionFile' {
         $file = Join-Path $TestDrive 'VERSION'
         Set-Content -LiteralPath $file -Value '9.8.7'
