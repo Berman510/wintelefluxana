@@ -273,8 +273,8 @@ weekly Security workflow.
    checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
    phase: the hand-written 1.x queries (throttling, PresentMon, drives), and the alerts, benchmarks and
    All PCs overview on 2.0 data. The dashboard and the case display every 2.0 PC gets are built from its
-   2.0 hardware profile (2026-12-28, [data model](data-model.md#the-20-dashboard)); the installer and the
-   rescan do not make them yet. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
+   2.0 hardware profile (2026-12-28, [data model](data-model.md#the-20-dashboard)), by the installer and the
+   rescan. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
    counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
    merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
@@ -308,10 +308,14 @@ weekly Security workflow.
    the tray's collector health and the wizard's source
    choice.
    The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
-   (`SensorProfile.psm1`), and the Telegraf config and the dashboards can be generated from it; the
-   installer does not run any of this yet.
-   Next: the installer using them, the transition dashboards on the 2.0 profile, then the first
-   install on a real PC without 1.x.
+   (`SensorProfile.psm1`), and the Telegraf config and the dashboards are generated from it. The installer
+   does this (2026-12-28): with `-SensorSource` it scans the PC with the checked collector, so `lhm` needs no
+   HWiNFO, and requires the collector to deliver readings
+   ([installation](installation.md#20-pre-release-the-collector)). An upgrade from 1.x keeps the 1.x
+   dashboard and hardware profile as history, next to the 2.0 ones, and records what is needed to offer
+   removing them later.
+   Next: the first install on a real PC without HWiNFO, the offer to remove the 1.x dashboard once its data
+   has expired, and the transition dashboards on the 2.0 profile.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
    records that it installed it. Never bundled. The tray's health shows which readings are missing and why.

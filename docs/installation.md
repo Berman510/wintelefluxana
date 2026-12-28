@@ -421,7 +421,8 @@ Pick one:
 the [tray](tray.md), or run `.\rescan-hardware.ps1` from an elevated PowerShell in
 `C:\Program Files\wintelefluxana\setup`: HWiNFO's sensors are read again, the devices that came or
 went are listed, and this PC's dashboards are rebuilt (no flag is needed for any device; the
-collector is not touched, as it already sends every HWiNFO sensor). A local install's Grafana gets
+collector is not touched, as it already sends every HWiNFO sensor). A 2.0 install is scanned with its
+own collector instead, checked against the install manifest first; if the scan fails, nothing changes. A local install's Grafana gets
 them straight away. With your own Grafana, they are sent to
 Grafana when the install has a saved token: a token given once with `-GrafanaToken` is kept for
 that Grafana (`C:\ProgramData\wintelefluxana\grafana-token.json`, administrators only;
@@ -596,7 +597,7 @@ Other useful parameters:
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
-| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin ([details](#20-pre-release-the-collector)). |
+| `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin, and scan this PC's sensors with it; `lhm` needs no HWiNFO ([details](#20-pre-release-the-collector)). |
 | `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
 | `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 
@@ -659,8 +660,58 @@ recorded SHA-256; a failed plain upgrade leaves that collector as it was. If an 
 interrupted (power loss, closed window) after it moved the previous collector aside, the next run
 puts that copy back, or deletes it once the new one is the recorded one; it never deletes the only
 working copy, and refuses (exit `2`) when neither copy can be shown to work. `-GenerateOnly` and
-`-Validate` do not resolve the package. With `-SensorSource lhm` the HWiNFO preflight and
-auto-start are skipped. [Security](security.md#the-20-collector-package) has the details.
+`-Validate` do not resolve the package. With `-SensorSource lhm` the HWiNFO preflight, its setup and
+its auto-start check are skipped. [Security](security.md#the-20-collector-package) has the details.
+
+**The sensor scan.** With `-SensorSource` the installer reads the PC's hardware with the collector
+itself, so `lhm` needs no HWiNFO; `hwinfo` still needs HWiNFO installed and running. In order:
+
+1. The settings are checked, then the package (above). It is copied into the administrators-only
+   folder and checked again there. Without `-CollectorDir`, the installed collector is checked
+   against the manifest instead.
+2. That checked collector scans the sensors, for about ten seconds and never longer than two
+   minutes: then it is stopped, with everything it started.
+3. The [2.0 hardware profile](data-model.md#the-20-hardware-profile) is made from the scan, and from
+   that the Telegraf config, the dashboard and the case display.
+4. From there it is the install described above. The delivery check also requires the collector's own
+   health line (`wtf_collector_health`) to say that it wrote readings: a service that runs but reads
+   nothing fails the install, which rolls back.
+
+A scan that finds no sensors, crashes or takes too long stops the install before step 3 with exit
+`2` and the reason; an existing install keeps running. What the scan runs is only ever a checked
+collector:
+
+| Run | The collector | The hardware profile |
+|---|---|---|
+| install, `-Upgrade` | scans | from the scan, or `-ProfilePath` (then no scan) |
+| `-Repair` | no scan | the installed one; a scan if that is still a 1.x one |
+| `-WhatIf` | not copied, not run; the scan is listed as a step | `-ProfilePath`, or the installed 2.0 one if it can be read; with neither, no files are generated |
+| `-GenerateOnly` | not run | `-ProfilePath` is required |
+| `-Validate` | not run | not used |
+
+`-ProfilePath` and `-ExtraProfiles` must be of the same generation: a 1.x profile with
+`-SensorSource`, or a 2.0 one without it, is refused (exit `2`) before anything is changed.
+
+**Missing sensors.** LibreHardwareMonitor reads the CPU, the motherboard and the memory modules
+through the PawnIO driver. Without it the install works, with fewer readings, and its summary lists
+which key readings have no value and whether the driver is there. wintelefluxana does not install
+PawnIO; if you do, run `.\rescan-hardware.ps1` for the new panels.
+
+**From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was
+collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
+
+- The 2.0 dashboard has its own uid (`wintelefluxana-pc2-<name>`, local `wintelefluxana-gaming2`) and
+  " 2.0" at the end of its title. Its **1.x history** menu lists the 1.x dashboards. With your own Grafana
+  the 1.x dashboard's PC menu lists the 2.0 one too; a local install's 1.x dashboard has no link to it.
+- The 1.x hardware profile is kept as `hardware-profile-1.x.json` in
+  `C:\ProgramData\wintelefluxana\telegraf`, and a 1.x `dashboard.json` in the output folder as
+  `dashboard-1.x.json`. The manifest records the upgrade (`settings.upgradedFrom1x`: when, from which
+  version, the 1.x dashboard's uid and title, the database).
+- The tray's dashboard link moves to the 2.0 dashboard. The case display's kiosk link stays the same
+  and shows the 2.0 one once the installer can send it to Grafana; it says so when it could not.
+- The All PCs overview and the alerts still read 1.x data only: a 2.0 PC has no values there yet.
+- Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
+  1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
 
 Two things change for the user: lines arrive about every ten seconds (the collection interval)
 instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
