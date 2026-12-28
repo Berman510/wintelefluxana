@@ -47,6 +47,7 @@ public static class CanonicalQuantity
         {
             ["reads"] = "read",
             ["writes"] = "write",
+            ["written"] = "write",
             ["dl"] = "download",
             ["downloaded"] = "download",
             ["up"] = "upload",
@@ -132,9 +133,9 @@ public static class CanonicalQuantity
         R(ComponentKind.Drive, "usage", @"(?<op>Read|Write|Total) Activity", "drive_activity"),
         R(ComponentKind.Drive, "usage", @"Used Space", "drive_used_space"),
         R(ComponentKind.Drive, "other,throughput", @"(?<op>Read|Write) Rate", "drive_rate"),
-        R(ComponentKind.Drive, "other", @"Total Host (?<op>Reads|Writes)|Data (?<op>Read)|Data (?<op>Write)ten", "drive_host_data_total"),
-        R(ComponentKind.Drive, "other,level", @"Drive Remaining Life|Life", "drive_remaining_life"),
-        R(ComponentKind.Drive, "other,level", @"Drive Available Spare|Available Spare", "drive_available_spare"),
+        R(ComponentKind.Drive, "other", @"Total Host (?<op>Reads|Writes)|Data (?<op>Read)|Data (?<op>Written)", "drive_host_data_total"),
+        R(ComponentKind.Drive, "other,level,usage", @"Drive Remaining Life|Life", "drive_remaining_life"),
+        R(ComponentKind.Drive, "other,level,usage", @"Drive Available Spare|Available Spare", "drive_available_spare"),
 
         // ---- Network adapters
         R(ComponentKind.Network, "other,throughput", @"Current (?<op>DL|UP) rate|(?<op>Download|Upload) Speed", "nic_rate"),

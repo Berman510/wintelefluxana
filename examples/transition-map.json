@@ -6407,12 +6407,12 @@
       "offset": 0,
       "component": "drive",
       "sensor": "drive[C:]",
-      "reading": "drive_available_spare_usage",
+      "reading": "drive_available_spare",
       "unit": "percent",
       "tags": {
         "driveId": "C:"
       },
-      "metricKey": "Drive|drive[C:]|drive_available_spare_usage|Percent|driveId=C:"
+      "metricKey": "Drive|drive[C:]|drive_available_spare|Percent|driveId=C:"
     },
     {
       "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
@@ -6437,12 +6437,12 @@
       "offset": 0,
       "component": "drive",
       "sensor": "drive[C:]",
-      "reading": "drive_remaining_life_usage",
+      "reading": "drive_remaining_life",
       "unit": "percent",
       "tags": {
         "driveId": "C:"
       },
-      "metricKey": "Drive|drive[C:]|drive_remaining_life_usage|Percent|driveId=C:"
+      "metricKey": "Drive|drive[C:]|drive_remaining_life|Percent|driveId=C:"
     },
     {
       "sensorName": "S.M.A.R.T.: Samsung SSD 980 PRO 2TB (XXXXXXXXXXXXXXX) [C:]",
