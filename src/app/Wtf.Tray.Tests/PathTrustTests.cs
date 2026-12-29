@@ -46,6 +46,73 @@ public class PathTrustTests
         Assert.StartsWith("x is owned by ", PathTrust.Judge("x", Security(me.User!.Value, (Administrators, FileSystemRights.FullControl, PropagationFlags.None))));
     }
 
+    [Theory]
+    [InlineData("GA")]
+    [InlineData("GW")]
+    public void Refuses_generic_rights_as_an_entry_may_hold_them(string right)
+    {
+        var s = new DirectorySecurity();
+        s.SetSecurityDescriptorSddlForm($"O:BAD:P(A;;FA;;;SY)(A;OICI;{right};;;BU)");
+        Assert.StartsWith("x can be changed by ", PathTrust.Judge("x", s));
+        s.SetSecurityDescriptorSddlForm("O:BAD:P(A;;FA;;;SY)(A;OICI;GRGX;;;BU)");
+        Assert.Null(PathTrust.Judge("x", s));
+    }
+
+    [Fact]
+    public void Above_the_folder_only_replacing_it_matters()
+    {
+        // As C:\ has it: anyone may add a folder there.
+        Assert.Null(PathTrust.Judge("x", Security(Administrators, (Users, FileSystemRights.AppendData | FileSystemRights.CreateFiles, PropagationFlags.None)), PathTrust.Replace));
+        Assert.All([FileSystemRights.Delete, FileSystemRights.DeleteSubdirectoriesAndFiles, FileSystemRights.ChangePermissions, FileSystemRights.TakeOwnership],
+            r => Assert.NotNull(PathTrust.Judge("x", Security(Administrators, (Users, r, PropagationFlags.None)), PathTrust.Replace)));
+    }
+
+    [Fact]
+    public void Looks_at_everything_in_the_folder_and_every_folder_above_it()
+    {
+        using var d = new TemporaryFolder();
+        d.Write(@"setup\install.ps1", "x");
+        d.Write(@"setup\scripts\deep\a.psm1", "x");
+        var seen = new Dictionary<string, int>();
+        Assert.Null(PathTrust.FindProblem(d["setup"], (path, mask) =>
+        {
+            seen.Add(path, mask);
+            return null;
+        }));
+        string[] inside = [d["setup"], d[@"setup\install.ps1"], d[@"setup\scripts"], d[@"setup\scripts\deep"], d[@"setup\scripts\deep\a.psm1"]];
+        Assert.Equal(inside.Order(StringComparer.Ordinal), seen.Where(s => s.Value == PathTrust.Change).Select(s => s.Key).Order(StringComparer.Ordinal));
+        var above = new List<string>();
+        for (var a = Path.GetDirectoryName(d["setup"]); a is not null; a = Path.GetDirectoryName(a))
+        {
+            above.Add(a);
+        }
+
+        Assert.Equal(above, seen.Where(s => s.Value == PathTrust.Replace).Select(s => s.Key));
+        Assert.All(inside.Concat(above), bad => Assert.Equal("why", PathTrust.FindProblem(d["setup"], (path, _) => path == bad ? "why" : null)));
+    }
+
+    [Fact]
+    public void Refuses_a_junction_in_the_folder_or_on_the_way_to_it_whatever_its_permissions()
+    {
+        using var d = new TemporaryFolder();
+        d.Write(@"setup\scripts\a.ps1", "x");
+        d.Write(@"other\b.ps1", "x");
+        Junction(d[@"setup\scripts\in"], d["other"]);
+        Junction(d["way"], d["setup"]);
+        Assert.Equal($"{d[@"setup\scripts\in"]} is a link or junction", PathTrust.FindProblem(d["setup"], (_, _) => null));
+        Directory.Delete(d[@"setup\scripts\in"]);
+        Assert.Null(PathTrust.FindProblem(d["setup"], (_, _) => null));
+        Assert.Equal($"{d["way"]} is a link or junction", PathTrust.FindProblem(d[@"way\scripts"], (_, _) => null));
+        Directory.Delete(d["way"]);
+    }
+
+    static void Junction(string link, string target)
+    {
+        using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, RedirectStandardOutput = true })!;
+        p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+    }
+
     [Fact]
     public void Refuses_the_users_own_folder_a_junction_and_a_missing_one()
     {
@@ -53,11 +120,7 @@ public class PathTrustTests
         d.Write(@"setup\install.ps1", "x");
         Assert.NotNull(PathTrust.FindProblem(d["setup"]));
         Assert.Equal($"{d["none"]} does not exist", PathTrust.FindProblem(d["none"]));
-        using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{d["via"]}\" \"{d["setup"]}\"") { CreateNoWindow = true, RedirectStandardOutput = true })!)
-        {
-            p.WaitForExit();
-        }
-
+        Junction(d["via"], d["setup"]);
         Assert.EndsWith("is a link or junction", PathTrust.FindProblem(d["via"]));
         Directory.Delete(d["via"]);
     }

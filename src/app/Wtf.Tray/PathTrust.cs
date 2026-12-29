@@ -18,13 +18,16 @@ internal static class PathTrust
     const string CreatorOwner = "S-1-3-0";
     const int GenericAll = 0x10000000, GenericWrite = 0x40000000;
 
-    const int Change = (int)(FileSystemRights.CreateFiles | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes
+    internal const int Change = (int)(FileSystemRights.CreateFiles | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes
         | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | GenericAll | GenericWrite;
 
-    const int Replace = (int)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | GenericAll;
+    internal const int Replace = (int)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | GenericAll;
 
     /// <summary>Null when only administrators can change <paramref name="folder"/> and everything in it.</summary>
-    public static string? FindProblem(string folder)
+    public static string? FindProblem(string folder) => FindProblem(folder, Check);
+
+    /// <param name="check">Why someone else may do anything of the mask (the second argument) to a path; null when nobody can.</param>
+    internal static string? FindProblem(string folder, Func<string, int, string?> check)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (!Directory.Exists(full))
@@ -42,7 +45,7 @@ internal static class PathTrust
             if (Directory.Exists(above))
             {
                 var isRoot = Path.GetDirectoryName(above) is null;
-                if ((!isRoot && IsLink(above) ? $"{above} is a link or junction" : Check(above, Replace)) is { } why)
+                if ((!isRoot && IsLink(above) ? $"{above} is a link or junction" : check(above, Replace)) is { } why)
                 {
                     return why;
                 }
@@ -57,7 +60,7 @@ internal static class PathTrust
                 return $"{path} is a link or junction";
             }
 
-            if (Check(path, Change) is { } why)
+            if (check(path, Change) is { } why)
             {
                 return why;
             }
