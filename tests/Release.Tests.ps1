@@ -280,8 +280,11 @@ $s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::
             foreach ($v in $Before, $Version) { [IO.File]::WriteAllText("$r\src\VERSION", "$v`n", $script:Utf8); $null = Invoke-GitIn $r add -A; $null = Invoke-GitIn $r commit -q --allow-empty -m $v }
             $r
         }
-        function Invoke-Publish([string]$Repo, [string]$Arguments) {
-            <# In a process of its own, with a gh that knows one good CI run and no release, and notes every call. #>
+        function Invoke-Publish([string]$Repo, [string]$Arguments, [string]$ArtifactZip) {
+            <#
+            In a process of its own, with a gh that knows one good CI run and no release, and notes every call.
+            -ArtifactZip: the signed package an earlier release run kept, served the way GitHub's API does.
+            #>
             [IO.File]::WriteAllText("$Repo\drive.ps1", @"
 `$ErrorActionPreference = 'Stop'
 `$global:Sha = (& git -C '$Repo' rev-parse HEAD).Trim(); `$global:Created = `$false
@@ -290,11 +293,18 @@ function global:gh {
     [IO.File]::AppendAllText('$Repo\gh.txt', "`$line``n")
     if (`$line -match 'actions/runs/5/jobs') { '{"jobs":[{"name":"unit","conclusion":"success"}]}' }
     elseif (`$line -match 'actions/runs/5') { '{"id":5,"run_number":5,"event":"push","head_branch":"master","conclusion":"success","head_sha":"' + `$global:Sha + '","path":".github/workflows/ci.yml","repository":{"full_name":"o/r"},"head_repository":{"full_name":"o/r"}}' }
-    elseif (`$line -match 'actions/artifacts') { '{"artifacts":[]}' }
+    elseif (`$line -match 'actions/runs/6') { '{"id":6,"event":"push","head_branch":"master","path":".github/workflows/release.yml","repository":{"full_name":"o/r"},"head_repository":{"full_name":"o/r"}}' }
+    elseif (`$line -match 'actions/artifacts\?name=([^&]+)') { if ('$ArtifactZip') { '{"artifacts":[{"id":7,"expired":false,"workflow_run":{"id":6},"name":"' + `$Matches[1] + '"}]}' } else { '{"artifacts":[]}' } }
     elseif (`$line -match '/releases\?') { '[]' }
     elseif (`$line -match 'git/ref/tags') { `$global:LASTEXITCODE = 1; 'HTTP 404' }
     elseif (`$line -match '^release create') { `$global:LASTEXITCODE = 1; 'stand-in: stopped at the upload' }
     else { `$global:LASTEXITCODE = 1; "unexpected: `$line" }
+}
+function global:Invoke-WebRequest {
+    param([switch]`$UseBasicParsing, `$Uri, `$OutFile, `$Headers)
+    if (`$Uri -notmatch 'actions/artifacts/7/zip`$') { throw "unexpected: `$Uri" }
+    if (`$Headers.Accept -notmatch '^application/(vnd\.github\+)?json`$') { throw "415 Unsupported 'Accept' header: '`$(`$Headers.Accept)'. Must accept 'application/json'." }
+    Copy-Item -LiteralPath '$ArtifactZip' -Destination `$OutFile
 }
 Set-Location '$Repo'
 & '$Repo\tools\Publish-Release.ps1' -Repository o/r -RequiredJobs unit $Arguments
@@ -335,6 +345,19 @@ Set-Location '$Repo'
         $sha = New-Handoff -Source "$r\m" -Destination "$r\handoff\msi"
         $z = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist3 -MsiDir handoff\msi -MsiSha256 $sha"
         $z.Text | Should -Match 'Not publishing wintelefluxana-1\.14\.0\.msi'; $z.Gh | Should -Not -Match '(?m)^release '
+    }
+    It 'downloads the package an earlier run kept, with the header GitHub accepts for artifacts, and still checks it' {
+        # The backup run after 1.15.0 stopped at this download: GitHub answers 415 to application/octet-stream here.
+        Import-Module (Join-Path $script:Tools 'SignedMsi.psm1') -Force
+        $r = New-StandInRepository 1.14.0
+        [void][IO.Directory]::CreateDirectory("$r\k"); foreach ($n in 'wintelefluxana-1.14.0.msi', 'wintelefluxana-1.14.0.msi.sha256') { [IO.File]::WriteAllText("$r\k\$n", 'not a package') }
+        $null = New-Handoff -Source "$r\k" -Destination "$r\kept"
+        Compress-Archive -Path "$r\kept\*" -DestinationPath "$r\kept.zip"
+        $x = Invoke-Publish $r $Prepare -ArtifactZip "$r\kept.zip"
+        $x.Text | Should -Not -Match '415'
+        $x.Text | Should -Match 'Signed package: artifact'
+        $x.Text | Should -Match "The signed package found for 1\.14\.0 \(artifact\) is not this release's"
+        $x.Gh | Should -Not -Match '(?m)^release '
     }
     It '1.13.2: publishes without a package or a signature, as before' {
         $r = New-StandInRepository 1.13.2
