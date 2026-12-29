@@ -7,6 +7,11 @@ does has a way without it (below), and closing it changes nothing about collecti
 
 Design, security reasoning and the phases after this one: [tray-design.md](tray-design.md).
 
+**In 2.0** the tray is part of a compiled program, `wintelefluxana.exe tray`
+([the app](app-design.md)). It has the same menu, wording and rules, reads the same files and starts the same
+scripts, so this page holds for both. An install without that program uses the PowerShell tray as before. What differs is
+under [Limits](#limits) and [Security](#security).
+
 ## Turning it on and off
 
 A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
@@ -53,6 +58,21 @@ The icon is a small bar chart with a status badge: the worst of three lines in i
 A grey pause badge means collection is paused on purpose (below). The blue arrow means "not known
 yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
+
+**With the 2.0 collector** the second line follows the collector's own report. It is called **HWiNFO**, or **Sensors** on a
+PC that uses LibreHardwareMonitor instead. It turns amber when:
+
+- two gathers in a row gave no readings: HWiNFO is closed (or the Free version's 12 hours are over), LibreHardwareMonitor
+  could not read the sensors, or no sensors were found;
+- readings were read but could not be stored, or came with errors;
+- the collector stopped reporting while Telegraf goes on (said after 45 seconds, or ten intervals when they are shorter).
+
+When the status cannot be read at all, the compiled tray says so in the first line and in the tooltip, and calls the other two
+unknown: it never leaves the last known state there.
+
+**Not measured: ...** appears below the three lines when the last hardware scan found no value for some kinds of
+readings, such as CPU temperatures, with the reason: for example that the PawnIO driver is not installed. Choose it for the
+full list and what to do. It does not change the icon: a PC can be healthy without them.
 
 **A game under the wrong name.** HWiNFO can record a game's frames under another program's name (seen with 8.70: hours of
 a game under `powershell.exe`). The **Gaming** panels leave desktop programs out, so they are empty although everything
@@ -271,6 +291,11 @@ host name, database name, address, credential or sensor value (an allow-list in 
 against the real Telegraf binary). The tray reads the end of that file every 15 seconds; it never
 reads `telegraf.conf` or any credential, and it never queries InfluxDB or Grafana itself.
 
+With the 2.0 collector the file also has the collector's health line (`wtf_collector_health`): which source it reads, how many
+readings it read and wrote, its errors, how long it took, and one word for the outcome. The kinds of readings the PC does not
+give are in `tray.json` (`sensorSource` and `missingReadings`), written by the installer and by **Rescan hardware...**: names
+from a fixed list, no values and no device names. Whether PawnIO is installed is looked up in Windows' list of installed apps.
+
 The dashboard's **Dropped metrics**, **Write errors** and throughput panels, and the
 telemetry-dropped alert, count only the InfluxDB output, so this extra output does not change them.
 
@@ -329,6 +354,9 @@ can run the installer yourself from an elevated PowerShell.
 - It opens only `http` and `https` links, without user names or passwords in them.
 - Memory: about 140 MB working set (a Windows PowerShell process with Windows Forms); CPU at idle
   under 0.01 % of a 16-thread machine (measured over 60 s).
+- The compiled tray needs no console host and no PowerShell while it waits: about 55 MB working set, of which 14 MB is its
+  own, and 0.2 s of CPU time in two minutes (one measurement over 125 s, without a game). It starts Windows PowerShell, by
+  its full path, only for the actions above.
 
 ## Limits
 
@@ -336,6 +364,8 @@ can run the installer yourself from an elevated PowerShell.
   you add [the tray for every user](#for-every-user).
 - An uninstall or upgrade ends the running tray abruptly; its icon stays until the pointer passes
   over it (a Windows behaviour).
+- The coloured dots of the menu's three lines are drawn grey by the PowerShell tray; the compiled one shows the colours. The
+  icon has the right colour in both.
 - Each pause, resume, benchmark start and stop asks for administrator rights (UAC). The privileged
   helper of [phase 2](tray-design.md#phase-2-security-proof-of-concept) could remove the prompts later.
 - Annotations and incident reports are not in the tray: use `Add-Annotation.ps1` and

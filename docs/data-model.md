@@ -158,10 +158,9 @@ seconds, where the 1.x plugin polled the hardware every second. With `--source h
 readings are as fresh as HWiNFO's own polling: the collector copies the shared-memory block, it
 does not poll the hardware itself.
 
-**The tray's HWiNFO item** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`); the
-collector's input carries `alias = wtf`, so in collector mode the tray shows it as *not collected
-by this configuration* until the tray watches the collector's own health
-(`wtf_collector_health`) in the next increment. How the collector is installed is in
+**The tray** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`), and in collector mode the
+collector's own health line (`wtf_collector_health`), which the generated configuration also writes to the
+tray's status file ([what the tray shows](tray.md#what-it-shows)). How the collector is installed is in
 [installation](installation.md#20-pre-release-the-collector).
 
 ## The 2.0 hardware profile

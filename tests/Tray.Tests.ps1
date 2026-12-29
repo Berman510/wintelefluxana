@@ -73,6 +73,126 @@ Describe 'Tray health (Get-TrayHealth)' {
     }
 }
 
+Describe 'The 2.0 collector''s health in the tray (wtf_collector_health)' {
+    BeforeAll {
+        # One interval of a 2.0 PC: Telegraf's own records, and the collector's line unless -State is ''.
+        function New-Interval2([long]$Ts, [string]$State = 'ok', [int]$Readings = 420, [int]$Written = 420, [int]$Errors = 0, [string]$Source = 'hwinfo') {
+            New-Rec 'internal_gather' $Ts @{ input = 'execd'; alias = 'wtf'; wtf_collector = 'wintelefluxana' } @{ metrics_gathered = 10 * ($Ts - $T0) + 5; errors = 0 }
+            New-Rec 'internal_write' $Ts @{ output = 'influxdb'; wtf_collector = 'wintelefluxana' } @{ metrics_written = 10 * ($Ts - $T0) + 5; errors = 0; metrics_dropped = 0; buffer_size = 0; buffer_limit = 1000 }
+            if ($State) { New-Rec 'wtf_collector_health' $Ts @{ source = $Source } @{ readings = $Readings; written = $Written; errors = $Errors; poll_ms = 3.1; state = $State } }
+        }
+        function Get-Health2([object[]]$Records, [string]$Source = 'hwinfo', [string]$FrameProblem = '') {
+            $end = ($Records | ForEach-Object { [long]$_.timestamp } | Measure-Object -Maximum).Maximum
+            Get-TrayHealth -Records $Records -ServiceState Running -Now (Get-Now ($end + 2)) -SensorSource $Source -FrameProblem $FrameProblem
+        }
+        $script:Repo = Split-Path -Parent $PSScriptRoot
+    }
+    It 'is healthy when the collector writes readings, named after its source' {
+        $h = Get-Health2 (@(New-Interval2 $T0) + @(New-Interval2 ($T0 + 10)))
+        $h.HWiNFO.State | Should -Be Healthy; $h.HWiNFO.Detail | Should -Be '420 readings in the last interval'; $h.Overall | Should -Be Healthy; $h.SensorName | Should -Be 'HWiNFO'
+        $h = Get-Health2 (@(New-Interval2 $T0 -Source lhm) + @(New-Interval2 ($T0 + 10) -Source lhm)) lhm
+        $h.HWiNFO.State | Should -Be Healthy; $h.SensorName | Should -Be 'Sensors'
+        # HWiNFO polled more often than it updates: nothing new to write, and nothing wrong.
+        $h = Get-Health2 (@(New-Interval2 $T0) + @(New-Interval2 ($T0 + 10) repeated 420 0))
+        $h.HWiNFO.State | Should -Be Healthy; $h.HWiNFO.Detail | Should -Be '420 readings in the last interval'
+    }
+    It 'says <Want> for <Case>' -TestCases @(
+        @{ Case = 'HWiNFO closed'; State = 'failed'; Src = 'hwinfo'; Want = 'HWiNFO closed' }
+        @{ Case = 'LibreHardwareMonitor failing'; State = 'failed'; Src = 'lhm'; Want = 'LibreHardwareMonitor could not read' }
+        @{ Case = 'no sensors at all'; State = 'empty'; Src = 'lhm'; Want = 'LibreHardwareMonitor found no sensors' }
+        @{ Case = 'a clock that was set back'; State = 'future'; Src = 'hwinfo'; Want = 'clock do not agree' }
+        @{ Case = 'a state from a later version'; State = 'melted'; Src = 'hwinfo'; Want = 'does not know' }
+    ) {
+        $bad = @(New-Interval2 ($T0 + 10) $State 0 0 1 $Src)
+        (Get-Health2 (@(New-Interval2 $T0 -Source $Src) + $bad) $Src).HWiNFO.State | Should -Be Healthy -Because 'one gather without readings happens'
+        $h = Get-Health2 (@(New-Interval2 $T0 -Source $Src) + $bad + @(New-Interval2 ($T0 + 20) $State 0 0 1 $Src)) $Src
+        $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match $Want; $h.Overall | Should -Be Degraded
+    }
+    It 'says so when readings are read but none can be stored, and when they come with errors' {
+        $h = Get-Health2 (@(New-Interval2 $T0) + @(New-Interval2 ($T0 + 10) ok 420 0 420))
+        $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match '420 were read, none could be written'
+        $h = Get-Health2 (@(New-Interval2 $T0) + @(New-Interval2 ($T0 + 10) ok 420 418 2))
+        $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match 'with 2 errors'
+    }
+    It 'gives a starting collector time, then says that it is not reporting' {
+        $quiet = { param($n, $step) foreach ($i in 1..$n) { New-Interval2 ($T0 + $step * $i) '' } }
+        (Get-Health2 @(& $quiet 2 10)).HWiNFO.State | Should -Be Unknown
+        (Get-Health2 @(& $quiet 5 1)).HWiNFO.Detail | Should -Match 'first report'
+        $h = Get-Health2 @(New-Interval2 $T0 failed 0 0 1)
+        $h.HWiNFO.State | Should -Be Unknown -Because 'one bad gather is no failure, also when it is the first'; $h.HWiNFO.Detail | Should -Match 'second report'
+        foreach ($r in @(& $quiet 6 10), @(& $quiet 10 1), @(@(New-Interval2 $T0) + @(& $quiet 6 10))) {
+            $h = Get-Health2 $r
+            $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match 'stopped reporting'
+        }
+    }
+    It 'does not take another source''s line for this PC''s, and keeps the misnamed game notice' {
+        (Get-Health2 (@(New-Interval2 $T0 -Source hwinfo) + @(New-Interval2 ($T0 + 10) -Source hwinfo)) lhm).HWiNFO.State | Should -Be Unknown
+        (Get-Health2 (@(New-Interval2 $T0) + @(New-Interval2 ($T0 + 10))) hwinfo 'restart HWiNFO: x').HWiNFO.State | Should -Be Degraded
+    }
+    It 'names the kinds of readings this PC does not give, and why' {
+        $s = [pscustomobject]@{ SensorSource = 'lhm'; MissingReadings = @('CPU temperature', 'CPU power', 'fan speeds from the motherboard') }
+        $g = Get-TraySensorGap -Settings $s -PawnIO $false
+        $g.Text | Should -BeExactly 'Not measured: CPU temperature, CPU power and 1 more - the PawnIO driver is not installed'
+        $g.Detail | Should -Match 'fan speeds from the motherboard'; $g.Detail | Should -Match '-InstallPawnIO'
+        (Get-TraySensorGap -Settings $s -PawnIO $true).Text | Should -Match 'last hardware scan found none'
+        $s.MissingReadings = @('drive temperatures'); (Get-TraySensorGap -Settings $s -PawnIO $false).Text | Should -Not -Match 'PawnIO'
+        $s.SensorSource = 'hwinfo'; (Get-TraySensorGap -Settings $s -PawnIO $false).Text | Should -BeExactly 'Not measured: drive temperatures - HWiNFO did not list them'
+        $s.MissingReadings = @(); Get-TraySensorGap -Settings $s | Should -BeNullOrEmpty
+        $s.SensorSource = ''; $s.MissingReadings = @('CPU power'); Get-TraySensorGap -Settings $s | Should -BeNullOrEmpty
+    }
+    It 'looks for PawnIO where the installer does' {
+        $inTray = InModuleScope Tray { $script:PawnIOKeys }
+        $src = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1'))
+        foreach ($k in $inTray) { $src.Contains("'$k'") | Should -BeTrue -Because $k }
+    }
+    It 'reads the source and the missing kinds from tray.json, and refuses anything else there' {
+        $p = Join-Path $TestDrive 'tray2.json'
+        [IO.File]::WriteAllText($p, '{ "version": "2.0.0", "sensorSource": "lhm", "missingReadings": ["CPU power", "x\ny", "C:\\Users\\someone", "drive temperatures"] }')
+        $s = Read-TraySettings -Path $p
+        $s.SensorSource | Should -BeExactly 'lhm'; $s.MissingReadings | Should -Be @('CPU power', 'drive temperatures')
+        [IO.File]::WriteAllText($p, '{ "version": "2.0.0", "sensorSource": "other" }')
+        $s = Read-TraySettings -Path $p
+        $s.SensorSource | Should -BeExactly ''; @($s.MissingReadings).Count | Should -Be 0
+    }
+    It 'reads tray.json again when it was written, and keeps what it had while it cannot be read' {
+        $file = Join-Path $script:Repo 'src\scripts\Start-Tray.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $code = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Update-TraySetting', 'Update-Health' }, $true) | Sort-Object Name | ForEach-Object { $_.Extent.Text })
+        $code[0] | Should -Match 'Update-TraySetting' -Because 'every look at the status starts with it'
+        $r = & {
+            param($code, $SettingsPath)
+            $script:settings = $null; $script:settingsError = $null; $script:settingsWritten = $null
+            . ([scriptblock]::Create($code))
+            $n = 0
+            foreach ($text in '{ not json', '{ "sensorSource": "lhm", "missingReadings": ["CPU power"] }', '{ "sensorSource": "lhm", "missingReadings": [] }', '{ not json') {
+                [IO.File]::WriteAllText($SettingsPath, $text); [IO.File]::SetLastWriteTimeUtc($SettingsPath, [DateTime]::UtcNow.AddMinutes($n++))
+                Update-TraySetting
+                "$([bool]$script:settings)|$(if ($script:settings) { $script:settings.MissingReadings.Count })|$([bool]$script:settingsError)"
+            }
+            $same = $script:settings; [IO.File]::WriteAllText($SettingsPath, '{ "sensorSource": "hwinfo" }'); Update-TraySetting; $first = $script:settings; Update-TraySetting
+            "$([object]::ReferenceEquals($same, $first))|$([object]::ReferenceEquals($first, $script:settings))"
+        } $code[1] (Join-Path $TestDrive 'tray3.json')
+        $r | Should -Be @('False||True', 'True|1|False', 'True|0|False', 'True|0|False', 'False|True')
+    }
+    It 'is told by the installer, and again after a hardware scan, which changes nothing else' {
+        $install = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1'))
+        $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile \}\)'
+        [IO.File]::ReadAllText((Join-Path $script:Repo 'src\rescan-hardware.ps1')) | Should -Match 'Update-TrayMissingReading -TrayDir'
+        Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force
+        $dir = Join-Path $TestDrive 'tray-rescan'; [void][IO.Directory]::CreateDirectory($dir)
+        Mock Write-PublicReadFile -ModuleName CollectorInstall { [IO.File]::WriteAllText($Path, $Content) }
+        [IO.File]::WriteAllText("$dir\tray.json", '{ "version": "2.0.0", "dashboardUrl": null, "remote": true, "intervalSeconds": 10, "sensorSource": "lhm", "missingReadings": [] }')
+        $r = { param($c, $u) [pscustomobject]@{ component = $c; unit = $u; hasValue = $true } }
+        $all = @((& $r cpu celsius), (& $r cpu watt), (& $r cpu mhz), (& $r board celsius), (& $r board volt), (& $r board rpm), (& $r dimm celsius), (& $r gpu celsius))
+        foreach ($case in @(@{ Readings = $all; Want = @('drive temperatures') }, @{ Readings = $all + (& $r drive celsius); Want = @() })) {
+            Update-TrayMissingReading -TrayDir $dir -SensorProfile ([pscustomobject]@{ Readings = $case.Readings })
+            $s = Read-TraySettings -Path "$dir\tray.json"
+            @($s.MissingReadings) | Should -Be $case.Want; $s.Version | Should -Be '2.0.0'; $s.Remote | Should -BeTrue; $s.SensorSource | Should -Be 'lhm'
+        }
+        [IO.File]::ReadAllText("$dir\tray.json") | Should -Match '"missingReadings":\s*\[\s*\]'
+    }
+}
+
 Describe 'Reading the status file (Read-TrayStatusFile)' {
     BeforeEach { $script:d = New-TestDirectory 'wtf-tray'; $script:f = Join-Path $d 'collector.json' }
     AfterEach { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
@@ -101,6 +221,12 @@ Describe 'Reading the status file (Read-TrayStatusFile)' {
         Write-Lines $f @(New-Interval ($T0 + 30))
         $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 31))
         @($s.Records | ForEach-Object timestamp | Select-Object -Unique).Count | Should -Be 4
+        # Also when the new one has a whole interval of a PC with many inputs: one sample says nothing about InfluxDB.
+        Write-Lines $f (@(New-Interval ($T0 + 30)) + @(foreach ($i in 1..20) { New-Rec 'internal_gather' ($T0 + 30) @{ input = "i$i" } @{ errors = 0 } }))
+        $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 31))
+        @($s.Records | ForEach-Object timestamp | Select-Object -Unique) | Should -Be @($T0, ($T0 + 10), ($T0 + 20), ($T0 + 30))
+        # Both together stay within the limit: a full current file leaves nothing for the older one.
+        @((Read-TrayStatusFile -Path $f -MaxBytes 1024 -Now (Get-Now ($T0 + 31))).Records | ForEach-Object timestamp | Select-Object -Unique) | Should -Be @($T0 + 30)
     }
     It 'reports a missing file, and reads while Telegraf holds the file open for writing' {
         (Read-TrayStatusFile -Path $f).Exists | Should -BeFalse
@@ -328,6 +454,42 @@ $internal
         ($db[-1].fields.errors) | Should -BeGreaterThan 0
         @(Get-TraySeries $recs 'internal_gather' @{ alias = '^hwinfo$' }).Count | Should -BeGreaterThan 1
         Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'with the 2.0 collector also writes its health line, and nothing else it was not told to' {
+        if (-not $script:Telegraf) { Set-ItResult -Skipped -Because 'no telegraf.exe (set WTF_TELEGRAF)'; return }
+        $d = New-TestDirectory 'wtf-status2'
+        $status = Join-Path $d 'collector.json'; $gen = Join-Path $d 'generated.conf'
+        & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath (Join-Path $PSScriptRoot '..\examples\sensor-profile-lhm.json') -SensorSource lhm -OutFile $gen -InfluxUrl 'http://127.0.0.1:9' -StatusFile $status 6>$null | Out-Null
+        $lines = [IO.File]::ReadAllLines($gen)
+        $i = [array]::IndexOf($lines, '[[outputs.file]]'); $j = $i; while ($lines[$j].Trim()) { $j++ }
+        # What the collector writes, with tags and fields it does not have today.
+        [IO.File]::WriteAllText("$d\lines.txt", 'wtf_collector_health,source=lhm,path=SENTINEL-TAG readings=452i,written=450i,errors=2i,poll_ms=309.5,state="ok",message="SENTINEL-FIELD"' + "`n" +
+            'wtf_sensor,component=cpu,reading=cpu_power,sensor=cpu,source=lhm,unit=watt value=65.5' + "`n" + 'wtf_annotation,source=lhm title="SENTINEL-NOTE",state="x"' + "`n")
+        $conf = "[global_tags]`n  sentinel_tag = ""SENTINEL-GLOBAL-TAG""`n[agent]`n  hostname = ""SENTINEL-HOST""`n$($lines[$i..($j - 1)] -join "`n")`n[[inputs.file]]`n  files = [""$("$d\lines.txt".Replace('\', '/'))""]`n  data_format = ""influx""`n"
+        [IO.File]::WriteAllText("$d\run.conf", $conf, (New-Object Text.UTF8Encoding $false))
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $log = & $script:Telegraf --config "$d\run.conf" --once 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $eap }
+        $code | Should -Be 0 -Because ($log -join "`n")
+        $raw = [IO.File]::ReadAllText($status)
+        $raw | Should -Not -Match 'SENTINEL'
+        $recs = @($raw -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+        $recs.Count | Should -Be 1 -Because 'sensor readings and notes stay out'
+        $recs[0].name | Should -Be 'wtf_collector_health'
+        @($recs[0].tags.PSObject.Properties.Name) | Should -Be @('source')
+        @($recs[0].fields.PSObject.Properties.Name | Sort-Object) | Should -Be @('errors', 'poll_ms', 'readings', 'state', 'written')
+        # The tray reads that file.
+        $h = Get-TrayHealth -Records (Read-TrayStatusFile -Path $status).Records -ServiceState Running -SensorSource lhm
+        $h.HWiNFO.Detail | Should -Match 'with 2 errors'
+        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'keeps the 1.x allow-lists as they were' {
+        $d = New-TestDirectory 'wtf-status'
+        & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath (Get-FixtureProfilePaths | Select-Object -First 1).FullName -OutFile "$d\a.conf" -InfluxUrl 'http://127.0.0.1:9' -StatusFile "$d\collector.json" 6>$null | Out-Null
+        $t = [IO.File]::ReadAllText("$d\a.conf")
+        $t.Contains('  namepass = ["internal_agent", "internal_gather", "internal_write"]') | Should -BeTrue
+        $t.Contains('  fieldinclude = ["metrics_gathered", "metrics_written", "metrics_dropped", "buffer_size", "buffer_limit", "errors", "write_errors", "gather_errors"]') | Should -BeTrue
+        $t.Contains('  taginclude = ["output", "input", "alias", "wtf_collector"]') | Should -BeTrue
+        Remove-Item -LiteralPath $d -Recurse -Force
     }
     It 'is not in the configuration unless asked for (the normal telemetry stream is unchanged)' {
         $d = New-TestDirectory 'wtf-status'

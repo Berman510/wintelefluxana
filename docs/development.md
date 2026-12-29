@@ -9,6 +9,10 @@ app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)). Its NuGet
 in each project's `packages.lock.json` (CI restores with `--locked-mode`): after changing a package,
 run `dotnet restore src\app\Wtf.slnx` and commit the lock files. Compiler warnings are errors
 (`src/app/Directory.Build.props`). CI's **App build and tests (.NET)** job builds and tests it.
+To look at a change to the tray, `wintelefluxana.exe tray --snapshot C:\some\folder` writes its icons, its menu in every
+state and its dialogs as PNG files, from invented data. `tray --root C:\some\folder` runs it on another install folder
+(`tray\tray.json` in it), with its own user folder there, next to the installed tray; it must not be started from an
+elevated prompt.
 
 ## Layout
 

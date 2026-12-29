@@ -214,7 +214,7 @@ the signature.
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\grafana-token.json` | the Grafana token given with `-GrafanaToken`, and its Grafana address (remote installs) | SYSTEM + Administrators only |
-| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, no secrets) | Users read; SYSTEM + Administrators change (checked) |
+| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, sensor source and the kinds of readings missing; no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
 | `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |
