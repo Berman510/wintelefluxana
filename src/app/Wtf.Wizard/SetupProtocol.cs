@@ -11,7 +11,7 @@ internal sealed class SetupRequest(string operation)
 {
     public string Operation { get; } = operation;
 
-    /// <summary>Text, whole numbers and switches (true or false), by install.ps1's parameter name.</summary>
+    /// <summary>Text, whole numbers, switches (true or false) and lists of texts, by install.ps1's parameter name.</summary>
     public SortedDictionary<string, object> Parameters { get; } = new(StringComparer.Ordinal);
 
     public Dictionary<string, string> Secrets { get; } = new(StringComparer.Ordinal);
@@ -33,6 +33,11 @@ internal sealed class SetupRequest(string operation)
                     case bool b: json.WriteBoolean(name, b); break;
                     case int i: json.WriteNumber(name, i); break;
                     case string s: json.WriteString(name, s); break;
+                    case string[] list:      // an empty one is said as well: it means none
+                        json.WriteStartArray(name);
+                        foreach (var one in list) json.WriteStringValue(one);
+                        json.WriteEndArray();
+                        break;
                     default: throw new InvalidOperationException($"{name} has a type a request cannot carry.");
                 }
             }

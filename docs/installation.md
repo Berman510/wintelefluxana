@@ -665,21 +665,28 @@ screen readers, and follows Windows' display scaling and contrast themes.
 
 ## 2.0 pre-release: the settings window
 
-**Settings...** in the tray, or `app\wintelefluxana.exe settings` in the setup folder, opens one window with every setting
+**wintelefluxana** in the Start menu, **Settings...** in the tray, or `app\wintelefluxana.exe settings` in the setup folder, opens one window with every setting
 of the install. Windows asks for administrator rights once, when it opens.
 
 | Tab | Settings |
 |---|---|
-| **General** | tray icon, tray icon for every user, stay paused after a restart, keep unsent data on disk |
-| **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS |
+| **General** | tray icon, start with Windows, tray icon for every user, stay paused after a restart, keep unsent data on disk |
+| **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS, and which sensors are collected |
+| **Dashboard** | which panels and which sensors the dashboard shows |
 | **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
 | **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
 | **Case display** | Wide, Tall, Small or None |
-| **About** | installed version, version of the setup files, folders, and links to the releases and to setup |
+| **About** | installed version, version of the setup files, folders, and links to the website, the releases and setup |
 
 - **OK** and **Apply** run the installer with what you changed; everything else stays as it is. Collecting restarts briefly.
   When the setup files are newer than the install, it is upgraded too: the line above the buttons says so. **Apply** is off
   until something is changed and nothing is wrong with it.
+- **Sensors to collect** lists every sensor of the last scan by device, with a box each. All are on until you turn one off. One that is
+  off is not stored any more and is not in the dashboard; what was stored before stays. A new device is collected without asking.
+- **Dashboard** hides a panel or a sensor that is still collected: show it again later, and its history is there. The installer builds
+  the dashboard again when you apply. When it does not send dashboards to your Grafana, import the changed `dashboard.json` yourself.
+- A search in these lists changes nothing by itself. **All shown** and **None shown** change only what the search shows.
+- These lists need the 2.0 collector. Right after changing to it they appear with the next upgrade.
 - **Passwords and tokens** that are saved are not shown. Leave a field empty to keep the saved one. Another InfluxDB server,
   another user or another Grafana address needs its own.
 - A setting that does not apply to this install is greyed out, with the reason under it, or is not there.

@@ -118,7 +118,11 @@ public sealed class SettingsModelTests
         var script = File.ReadAllText(Path.Combine(Repository.Root, "src", "scripts", "Invoke-Setup.ps1"));
         SettingsModel[] all = [Remote(m => m.SendDashboard = false), Remote(m => m.Source = SetupModel.Lhm), Remote(m => { m.InfluxMajor = 2; m.Organization = "o"; m.Token = "t"; })];
         foreach (var m in all) m.DashboardUpdate = "Keep";
-        var requests = all.Select(m => m.Request()).Append(Remote(m => m.GrafanaDatasource = "x").Edited.GrafanaTest()).ToArray();
+        var choices = Remote(m => m.TrayStartup = false, pc: d => { d["catalog"] = SampleCatalog.Catalog(); d["choices"] = SampleCatalog.Off(); });
+        // Another sensor in each: one that is not collected cannot be hidden.
+        foreach (var (list, i) in new[] { choices.Choices!.Collected, choices.Choices.ShownSensors, choices.Choices.ShownPanels }.Select((l, i) => (l, i))) list.Toggle([list.Groups[0].Items[i]]);
+        Assert.Superset(new HashSet<string> { "ExcludeSensor", "HideSensor", "HidePanel", "TrayStartup" }, choices.Request().Parameters.Keys.ToHashSet());
+        var requests = all.Append(choices).Select(m => m.Request()).Append(Remote(m => m.GrafanaDatasource = "x").Edited.GrafanaTest()).ToArray();
         foreach (var name in requests.SelectMany(r => r.Parameters.Keys.Concat(r.Secrets.Keys)).Distinct()) Assert.Matches($@"\b{name}\b", script);
         Assert.Contains(requests, r => r.Parameters.ContainsKey("ForgetGrafanaToken"));
         Assert.Contains(requests, r => r.Parameters.ContainsKey("SavedGrafanaToken"));

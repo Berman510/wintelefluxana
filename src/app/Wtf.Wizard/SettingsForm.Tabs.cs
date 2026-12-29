@@ -7,6 +7,8 @@ internal sealed partial class SettingsForm
     private readonly Dictionary<string, (Control Control, int Tab)> _fields = new(StringComparer.Ordinal);
     private readonly List<Action> _follow = [];      // what shows, is enabled or says something else after a change
     private readonly List<SettingsGroup> _groups = [];
+    private readonly List<(ChoiceView View, TabPage Page, int Below)> _choices = [];      // the trees, which are as high as their tab has room for
+    private bool _showSensors;      // the dashboard tab lists sensors, not panels
     private bool _syncing;
 
     // How the last test of a server went; empty again when what it was about is changed.
@@ -22,6 +24,7 @@ internal sealed partial class SettingsForm
         _follow.Clear();
         _fields.Clear();
         _groups.Clear();
+        _choices.Clear();
         _tabs = new TabControl { Dock = DockStyle.Fill, Font = Font, AccessibleName = "Settings", Multiline = true };
         foreach (var tab in Enum.GetValues<SettingsTab>())
         {
@@ -38,11 +41,29 @@ internal sealed partial class SettingsForm
             {
                 case SettingsTab.General: GeneralTab(stack); break;
                 case SettingsTab.Sensors: SensorsTab(stack); break;
+                case SettingsTab.Dashboard: DashboardTab(stack); break;
                 case SettingsTab.Database: DatabaseTab(stack); break;
                 case SettingsTab.Grafana: GrafanaTab(stack); break;
                 case SettingsTab.CaseDisplay: CaseDisplayTab(stack); break;
                 default: AboutTab(stack); break;
             }
+            page.ClientSizeChanged += (_, _) => FitChoices();
+        }
+        _tabs.SelectedIndexChanged += (_, _) => FitChoices();      // a tab that is not in front has no measures yet
+    }
+
+    /// <summary>A tree fills what the rest of its tab leaves of it, and is never so low that there is nothing to see in it.</summary>
+    private void FitChoices()
+    {
+        foreach (var (view, page, below) in _choices)
+        {
+            if (!view.Visible || page.ClientSize.Height < 1) continue;
+            var top = 0;
+            for (Control c = view; c != page; c = c.Parent!) top += c.Top;
+            var height = Math.Max(Px(210), page.ClientSize.Height - (top - page.AutoScrollPosition.Y) - below);
+            if (view.Height == height) continue;
+            view.Height = height;
+            foreach (var g in _groups) g.Fit();
         }
     }
 
@@ -52,6 +73,7 @@ internal sealed partial class SettingsForm
         var tray = Group(t, "Tray icon");
         Option(tray, nameof(SetupModel.Tray));
         Option(tray, nameof(SetupModel.TrayAllUsers));
+        Option(tray, nameof(SetupModel.TrayStartup), () => _model!.StartupNote);
         var collecting = Group(t, "Collecting");
         Option(collecting, nameof(SetupModel.StayPaused));
         Option(collecting, nameof(SetupModel.DiskBuffer));
@@ -74,6 +96,8 @@ internal sealed partial class SettingsForm
         _follow.Add(() => driver.Visible = m.EffectiveSource == SetupModel.Lhm);
 
         HwinfoGroup(t, m);
+
+        CollectedSensors(t, m);
 
         var panels = Group(t, "Panels and benchmarks");
         Option(panels, nameof(m.PresentMon));
@@ -104,6 +128,70 @@ internal sealed partial class SettingsForm
         group.AddUnder(Button("&Look again", LookForHwinfoAsync));
         if (h.Missing) group.AddLink("HWiNFO's download page (hwinfo.com)", () => _shell.Open(Wording.HwinfoSite));
         _follow.Add(() => group.Visible = m.NeedsHwinfo);
+    }
+
+    private void CollectedSensors(TableLayoutPanel t, SetupModel m)
+    {
+        var g = Group(t, "Sensors to collect");
+        if (_model!.Choices is not { } c) { NoChoices(g); return; }
+        var note = g.AddNote("");
+        _follow.Add(() => note.Text = "A sensor that is not ticked is not stored, and not on the dashboard. What was stored before stays." +
+            (m.Source != m.RecordedSource ? $" This is what {Wording.Source(m.RecordedSource).Title} gives: after applying, the list is made again." : ""));
+        // The heading of the group below stays in sight, so that nobody takes the tree for the end of the tab.
+        Choices(g, nameof(_model.Choices), c.Collected, new("Sensors to collect", "sensors", "are collected", s => s.HasValue ? null : "no value now"), below: 44);
+    }
+
+    private void DashboardTab(TableLayoutPanel t)
+    {
+        var g = Group(t, "What this PC's dashboard shows");
+        if (_model!.Choices is not { } c) { NoChoices(g); return; }
+        g.AddNote("What is hidden is still collected: tick it again later, and its history is there.");
+        if (_model.ImportNote is not null || !_model.IsLocal)
+        {
+            var import = g.AddNote("");
+            _follow.Add(() => { import.Text = _model.ImportNote ?? ""; import.Visible = import.Text.Length > 0; });
+        }
+        var which = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+        RadioButton Which(string text, string name, bool sensors)
+        {
+            var r = new RadioButton { Text = text, AccessibleName = text.Replace("&", ""), AutoSize = true, Checked = _showSensors == sensors, Margin = new Padding(0, Px(3), Px(14), 0) };
+            which.Controls.Add(r);
+            Remember(name, r);
+            return r;
+        }
+        Which("Pa&nels", "ShowPanels", false).AccessibleDescription = "Lists the panels of the dashboard by section";
+        var bySensor = Which("S&ensors", "ShowSensors", true);
+        bySensor.AccessibleDescription = "Lists the sensors by device; one that is hidden is hidden in every panel";
+        g.AddWide(which);
+        var panels = Choices(g, "HiddenPanels", c.ShownPanels, new("Panels to show", "panels", "are shown", p => c.IsEmpty(p) ? "left out: none of its sensors is collected and shown" : null), below: 24);
+        var sensors = Choices(g, "HiddenSensors", c.ShownSensors, new("Sensors to show", "sensors", "are shown. One that is hidden is hidden in every panel", s => s.HasValue ? null : "no value now"), below: 24);
+        void Turn()
+        {
+            SuspendLayout();
+            (panels.Visible, sensors.Visible) = (!_showSensors, _showSensors);
+            foreach (var x in _groups) x.Fit();
+            ResumeLayout(true);
+            FitChoices();
+        }
+        bySensor.CheckedChanged += (_, _) => { _showSensors = bySensor.Checked; Turn(); };
+        Turn();
+    }
+
+    private void NoChoices(SettingsGroup g)
+    {
+        var why = g.AddNote("");
+        _follow.Add(() => why.Text = _model!.WhyNoChoices);
+        if (_model!.Edited.RecordedSource.Length > 0) g.AddLink("Upgrade this install (opens setup)...", () => OpenSetup(SetupAction.Upgrade));
+    }
+
+    private ChoiceView Choices(SettingsGroup g, string name, ChoiceList list, ChoiceWords words, int below)
+    {
+        var view = g.AddWide(new ChoiceView(list, words, Font, DeviceDpi, Set));
+        _choices.Add((view, _tabs!.TabPages[^1], Px(below)));
+        _follow.Add(view.Follow);
+        Remember(name, view.Tree);
+        Remember(name + "Search", view.Search);
+        return view;
     }
 
     private async Task LookForHwinfoAsync()
@@ -262,6 +350,7 @@ internal sealed partial class SettingsForm
         version.AddRow("Installed", Value($"{s.Installed!.Version}{(s.Installed.InstalledAt.Length > 0 ? $", on {s.Installed.InstalledAt}" : "")}"));
         version.AddRow("Sends to", Value(s.Installed.IsLocal ? "InfluxDB and Grafana on this PC" : "your InfluxDB server"));
         version.AddRow("These setup files", Value(s.Version));
+        version.AddLink("Website (wtfa.bermanoc.net)", () => _shell.Open(Brand.Website));
         version.AddLink("Releases and what changed (github.com)", () => _shell.Open(Brand.ReleasesPage));
         version.AddLink("Upgrade, repair or reinstall (opens setup)...", () => OpenSetup(null));
 
@@ -291,14 +380,15 @@ internal sealed partial class SettingsForm
         Sync();
     }
 
-    private void Option(SettingsGroup g, string key)
+    /// <param name="note">What to say under it, when that is not always the same.</param>
+    private void Option(SettingsGroup g, string key, Func<string>? note = null)
     {
         var m = _model!.Edited;
         var o = Wording.Option(key, m);
-        Check(g, key, o.Title, Sentence(o.Description), () => o.Get(m), on => o.Set(m, on));
+        Check(g, key, o.Title, Sentence(o.Description), () => o.Get(m), on => o.Set(m, on), note);
     }
 
-    private CheckBox Check(SettingsGroup g, string name, string title, string description, Func<bool> get, Action<bool> set)
+    private CheckBox Check(SettingsGroup g, string name, string title, string description, Func<bool> get, Action<bool> set, Func<string>? now = null)
     {
         var box = g.AddCheck(title);
         var note = g.AddNote(description, indent: true);
@@ -308,7 +398,7 @@ internal sealed partial class SettingsForm
             var no = _model!.WhyNot(name);
             box.Checked = get();
             box.Enabled = no is null;
-            note.Text = box.AccessibleDescription = no ?? description;
+            note.Text = box.AccessibleDescription = no ?? now?.Invoke() ?? description;
         });
         Remember(name, box);
         return box;
@@ -391,6 +481,9 @@ internal sealed partial class SettingsForm
         _tabs!.SelectedIndex = _fields[name].Tab;
         ((Button)_fields[name].Control).PerformClick();
     }
+
+    /// <summary>The control of a setting (snapshots, tests).</summary>
+    public Control Field(string name) => _fields[name].Control;
 
     // ---- the keyboard
     private string? FocusedField()
