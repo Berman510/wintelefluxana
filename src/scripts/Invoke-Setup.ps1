@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-The engine side of the compiled setup wizard (wintelefluxana.exe setup): one JSON request on standard input, one JSON
+The engine side of the compiled setup and settings windows (wintelefluxana.exe setup, settings): one JSON request on standard input, one JSON
 object per line on standard output. Not meant to be run by hand; use install.ps1 for that.
 
 .DESCRIPTION
@@ -9,7 +9,8 @@ Request (UTF-8): { "schema": 1, "operation": "...", "parameters": { ... }, "secr
   state         what is on this PC: the recorded install and its settings (no secrets), the collector package, HWiNFO,
                 PawnIO. Changes nothing. Parameter: HWiNFOPath
   test-influx   reaches the InfluxDB server and reports its version. Parameter: InfluxUrl
-  test-grafana  the installer's own check of the Grafana address, account and data source
+  test-grafana  the installer's own check of the Grafana address, account and data source. SavedGrafanaToken: with the
+                token an earlier install saved, which is used only for the address it was given for
   plan          install.ps1 -WhatIf with these parameters. Not with GenerateOnly: that writes the files either way
   install       install.ps1 -NonInteractive with these parameters
 
@@ -148,14 +149,14 @@ $setupInstallParameters = @{
     HWiNFOPath = 'folder'; InstallHWiNFO = 'switch'; ConfigureHWiNFO = 'switch'; InstallPawnIO = 'switch'
     PresentMon = 'switch'; WireView = 'switch'; DiskBuffer = 'switch'; FrameCapture = 'switch'
     Tray = 'switch'; TrayAllUsers = 'switch'; ResumeAfterRestart = 'switch'
-    CaseDisplay = '^(Wide|Tall|Small|None)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'
+    CaseDisplay = '^(Wide|Tall|Small|None)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
     GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; DashboardLink = 'url?'; OutputDir = 'folder'
 }
 $setupInstallSecrets = 'Password', 'Token', 'GrafanaToken', 'GrafanaPassword'
 $setupOperations = @{
     'state'        = @{ Parameters = @{ HWiNFOPath = 'folder' }; Secrets = @() }
     'test-influx'  = @{ Parameters = @{ InfluxUrl = 'url' }; Required = @('InfluxUrl'); Secrets = @() }
-    'test-grafana' = @{ Parameters = @{ GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text' }; Required = @('GrafanaUrl'); Secrets = @('GrafanaToken', 'GrafanaPassword') }
+    'test-grafana' = @{ Parameters = @{ GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; SavedGrafanaToken = 'switch' }; Required = @('GrafanaUrl'); Secrets = @('GrafanaToken', 'GrafanaPassword') }
     'plan'         = @{ Parameters = $setupInstallParameters; Secrets = $setupInstallSecrets }
     'install'      = @{ Parameters = $setupInstallParameters; Secrets = $setupInstallSecrets }
 }
@@ -272,6 +273,18 @@ function Test-SetupFileLocked([string]$Path) {
     catch { $_.Exception.GetBaseException() -is [UnauthorizedAccessException] }
 }
 
+function Get-SetupSavedToken([string]$Url) {
+    # The Grafana token an earlier install saved, when it is for this address: install.ps1 uses it for no other. Else $null.
+    # What goes wrong is not repeated: a message about the file could quote it.
+    $file = Join-Path $env:ProgramData 'wintelefluxana\grafana-token.json'
+    if (-not $Url -or -not [IO.File]::Exists($file)) { return $null }
+    $saved = try { [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $null }
+    if ("$(Get-SetupProperty $saved 'url')".TrimEnd('/') -ne $Url.TrimEnd('/') -or -not "$(Get-SetupProperty $saved 'token')") { return $null }
+    $token = ConvertTo-SetupSecret "$($saved.token)"
+    $setupChannel.Hide($token)
+    $token
+}
+
 function Get-SetupOutputDirectory([string]$Default, [string[]]$AdminRoots, [bool]$Elevated) {
     # Where generated files are suggested to go: the installer's own folder, unless this account may not write there.
     $full = [IO.Path]::GetFullPath($Default).TrimEnd('\') + '\'
@@ -356,6 +369,8 @@ function Get-SetupState([hashtable]$Parameters) {
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
         localStack = [bool](($manifest -and ($manifest.mode -eq 'local' -or "$(Get-SetupProperty $manifest.paths 'localInfluxDb')")) -or ($kept -and (Get-KeptStack $kept)))
         grafanaExists = [IO.File]::Exists($grafanaData)      # Test-Path throws where this account may not look
+        grafanaTokenSaved = [bool](Get-SetupSavedToken "$(Get-SetupProperty $s 'grafanaUrl')")      # that there is one, never the token
+        folders = [ordered]@{ program = (Split-Path -Parent $installDir); data = $dataRoot }
         app = $packages.App; collector = $packages.Collector; hwinfo = $hwinfo
         pawnio = [ordered]@{ installed = [bool]@(Get-PawnIOUninstallEntry).Count; winget = [bool]$hw.Winget }
         sourceNote = @(Get-SensorSourceNote -Source lhm -NoOption)
@@ -409,7 +424,7 @@ function Get-SetupResultMessage([int]$ExitCode, [string]$Operation, [hashtable]$
         return 'wintelefluxana is set up, and new readings arrive in InfluxDB.'
     }
     if ($ExitCode -eq 10) { return 'wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.' }
-    if (Test-SetupWindowRefusal $ExitCode) { return 'Another wintelefluxana setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.' }
+    if (Test-SetupWindowRefusal $ExitCode) { return 'Another wintelefluxana settings or setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.' }
     if ($script:setupError) { return $script:setupError }
     "The installer stopped with exit code $ExitCode."
 }
@@ -451,6 +466,10 @@ try {
             $setupMessage = if ($setupData.major) { "Found InfluxDB $($setupData.version)" } else { 'InfluxDB answered, but did not say which version it is.' }
         }
         'test-grafana' {
+            if ($setupRequest.Parameters.SavedGrafanaToken -and -not $setupRequest.Parameters.GrafanaCredential -and -not $setupRequest.Secrets.GrafanaToken) {
+                $setupRequest.Secrets.GrafanaToken = Get-SetupSavedToken $setupRequest.Parameters.GrafanaUrl
+                if (-not $setupRequest.Secrets.GrafanaToken) { Stop-SetupRequest 'No Grafana token is saved for this address: enter one.' }
+            }
             if (-not $setupRequest.Parameters.GrafanaCredential -and -not $setupRequest.Secrets.GrafanaToken) { Stop-SetupRequest "'test-grafana' needs a token, or a user name and password." }
             $setupData = Test-SetupGrafana $setupRequest.Parameters $setupRequest.Secrets
             if ($setupData.problems.Count) { $setupExit = 3; $setupMessage = $setupData.problems -join ' ' }

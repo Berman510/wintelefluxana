@@ -357,7 +357,7 @@
     {
       "id": "settings",
       "label": "Settings...",
-      "what": "Opens the installer's settings (administrator)."
+      "what": "Opens the settings window (administrator)."
     },
     {
       "id": "rescan",

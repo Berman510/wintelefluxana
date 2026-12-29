@@ -95,7 +95,7 @@ new dashboards straight away; with your own Grafana they are sent there when the
 saved token (given once with `-GrafanaToken`), otherwise the window says which files to import
 ([how](installation.md#4-import-the-dashboard)).
 
-The window that **Settings...** and **Rescan hardware...** open closes by itself 15 seconds after
+The PowerShell window that **Settings...** and **Rescan hardware...** open closes by itself 15 seconds after
 the work is done (any key closes it sooner). It stays open until you press Enter when something
 failed, or when it ends with something for you to do, such as files to import.
 
@@ -328,8 +328,10 @@ the case display and, for a local install, history and Grafana access, all pre-f
 installed now. Applying them upgrades the install in place with those settings. It opens only after
 checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
-can run the installer yourself from an elevated PowerShell. In 2.0, the compiled tray opens the
-[setup window](installation.md#20-pre-release-the-setup-wizard) at the same questions instead.
+can run the installer yourself from an elevated PowerShell.
+
+In 2.0, the compiled tray opens the [settings window](installation.md#20-pre-release-the-settings-window)
+instead: tabs with every setting at once, after the same check and with one UAC prompt.
 
 ## Without the tray
 

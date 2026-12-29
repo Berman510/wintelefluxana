@@ -35,7 +35,7 @@ internal static class Snapshots
 
         var fresh = Sample();
         var local = Sample(installed: "local", source: SetupModel.Lhm, anonymous: false, collector: "signed");
-        var remote = Sample(installed: "remote", collector: "signed");
+        var remote = Sample(installed: "remote", collector: "signed", grafanaToken: true);
         static void Server(SetupModel m) { m.InfluxUrl = "http://influx.example.lan:8086"; m.InfluxMajor = 1; }
 
         Shot("action-new", fresh, null, null, WizardPage.Action);
@@ -53,7 +53,6 @@ internal static class Snapshots
         Shot("account-2", fresh, SetupAction.Remote, m => { m.InfluxUrl = "https://influx.example.lan:8086"; m.InfluxMajor = 2; }, WizardPage.Account);
         Shot("local-open", fresh, SetupAction.Local, null, WizardPage.Local);
         Shot("local-sign-in", fresh, SetupAction.Local, m => m.GrafanaAnonymous = false, WizardPage.Local);
-        Shot("local-change", local, SetupAction.Change, null, WizardPage.Local);
         Shot("source-hwinfo", Sample(collector: "signed"), SetupAction.Local, null, WizardPage.Source);
         Shot("source-lhm", Sample(collector: "signed"), SetupAction.Local, m => m.Source = SetupModel.Lhm, WizardPage.Source);
         Shot("source-from-1x", Sample(installed: "remote", collector: "signed"), SetupAction.Upgrade, null, WizardPage.Source);
@@ -66,14 +65,14 @@ internal static class Snapshots
         Shot("hwinfo-off", Sample(hwinfo: "shm-disabled"), SetupAction.Local, null, WizardPage.Hwinfo);
         Shot("options", fresh, SetupAction.Local, null, WizardPage.Options);
         Shot("options-no-tray", fresh, SetupAction.Local, m => m.SetTray(false), WizardPage.Options);
-        Shot("options-lhm", local, SetupAction.Change, null, WizardPage.Options);
+        Shot("options-lhm", local, SetupAction.Local, null, WizardPage.Options);
         Shot("options-move", local, SetupAction.Remote, Server, WizardPage.Options, f => f.CurrentLayout!.FocusField("RemoveLocalStack"));
         Shot("options-generate", fresh, SetupAction.Generate, null, WizardPage.Options);
         Shot("case-display", fresh, SetupAction.Local, null, WizardPage.CaseDisplay);
         Shot("grafana-later", fresh, SetupAction.Remote, Server, WizardPage.Grafana);
         Shot("grafana-token", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; }, WizardPage.Grafana);
         Shot("grafana-password", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; m.GrafanaUsesToken = false; }, WizardPage.Grafana);
-        Shot("grafana-change", remote, SetupAction.Change, null, WizardPage.Grafana);
+        Shot("grafana-saved-token", remote, SetupAction.Remote, m => m.SendDashboard = true, WizardPage.Grafana);
         Shot("summary-local", fresh, SetupAction.Local, null, WizardPage.Summary);
         Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.3.4: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
         Shot("summary-upgrade", remote, SetupAction.Upgrade, null, WizardPage.Summary);
@@ -101,14 +100,14 @@ internal static class Snapshots
         ("unchecked", new(true, 10, "wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.", default), false),
         ("plan", new(true, 0, "Nothing was changed. The log lists what setup would do, and names the generated files you can look at.", default), true),
         ("failed", SetupResult.Failed(4, "No new readings arrived in InfluxDB within 90 seconds. (rolled back to the previous state)"), false),
-        ("other-window", new(false, 2, "Another wintelefluxana setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.",
+        ("other-window", new(false, 2, "Another wintelefluxana settings or setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.",
             JsonSerializer.SerializeToElement(new { reason = "setup-window" })), false),
         ("stopped", SetupResult.Failed(SetupResult.StoppedByUser, "Setup was stopped before it was done."), false),
     ];
 
     /// <summary>What the script would say about a made-up PC.</summary>
     internal static SetupState Sample(string? installed = null, bool elevated = true, bool locked = false, string? conflict = null, bool legacy = false, string source = "", bool anonymous = true,
-        string? app = null, string? collector = null, string hwinfo = "healthy", bool pawnio = false, Action<JsonObject>? change = null)
+        string? app = null, string? collector = null, string hwinfo = "healthy", bool pawnio = false, bool grafanaToken = false, Action<JsonObject>? change = null)
     {
         var data = new JsonObject
         {
@@ -119,6 +118,8 @@ internal static class Snapshots
             ["frameCapture"] = false,
             ["localStack"] = installed == "local",
             ["grafanaExists"] = installed == "local",
+            ["grafanaTokenSaved"] = grafanaToken,
+            ["folders"] = new JsonObject { ["program"] = @"C:\Program Files\wintelefluxana", ["data"] = @"C:\ProgramData\wintelefluxana" },
             ["legacy"] = legacy,
             ["outputDir"] = @"C:\wintelefluxana\output",
             ["app"] = Package("app", app),
@@ -144,7 +145,7 @@ internal static class Snapshots
             {
                 ["retentionDays"] = 30, ["grafanaAnonymous"] = anonymous, ["grafanaLan"] = false, ["tray"] = true, ["caseDisplay"] = "Tall", ["presentMon"] = true, ["sensorSource"] = source,
                 ["influxUrl"] = installed == "remote" ? "https://influx.example.lan:8086" : null, ["influxVersion"] = "1", ["database"] = "pcmetrics", ["username"] = "telegraf",
-                ["dashboardLink"] = installed == "remote" ? "https://grafana.example.lan/d/wintelefluxana-pc-gaming" : null,
+                ["dashboardLink"] = installed == "remote" ? "https://grafana.example.lan/d/wintelefluxana-pc-gaming" : null, ["grafanaUrl"] = grafanaToken ? "https://grafana.example.lan" : null,
             },
         };
         change?.Invoke(data);
@@ -160,8 +161,10 @@ internal static class Snapshots
         };
     }
 
-    private sealed class SampleShell : WizardShell
+    internal sealed class SampleShell : WizardShell
     {
+        public override bool IsElevated => true;
+        public override string? Continue(string setupFolder, SetupAction? action) => "";
         public override string? RestartElevated(string setupFolder, SetupAction action) => "";
         public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) => true;
         public override void Open(string target) { }
@@ -194,7 +197,7 @@ internal static class Snapshots
     }
 
     /// <summary>What Windows sends when a window moves to a screen with another scaling.</summary>
-    private static void ChangeDpi(Form form, int dpi)
+    internal static void ChangeDpi(Form form, int dpi)
     {
         const int wmDpiChanged = 0x02E0;
         var scale = dpi / (double)form.DeviceDpi;

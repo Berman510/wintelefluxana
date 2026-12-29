@@ -19,6 +19,7 @@ internal sealed class SetupState
         FrameCapture = Flag(data, "frameCapture");
         LocalStack = Flag(data, "localStack");
         GrafanaExists = Flag(data, "grafanaExists");
+        GrafanaTokenSaved = Flag(data, "grafanaTokenSaved");
         Legacy = Flag(data, "legacy");
         OutputDir = Text(data, "outputDir") ?? "";
         App = ReadPackage(data, "app");
@@ -27,6 +28,8 @@ internal sealed class SetupState
         PawnIOInstalled = Flag(Get(data, "pawnio"), "installed");
         Winget = Flag(Get(data, "pawnio"), "winget");
         SourceNote = Lines(data, "sourceNote");
+        ProgramFolder = Text(Get(data, "folders"), "program") ?? "";
+        DataFolder = Text(Get(data, "folders"), "data") ?? "";
     }
 
     public string Version { get; }
@@ -46,6 +49,9 @@ internal sealed class SetupState
     /// <summary>A Grafana wintelefluxana set up has been started here before, so its admin password exists already.</summary>
     public bool GrafanaExists { get; }
 
+    /// <summary>This install kept a token for the Grafana recorded in <c>grafanaUrl</c>. Only that it is there: never the token.</summary>
+    public bool GrafanaTokenSaved { get; }
+
     public bool Legacy { get; }
     public string OutputDir { get; }
 
@@ -64,6 +70,9 @@ internal sealed class SetupState
 
     /// <summary>What LibreHardwareMonitor on its own can miss, in the installer's words.</summary>
     public IReadOnlyList<string> SourceNote { get; }
+
+    public string ProgramFolder { get; }
+    public string DataFolder { get; }
 
     /// <summary>Takes over HWiNFO's part of a newer look at this PC, and keeps the rest.</summary>
     public void UpdateHwinfo(JsonElement data) => Hwinfo = ReadHwinfo(data);

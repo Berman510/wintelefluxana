@@ -207,9 +207,9 @@ Describe 'Replacing the app while its tray runs' {
         Complete-CollectorUpdate -Step $step
         @(Get-ChildItem $script:root | ForEach-Object Name) | Should -Be @('app')
     }
-    It 'a setup window is not ended by an upgrade, which says to close it; uninstalling ends it' {
+    It 'a <_> window is not ended by an upgrade, which says to close it; uninstalling ends it' -ForEach 'setup', 'settings' {
         $null = New-AppDouble -Dir $script:app
-        $setup = & $script:run $script:app 'setup'
+        $setup = & $script:run $script:app $_
         Stop-TrayProcess -AppDir $script:app | Should -Be 0
         $setup.HasExited | Should -BeFalse
         Get-OpenSetupProblem -Folder $script:app | Should -BeLike '*setup window is open*close it*'
@@ -219,12 +219,12 @@ Describe 'Replacing the app while its tray runs' {
         Remove-SafePath -Path $script:app -Under @($script:root)
         Test-Path $script:app | Should -BeFalse
     }
-    It 'the setup window Settings opens, from the installed setup folder, is not in the way of its own install' -Skip:(-not $isAdminDiscovery) {
+    It 'the settings window, from the installed setup folder, is not in the way of its own install' -Skip:(-not $isAdminDiscovery) {
         $home2 = Join-Path $script:root 'setup'
         $null = New-AppDouble -Dir $script:app; [void][IO.Directory]::CreateDirectory($home2)
         Copy-Item -LiteralPath $script:app -Destination $home2 -Recurse
         foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText("$home2\$f", 'x') }
-        $window = & $script:run "$home2\app" 'setup'
+        $window = & $script:run "$home2\app" 'settings'
         $plan = Get-AppPlan -SetupFolder $home2 -InstallRoot $script:root -Policy $script:none -Manifest (New-Record $script:app)
         $plan.Problem | Should -BeNullOrEmpty -Because 'a development build installed before is not asked about again'
         $folders = @(Get-AppReplacedFolder -Plan $plan -SetupFolder $home2 -InstallRoot $script:root -RefreshesSetup)
@@ -259,7 +259,8 @@ Describe 'Replacing the app while its tray runs' {
     }
     It 'tells the tray from setup by the first argument, whatever the path looks like' {
         foreach ($c in @(@('"C:\Program Files\x tray\app\wintelefluxana.exe" tray', $true), @('C:\pf\app\wintelefluxana.exe tray', $true), @('"C:\pf\app\wintelefluxana.exe"  tray --x', $true),
-                @('"C:\Program Files\x tray\app\wintelefluxana.exe" setup', $false), @('"C:\pf\app\wintelefluxana.exe"', $false), @('"C:\pf\app\wintelefluxana.exe" setup --setup-dir "C:\my tray"', $false), @('"C:\pf\app\wintelefluxana.exe" setup tray', $false))) {
+                @('"C:\Program Files\x tray\app\wintelefluxana.exe" setup', $false), @('"C:\pf\app\wintelefluxana.exe"', $false), @('"C:\pf\app\wintelefluxana.exe" setup --setup-dir "C:\my tray"', $false), @('"C:\pf\app\wintelefluxana.exe" setup tray', $false),
+                @('"C:\pf\app\wintelefluxana.exe" settings', $false), @('"C:\pf\app\wintelefluxana.exe" settings --setup-dir "C:\my tray"', $false))) {
             $script:line = $c[0]
             Mock Get-CimInstance -ModuleName Wtf.Common { [pscustomobject]@{ ProcessId = 1; ExecutablePath = 'C:\pf\app\wintelefluxana.exe'; CommandLine = $script:line } }
             (Get-AppProcess -AppDir 'C:\pf\app').Tray | Should -Be $c[1] -Because $c[0]

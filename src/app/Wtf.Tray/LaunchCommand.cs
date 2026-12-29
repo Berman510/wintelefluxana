@@ -46,11 +46,17 @@ internal sealed record LaunchCommand(string File, string Arguments)
         { AsAdministrator = true, WorkingFolder = setupFolder };
     }
 
-    /// <summary>The setup window for a setup folder, at one of its actions (<c>change</c>, <c>upgrade</c>). Its working folder is
-    /// Windows' own: an install may have to rename the setup folder.</summary>
+    /// <summary>The setup window for a setup folder, at one of its actions (<c>upgrade</c>).</summary>
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
-    public static LaunchCommand SetupWindow(string program, string setupFolder, string start) =>
-        new(program, $"setup --setup-dir {Quote(Path.TrimEndingDirectorySeparator(setupFolder))} --start {start}")
+    public static LaunchCommand SetupWindow(string program, string setupFolder, string start) => Window(program, "setup", setupFolder, $" --start {start}");
+
+    /// <summary>The settings window, which applies with the installer of a setup folder.</summary>
+    /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
+    public static LaunchCommand SettingsWindow(string program, string setupFolder) => Window(program, "settings", setupFolder, "");
+
+    /// <summary>Its working folder is Windows' own: an install may have to rename the setup folder.</summary>
+    static LaunchCommand Window(string program, string mode, string setupFolder, string more) =>
+        new(program, $"{mode} --setup-dir {Quote(Path.TrimEndingDirectorySeparator(setupFolder))}{more}")
         { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
 
     /// <summary>The app's program in a setup or install folder.</summary>

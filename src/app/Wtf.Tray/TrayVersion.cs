@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Wtf.Branding;
 
 namespace Wtf.Tray;
 
@@ -31,7 +32,7 @@ internal static class TrayVersion
 
     /// <summary>The release page, built from the checked version (never a link from the answer of a server).</summary>
     public static string ReleaseUrl(string version) => IsVersion(Trim(version))
-        ? $"https://github.com/Berman510/wintelefluxana/releases/tag/v{Trim(version)}"
+        ? $"{Brand.ReleasesPage}/tag/v{Trim(version)}"
         : throw new ArgumentException($"Not a version: {version}", nameof(version));
 
     public static UpdateState State(string? installed, string? latest, PendingSetup? pending) => Compare(installed, latest) switch

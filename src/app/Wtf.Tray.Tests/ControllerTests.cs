@@ -336,13 +336,13 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task Opens_the_setup_window_from_the_setup_folder_or_else_the_installed_one()
+    public async Task Opens_the_settings_window_from_the_setup_folder_or_else_the_installed_one()
     {
         await tray.StartAsync();
         await tray.OpenSettingsAsync();
         var own = folder.Write(@"setup\app\wintelefluxana.exe", "x");
         await tray.OpenSettingsAsync();
-        LaunchCommand Window(string program) => new(program, $"setup --setup-dir \"{folder["setup"]}\" --start change") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
+        LaunchCommand Window(string program) => new(program, $"settings --setup-dir \"{folder["setup"]}\"") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
         Assert.Equal([Window(folder[@"app\wintelefluxana.exe"]), Window(own)], pc.Started);
 
         Assert.Empty(ui.Messages);

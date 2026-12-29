@@ -141,25 +141,25 @@ staging folder that is checked again, and the move with `app.previous` and rollb
   The project's own files (`wintelefluxana.*` and `Wtf.*`) count only when the publisher itself signed them.
 - The switch for development builds is `-AllowUntrustedApp`. One switch never allows the other package.
 - It is installed to `C:\Program Files\wintelefluxana\app`. Users may read and start it; only administrators can
-  change it. The tray runs as the signed-in user and not elevated. The setup window asks Windows for
-  administrator rights itself.
+  change it. The tray runs as the signed-in user and not elevated. The setup and settings windows ask Windows for
+  administrator rights themselves.
 - The installer ends the tray it replaces, found by the full path of its program file. It never ends a setup
-  window; only the uninstaller does.
+  or settings window; only the uninstaller does.
 - An upgrade or repair checks the installed app again. If it no longer matches the SHA-256 the install manifest
   recorded, and no package replaces it, the task starts the PowerShell tray instead, with a warning.
-- The tray's **Settings** can start setup from `app\` of the installed setup folder. That copy is made from the installed app
+- The tray's **Settings** can start the settings window from `app\` of the installed setup folder. That copy is made from the installed app
   that was checked, never from the folder the installer ran in.
 - The app ignores .NET startup hooks (`DOTNET_STARTUP_HOOKS`). Any program of the user can set that variable, and it
   would load other code into the setup window, which runs as administrator. Each build is tested for it.
 
-**The setup window's passwords and tokens.** The window starts `scripts\Invoke-Setup.ps1` of its setup folder with Windows
+**The passwords and tokens of the setup and settings windows.** The window starts `scripts\Invoke-Setup.ps1` of its setup folder with Windows
 PowerShell, by its full path, and hands it what you typed as follows:
 
 - Only through the script's standard input, in one message. Never on a command line, in an environment variable or in a
   file. The buffers of that message are cleared on both sides. The text in the window's fields and the program's memory cannot
   be cleared reliably, so a program that can read the memory of an administrator's process could read it there.
-- Windows is asked for administrator rights after the first page, before anything secret is typed. The window that
-  takes over gets the setup folder and the chosen action, never an answer.
+- Windows is asked for administrator rights before anything secret is typed: after setup's first page, and when the settings
+  window opens. The window that takes over gets the setup folder and the chosen action, never an answer.
 - The script turns each into a secure string at once, takes only the names it knows, and refuses one among the ordinary
   parameters or in an address. What it refuses is never repeated.
 - Every line the installer and its programs write passes the script, which replaces the passwords and tokens in it.
@@ -168,9 +168,12 @@ PowerShell, by its full path, and hands it what you typed as follows:
   a failed one it keeps them until then, for another try.
 - A check of your InfluxDB sends no credential. A check of your Grafana sends its token or password to the address you
   entered, as the install would.
+- The settings window is told that a Grafana token is saved, never the token. With an empty field, the script checks with the
+  saved one, and only at the address it was saved for. Another InfluxDB server never gets the saved password: the window sends
+  what you typed, or an empty one.
 
-**Unsigned programs.** The setup window asks before it installs an app or collector that is neither pinned nor signed. It
-cannot vouch for itself: someone who can change the setup folder can change the window too. Start setup only from a folder you
+**Unsigned programs.** The setup and settings windows ask before they install an app or collector that is neither pinned nor signed. They
+cannot vouch for themselves: someone who can change the setup folder can change the windows too. Start setup only from a folder you
 trust.
 
 The package's shortcut and button for setup start `app\wintelefluxana.exe` of the package's own folder, which

@@ -509,7 +509,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     // ---------------------------------------------------------------- the installer, as administrator
 
-    /// <summary>The setup window, at "change the settings". From the setup folder when that has the app: an install can then
+    /// <summary>The settings window, as administrator. From the setup folder when that has the app: an install can then
     /// replace the installed app, which it could not while a window ran from there.</summary>
     public Task OpenSettingsAsync() => OnceAsync("setup", async () =>
     {
@@ -528,7 +528,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             return;
         }
 
-        (await StartAsync(LaunchCommand.SetupWindow(program, folder!, "change")))?.Dispose();
+        (await StartAsync(LaunchCommand.SettingsWindow(program, folder!)))?.Dispose();
     });
 
     public Task RescanHardwareAsync() => ui.Ask("Scans this PC's hardware again (after adding or changing a GPU, a WireView, a fan controller...) "

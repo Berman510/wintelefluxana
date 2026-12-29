@@ -7,6 +7,7 @@ scripts stay the engine: the installer, its transaction and rollback, benchmarks
 |---|---|---|---|
 | `wintelefluxana.exe tray` | notification-area icon, as the signed-in user, never elevated | `Wtf.Tray` | `Start-Tray.ps1`, `Tray.psm1` |
 | `wintelefluxana.exe setup` | setup wizard; asks Windows for administrator rights itself | `Wtf.Wizard` | `Install-Wizard.ps1` |
+| `wintelefluxana.exe settings` | [settings window](#settings) of an install; asks Windows for administrator rights itself | `Wtf.Wizard` | `install.ps1 -ChangeSettings` |
 | `wintelefluxana.exe --version` | prints the version, for checks | `Wtf.App` | |
 
 Without arguments it is `setup`. Arguments it does not understand end it with exit code 2, without a window.
@@ -36,7 +37,7 @@ with the same validated, encoded requests, from the same checked folders.
 
 - It does not run as administrator: it says so and ends. The compiled and the PowerShell tray take the same lock
   (`Local\wintelefluxana-tray`), so a session has one of them.
-- **Settings** opens the setup window at `--start change`: `<setup folder>\app\wintelefluxana.exe`, or the installed
+- **Settings** opens the [settings window](#settings): `<setup folder>\app\wintelefluxana.exe settings`, or the installed
   `<InstallRoot>\app\wintelefluxana.exe` when the setup folder has none. **Finish the update** opens the package's own
   setup window at `--start upgrade`, or its `msi\Open-Setup.ps1` when it has no app. Both start through the UAC prompt, after
   the path check of the whole folder. **Rescan hardware** runs its script.
@@ -57,7 +58,7 @@ never an argument, environment variable or file.
 | Argument | Meaning |
 |---|---|
 | `--setup-dir <folder>` | the setup folder to use (a full path); without it: the folder around the program, `<InstallRoot>\setup`, or the installed package's |
-| `--start change\|upgrade\|repair\|manage\|local\|remote\|generate` | the first answer; the wizard then opens at the next question |
+| `--start change\|upgrade\|repair\|manage\|local\|remote\|generate` | the first answer; the wizard then opens at the next question. `change` opens the settings window instead |
 | `--snapshot <folder>` | writes pictures of every page, and starts nothing |
 
 Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": { ... } }`
@@ -66,7 +67,7 @@ Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": {
 |---|---|
 | `state` | what is on this PC (below); changes nothing. Takes `HWiNFOPath`, to look for a portable HWiNFO |
 | `test-influx` | reaches the InfluxDB server and reports its version |
-| `test-grafana` | the installer's own check of the Grafana address, account and data source |
+| `test-grafana` | the installer's own check of the Grafana address, account and data source. With `SavedGrafanaToken`, with the token an earlier install saved, which is used only for the address it was given for |
 | `plan` | `install.ps1 -WhatIf` with these parameters. Refused with `GenerateOnly`, which writes its files either way |
 | `install` | `install.ps1 -NonInteractive` with these parameters |
 
@@ -82,8 +83,9 @@ Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": {
 
 `state` answers with: `version` (of the setup files), `elevated`, `needsAdministrator` (an install is there, but its record
 cannot be read without administrator rights), `installed` (`version`, `mode`, `installedAt`), `settings` (named ones only, no
-secrets), `conflict` (why this copy must not install), `frameCapture`, `localStack`, `grafanaExists`, `app` and `collector`
-(below), `hwinfo`, `pawnio`, `sourceNote`, `legacy` and `outputDir`.
+secrets), `conflict` (why this copy must not install), `frameCapture`, `localStack`, `grafanaExists`, `grafanaTokenSaved` (that
+there is one for the recorded address, never the token), `folders` (`program`, `data`), `app` and `collector` (below),
+`hwinfo`, `pawnio`, `sourceNote`, `legacy` and `outputDir`.
 
 Standard output is UTF-8, one JSON object per line: `{"type":"log","level":"info|ok|warn|error","text":"..."}` while it
 works, then one `{"type":"result","ok":true|false,"exitCode":n,"message":"...","data":{...}}`. `exitCode` is the installer's.
@@ -104,10 +106,36 @@ works, then one `{"type":"result","ok":true|false,"exitCode":n,"message":"...","
 Windows does not rename a folder that a running program was started from. An install replaces `<InstallRoot>\app`, and
 `<InstallRoot>\setup` unless it runs from there. So:
 
-- The setup window belongs in the setup folder it installs from. Started from the installed `app\`, it hands over to
+- The setup or settings window belongs in the setup folder it installs from. Started from the installed `app\`, it hands over to
   `<setup folder>\app\wintelefluxana.exe` when there is one, with the same rights and the same start, and ends.
-- An install from `<InstallRoot>\setup` never replaces that folder, so **Settings** is not in its own way.
+- An install from `<InstallRoot>\setup` never replaces that folder, so the settings window is not in its own way.
 - The window and the scripts it starts have Windows' system folder as their current folder.
-- The tray is ended and started again. Another open setup window is not ended: the installer stops before it changes anything
+- The tray is ended and started again. Another open setup or settings window is not ended: the installer stops before it changes anything
   (exit code 2, `data.reason` `setup-window`), and the wizard asks to close that window, with a **Try again** button.
   **Try again** is there after most failures and sends the same answers.
+
+## Settings
+
+One window with tabs, every setting at once, and **OK**, **Cancel** and **Apply**. It takes `--setup-dir` and `--snapshot`
+as setup does. It is not a second way to change an install: `SettingsModel` holds two of the wizard's `SetupModel`s of the
+same install, one as recorded and one as edited, and applying is the `install` operation with `Upgrade`.
+
+- **Only what changed is sent.** The request is the wizard's own, less every parameter that is the same in the recorded
+  model. The installer keeps the rest. **Apply** is on when something is left to send and nothing is wrong with it; the line
+  above the buttons says what applying does, or what is wrong and on which tab.
+- **Passwords and tokens** are sent only when they were typed, together with the address they were typed for. The window never
+  gets a saved one: an empty field says that it keeps it. The installer uses the saved InfluxDB password when none is given, so
+  for another server the window sends an empty one outright (1.x) or asks for a token (2.x, 3.x). Another user name needs its
+  password typed.
+- **Sending the dashboard** is ticked when a token is saved, which is when an upgrade sends it. Unticking it sends
+  `ForgetGrafanaToken`. `DashboardUpdate` is sent only when it is not `Copy`, and is not remembered.
+- **A setting that does not apply** is off and says why (`SettingsModel.WhyNot`), or is left out. An install of 1.x stays on
+  its plugin until another source is chosen.
+- **Before the installer starts**, the window makes the wizard's checks: another InfluxDB is asked for its version, changed
+  Grafana settings are tried, opening Grafana to the network without signing in is confirmed, and so are
+  [development builds](#development-builds), each time. With HWiNFO as the source and no readings from it, nothing can be
+  applied, because the installer would stop.
+- **Setup keeps** moving between InfluxDB on this PC and a server, upgrades, repairs and new installs. The window links to them.
+- **Administrator rights** are asked for once, when it opens: the records are for administrators only. After a no, the window
+  says so and can ask again. `needsAdministrator` is never shown as an error.
+- **One window for a session** (the lock `Local\wintelefluxana-settings`): opening it again brings the first to the front.

@@ -148,7 +148,7 @@ internal sealed partial class WizardForm : Form
         if (r is null) return;
         if (!r.Ok) { ShowMessage("Setup cannot start", r.Message.Length > 0 ? r.Message : "This PC could not be read.", busy: false, ("&Try again", async () => await LoadAsync())); return; }
         _model = new SetupModel(new SetupState(r.Data), _start);
-        // Chosen already, before Windows asked for administrator rights (or by the tray): on to the next question.
+        // Chosen already, before Windows asked for administrator rights: on to the next question.
         var pages = _model.Pages();
         ShowPage(_start is { } s && s != SetupAction.Manage && _model.Action == s && pages.Count > 1 ? pages[1] : WizardPage.Action);
     }
@@ -179,7 +179,6 @@ internal sealed partial class WizardForm : Form
     private string ApplyLabel => _model!.Action switch
     {
         SetupAction.Generate => "&Generate the files",
-        SetupAction.Change => "&Apply the changes",
         SetupAction.Upgrade => "&Upgrade",
         SetupAction.Repair => "&Repair",
         _ => "&Install",
@@ -216,9 +215,15 @@ internal sealed partial class WizardForm : Form
         var m = _model!;
         switch (page)
         {
+            case WizardPage.Action when m.Action == SetupAction.Change && !m.NeedsElevation:
+                // Its own window: everything at once, instead of page after page.
+                if (_shell.Continue(_setupFolder, SetupAction.Change) is not { } why) Close();
+                else _layout!.ShowProblem(new($"The settings window could not be started{(why.Length > 0 ? $" ({why.TrimEnd('.')})" : "")}.", nameof(m.Action)));
+                return false;
+
             case WizardPage.Action when m.NeedsElevation:
                 // Before any password is typed: the wizard that takes over asks for them itself.
-                // What it was started for (the tray's Settings) is not lost when the install can only be read after this.
+                // What it was started for is not lost when the install can only be read after this.
                 var next = m.Action == SetupAction.Manage && _start is { } wanted ? wanted : m.Action;
                 if (_shell.RestartElevated(_setupFolder, next) is not { } refused) Close();
                 else _layout!.ShowProblem(new($"Windows did not give setup administrator rights, so nothing was started{(refused.Length > 0 ? $" ({refused.TrimEnd('.')})" : "")}. An install needs them. 'Only generate the files' does not.", nameof(m.Action)));
@@ -235,9 +240,7 @@ internal sealed partial class WizardForm : Form
                 return false;
 
             case WizardPage.Local when m.OpensGrafanaToNetwork:
-                if (_shell.Confirm(this, "Open Grafana to your network without signing in?",
-                    "Anyone who can reach this PC on your network can then open Grafana without a password and read everything that is collected, also with queries of their own. They cannot change anything.",
-                    "Open it without signing in", "Require signing in")) return true;
+                if (_shell.ConfirmOpenGrafana(this)) return true;
                 m.GrafanaAnonymous = false;
                 ShowPage(page);
                 return false;
@@ -252,7 +255,7 @@ internal sealed partial class WizardForm : Form
                 _layout!.ShowProblem(new(m.State.Hwinfo.Missing && m.HwinfoPath.Length > 0 ? "No HWiNFO64.exe was found there." : "HWiNFO does not publish readings yet, and setup would stop without them.", nameof(m.HwinfoPath)));
                 return false;
 
-            case WizardPage.Grafana when m.SendDashboard && !m.ChangesRemote:
+            case WizardPage.Grafana when m.SendDashboard:
                 var g = await RunQuietlyAsync(m.GrafanaTest(), "Checking Grafana...");
                 if (g is null) return false;
                 if (!g.Ok) { _layout!.ShowProblem(new($"{g.Message} You can change the answers and try again, or choose to import dashboard.json yourself.", nameof(m.GrafanaUrl))); return false; }
@@ -336,11 +339,12 @@ internal sealed partial class WizardForm : Form
         run.FocusTitle(_next);
     }
 
-    private static string OwnInstallers(SetupModel m, bool planOnly)
+    /// <summary>What the person may have to answer in the window of another program's installer.</summary>
+    internal static string OwnInstallers(SetupModel m, bool planOnly)
     {
         if (planOnly) return "";
         var own = new List<string>();
-        if (m.OffersPawnIO && m.InstallPawnIO) own.Add("PawnIO");
+        if (m.OffersPawnIO && m.State.Winget && m.InstallPawnIO) own.Add("PawnIO");
         if (m.NeedsHwinfo && !m.State.Hwinfo.Healthy && m.HwinfoChoice is HwinfoChoice.Install) own.Add("HWiNFO");
         return own.Count == 0 ? "" : $"{string.Join(" and ", own)} will open an installer of its own, with its own license: answer it there. It can open behind this window.";
     }
@@ -360,9 +364,7 @@ internal sealed partial class WizardForm : Form
         // Windows shows the reason on its own screen, and the person decides there. And one question at a time.
         if (e.CloseReason == CloseReason.WindowsShutDown || _asking) return;
         _asking = true;
-        var stop = _shell.Confirm(this, "Setup is still working. Stop it?",
-            "Stopping ends the installer in the middle of its work, and it cannot put things back by itself then. Run setup again afterwards to complete it.",
-            "Stop setup", "Keep going");
+        var stop = _shell.ConfirmStop(this);
         _asking = false;
         if (stop) _work?.Cancel();      // the page then says that it was stopped
     }

@@ -70,8 +70,8 @@ public class SetupModelTests
     public void Pages_of_a_new_install(string action, string pages) => Assert.Equal(pages, Pages(Model(Enum.Parse<SetupAction>(action))));
 
     [Theory]
-    [InlineData("local", "Change", "Action Local Options CaseDisplay Summary")]
-    [InlineData("remote", "Change", "Action Options CaseDisplay Grafana Summary")]
+    [InlineData("local", "Change", "Action")]      // the settings window asks the rest
+    [InlineData("remote", "Change", "Action")]
     [InlineData("local", "Upgrade", "Action Summary")]
     [InlineData("remote", "Repair", "Action Summary")]
     public void Pages_of_an_existing_install(string mode, string action, string pages) =>
@@ -371,7 +371,7 @@ public class SetupModelTests
     [Theory]
     [InlineData("Upgrade", true, false)]
     [InlineData("Repair", true, false)]
-    [InlineData("Change", true, true)]
+    [InlineData("Local", true, true)]
     [InlineData("Upgrade", false, true)]
     public void A_recorded_no_to_pawnio_is_not_asked_again_by_an_upgrade(string action, bool declined, bool asked)
     {

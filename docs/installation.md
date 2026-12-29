@@ -624,8 +624,9 @@ Ways to open it:
 
 - `app\wintelefluxana.exe setup` in the setup folder;
 - the [one-liner](#1-get-the-files) without options, when the release has the app;
-- **wintelefluxana setup** in the Start menu, with the Windows Installer package;
-- **Settings...** in the tray.
+- **wintelefluxana setup** in the Start menu, with the Windows Installer package.
+
+**Change the settings of this install** opens the [settings window](#20-pre-release-the-settings-window).
 
 What it does:
 
@@ -637,7 +638,7 @@ What it does:
   what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([below](#20-pre-release-the-collector)).
   **Repair** keeps the 1.x plugin, and so does `install.ps1 -Upgrade` without `-SensorSource`. With LibreHardwareMonitor,
   setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair does not ask again;
-  **Change the settings of this install** does.
+  the settings window has a box for it.
 - **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
   or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
   behind the wizard: answer them there.
@@ -653,7 +654,7 @@ What it does:
   programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
 - **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
   tokens are blanked out. After most failures, **Try again** starts it once more with the same answers.
-- **Another setup window** that is open can be in the way of the files. Setup then asks you to close it, and has
+- **Another setup or settings window** that is open can be in the way of the files. Setup then asks you to close it, and has
   changed nothing.
 
 Passwords and tokens you type go to the installer through a private channel (its standard input). They are not in a
@@ -661,6 +662,31 @@ command line, an environment variable, a file or the log ([details](security.md#
 
 It works with the keyboard alone (Tab, arrow keys, Space, Enter for **Next**, Esc for **Cancel**), names its fields for
 screen readers, and follows Windows' display scaling and contrast themes.
+
+## 2.0 pre-release: the settings window
+
+**Settings...** in the tray, or `app\wintelefluxana.exe settings` in the setup folder, opens one window with every setting
+of the install. Windows asks for administrator rights once, when it opens.
+
+| Tab | Settings |
+|---|---|
+| **General** | tray icon, tray icon for every user, stay paused after a restart, keep unsent data on disk |
+| **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS |
+| **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
+| **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
+| **Case display** | Wide, Tall, Small or None |
+| **About** | installed version, version of the setup files, folders, and links to the releases and to setup |
+
+- **OK** and **Apply** run the installer with what you changed; everything else stays as it is. Collecting restarts briefly.
+  When the setup files are newer than the install, it is upgraded too: the line above the buttons says so. **Apply** is off
+  until something is changed and nothing is wrong with it.
+- **Passwords and tokens** that are saved are not shown. Leave a field empty to keep the saved one. Another InfluxDB server,
+  another user or another Grafana address needs its own.
+- A setting that does not apply to this install is greyed out, with the reason under it, or is not there.
+- You see the current step and the log while it works, as in setup, and then how it went. **Back to the settings** shows them
+  again.
+- Moving between InfluxDB on this PC and a server, an upgrade and a repair stay in setup. Links in the window open it.
+- Opening it a second time brings the open window to the front.
 
 ## 2.0 pre-release: the collector
 
