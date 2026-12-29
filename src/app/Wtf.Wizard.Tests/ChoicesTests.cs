@@ -239,7 +239,7 @@ public sealed class ChoicesTests
     [InlineData("on", true, true)]
     [InlineData("off", false, false)]
     [InlineData("disabled", true, false)]      // recorded as on, turned off in Task Manager
-    [InlineData("off", null, true)]      // from before there was this setting: the next run turns it on
+    [InlineData("off", null, false)]      // the old task, turned off
     [InlineData(null, null, true)]
     [InlineData(null, false, false)]
     public void The_box_shows_whether_the_tray_starts_with_windows(string? state, bool? recorded, bool ticked)
@@ -252,6 +252,36 @@ public sealed class ChoicesTests
         Assert.Equal(["TrayStartup", "Upgrade"], m.Request().Parameters.Keys);
         Assert.Equal(!ticked, m.Request().Parameters["TrayStartup"]);
         Assert.DoesNotContain("Task Manager", ticked ? "" : m.StartupNote);
+    }
+
+    [Theory]
+    [InlineData("off", true, false)]      // the entry was deleted: the installer would write it again
+    [InlineData("off", null, false)]
+    [InlineData("on", false, true)]
+    [InlineData("on", true, null)]      // the installer does what the window shows by itself
+    [InlineData("off", false, null)]
+    [InlineData("disabled", true, null)]      // Task Manager's is respected without a word
+    public void Applying_something_else_never_changes_what_the_box_shows(string state, bool? recorded, bool? sent)
+    {
+        var m = Settings(pc: d => { d["trayStartup"] = state; if (recorded is { } r) d["settings"]!["trayStartup"] = r; });
+        Assert.False(m.HasChanges);
+        m.Edited.DiskBuffer = !m.Edited.DiskBuffer;
+        Assert.Equal(sent, m.Request().Parameters.TryGetValue("TrayStartup", out var v) ? (bool)v : null);
+    }
+
+    [Fact]
+    public void Sensors_that_give_no_value_are_nothing_to_collect()
+    {
+        static ChoiceModel Model(params bool[] values) => new(new([new("CPU", [.. values.Select((v, i) => new CatalogItem($"s{i}", $"S{i}", "", v))])], []), new([], [], []));
+        var some = Model(true, false);
+        some.Collected.Set([some.Collected.Groups[0].Items[0]], on: false);
+        Assert.True(some.CollectsNothing);      // as the installer, which would refuse it
+        some.Collected.Set([some.Collected.Groups[0].Items[0]], on: true);
+        Assert.False(some.CollectsNothing);
+        var none = Model(false, false);
+        Assert.False(none.CollectsNothing);
+        none.Collected.SetShown(false);
+        Assert.True(none.CollectsNothing);
     }
 
     [Fact]

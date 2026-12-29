@@ -57,6 +57,7 @@ function Add-PanelRecord([int]$id, [string]$key, [string]$title, [string[]]$sens
     $script:Records["p$id"] = [pscustomobject]@{ Key = $key; Title = $title; Sensors = $sensors; State = $state }
     $state
 }
+function Test-PanelHidden([string]$Key) { $script:HiddenPanels.Contains($Key) }
 function Get-DsRef { $script:Ctx.DsRef }
 
 # ------------------------------------------------------------------ sensor selectors and pruning
@@ -440,5 +441,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

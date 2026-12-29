@@ -71,6 +71,9 @@ function Read-SensorChoice {
         } finally { $stream.Dispose() }
         # A top-level array would be enumerated into its items, hiding that it was one.
         $read = $script:JsonArgs
+        # Only what the collector reads as well: PowerShell 7 also takes comments and a comma too many, both shells take 'single' quotes.
+        $bare = [regex]::Replace($text, '"(?:[^"\\]|\\.)*"', '""')
+        if ($bare -match "[/']" -or $bare -match ',\s*[\]}]') { throw 'it is not strict JSON (a comment, a comma too many or single quotes).' }
         $doc = if ($text.TrimStart().StartsWith('{', [StringComparison]::Ordinal)) { ConvertFrom-Json -InputObject $text @read }
         if ($doc -isnot [Management.Automation.PSCustomObject]) { throw 'it is not a JSON object.' }
         $version = (Get-JsonMember $doc 'schemaVersion').Value

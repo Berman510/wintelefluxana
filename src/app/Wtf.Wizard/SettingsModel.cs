@@ -106,6 +106,11 @@ internal sealed class SettingsModel
         if (UpdatesDashboard && DashboardUpdate != DashboardUpdates[0]) r.Parameters["DashboardUpdate"] = DashboardUpdate;
         // Each replaces the recorded one as a whole, so what is off and not on this PC is in it too.
         foreach (var (name, off) in Choices?.Changes ?? []) r.Parameters[name] = off;
+        // Left alone, the installer goes by its record. Where that is not what the window shows (the entry was deleted), what it shows
+        // counts, once something else is applied. Not when it is off in Task Manager: the installer respects that by itself.
+        var recorded = !State.SettingKnown("trayStartup") || State.SettingOn("trayStartup");
+        if (Edited.Tray && State.TrayStartup is "on" or "off" && Edited.TrayStartup != recorded && (r.Secrets.Count > 0 || r.Parameters.Keys.Any(k => !Always.Contains(k))))
+            r.Parameters["TrayStartup"] = Edited.TrayStartup;
         return r;
     }
 

@@ -1495,6 +1495,19 @@ try {
             Test-TrayInstalled -App
             'kept off by upgrades both ways; on when asked for'
         }
+        Test-Step '2.0 app: without the tray the Start menu still has the installer to open the settings with' {
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-Tray', 'false'))
+            Assert ($code -in 0, 10) "-Tray:`$false: exit $code"
+            $link = Get-StartMenuEntry -Path $shortcut
+            Assert ($link -and $link.Arguments -ceq 'open') 'no Start menu entry'
+            Assert (-not (Get-StartupState).Command) 'a startup entry without a tray'
+            Assert ((Test-Path (Join-Path $setupDir 'install.ps1')) -and -not (Test-CollectorPackage -Path (Join-Path $setupDir 'app') -Kind app)) 'no setup folder for the settings'
+            Assert (-not (Find-TrayPathProblem -Path $setupDir)) 'the setup folder can be changed by others'
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-Tray', '-TrayStartup'))
+            Assert ($code -in 0, 10) "the tray again: exit $code"
+            Test-TrayInstalled -App
+            'the settings can be opened without a tray'
+        }
         Test-Step '2.0 app: another program''s startup entry stops an install that needs the name, and is left alone, like its shortcut' {
             $program = Join-Path $env:SystemRoot 'System32\notepad.exe'; $command = "`"$program`" not-ours"; $keep = $toApp + '-SkipVerify'
             $same = { (Get-StartupState).Command -ceq $command -and (Get-StartMenuEntry -Path $shortcut).Target -ieq $program }

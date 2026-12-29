@@ -76,14 +76,13 @@ internal sealed class SetupModel
     }
 
     /// <summary>
-    /// Whether the tray starts with Windows as it is now. An install from before this setting has no startup entry yet, and
-    /// gets one with the next run of the installer, which starts the tray by default.
+    /// Whether the tray starts with Windows as it is now. The engine looks at Windows, not only at the record; an engine
+    /// from before this setting says nothing.
     /// </summary>
     private static bool StartsNow(SetupState state) => state.TrayStartup switch
     {
         "on" => true,
-        "off" => !state.SettingKnown("trayStartup"),
-        "disabled" => false,
+        "off" or "disabled" => false,
         _ => !state.SettingKnown("trayStartup") || state.SettingOn("trayStartup"),
     };
 

@@ -168,7 +168,16 @@ internal sealed class ChoiceModel
     public bool IsEmpty(CatalogItem panel) => panel.Sensors is { Count: > 0 } s && s.All(id => Collected.IsOff(id) || ShownSensors.IsOff(id));
 
     /// <summary>The installer refuses it as well: there would be nothing left to collect.</summary>
-    public bool CollectsNothing => Collected.Total > 0 && Collected.On == 0;
+    public bool CollectsNothing
+    {
+        get
+        {
+            // As the installer counts: a sensor that gives no value is nothing to collect, unless none of them does.
+            var all = Collected.Groups.SelectMany(g => g.Items).ToList();
+            var count = all.Exists(i => i.HasValue) ? all.FindAll(i => i.HasValue) : all;
+            return count.Count > 0 && Collected.CountOn(count) == 0;
+        }
+    }
 
     /// <summary>The lists that changed, by install.ps1's parameter. An empty one turns everything on.</summary>
     public IEnumerable<(string Parameter, string[] Off)> Changes

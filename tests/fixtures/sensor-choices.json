@@ -61,6 +61,10 @@
     { "name": "unsorted and repeated entries, and a member of no meaning", "text": "{\"note\":\"x\",\"schemaVersion\":1,\"notCollected\":[\"b\",\"a\",\"B\",\"b\"],\"hiddenSensors\":[\"x\"],\"hiddenPanels\":[\"rest|cpu|celsius\"]}", "notCollected": ["B", "a", "b"] }
   ],
   "invalid": [
+    { "name": "a comma too many", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[],}" },
+    { "name": "a comma too many in a list", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\",],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a comment", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[]} // why" },
+    { "name": "single quotes", "text": "{'schemaVersion':1,'notCollected':['a'],'hiddenSensors':[],'hiddenPanels':[]}" },
     { "name": "an empty file", "text": "" },
     { "name": "not JSON", "text": "{ not" },
     { "name": "a list", "text": "[]" },

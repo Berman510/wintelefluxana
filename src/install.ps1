@@ -464,6 +464,9 @@ try {
         if ($appPlan.Problem) { Fail 2 "$("$($appPlan.Problem)".TrimEnd('.')). Nothing was changed." }
         foreach ($w in $appPlan.Warnings) { Write-Warning $w }
         if ($appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') { Info "An unfinished install left the app moved aside; this run will have $($appPlan.Recovery.Message)" }
+        # A kept app from before the startup entry knows neither "tray --startup" nor "open", and its tray would never start. Every
+        # install of an app that does has recorded how the tray starts (nothing, without a tray).
+        if ($appPlan.Action -eq 'keep' -and -not ($manifest.settings -and $manifest.settings.PSObject.Properties['trayStartup'])) { Fail 2 "The installed app is older than this installer: it cannot be started from the PC's startup items. Pass -AppDir with the app package of this release. Nothing was changed." }
         # How the app starts: a startup entry and a Start menu entry with our name are ours only when they start this install's program.
         if ($Tray -and $startupGiven -and -not $TrayStartup -and $appPlan.Action -eq 'none') { Fail 2 '-TrayStartup:$false needs the app (-AppDir, or a setup folder that has app\): without it the tray can only be started by its scheduled task. Nothing was changed.' }
         $ownPrograms = @($appPlan.Executable) + @(if ($manifest -and $manifest.paths -and $manifest.paths.PSObject.Properties['appDir'] -and "$($manifest.paths.appDir)") { Join-Path "$($manifest.paths.appDir)" 'wintelefluxana.exe' })
@@ -485,7 +488,7 @@ try {
         $menuOurs = $menuWas -and (Test-OwnExecutable -Path $menuWas.Target -Own $ownPrograms)
         if ($menuWas -and -not $menuOurs) { Write-Warning "$menuPath starts $(if ($menuWas.Target) { $menuWas.Target } else { 'something that cannot be read' }), not this install's program: it is left alone, and the app gets no entry in the Start menu." }
         $wantMenu = $menuPath -and $appPlan.Action -ne 'none' -and (-not $menuWas -or $menuOurs)
-        $why = if ($installing) { Get-OpenSetupProblem -Folder @(Get-AppReplacedFolder -Plan $appPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -RefreshesSetup:($Tray -or $package.IsPackage)) }
+        $why = if ($installing) { Get-OpenSetupProblem -Folder @(Get-AppReplacedFolder -Plan $appPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -RefreshesSetup:($Tray -or $appPlan.Action -ne 'none' -or $package.IsPackage)) }
         if ($why) { Fail 2 "$why Nothing was changed." }
     }
     # ---- 2.0: the package is copied and checked again before anything on this PC is changed, and only that copy runs
@@ -1121,6 +1124,16 @@ try {
             }
         }
 
+        # The app's settings window and the tray run the installer elevated from its setup folder: <InstallRoot>\setup, which only
+        # administrators can change, refreshed with this package when it runs from elsewhere (a download, a repository checkout).
+        # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
+        if ($package.IsPackage) { $setupDir = $package.Folder }
+        elseif ($Tray -or $appPlan.Action -ne 'none') {
+            $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot -App $(if ($appPlan.Action -ne 'none') { $appPlan.Directory })
+            $setupDir = $transaction.SetupFolder.Directory
+            if ($transaction.SetupFolder.Changed) { Ok "Installer for the settings: $setupDir (copied from $PSScriptRoot)" }
+        }
+
         if ($Tray) {
             # Nothing privileged: public files only (users read, administrators change), and the PC's startup entry
             # (below) or a task that starts the tray as that user, not elevated. docs/tray-design.md.
@@ -1141,15 +1154,6 @@ try {
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
-            # The tray runs the installer elevated from its setup folder: <InstallRoot>\setup, which only administrators
-            # can change, refreshed with this package when it runs from elsewhere (a download, a repository checkout).
-            # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
-            if ($package.IsPackage) { $setupDir = $package.Folder }
-            else {
-                $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot -App $(if ($appPlan.Action -ne 'none') { $appPlan.Directory })
-                $setupDir = $transaction.SetupFolder.Directory
-                if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $setupDir (copied from $PSScriptRoot)" }
-            }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)

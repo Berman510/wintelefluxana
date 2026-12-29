@@ -471,16 +471,20 @@ $KINDS = [ordered]@{
     count = @('counts and other readings', 'none', 'max'); none = @('readings without a unit', 'none', 'max')
 }
 $lineOf = { param([int[]]$Ids) for ($i = 0; $i -lt $Ids.Count; $i += 2) { , @($Ids[$i..([Math]::Min($i + 1, $Ids.Count - 1))] | ForEach-Object { , @($_, 12, 8) }) } }
-$psuIds = @(); $deviceIds = @(); $nextId = 2001
+$psuIds = @(); $deviceIds = @(); $nextId = 2001; $hiddenId = 2101
 foreach ($d in Get-SensorDevice -Component 'psu', 'addon', 'battery', 'other') {
     foreach ($unit in $KINDS.Keys) {
         $set = Get-DeviceSensorSet $d $unit
-        if (-not $set.HasValue -or $nextId -gt 2040) { continue }
+        if (-not $set.HasValue) { continue }
+        $key = "device|$($d.Component)|$($d.Sensor)|$unit"
+        # Hiding one renumbers no other. One hidden while there were fewer devices stays hidden, also when it is not among the 40 now.
+        if ($nextId -gt 2040 -and -not (Test-PanelHidden $key)) { continue }
+        $id = if ($nextId -gt 2040) { $hiddenId } else { $nextId }
         $what, $gUnit, $agg = $KINDS[$unit]
         $q = @(SQ $agg $set)
-        TS $nextId "$($d.Name): $what" "Every reading of $($d.Name) in this unit that has no other panel ($agg per interval). Found by the sensor scan." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q) -key "device|$($d.Component)|$($d.Sensor)|$unit"
-        if ($d.Component -ceq 'psu') { $psuIds += $nextId } else { $deviceIds += $nextId }
-        $nextId++
+        TS $id "$($d.Name): $what" "Every reading of $($d.Name) in this unit that has no other panel ($agg per interval). Found by the sensor scan." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q) -key $key
+        if ($d.Component -ceq 'psu') { $psuIds += $id } else { $deviceIds += $id }
+        if ($id -eq $nextId) { $nextId++ } else { $hiddenId++ }
     }
 }
 
@@ -513,7 +517,8 @@ foreach ($unit in $KINDS.Keys) {
 # when some are hidden or others are listed because the ones that had a value are hidden.
 $silent = @(Get-UnplacedSensor)
 $list = @(Get-SilentSensor -Record (Get-PanelRecord))
-if ($silent.Count -or $list.Count) {
+# There only because of other choices, it is not one to choose, but hidden before it stays hidden.
+if ($silent.Count -or ($list.Count -and -not (Test-PanelHidden 'p3900'))) {
     $names = @($list | ForEach-Object {
             $device = Get-SensorDisplayName $_.SensorName
             $text = $(if ($_.ReadingName) { ConvertTo-PanelText $_.ReadingName } else { $_.Reading })

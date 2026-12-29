@@ -7207,7 +7207,7 @@
                        "id":  803,
                        "type":  "table",
                        "title":  "Benchmark sessions",
-                       "description":  "Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. \"sampled\" values come from the PC\u0027s sensors; a PC whose sensors report no frame rates has none. Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). Differences of 1-3% are normal run-to-run noise. Start says \"not recorded\" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.",
+                       "description":  "Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. \"sampled\" values come from the PC\u0027s sensors; a PC whose sensors report no frame rates has none. Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). Temperatures and power cover the time the game was drawing where every frame was captured, else the whole run. Differences of 1-3% are normal run-to-run noise. Start says \"not recorded\" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
@@ -7219,7 +7219,7 @@
                                                               "uid":  "${ds}"
                                                           },
                                            "refId":  "A",
-                                           "query":  "SELECT \"start_ms\" AS \"Start\", \"session_duration_s\" AS \"Duration\", \"benchmark\" AS \"Benchmark\", \"session\" AS \"Session\", \"sampled_fps_avg\" AS \"FPS avg (sampled)\", \"sampled_fps_1pct_low\" AS \"1% low (sampled)\", \"gpu_temp_max_c\" AS \"GPU max C\", \"gpu_power_avg_w\" AS \"GPU W avg\", \"cpu_temp_max_c\" AS \"CPU max C\", \"coverage_pct\" AS \"Coverage %\" FROM \"wtf_benchmark\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"status\" = \u0027completed\u0027 ORDER BY time DESC LIMIT 100",
+                                           "query":  "SELECT \"start_ms\" AS \"Start\", \"session_duration_s\" AS \"Duration\", \"benchmark\" AS \"Benchmark\", \"session\" AS \"Session\", \"app\" AS \"Game\", \"sampled_fps_avg\" AS \"FPS avg (sampled)\", \"sampled_fps_1pct_low\" AS \"1% low (sampled)\", \"gpu_temp_max_c\" AS \"GPU max C\", \"gpu_power_avg_w\" AS \"GPU W avg\", \"cpu_temp_max_c\" AS \"CPU max C\", \"coverage_pct\" AS \"Coverage %\" FROM \"wtf_benchmark\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"status\" = \u0027completed\u0027 ORDER BY time DESC LIMIT 100",
                                            "rawQuery":  true,
                                            "resultFormat":  "table"
                                        }
@@ -7338,6 +7338,18 @@
                                                              {
                                                                  "matcher":  {
                                                                                  "id":  "byName",
+                                                                                 "options":  "Game"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "custom.width",
+                                                                                        "value":  150
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
                                                                                  "options":  "FPS avg (sampled)"
                                                                              },
                                                                  "properties":  [
@@ -7429,12 +7441,13 @@
                                                                                        "Duration":  2,
                                                                                        "Benchmark":  3,
                                                                                        "Session":  4,
-                                                                                       "FPS avg (sampled)":  5,
-                                                                                       "1% low (sampled)":  6,
-                                                                                       "GPU max C":  7,
-                                                                                       "GPU W avg":  8,
-                                                                                       "CPU max C":  9,
-                                                                                       "Coverage %":  10
+                                                                                       "Game":  5,
+                                                                                       "FPS avg (sampled)":  6,
+                                                                                       "1% low (sampled)":  7,
+                                                                                       "GPU max C":  8,
+                                                                                       "GPU W avg":  9,
+                                                                                       "CPU max C":  10,
+                                                                                       "Coverage %":  11
                                                                                    }
                                                                }
                                                }

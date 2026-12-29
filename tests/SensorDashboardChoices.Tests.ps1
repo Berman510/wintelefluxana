@@ -276,6 +276,23 @@ Describe 'New-SensorDashboard -ChoicesPath: hidden panels' {
         $d.Panels['p109'].targets.alias | Should -Contain 'CPU' -Because 'a sensor stays in the other panels it is in'
         $d.Panels.Values.title | Should -Contain 'Thing 1: load and levels'
     }
+    It 'hides the list of sensors without a value also when it is there only because of other choices' {
+        $path = New-Profile @(Get-MixedReading | Where-Object { $_.hasValue -or $_.sensor -eq 'other[thing1]' })
+        $level = @(Get-SensorList $path | Where-Object { $_.Reading.sensor -eq 'other[thing1]' -and $_.HasValue } | ForEach-Object { $_.Id })
+        (New-Board $path).Panels.Contains('p3900') | Should -BeFalse -Because 'test setup: only the choices bring the list'
+        (New-Board $path @{ HiddenSensors = $level }).Panels.Contains('p3900') | Should -BeTrue
+        (New-Board $path @{ HiddenSensors = $level; HiddenPanels = 'p3900' }).Panels.Contains('p3900') | Should -BeFalse
+    }
+    It 'keeps a hidden device hidden on a PC with more devices than have panels of their own' {
+        $path = New-Profile @(1..45 | ForEach-Object { New-SensorReading 'other' "other[box$_]" "level_$_" 'percent' -SensorName "Box $_" })
+        $all = New-Board $path
+        @($all.Panels.Keys | Where-Object { $_ -match '^p20\d\d$' }).Count | Should -Be 40
+        $id = @(Get-SensorList $path | Where-Object { "p$($_.Reading.sensor)" -notin @($all.Catalog.sections.panels | Where-Object { $_.key -like 'device|*' } | ForEach-Object { "p$($_.key.Split('|')[2])" }) })[0]
+        $id | Should -Not -BeNullOrEmpty -Because 'test setup: a device without a panel of its own'
+        $d = New-Board $path @{ HiddenPanels = "device|other|$($id.Reading.sensor)|percent" }
+        foreach ($p in $d.Panels.Values) { foreach ($q in @($p.targets | Where-Object query)) { @(Get-Selected $q.query @($id)).Count | Should -Be 0 -Because "'$($p.title)' must not show it" } }
+        @($d.Panels.Keys | Where-Object { $_ -match '^p20\d\d$' }).Count | Should -Be 40
+    }
     It 'leaves out a row without panels, and stretches the rest of a line' {
         $all = New-Board $Mixed
         $row = @($all.Catalog.sections | Where-Object title -eq 'CPU')[0]

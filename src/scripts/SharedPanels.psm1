@@ -130,7 +130,7 @@ function Add-BenchmarkPanel {
     # without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
     # size table columns to their content), and long headers wrap. Start and End in the same format.
     $bmCols = @(
-        @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235)
+        @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235), @('app', 'Game', 150)
         @('sampled_fps_avg', 'FPS avg (sampled)', 90), @('sampled_fps_1pct_low', '1% low (sampled)', 90)
         @('fps_avg', 'FPS avg (exact)', 95, 'x'), @('fps_1pct_low', '1% low (exact)', 95, 'x'), @('frametime_p99_ms', 'Frame time p99 ms', 95, 'x'), @('stutters', 'Stutters', 95, 'x')
         @('gpu_temp_max_c', 'GPU max C', 75), @('gpu_power_avg_w', 'GPU W avg', 75), @('cpu_temp_max_c', 'CPU max C', 75), @('coverage_pct', 'Coverage %', 85)
@@ -149,7 +149,7 @@ function Add-BenchmarkPanel {
     $bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. ' + $SampledSource + ' ' +
         $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
           else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
-        'Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
+        'Temperatures and power cover the time the game was drawing where every frame was captured, else the whole run. Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
     TableP 803 'Benchmark sessions' $bmDesc @(
         Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TimeFilter AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
     ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })

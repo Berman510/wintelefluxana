@@ -65,7 +65,16 @@ internal sealed class Opener(TrayPaths paths, ITrayPlatform platform)
             return 1;
         }
 
-        platform.Start(command)?.Dispose();
+        try
+        {
+            platform.Start(command)?.Dispose();
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            Warn(LaunchCommand.CannotStartSetup(ex.Message));      // Windows, a policy or an antivirus refused it
+            return 1;
+        }
+
         return 0;
     }
 
