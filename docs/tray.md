@@ -33,6 +33,16 @@ an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
 
+### Starting with Windows
+
+In 2.0 the tray is one of Windows' startup apps, not a scheduled task. Turn that off or on with **Start with Windows** in the
+[settings](installation.md#20-pre-release-the-settings-window), with `-TrayStartup:$false` / `-TrayStartup`, or in Task Manager
+under **Startup apps**. An upgrade keeps your choice, also one made in Task Manager; the settings window then says that it is off there.
+
+**wintelefluxana** in the Start menu starts the tray when it is not running, and opens the settings. Use it when the tray does not
+start with Windows, or after you closed it. The startup entry is the same for every account of the PC: for an account the tray
+is not for, it ends at once without a window.
+
 ### For every user
 
 With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray starts at each person's

@@ -596,6 +596,9 @@ internal sealed class Pc : ITrayPlatform
     public string? Untrusted { get; set; }
     public IReadOnlyList<CrashEvent> Crashes { get; set; } = [];
     public bool Cancel { get; set; }
+
+    /// <summary>Why Windows does not start a program.</summary>
+    public Func<LaunchCommand, Exception?>? StartFails { get; set; }
     public List<LaunchCommand> Started { get; } = [];
     public List<Program> Programs { get; } = [];
     public List<string> Links { get; } = [];
@@ -625,6 +628,11 @@ internal sealed class Pc : ITrayPlatform
         if (Cancel)
         {
             return null;
+        }
+
+        if (StartFails?.Invoke(command) is { } failure)
+        {
+            throw failure;
         }
 
         Started.Add(command);

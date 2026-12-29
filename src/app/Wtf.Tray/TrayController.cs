@@ -509,26 +509,18 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     // ---------------------------------------------------------------- the installer, as administrator
 
-    /// <summary>The settings window, as administrator. From the setup folder when that has the app: an install can then
-    /// replace the installed app, which it could not while a window ran from there.</summary>
+    /// <summary>The settings window, as administrator.</summary>
     public Task OpenSettingsAsync() => OnceAsync("setup", async () =>
     {
         var folder = Model.Settings?.SetupFolder;
-        var program = folder is null ? "" : LaunchCommand.AppProgram(folder);
-        var why = folder is null ? "no installer folder is recorded" : await FindProblemAsync(folder, Path.Combine(folder, "install.ps1"));
-        if (why is null && !File.Exists(program))
+        var (command, problem) = await platform.Slow(() => LaunchCommand.FindSettingsWindow(paths.Root, folder, platform.FindPathProblem));
+        if (command is null)
         {
-            program = LaunchCommand.AppProgram(paths.Root);
-            why = await FindProblemAsync(Path.GetDirectoryName(program)!, program);
-        }
-
-        if (why is not null)
-        {
-            CannotStartSetup(why);
+            CannotStartSetup(problem);
             return;
         }
 
-        (await StartAsync(LaunchCommand.SettingsWindow(program, folder!)))?.Dispose();
+        (await StartAsync(command))?.Dispose();
     });
 
     public Task RescanHardwareAsync() => ui.Ask("Scans this PC's hardware again (after adding or changing a GPU, a WireView, a fan controller...) "
@@ -549,22 +541,10 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         (await StartAsync(LaunchCommand.Setup(folder!, script, arguments)))?.Dispose();
     });
 
-    void CannotStartSetup(string why) =>
-        ui.Message($"The installer cannot be started from here: {why}.\n\nTo change settings, open PowerShell as administrator and run install.ps1 again "
-            + @"(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.", Severity.Warning);
+    void CannotStartSetup(string why) => ui.Message(LaunchCommand.CannotStartSetup(why), Severity.Warning);
 
     /// <summary>Only a script that only administrators can change is started as administrator.</summary>
-    Task<string?> FindProblemAsync(string folder, string script) => platform.Slow(() =>
-    {
-        try
-        {
-            return platform.FindPathProblem(folder) ?? (File.Exists(script) ? null : $"{script} is missing");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return $"{folder} could not be checked ({ex.Message})";
-        }
-    });
+    Task<string?> FindProblemAsync(string folder, string script) => platform.Slow(() => LaunchCommand.Problem(folder, script, platform.FindPathProblem));
 
     Task<IStartedProgram?> StartAsync(LaunchCommand command) => platform.Slow(() => platform.Start(command));
 
