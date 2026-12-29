@@ -8,9 +8,12 @@ scripts stay the engine: the installer, its transaction and rollback, benchmarks
 | `wintelefluxana.exe tray` | notification-area icon, as the signed-in user, never elevated | `Wtf.Tray` | `Start-Tray.ps1`, `Tray.psm1` |
 | `wintelefluxana.exe setup` | setup wizard; asks Windows for administrator rights itself | `Wtf.Wizard` | `Install-Wizard.ps1` |
 | `wintelefluxana.exe settings` | [settings window](#settings) of an install; asks Windows for administrator rights itself | `Wtf.Wizard` | `install.ps1 -ChangeSettings` |
+| `wintelefluxana.exe open` | what the Start menu opens: the tray if it is not running, then the settings window | `Wtf.App` | |
 | `wintelefluxana.exe --version` | prints the version, for checks | `Wtf.App` | |
 
 Without arguments it is `setup`. Arguments it does not understand end it with exit code 2, without a window.
+
+[Choosing sensors and panels, and starting with Windows](sensor-choices.md) has the contract for those settings, the startup entry and the Start menu.
 
 The logic of each is kept out of the forms, in classes the test projects (`Wtf.Tray.Tests`, `Wtf.Wizard.Tests`) cover.
 
