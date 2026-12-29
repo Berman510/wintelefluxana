@@ -156,7 +156,7 @@ try
     var deadline = Stopwatch.StartNew();
     while (deadline.Elapsed.TotalSeconds < settleSeconds)
     {
-        LhmSensors.UpdateSensors(computer, readings, errors);
+        LhmSensors.UpdateSensors(computer, readings, errors, everyInterface: true);
         Thread.Sleep(1000);
     }
 }

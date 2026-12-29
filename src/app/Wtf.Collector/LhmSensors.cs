@@ -4,11 +4,18 @@ using Wtf.Core;
 /// <summary>Reading every sensor of the LHM library: shared by the dump and the collector's run.</summary>
 static class LhmSensors
 {
-    public static void UpdateSensors(Computer computer, List<SensorReading> readings, HashSet<string> errors)
+    /// <param name="everyInterface">Also Windows' virtual network interfaces (<see cref="NetworkAdapters"/>): the dump shows all LHM has.</param>
+    public static void UpdateSensors(Computer computer, List<SensorReading> readings, HashSet<string> errors, bool everyInterface = false)
     {
         readings.Clear();
+        var adapters = everyInterface ? null : NetworkAdapters.Read();      // at every poll: adapters come and go
         foreach (var hardware in EnumerateWithSubHardware(computer.Hardware))
         {
+            if (adapters is not null && hardware.HardwareType == HardwareType.Network && !NetworkAdapters.IsWanted(hardware.Identifier.ToString(), adapters))
+            {
+                continue;
+            }
+
             try
             {
                 hardware.Update();

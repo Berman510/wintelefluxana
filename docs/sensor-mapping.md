@@ -685,6 +685,10 @@ HWiNFO's 422 readings give 421 keys (the duplicate row below is one series), LHM
 and 92 keys are shared, each a quantity both report (the pairs are listed in
 `EquivalenceTableTests`). Tests fail if a mapper change makes two readings share a key.
 
+The collector reads only the network adapters that are hardware in this PC. LibreHardwareMonitor also lists
+every filter driver's layer on each adapter, WAN miniports and adapters that are no longer there (33 instead
+of 4 on the reference PC, seen 2026-12-28). Windows says which ones are hardware, so nothing is guessed from a name.
+
 **Not matched across the sources yet.** These keep a key per source until the collector (phase 3)
 can tell which reading is which:
 

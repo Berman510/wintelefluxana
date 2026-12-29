@@ -328,12 +328,22 @@ jobs:
           echo "Integration servers: $RESULT"
           [ "$RESULT" = success ]
 
-  lifecycle:
-    name: Install lifecycle (install, rollback, upgrade, uninstall)
-    needs: [changes, app]    # the 2.0 steps upgrade a real 1.x install to the collector package the app job built
+  # Real installer runs, each about half a minute: four groups of steps on four machines at the same time (one after
+  # another they took 25 minutes). -Part in the script says what each covers.
+  lifecycle-parts:
+    name: Lifecycle part (${{ matrix.name }})
+    needs: [changes, app]    # the 2.0 parts use the collector package the app job built
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 50      # 8 real installer runs (about 27 minutes in 1.4.0 before downloads were reused), plus the 2.0 collector runs
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: install and tray, part: install }
+          - { name: frame capture and package, part: capture }
+          - { name: 2.0 refused and first installs, part: collector-refused }
+          - { name: 2.0 upgrade, part: collector }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -345,13 +355,30 @@ jobs:
         run: |
           $pkg = Get-ChildItem collector-artifact -Filter 'wtf-collector-*.zip' | Select-Object -First 1
           if (-not $pkg) { throw 'No wtf-collector-*.zip in the downloaded artifact.' }
-          .\tests\Invoke-Lifecycle.ps1 -ResultPath lifecycle-results.json -CollectorPackage $pkg.FullName
+          .\tests\Invoke-Lifecycle.ps1 -Part $env:PART -ResultPath lifecycle-results.json -CollectorPackage $pkg.FullName
           exit $LASTEXITCODE
+        env:
+          PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: lifecycle-results
+          name: lifecycle-results-${{ matrix.part }}
           path: lifecycle-results.json
+
+  # The check branch protection requires, under its old name: green only when every part's job is.
+  lifecycle:
+    name: Install lifecycle (install, rollback, upgrade, uninstall)
+    needs: [changes, lifecycle-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part's job passed
+        env:
+          RESULT: ${{ needs.lifecycle-parts.result }}
+        run: |
+          echo "Lifecycle parts: $RESULT"
+          [ "$RESULT" = success ]
 
   # The Windows Installer package, UNSIGNED and only as test versions (99.0.1, 99.0.2) built on the runner: install,
   # repair, upgrade, forced failures, take-over of the published 1.13.1, uninstall. The packages are not uploaded and
