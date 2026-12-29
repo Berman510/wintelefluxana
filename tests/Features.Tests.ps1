@@ -934,6 +934,12 @@ Describe 'Generated Telegraf config: 2.0 collector mode (-SensorSource)' {
     It '-SensorSource hwinfo selects the HWiNFO shared-memory source' {
         (Get-C20Config @{ SensorSource = 'hwinfo' }) | Should -Match '"--source", "hwinfo"'
     }
+    It 'always gives the 2.0 collector the choices file of the data folder, there or not; the 1.x plugin has none' {
+        Join-Path $script:c20Dir 'sensor-choices.json' | Should -Not -Exist
+        $file = (Join-Path $script:c20Dir 'sensor-choices.json') -replace '\\', '\\'
+        foreach ($source in 'lhm', 'hwinfo') { (Get-C20Config @{ SensorSource = $source }) | Should -Match ([regex]::Escape("`"--choices`", `"$file`"]")) }
+        (Get-C20Config) | Should -Not -Match 'choices'
+    }
     It 'gathers at the agent interval: buffer sized for one gather per interval, far below the 1 s plugin rate' {
         $limit1x = [int][regex]::Match((Get-C20Config), 'metric_buffer_limit = (\d+)').Groups[1].Value
         $limit20 = [int][regex]::Match((Get-C20Config @{ SensorSource = 'lhm' }), 'metric_buffer_limit = (\d+)').Groups[1].Value

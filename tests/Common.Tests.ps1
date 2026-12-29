@@ -466,8 +466,10 @@ Describe 'Get-UnownedEntry (only our files are deleted)' {
         @(Get-UnownedEntry -Path $i -Kind InstallDir) | Should -Be @('collectors')   # the anchored names match, look-alikes do not
         $d = Join-Path $TestDrive 'data-c20'
         New-Item -ItemType Directory -Path $d | Out-Null
-        foreach ($n in 'collector-profile.json', 'telegraf.conf', 'hardware-profile.json') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        foreach ($n in 'collector-profile.json', 'telegraf.conf', 'hardware-profile.json', 'sensor-choices.json', 'dashboard-catalog.json') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
         @(Get-UnownedEntry -Path $d -Kind DataDir) | Should -HaveCount 0
+        foreach ($n in 'sensor-choices.json.bak', 'my-dashboard-catalog.json') { Set-Content -LiteralPath (Join-Path $d $n) -Value x }
+        @(Get-UnownedEntry -Path $d -Kind DataDir | Sort-Object) | Should -Be @('my-dashboard-catalog.json', 'sensor-choices.json.bak')
     }
 }
 

@@ -19,6 +19,8 @@ second. -BufferLimit 0 (default) sizes Telegraf's in-memory buffer to ride out a
 2.0 collector (Wtf.Collector, docs/data-model.md), run as a Telegraf execd input with
 signal = "STDIN". It gathers once per -Interval (the [agent] interval, default 10 s), so
 the sensor rate is the reading count per interval, and -HwinfoInterval does not apply.
+It is always given -DataDir\sensor-choices.json (--choices): the sensors not to collect
+(docs/sensor-choices.md); without that file all of them are collected.
 A 2.0 hardware profile (SchemaVersion 2) always means this mode, with the profile's own source.
 The collector is installed by install.ps1 -SensorSource <source> -CollectorDir <package>;
 this script only writes the config that runs it.
@@ -373,9 +375,12 @@ if ($SensorSource) {
     W '# writing a newline to its standard input (signal = "STDIN"), and restarts it if it exits.'
     W '# Each gather writes wtf_sensor points (identity in the tags) and one wtf_collector_health'
     W '# point; --profile-out keeps the PC''s 2.0 hardware profile up to date automatically.'
+    W '# --choices names the sensors not to collect (no file: all are collected); read when it starts.'
     W '[[inputs.execd]]'
     W '  alias = "wtf"             # names it in internal_gather; wtf_collector_health is the health signal'
-    W "  command = [$(TomlStr $CollectorExe), ""run"", ""--source"", $(TomlStr $SensorSource), ""--profile-out"", $(TomlStr $CollectorProfileOut)]"
+    # Always, also with no file yet: choices made later need no new config, only a restart of the collector.
+    $choices = Join-Path $DataDir 'sensor-choices.json'
+    W "  command = [$(TomlStr $CollectorExe), ""run"", ""--source"", $(TomlStr $SensorSource), ""--profile-out"", $(TomlStr $CollectorProfileOut), ""--choices"", $(TomlStr $choices)]"
     W '  signal = "STDIN"'
     W '  restart_delay = "10s"'
     W '  data_format = "influx"'

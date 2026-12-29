@@ -113,6 +113,14 @@ profile is not written. The dashboard generator reads it to decide which panels 
 gets; before the collector has run, the
 [2.0 hardware profile](#the-20-hardware-profile) is built from the scan below.
 
+With `--choices <file>` the collector does not write the readings whose id is in that file's
+`notCollected` ([which sensors are collected](sensor-choices.md), also the file's format and the ids).
+It reads the file once, when it starts. Its profile still lists those readings, so they can be turned
+on again; `readings` in the health line counts them, `written` does not. A file that is not there
+means nothing is off; one that cannot be read or is not valid is said in the log and every reading is
+collected. `New-TelegrafConfig.ps1` always passes `<DataDir>\sensor-choices.json`. The scan below
+takes no choices: it lists what there is to choose from.
+
 Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
 (1.40.4), 452 readings per gather, no errors, every line parsed; with HWiNFO, its 459 readings, the
 seven listed twice under one name told apart.
