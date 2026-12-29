@@ -1503,6 +1503,40 @@ Describe 'Deleting a folder with a file in use (Remove-SafePath)' {
     }
 }
 
+Describe 'Replacing a program that may still be in use (Wait-FileFree)' {
+    BeforeAll {
+        $script:exe = Join-Path $TestDrive 'waits.exe'
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') $script:exe
+        function Start-Waiting([int]$Seconds) { $p = Start-Process -FilePath $script:exe -ArgumentList '-n', ($Seconds + 1), '127.0.0.1' -WindowStyle Hidden -PassThru; Start-Sleep -Milliseconds 300; $p }
+    }
+    It 'waits for a program that is ending' {
+        $p = Start-Waiting 2
+        try { Wait-FileFree -Path $script:exe -TimeoutSec 20 | Should -BeNullOrEmpty; $p.HasExited | Should -BeTrue }
+        finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+        { Copy-Item -LiteralPath $script:exe "$($script:exe).2"; Copy-Item -LiteralPath "$($script:exe).2" $script:exe -Force } | Should -Not -Throw
+    }
+    It 'names the program that keeps it in use, and leaves that alone' {
+        $p = Start-Waiting 30
+        try { Wait-FileFree -Path $script:exe -TimeoutSec 1 | Should -BeLike "*waits.exe is in use by waits.exe (process $($p.Id))*"; $p.HasExited | Should -BeFalse }
+        finally { $p.Kill(); $p.WaitForExit() }
+    }
+    It 'says so when another program has the file open' {
+        $path = Join-Path $TestDrive 'open.bin'; [IO.File]::WriteAllText($path, 'x'); $open = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        try { Wait-FileFree -Path $path -TimeoutSec 1 | Should -BeLike '*open.bin is in use by another program*' } finally { $open.Dispose() }
+        Wait-FileFree -Path $path -TimeoutSec 1 | Should -BeNullOrEmpty
+    }
+    It 'has nothing to wait for without the file' { Wait-FileFree -Path (Join-Path $TestDrive 'no\such.exe') -TimeoutSec 1 | Should -BeNullOrEmpty }
+    It 'is asked by the installer before the first file is replaced' {
+        $text = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'src\install.ps1'))
+        $wait = $text.IndexOf('$why = Wait-FileFree -Path $f'); $wait | Should -BeGreaterThan $text.IndexOf('Stop-Service -Name $ServiceName')
+        $wait | Should -BeLessThan $text.IndexOf("Copy-Item -LiteralPath (Join-Path `$bin 'telegraf.exe')")
+    }
+    It 'is not held up by the tests: they never run the installed Telegraf' {
+        $t = Get-TestTelegraf
+        if ($t) { $t | Should -Not -BeLike "$env:ProgramFiles\*" }
+    }
+}
+
 Describe 'Setup folder for the tray' {
     BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     BeforeEach {

@@ -1649,6 +1649,28 @@ function Get-UnownedEntry {
     @(Get-ChildItem -LiteralPath $Path -Force | Where-Object { $_.Name -notmatch $script:OwnedNames[$Kind] } | ForEach-Object { $_.Name })
 }
 
+function Wait-FileFree {
+    <#
+    Waits until nothing has the file open or runs it, so that it can be replaced: a service that was just stopped may still
+    be ending, and a virus scanner may be reading it. Returns $null when it is free (or not there), else what is in the way.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [int]$TimeoutSec = 30)
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    while ($true) {
+        try { [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None').Dispose(); return $null }
+        catch {
+            $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+            if ($e -is [IO.FileNotFoundException] -or $e -is [IO.DirectoryNotFoundException]) { return $null }
+            # A program that runs can also answer with access denied, so both are waited for.
+            if ($e -isnot [IO.IOException] -and $e -isnot [UnauthorizedAccessException]) { throw }
+        }
+        if ([DateTime]::UtcNow -ge $until) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    $who = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $Path } | ForEach-Object { "$($_.Name) (process $($_.ProcessId))" })
+    "$Path is in use$(if ($who.Count) { " by $($who -join ', ')" } else { ' by another program' }) ($($e.Message.TrimEnd('.')))"
+}
+
 function Remove-SafePath {
     <#
     Recursive delete guarded by Test-SafeRemovalPath (which also refuses paths reached through a
@@ -2046,7 +2068,7 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-WtfPackage, Get-InstallConflict, Get-DefaultOutputDirectory, Get-DefaultReportDirectory, Initialize-InstallRoot, Set-SetupFolderAccess, Switch-SetupFolderToPackage, Test-PathOverlap, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, Get-TrayProcess, Get-AppProcess, Get-ProgramKind, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Wait-FileFree, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
