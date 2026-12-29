@@ -58,6 +58,16 @@ Restore `clean`. In an elevated PowerShell:
 | `Get-Service wintelefluxana-telegraf`; `Get-ScheduledTask -TaskName 'wintelefluxana*'` | The service is Running; tasks for InfluxDB, Grafana and the tray exist. |
 | `Get-Acl C:\ProgramData\wintelefluxana\install-manifest.json \| Format-List Owner, AccessToString` | Owned by Administrators or SYSTEM; no write access for Users. |
 
+**2.0 setup wizard** (`wintelefluxana.exe setup`, from a package that has it). Restore `clean` and install once more with it:
+
+| Do | Expect |
+|---|---|
+| Start it without administrator rights; keep the first choice; press Next. | Windows asks for administrator rights before any password is asked. Saying no leaves you on the first page with an explanation. |
+| Let it install HWiNFO. | HWiNFO's own installer opens; the wizard says that it can be behind its window. |
+| Close the window while it installs; choose **Keep going**. | It asks first, and the install goes on. |
+| Do the whole install with the keyboard, then once with Narrator, a contrast theme, and 200% scaling. | Every question can be read, reached and answered; nothing is cut off. |
+| At the end, **Copy the log** and paste it into Notepad. | The whole log, without a password or token. |
+
 HWiNFO licensing: the free version stops sharing sensor data after 12 hours. Note whether the
 installer explains this, and confirm it never changes HWiNFO's license files.
 

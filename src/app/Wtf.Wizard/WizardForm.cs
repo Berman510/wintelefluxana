@@ -1,324 +1,407 @@
+using System.Windows.Forms.Automation;
 using Wtf.Branding;
 
 namespace Wtf.Wizard;
 
 /// <summary>
-/// The 2.0 setup wizard: the 1.x script menus (Install-Wizard.ps1) as clickable, branded screens.
-/// It walks the same flow — what to do, options, case display, summary — and records the choices,
-/// but as a 2.0 design prototype it changes nothing on this PC; the installer that applies them
-/// arrives with 2.0. Colours and the logo come from <see cref="Brand"/>.
+/// The setup wizard's window: the frame, the way through the pages, and the runs of the engine. The answers and what
+/// follows from them are in <see cref="SetupModel"/>; what each page shows is in WizardForm.Pages.cs.
 /// </summary>
-internal sealed class WizardForm : Form
+internal sealed partial class WizardForm : Form
 {
-    public const int StepCount = 6;
+    private readonly ISetupEngine _engine;
+    private readonly WizardShell _shell;
+    private readonly string _setupFolder;
+    private readonly SetupAction? _start;
 
-    private const int LeftMargin = 28;   // content is positioned explicitly; no container padding
-    private const int RowGap = 8;
+    private readonly Panel _header = new() { Dock = DockStyle.Top };
+    private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 0 };
+    private readonly TableLayoutPanel _footer = new() { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 4, TabIndex = 1 };
+    private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite };
+    private readonly Button _back = new() { Text = "< &Back" };
+    private readonly Button _next = new() { Text = "&Next >", FlatStyle = FlatStyle.Flat };
+    private readonly Button _cancel = new() { Text = "Cancel" };
 
-    private static readonly string[] StepTitles =
-        ["Welcome", "What do you want to do?", "Options", "Case display dashboard", "Summary", "Ready"];
+    private SetupModel? _model;
+    private WizardPage _page;
+    private PageLayout? _layout;
+    private RunView? _run;
+    private CancellationTokenSource? _work;
+    private bool _installing;
+    private readonly int _builtFor;
 
-    private static readonly (string Key, string Title, string Desc, bool On)[] AllOptions =
-    [
-        ("presentmon", "Gaming panels (FPS, frame times)", "needs HWiNFO PresentMon support; kept even if no game is running now", true),
-        ("wireview", "GPU power connector panels", "Thermal Grizzly WireView Pro II (added automatically when detected)", true),
-        ("diskbuffer", "Keep unsent data on disk", "survives Telegraf restarts during an InfluxDB outage; more disk writes", false),
-        ("tray", "Tray icon", "collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user", true),
-        ("staypaused", "Stay paused after a restart", "a pause from the tray lasts until you resume it, also across restarts", true),
-        ("framecapture", "Exact benchmark FPS (frame capture)", "every frame with Intel PresentMon (MIT, signed): 1% lows, frame times, stutters", false),
-        ("trayallusers", "Tray icon for every user", "everyone who signs in to this PC gets the tray, with benchmarks and exports; unticked: only the signed-in user", false),
-    ];
-
-    private static readonly Color Ink = Color.FromArgb(0x14, 0x20, 0x2e);
-    private static readonly Color Body = Color.FromArgb(0x33, 0x44, 0x55);
-    private static readonly Color Muted = Color.FromArgb(0x5a, 0x6b, 0x7d);
-
-    private readonly Dictionary<string, bool> _options = new();
-    private string _action = "local";
-    private string _caseDisplay = "Wide";
-    private readonly List<ChoiceRow> _radioGroup = [];
-
-    private int _step;
-    private readonly Panel _body;
-    private readonly Label _stepLabel;
-    private readonly Button _back;
-    private readonly Button _next;
-
-    public WizardForm()
+    public WizardForm(ISetupEngine engine, string setupFolder, SetupAction? start = null, WizardShell? shell = null)
     {
+        _engine = engine;
+        _setupFolder = setupFolder;
+        _start = start;
+        _shell = shell ?? new WizardShell();
+
         Text = "wintelefluxana setup";
         Icon = Brand.CreateIcon(32);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        AutoScaleMode = AutoScaleMode.None;      // every measure below is taken for the screen the window is on
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(700, 560);
-        BackColor = Color.White;
         Font = new Font("Segoe UI", 9f);
-
-        foreach (var o in AllOptions) _options[o.Key] = o.On;
-
-        var header = new Panel { Dock = DockStyle.Top, Height = 84 };
-        header.Paint += (s, e) => Brand.DrawHeader(e.Graphics, header.ClientRectangle, "wintelefluxana", "Gaming PC telemetry setup");
-
-        _body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White };
-
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 64 };
-        _stepLabel = new Label { AutoSize = true, Location = new Point(LeftMargin, 24), ForeColor = Muted };
-        _back = new Button { Text = "< Back", Size = new Size(92, 32), Location = new Point(404, 16) };
-        _next = new Button
-        {
-            Text = "Next >",
-            Size = new Size(100, 32),
-            Location = new Point(504, 16),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Brand.BarBlue,
-            ForeColor = Color.White,
-        };
+        BackColor = Theme.Page;
+        _body.BackColor = Theme.Page;
+        _footer.BackColor = Theme.Card;
+        _status.ForeColor = Theme.Muted;
+        _next.BackColor = Theme.Button;
+        _next.ForeColor = Theme.ButtonText;
         _next.FlatAppearance.BorderSize = 0;
-        _next.FlatAppearance.MouseOverBackColor = Brand.BarSolid;
-        var cancel = new Button { Text = "Cancel", Size = new Size(92, 32), Location = new Point(612, 16), DialogResult = DialogResult.Cancel };
-        footer.Controls.AddRange([_stepLabel, _back, _next, cancel]);
+        _next.FlatAppearance.MouseOverBackColor = Theme.ButtonHover;
 
-        _back.Click += (_, _) => GoToStep(_step - 1);
-        _next.Click += OnNext;
-        cancel.Click += (_, _) => Close();
+        _header.Paint += (_, e) => Brand.DrawHeader(e.Graphics, _header.ClientRectangle, "wintelefluxana", "Gaming PC telemetry setup");
+        _header.Resize += (_, _) => _header.Invalidate();
+        _next.GotFocus += (_, _) => _next.FlatAppearance.BorderSize = 2;
+        _next.LostFocus += (_, _) => _next.FlatAppearance.BorderSize = 0;
+        _next.FlatAppearance.BorderColor = Theme.Ink;
 
-        // Dock order: the fill body is added first so the top header and bottom footer dock around it.
-        Controls.Add(_body);
-        Controls.Add(footer);
-        Controls.Add(header);
-        GoToStep(0);
+        _footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var i = 0; i < 3; i++) _footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _footer.Controls.AddRange([_status, _back, _next, _cancel]);
+
+        _back.Click += (_, _) => Back();
+        _next.Click += async (_, _) => await NextAsync();
+        _cancel.Click += (_, _) => Cancel();
+        AcceptButton = _next;
+        CancelButton = _cancel;
+
+        // The body first, so that the header and the footer dock around it.
+        Controls.AddRange([_body, _footer, _header]);
+        ApplyMetrics();
+        ClientSize = new Size(LogicalToDeviceUnits(760), LogicalToDeviceUnits(640));
+        _builtFor = DeviceDpi;
     }
 
-    private void OnNext(object? s, EventArgs e)
+    /// <summary>The result of the last run that changed something, for the program's exit code.</summary>
+    public SetupResult? LastResult { get; private set; }
+
+    public SetupModel? Model => _model;
+    public ISetupEngine Engine => _engine;
+    public WizardPage CurrentPage => _page;
+    public PageLayout? CurrentLayout => _layout;
+    public bool ShowsResult => _run is { Result: not null };
+
+    private void ApplyMetrics()
     {
-        if (_step >= StepCount - 1) Close();
-        else GoToStep(_step + 1);
+        var area = Screen.FromControl(this).WorkingArea;
+        FitHeader();
+        MinimumSize = new Size(Math.Min(LogicalToDeviceUnits(520), area.Width), Math.Min(LogicalToDeviceUnits(420), area.Height));
+        MaximumSize = Size.Empty;
+        _footer.Padding = new Padding(LogicalToDeviceUnits(28), LogicalToDeviceUnits(12), LogicalToDeviceUnits(20), LogicalToDeviceUnits(12));
+        foreach (var b in (Button[])[_back, _next, _cancel])
+        {
+            b.AutoSize = true;
+            b.MinimumSize = new Size(LogicalToDeviceUnits(96), LogicalToDeviceUnits(34));
+            b.Padding = new Padding(LogicalToDeviceUnits(8), 0, LogicalToDeviceUnits(8), 0);
+            b.Margin = new Padding(LogicalToDeviceUnits(8), 0, 0, 0);
+        }
     }
 
-    /// <summary>Navigates to a step (public so the snapshot mode can walk the wizard).</summary>
-    public void GoToStep(int step)
+    /// <summary>A low window (a panel in the case, a tablet, large scaling) gets a smaller header, and the page more of the room.</summary>
+    private void FitHeader() => _header.Height = LogicalToDeviceUnits(ClientSize.Height < LogicalToDeviceUnits(540) ? 58 : 84);
+
+    protected override void OnClientSizeChanged(EventArgs e)
     {
-        _step = Math.Clamp(step, 0, StepCount - 1);
-        _radioGroup.Clear();
+        base.OnClientSizeChanged(e);
+        FitHeader();
+    }
+
+    /// <summary>The window moved to a screen with another scaling: every measure again, then the page.</summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyMetrics();
+        if (_model is not null && _run is null && _work is null && _layout is not null) ShowPage(_page);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        if (DeviceDpi != _builtFor)
+        {
+            ApplyMetrics();
+            ClientSize = new Size(LogicalToDeviceUnits(760), LogicalToDeviceUnits(640));
+        }
+        // Never larger than the screen it opens on.
+        var area = Screen.FromControl(this).WorkingArea;
+        if (Width > area.Width || Height > area.Height) Bounds = Rectangle.Intersect(area, new Rectangle(area.Location, new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height))));
+        base.OnLoad(e);
+    }
+
+    protected override async void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (_model is null) await LoadAsync();
+    }
+
+    /// <summary>Goes on from a made-up PC instead of looking at this one (snapshots, tests).</summary>
+    public void UseSample(SetupState state) => _model = new SetupModel(state, _start);
+
+    // ---- the way through the pages
+    /// <summary>Looks at this PC and shows the first question.</summary>
+    public async Task LoadAsync()
+    {
+        ShowMessage("Looking at this PC", "Setup reads what is installed and how. This takes a few seconds and changes nothing.", busy: true);
+        var r = await RunQuietlyAsync(new SetupRequest("state"), "Looking at this PC...");
+        if (r is null) return;
+        if (!r.Ok) { ShowMessage("Setup cannot start", r.Message.Length > 0 ? r.Message : "This PC could not be read.", busy: false, ("&Try again", async () => await LoadAsync())); return; }
+        _model = new SetupModel(new SetupState(r.Data), _start);
+        // Chosen already, before Windows asked for administrator rights (or by the tray): on to the next question.
+        var pages = _model.Pages();
+        ShowPage(_start is { } s && s != SetupAction.Manage && _model.Action == s && pages.Count > 1 ? pages[1] : WizardPage.Action);
+    }
+
+    public void ShowPage(WizardPage page, string? focus = null)
+    {
+        _page = page;
+        _run = null;
+        var layout = new PageLayout(PageTitle(page), Font, _body.ClientSize.Width, DeviceDpi);
+        BuildPage(layout, page);
+        Show(layout);
+        var pages = _model!.Pages();
+        SetStatus($"Step {IndexOf(pages, page) + 1} of {pages.Count}");
+        SetButtons(back: page != WizardPage.Action, next: page == WizardPage.Summary ? ApplyLabel : "&Next >", cancel: "Cancel");
+        if (focus is not null) layout.FocusField(focus);
+        else if (!layout.FocusFirst()) _next.Focus();
+    }
+
+    /// <summary>Shows the page again after an answer that changes what is on it; the keyboard stays on that answer.</summary>
+    private void Refresh(string answer) => BeginInvoke(() => { if (_run is null && _work is null) ShowPage(_page, answer); });
+
+    private static int IndexOf(IReadOnlyList<WizardPage> pages, WizardPage page)
+    {
+        for (var i = 0; i < pages.Count; i++) if (pages[i] == page) return i;
+        return 0;
+    }
+
+    private string ApplyLabel => _model!.Action switch
+    {
+        SetupAction.Generate => "&Generate the files",
+        SetupAction.Change => "&Apply the changes",
+        SetupAction.Upgrade => "&Upgrade",
+        SetupAction.Repair => "&Repair",
+        _ => "&Install",
+    };
+
+    public void Back()
+    {
+        if (_model is null || _work is not null) return;
+        // From a result back to the summary, where the answers can still be changed.
+        if (_run is not null) { ShowPage(WizardPage.Summary); return; }
+        if (_page == WizardPage.Action) return;
+        ShowPage(_model.Pages().Last(p => p < _page));
+    }
+
+    public async Task NextAsync()
+    {
+        if (_work is not null) return;
+        if (_run is { } run)
+        {
+            if (run.PlanOnly && run.Result?.Ok == true) await ApplyAsync(planOnly: false); else Close();
+            return;
+        }
+        if (_model is null) return;
+        _layout!.ClearProblem();
+        if (_model.Check(_page) is { } problem) { _layout.ShowProblem(problem); return; }
+        if (_page == WizardPage.Summary) { await ApplyAsync(planOnly: false); return; }
+        if (!await LeaveAsync(_page)) return;
+        ShowPage(_model.Pages().First(p => p > _page));
+    }
+
+    /// <summary>What has to be settled before the next page: false stays on this one, which then says why.</summary>
+    private async Task<bool> LeaveAsync(WizardPage page)
+    {
+        var m = _model!;
+        switch (page)
+        {
+            case WizardPage.Action when m.NeedsElevation:
+                // Before any password is typed: the wizard that takes over asks for them itself.
+                if (_shell.RestartElevated(_setupFolder, m.Action)) Close();
+                else _layout!.ShowProblem(new("Windows did not give setup administrator rights, so nothing was started. An install needs them. 'Only generate the files' does not.", nameof(m.Action)));
+                return false;
+
+            case WizardPage.Influx when m.InfluxMajor == 0:
+                var found = await RunQuietlyAsync(m.InfluxTest(), "Looking for the server...");
+                if (found is null) return false;
+                if (found.Ok && found.Data.TryGetProperty("major", out var major) && major.GetInt32() is > 0 and <= 3 and var v) { m.InfluxMajor = v; return true; }
+                m.AskInfluxVersion = true;
+                m.InfluxMajor = m.State.Setting("influxVersion") switch { "2" => 2, "3" => 3, _ => 1 };
+                ShowPage(page);
+                _layout!.ShowProblem(new($"{found.Message.TrimEnd('.')}. Check the address, or choose the version below and go on.", nameof(m.InfluxUrl)));
+                return false;
+
+            case WizardPage.Local when m.OpensGrafanaToNetwork:
+                if (_shell.Confirm(this, "Open Grafana to your network without signing in?",
+                    "Anyone who can reach this PC on your network can then open Grafana without a password and read everything that is collected, also with queries of their own. They cannot change anything.",
+                    "Open it without signing in", "Require signing in")) return true;
+                m.GrafanaAnonymous = false;
+                ShowPage(page);
+                return false;
+
+            case WizardPage.Hwinfo when m.HwinfoChoice is HwinfoChoice.Myself or HwinfoChoice.Portable:
+                var before = m.State.Hwinfo.State;
+                if (!await RefreshHwinfoAsync()) return false;
+                if (m.State.Hwinfo.Healthy) return true;
+                ShowPage(page);
+                // A portable copy that was found and only has to be started: that question comes next, not a complaint.
+                if (before == "missing" && m.State.Hwinfo.Closed) return false;
+                _layout!.ShowProblem(new(m.State.Hwinfo.Missing && m.HwinfoPath.Length > 0 ? "No HWiNFO64.exe was found there." : "HWiNFO does not publish readings yet, and setup would stop without them.", nameof(m.HwinfoPath)));
+                return false;
+
+            case WizardPage.Grafana when m.SendDashboard && !m.ChangesRemote:
+                var g = await RunQuietlyAsync(m.GrafanaTest(), "Checking Grafana...");
+                if (g is null) return false;
+                if (!g.Ok) { _layout!.ShowProblem(new($"{g.Message} You can change the answers and try again, or choose to import dashboard.json yourself.", nameof(m.GrafanaUrl))); return false; }
+                m.GrafanaChecked = $"{g.Message}. {g.Text("advice")}".Trim();
+                return true;
+
+            default:
+                return true;
+        }
+    }
+
+    private async Task<bool> RefreshHwinfoAsync()
+    {
+        var r = await RunQuietlyAsync(_model!.StateRequest(), "Looking for HWiNFO...");
+        if (r is null) return false;
+        if (!r.Ok) { _layout!.ShowProblem(new(r.Message, "")); return false; }
+        _model.State.UpdateHwinfo(r.Data);
+        return true;
+    }
+
+    // ---- running the engine
+    /// <summary>A request that only looks. Null when the window was closed meanwhile.</summary>
+    private async Task<SetupResult?> RunQuietlyAsync(SetupRequest request, string status)
+    {
+        using var work = _work = new CancellationTokenSource();
+        SetStatus(status);
+        UseWaitCursor = true;
+        _next.Enabled = _back.Enabled = false;
+        if (_layout is not null) _layout.Enabled = false;
+        try
+        {
+            var r = await _engine.RunAsync(request, _ => { }, work.Token);
+            return IsDisposed || work.IsCancellationRequested ? null : r;
+        }
+        finally
+        {
+            _work = null;
+            if (!IsDisposed)
+            {
+                UseWaitCursor = false;
+                _next.Enabled = _back.Enabled = true;
+                if (_layout is not null) _layout.Enabled = true;
+                SetStatus("");
+            }
+        }
+    }
+
+    /// <summary>Applies the answers, or shows what that would do, with its progress and how it ended.</summary>
+    public async Task ApplyAsync(bool planOnly)
+    {
+        if (_work is not null) return;
+        var m = _model!;
+        var request = m.Build(planOnly);
+        var run = new RunView(planOnly, m.Action, OwnInstallers(m, planOnly), Font, _body.ClientSize, DeviceDpi);
+        _run = run;
+        Show(run);
+        run.Start();
+        SetStatus("");
+        SetButtons(back: false, next: null, cancel: "&Stop");
+        run.FocusLog();
+
+        _installing = !planOnly && m.Installs;
+        if (_installing) _shell.BlockShutdown(Handle, true);
+        SetupResult result;
+        using (var work = _work = new CancellationTokenSource())
+        {
+            try { result = await _engine.RunAsync(request, run.Add, work.Token); }
+            catch (Exception e) when (e is IOException or InvalidOperationException) { result = SetupResult.Failed(SetupResult.NoResult, e.Message); }
+            finally { _work = null; }
+        }
+        if (_installing && !IsDisposed) _shell.BlockShutdown(Handle, false);
+        _installing = false;
+        if (!planOnly) LastResult = result;
+        if (!planOnly && result.Ok) m.ForgetSecrets();
+        if (IsDisposed) return;
+
+        run.Finish(result, _shell);
+        var again = planOnly || !result.Ok;
+        SetButtons(back: again, next: planOnly && result.Ok ? ApplyLabel : "&Close", cancel: planOnly && result.Ok ? "Cancel" : null);
+        run.FocusTitle(_next);
+    }
+
+    private static string OwnInstallers(SetupModel m, bool planOnly)
+    {
+        if (planOnly) return "";
+        var own = new List<string>();
+        if (m.OffersPawnIO && m.InstallPawnIO) own.Add("PawnIO");
+        if (m.NeedsHwinfo && !m.State.Hwinfo.Healthy && m.HwinfoChoice is HwinfoChoice.Install) own.Add("HWiNFO");
+        return own.Count == 0 ? "" : $"{string.Join(" and ", own)} will open an installer of its own, with its own license: answer it there. It can open behind this window.";
+    }
+
+    // ---- closing
+    /// <summary>The Cancel button: closes the window, except that a preview or generating files is only stopped.</summary>
+    public void Cancel()
+    {
+        if (_run is { Result: null } && !_installing) _work?.Cancel(); else Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!_installing) { _work?.Cancel(); return; }
+        e.Cancel = true;
+        // Windows shows the reason on its own screen, and the person decides there.
+        if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing) return;
+        var stop = _shell.Confirm(this, "Setup is still working. Stop it?",
+            "Stopping ends the installer in the middle of its work, and it cannot put things back by itself then. Run setup again afterwards to complete it.",
+            "Stop setup", "Keep going");
+        if (stop) _work?.Cancel();      // the page then says that it was stopped
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _model?.ForgetSecrets();
+        base.OnFormClosed(e);
+    }
+
+    // ---- the frame
+    private void Show(Control content)
+    {
         _body.SuspendLayout();
+        var old = _body.Controls.Cast<Control>().ToArray();
         _body.Controls.Clear();
         _body.AutoScrollPosition = Point.Empty;
-
-        switch (_step)
-        {
-            case 0: BuildWelcome(); break;
-            case 1: BuildWhatToDo(); break;
-            case 2: BuildOptions(); break;
-            case 3: BuildCaseDisplay(); break;
-            case 4: BuildSummary(); break;
-            case 5: BuildDone(); break;
-        }
-
-        _stepLabel.Text = $"{_step + 1} of {StepCount}  ·  {StepTitles[_step]}";
-        _back.Enabled = _step > 0;
-        _next.Text = _step >= StepCount - 1 ? "Finish" : "Next >";
-        _body.ResumeLayout();
+        _body.Controls.Add(content);
+        _layout = content as PageLayout;
+        foreach (var c in old) c.Dispose();
+        _body.ResumeLayout(true);
     }
 
-    // Leaves room for the scroll bar a long step gets: rows are laid out before it appears, and a row
-    // wrapped for the wider body would be cut at its right edge once it does.
-    private int RowWidth => Math.Max(320, _body.ClientSize.Width - (_body.VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth) - 2 * LeftMargin);
-
-    private Label Heading(string text) => new()
+    private void SetButtons(bool back, string? next, string? cancel)
     {
-        Text = text,
-        AutoSize = true,
-        Font = new Font("Segoe UI", 13f, FontStyle.Bold),
-        ForeColor = Ink,
-        Location = new Point(LeftMargin, 14),
-    };
-
-    private Label Paragraph(string text, int y, float size = 9.75f, int width = 600) => new()
-    {
-        Text = text,
-        AutoSize = true,
-        MaximumSize = new Size(width, 0),
-        Font = new Font("Segoe UI", size),
-        ForeColor = Body,
-        Location = new Point(LeftMargin, y),
-    };
-
-    /// <summary>Where content starts under the step's heading (the last control added): measured, so
-    /// a heading that is taller at high display scaling does not overlap the rows.</summary>
-    private int BelowHeading()
-    {
-        var heading = _body.Controls[_body.Controls.Count - 1];
-        return heading.Top + heading.GetPreferredSize(Size.Empty).Height + 12;
+        _back.Visible = back;
+        _next.Visible = next is not null;
+        _next.Text = next ?? "";
+        _cancel.Visible = cancel is not null;
+        _cancel.Text = cancel ?? "";
     }
 
-    private void AddRow(ChoiceRow row, int y)
+    private void SetStatus(string text)
     {
-        row.Location = new Point(LeftMargin, y);
-        row.LayoutFor(RowWidth);
-        row.Anchor = AnchorStyles.Top | AnchorStyles.Left;   // the dialog is fixed-size; the width already leaves room for the scroll bar
-        _body.Controls.Add(row);
+        _status.Text = text;
+        if (text.Length > 0 && IsHandleCreated) _status.AccessibilityObject.RaiseLiveRegionChanged();
     }
 
-    private void BuildWelcome()
+    private void ShowMessage(string title, string text, bool busy, (string Label, Action Click)? action = null)
     {
-        var title = new Label
-        {
-            Text = "Welcome to wintelefluxana",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
-            ForeColor = Ink,
-            Location = new Point(LeftMargin, 24),
-        };
-        var tagline = new Label
-        {
-            Text = "Gaming PC telemetry: HWiNFO64 → Telegraf → InfluxDB → Grafana.",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 10.5f),
-            ForeColor = Body,
-        };
-        tagline.Top = title.Top + title.GetPreferredSize(Size.Empty).Height + 8;
-        tagline.Left = LeftMargin;
-        var body = Paragraph(
-            "This setup asks a few questions and installs everything needed to watch this PC's temperature, " +
-            "clocks, power and gaming performance.\n\n" +
-            "2.0 replaces the old script menus with these screens. This is a design prototype: it records your " +
-            "choices but makes no changes to this PC.", tagline.Top + tagline.GetPreferredSize(Size.Empty).Height + 16);
-        _body.Controls.AddRange([title, tagline, body]);
-    }
-
-    private void BuildWhatToDo()
-    {
-        _body.Controls.Add(Heading("What do you want to do?"));
-        var actions = new (string Id, string Title, string Desc)[]
-        {
-            ("local", "Install InfluxDB + Grafana on this PC", "recommended for a first install"),
-            ("remote", "Send to an existing InfluxDB server", "if you already run InfluxDB + Grafana elsewhere"),
-            ("generate", "Only generate the files", "Telegraf config + dashboard; installs nothing (no admin needed)"),
-        };
-        var y = BelowHeading();
-        foreach (var a in actions)
-        {
-            var row = new ChoiceRow(a.Title, a.Desc, multi: false, selected: a.Id == _action);
-            row.Changed += on =>
-            {
-                if (!on) return;
-                foreach (var other in _radioGroup) other.SetChecked(other == row);
-                _action = a.Id;
-            };
-            _radioGroup.Add(row);
-            AddRow(row, y);
-            y += row.Height + RowGap;
-        }
-
-        var note = Paragraph("An existing install also offers change, upgrade and repair here, pre-filled from its recorded settings.", y + 8, 9f);
-        note.ForeColor = Muted;
-        _body.Controls.Add(note);
-    }
-
-    private void BuildOptions()
-    {
-        _body.Controls.Add(Heading("Options"));
-        var shown = AllOptions.Where(o => _action != "generate" || o.Key is "presentmon" or "wireview" or "diskbuffer");
-        var y = BelowHeading();
-        foreach (var o in shown)
-        {
-            var row = new ChoiceRow(o.Title, o.Desc, multi: true, selected: _options[o.Key]);
-            row.Changed += on => _options[o.Key] = on;
-            AddRow(row, y);
-            y += row.Height + RowGap;
-        }
-
-        if (_action == "generate")
-        {
-            var note = Paragraph("Generating files only skips the tray and benchmark extras.", y + 8, 9f);
-            note.ForeColor = Muted;
-            _body.Controls.Add(note);
-        }
-    }
-
-    private void BuildCaseDisplay()
-    {
-        _body.Controls.Add(Heading("Case display dashboard"));
-        var shapes = new (string Id, string Title, string Desc)[]
-        {
-            ("Wide", "Wide", "one row of large tiles: bar screens such as 1920x480"),
-            ("Tall", "Tall", "one column: the same screens mounted upright"),
-            ("Small", "Small", "two rows: 800x480 / 1024x600 panels, tablets"),
-            ("None", "None", "only the full dashboard"),
-        };
-        var y = BelowHeading();
-        foreach (var s in shapes)
-        {
-            var row = new ChoiceRow(s.Title, s.Desc, multi: false, selected: s.Id == _caseDisplay);
-            row.Changed += on =>
-            {
-                if (!on) return;
-                foreach (var other in _radioGroup) other.SetChecked(other == row);
-                _caseDisplay = s.Id;
-            };
-            _radioGroup.Add(row);
-            AddRow(row, y);
-            y += row.Height + RowGap;
-        }
-    }
-
-    private void BuildSummary()
-    {
-        _body.Controls.Add(Heading("Summary"));
-        var actionTitle = _action switch
-        {
-            "local" => "Install InfluxDB + Grafana on this PC",
-            "remote" => "Send to an existing InfluxDB server",
-            "generate" => "Only generate the files",
-            _ => _action,
-        };
-        var relevant = AllOptions.Where(o => _action != "generate" || o.Key is "presentmon" or "wireview" or "diskbuffer");
-        var optionsText = string.Join(", ", relevant.Where(o => _options[o.Key]).Select(o => o.Title));
-        if (optionsText.Length == 0) optionsText = "none";
-
-        var rows = new (string Key, string Value)[]
-        {
-            ("Action", actionTitle),
-            ("Options", optionsText),
-            ("Case display", _caseDisplay),
-        };
-        var y = BelowHeading();
-        foreach (var (key, value) in rows)
-        {
-            var k = new Label { Text = key, AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = Ink, Location = new Point(LeftMargin, y) };
-            var v = new Label { Text = value, AutoSize = true, MaximumSize = new Size(500, 0), Font = new Font("Segoe UI", 9.5f), ForeColor = Body, Location = new Point(LeftMargin + 130, y) };
-            _body.Controls.Add(k);
-            _body.Controls.Add(v);
-            y += Math.Max(k.PreferredHeight, v.GetPreferredSize(new Size(500, 0)).Height) + 12;
-        }
-    }
-
-    private void BuildDone()
-    {
-        var ring = new Panel { Size = new Size(56, 56), Location = new Point(LeftMargin, 24), BackColor = Color.Transparent };
-        ring.Paint += (s, e) =>
-        {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var fill = new SolidBrush(Brand.StatusGreen);
-            e.Graphics.FillEllipse(fill, 2, 2, 52, 52);
-            using var pen = new Pen(Color.White, 5) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
-            e.Graphics.DrawLines(pen, [new Point(16, 29), new Point(25, 38), new Point(41, 20)]);
-        };
-        var title = new Label
-        {
-            Text = "Your choices are recorded",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-            ForeColor = Ink,
-            Location = new Point(LeftMargin + 72, 32),
-        };
-        var body = Paragraph(
-            "This is a 2.0 design prototype: it shows the new graphical setup and makes no changes to this PC. " +
-            "The installer that applies these choices arrives with 2.0.\n\n" +
-            "Until then, the 1.x setup (install.ps1) still installs everything.", 96);
-        body.Location = new Point(LeftMargin + 72, 96);
-        _body.Controls.AddRange([ring, title, body]);
+        var layout = new PageLayout(title, Font, _body.ClientSize.Width, DeviceDpi);
+        layout.Say(text);
+        if (busy) layout.Controls.Add(new ProgressBar { Style = ProgressBarStyle.Marquee, Anchor = AnchorStyles.Left | AnchorStyles.Right, Height = LogicalToDeviceUnits(8), AccessibleName = title });
+        if (action is { } a) layout.Button(a.Label, a.Click);
+        Show(layout);
+        SetButtons(back: false, next: null, cancel: busy ? "Cancel" : "&Close");
     }
 }
