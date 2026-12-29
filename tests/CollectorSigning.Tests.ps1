@@ -360,7 +360,7 @@ Describe 'Zipping a package whose program just ran (tools/CollectorPackage.psm1)
     }
     It 'gives up after its time and says which file' {
         $f = [IO.File]::Open("$dir\p\Wtf.Collector.exe", 'Open', 'Read', 'Read')
-        try { { Wait-FileFree -Folder "$dir\p" -TimeoutSec 1 } | Should -Throw '*Wtf.Collector.exe is still in use after 1 s*' } finally { $f.Dispose() }
+        try { { Wait-PackageFree -Folder "$dir\p" -TimeoutSec 1 } | Should -Throw '*Wtf.Collector.exe is still in use after 1 s*' } finally { $f.Dispose() }
     }
 }
 
