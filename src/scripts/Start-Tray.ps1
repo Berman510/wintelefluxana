@@ -48,8 +48,17 @@ if (-not ('Wtf.TrayNative' -as [type])) {
 }
 [Windows.Forms.Application]::EnableVisualStyles()
 
-$script:settings = $null; $script:settingsError = $null
-try { $script:settings = Read-TraySettings -Path $SettingsPath } catch { $script:settingsError = $_.Exception.Message }
+$script:settings = $null; $script:settingsError = $null; $script:settingsWritten = $null
+function Update-TraySetting {
+    # Read again only when the file was written: a hardware scan changes the kinds of readings this PC does not give.
+    try {
+        $written = [IO.File]::GetLastWriteTimeUtc($SettingsPath)
+        if ($script:settings -and $written -eq $script:settingsWritten) { return }
+        $script:settings = Read-TraySettings -Path $SettingsPath
+        $script:settingsWritten = $written; $script:settingsError = $null
+    } catch { if (-not $script:settings) { $script:settingsError = $_.Exception.Message } }
+}
+Update-TraySetting
 $version = if ($script:settings -and $script:settings.Version) { $script:settings.Version } else { 'unknown version' }
 $stateDir = Join-Path $env:LOCALAPPDATA 'wintelefluxana'
 $script:mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -222,6 +231,7 @@ function Update-Health {
     if ($script:busy) { return }                     # never overlapping
     $script:busy = $true
     try {
+        Update-TraySetting
         if (-not $script:settings) {
             $miCollector.Text = "Settings unreadable: $($script:settingsError)"; $miHwinfo.Text = 'HWiNFO: unknown'; $miInflux.Text = 'InfluxDB: unknown'
             $notify.Icon = $icons.Unknown; $notify.Text = 'wintelefluxana: settings unreadable'; return

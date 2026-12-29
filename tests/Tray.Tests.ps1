@@ -152,6 +152,26 @@ Describe 'The 2.0 collector''s health in the tray (wtf_collector_health)' {
         $s = Read-TraySettings -Path $p
         $s.SensorSource | Should -BeExactly ''; @($s.MissingReadings).Count | Should -Be 0
     }
+    It 'reads tray.json again when it was written, and keeps what it had while it cannot be read' {
+        $file = Join-Path $script:Repo 'src\scripts\Start-Tray.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $code = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Update-TraySetting', 'Update-Health' }, $true) | Sort-Object Name | ForEach-Object { $_.Extent.Text })
+        $code[0] | Should -Match 'Update-TraySetting' -Because 'every look at the status starts with it'
+        $r = & {
+            param($code, $SettingsPath)
+            $script:settings = $null; $script:settingsError = $null; $script:settingsWritten = $null
+            . ([scriptblock]::Create($code))
+            $n = 0
+            foreach ($text in '{ not json', '{ "sensorSource": "lhm", "missingReadings": ["CPU power"] }', '{ "sensorSource": "lhm", "missingReadings": [] }', '{ not json') {
+                [IO.File]::WriteAllText($SettingsPath, $text); [IO.File]::SetLastWriteTimeUtc($SettingsPath, [DateTime]::UtcNow.AddMinutes($n++))
+                Update-TraySetting
+                "$([bool]$script:settings)|$(if ($script:settings) { $script:settings.MissingReadings.Count })|$([bool]$script:settingsError)"
+            }
+            $same = $script:settings; [IO.File]::WriteAllText($SettingsPath, '{ "sensorSource": "hwinfo" }'); Update-TraySetting; $first = $script:settings; Update-TraySetting
+            "$([object]::ReferenceEquals($same, $first))|$([object]::ReferenceEquals($first, $script:settings))"
+        } $code[1] (Join-Path $TestDrive 'tray3.json')
+        $r | Should -Be @('False||True', 'True|1|False', 'True|0|False', 'True|0|False', 'False|True')
+    }
     It 'is told by the installer, and again after a hardware scan, which changes nothing else' {
         $install = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1'))
         $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile \}\)'

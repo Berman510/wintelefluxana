@@ -7,6 +7,11 @@ does has a way without it (below), and closing it changes nothing about collecti
 
 Design, security reasoning and the phases after this one: [tray-design.md](tray-design.md).
 
+**In 2.0** the tray is part of a compiled program, `wintelefluxana.exe tray`
+([the app](app-design.md)). It has the same menu, wording and rules, reads the same files and starts the same
+scripts, so this page holds for both. An install without that program uses the PowerShell tray as before. What differs is
+under [Limits](#limits) and [Security](#security).
+
 ## Turning it on and off
 
 A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
@@ -346,6 +351,9 @@ can run the installer yourself from an elevated PowerShell.
 - It opens only `http` and `https` links, without user names or passwords in them.
 - Memory: about 140 MB working set (a Windows PowerShell process with Windows Forms); CPU at idle
   under 0.01 % of a 16-thread machine (measured over 60 s).
+- The compiled tray needs no console host and no PowerShell while it waits: about 55 MB working set, of which 14 MB is its
+  own, and 0.2 s of CPU time in two minutes (one measurement over 125 s, without a game). It starts Windows PowerShell, by
+  its full path, only for the actions above.
 
 ## Limits
 
@@ -353,6 +361,8 @@ can run the installer yourself from an elevated PowerShell.
   you add [the tray for every user](#for-every-user).
 - An uninstall or upgrade ends the running tray abruptly; its icon stays until the pointer passes
   over it (a Windows behaviour).
+- The coloured dots of the menu's three lines are drawn grey by the PowerShell tray; the compiled one shows the colours. The
+  icon has the right colour in both.
 - Each pause, resume, benchmark start and stop asks for administrator rights (UAC). The privileged
   helper of [phase 2](tray-design.md#phase-2-security-proof-of-concept) could remove the prompts later.
 - Annotations and incident reports are not in the tray: use `Add-Annotation.ps1` and
