@@ -24,9 +24,10 @@ Variables:
   $host - the Telegraf host tag (every PC reporting HWiNFO data)
   $gpu  - the GPU of that host (HWiNFO "GPU [#n]" / "dGPU [#n]"), for PCs with more than one
 
-With -TransitionMapPath (a PC's own dashboard only), the sensor panels read the PC's 1.x history
-and its 2.0 data together (docs/data-model.md, "Transition: reading 1.x history"): one line per
-1.x reading of the PC, named as in 1.x, in the 1.x unit, so a range across the upgrade has no gap.
+With -TransitionMapPath (a PC's own dashboard only), the panels that show sensor data read the PC's
+1.x history and its 2.0 data together (docs/data-model.md, "Transition: reading 1.x history"): one
+line per 1.x reading of the PC, named as in 1.x, in the 1.x unit, so a range across the upgrade has
+no gap. Games are the exception to the map: they are read from 2.0 data by process.
 
 Statistics labelled "sampled" are aggregates of HWiNFO's own short-window values (for example
 the 1% low FPS HWiNFO computes over its last few seconds), not exact whole-session values.
@@ -99,27 +100,76 @@ $RX_CPU_TEMP_MAIN = '^CPU \(Tctl\/Tdie\)$|^CPU Package$'
 $RX_GPU_POWER     = '^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$'
 $NOTE_COVERAGE = Get-CoverageNote
 
+# ------------------------------------------------------------------ a transition dashboard: 1.x history and 2.0 data together
+# The queries written here by hand read both too, through the same rows of the map as HQ and HV.
+$TRANSITION = [bool]$TransitionMapPath
+function TQ([string]$agg, [string]$field, $sel, [string]$rx, [string]$alias) {
+    # One line over every 1.x reading the selector and regex match.
+    $rows = @(Get-TransitionRow $sel $rx $field)
+    if (-not $rows.Count) { return Q '' '' $false }
+    New-TransitionQuery $agg $field $sel $rows $alias -Series
+}
+function TEach([string]$agg, [string]$field, $sel, [string]$rx) {
+    # One bar or stat per 1.x reading, named as it (HV gives one name to all of them).
+    foreach ($r in @(Get-TransitionRow $sel $rx $field)) { New-TransitionQuery $agg $field $sel @($r) $r.readingName }
+}
+# PresentMon in 2.0 (HWiNFO only): a stored series' sensor carries the process name, so queries select by component,
+# reading, unit and process. The 1.x names are 'PresentMon [<process>]'.
+$GAME20 = '"process" =~ /\.exe$/ AND "process" !~ /^(' + $EXC + ')\.exe$/'
+function GW([string]$reading, [string]$unit) { "$TF AND ""component"" = 'other' AND ""reading"" = '$reading' AND ""unit"" = '$unit' AND ""hwinfoReading"" = '' AND $GAME20" }
+$NOTE_GAMES = ''
+if ($TRANSITION) {
+    $NOTE_GAMES = ' Across the upgrade from 1.x a game appears once for its 1.x data and once for its 2.0 data. Game FPS comes from HWiNFO''s PresentMon sensor: with LibreHardwareMonitor as the sensor source there is none after the upgrade, and only 1.x data shows.'
+}
+
 # ======================================================================== 0. COLLECTOR / PIPELINE HEALTH
 $freshDesc = 'Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / "No data" = stale or missing: the collector, HWiNFO or the network is down (compare the two sources: Telegraf fresh + HWiNFO stale = HWiNFO stopped or its shared memory expired; both stale = Telegraf, the PC or the network is down). "Last seen" says how long ago.'
+if ($TRANSITION) { $freshDesc = 'Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / "No data" = stale or missing. Telegraf fresh and sensors stale = the sensor source gave no values; both stale = Telegraf, the PC or the network is down. "Last seen" says how long ago.' }
 StatP 1001 'Pipeline status (last 3 min)' $freshDesc @(
-    Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 3m" 'HWiNFO sensors'
+    $(if ($TRANSITION) { Q "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE $HOSTF AND time > now() - 3m" 'Sensors' }
+      else { Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 3m" 'HWiNFO sensors' })
     Q "SELECT count(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 3m" 'Telegraf collector'
     Q "SELECT count(""Percent_Processor_Time"") FROM ""win_cpu"" WHERE $HOSTF AND time > now() - 3m" 'Windows counters'
 ) 'none' 'red:0,green:1' 'lastNotNull' 'NO DATA' @() 'value_and_name' $FRESH_MAP
 StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (searches the last 30 days). Windows events are sparse: days without one are normal.' @(
-    Q "SELECT last(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 30d" 'HWiNFO' $true 'table'
+    if ($TRANSITION) {
+        Q "SELECT last(""written"") FROM ""wtf_collector_health"" WHERE $HOSTF AND ""written"" > 0 AND time > now() - 30d" 'Sensors' $true 'table'
+        Q "SELECT last(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 30d" 'HWiNFO (1.x history)' $true 'table'
+    } else { Q "SELECT last(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 30d" 'HWiNFO' $true 'table' }
     Q "SELECT last(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 30d" 'Telegraf' $true 'table'
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
 Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds
-TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature values received per interval. Zero or a missing stretch = a gap: HWiNFO closed or its shared memory expired (free version: 12 h), the plugin crashed, or the PC/collector was off.' @(
-    Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'HWiNFO values'
-) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
+if ($TRANSITION) {
+    TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values received per interval: HWiNFO temperature values in the 1.x history, every value the collector wrote after the upgrade, so the height changes at the upgrade. Zero or a missing stretch = a gap: the sensor source gave no values, or the PC or collector was off.' @(
+        Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval) fill(0)" '1.x'
+        Q "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE $TF GROUP BY time(`$__interval) fill(0)" '2.0'
+    ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
+    if ((Get-DashboardPanels)['p1008']) {
+        # One line: the two measurements never hold the same interval's values, except the one of the upgrade.
+        (Get-DashboardPanels)['p1008'].transformations = @(
+            [ordered]@{ id = 'joinByField'; options = [ordered]@{ byField = 'Time'; mode = 'outer' } }
+            [ordered]@{ id = 'calculateField'; options = [ordered]@{ mode = 'reduceRow'; reduce = [ordered]@{ reducer = 'sum' }; replaceFields = $true; alias = 'Sensor values' } })
+    }
+} else {
+    TS 1008 'HWiNFO samples per interval (0 = gap)' 'Number of HWiNFO temperature values received per interval. Zero or a missing stretch = a gap: HWiNFO closed or its shared memory expired (free version: 12 h), the plugin crashed, or the PC/collector was off.' @(
+        Q "SELECT count(""temp"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'HWiNFO values'
+    ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
+}
 
 # ======================================================================== 1. OVERVIEW
 # One game per stat, however many were played in the range: the one HWiNFO sampled most (played longest),
 # named under the value. Every game is in "Games in this range" (204) and the FPS graph.
 $GAMENAME = '^PresentMon \[(.+)\.exe\]$'
+if ($TRANSITION) { $GAMENAME = '^(?:PresentMon \[)?(.+?)\.exe\]?$' }      # 'PresentMon [x.exe]' (1.x) or 'x.exe' (2.0)
+# Time played, to choose the longest-played game across both: a 1.x sample is one HWiNFO interval, a 2.0 one a
+# collection interval.
+$samples1 = 'count("other")'; if ($TRANSITION) { $samples1 = "count(""other"") * $hwiv" }
+# A game's 2.0 rows name it in the 1.x column, so one table merges both. The query has to do that: Grafana's rename
+# changes a column's title, not the name its rows are merged by.
+function Get-Game20Row([string]$columns, [string]$select, [string]$reading) {
+    Q "SELECT $columns, ""process"" AS ""sensorName"" FROM (SELECT $select FROM ""wtf_sensor"" WHERE $(GW $reading 'fps') GROUP BY ""process"") WHERE `$timeFilter" '' $PM 'table'
+}
 # Both stats choose by the same count (samples of the average reading), so they always name the same game.
 function Set-TopGameStat([int]$Id) {
     $p = (Get-DashboardPanels)["p$Id"]
@@ -133,13 +183,18 @@ function Set-TopGameStat([int]$Id) {
         [ordered]@{ id = 'renameByRegex'; options = [ordered]@{ regex = $GAMENAME; renamePattern = '$1' } })
     $p.options.textMode = 'value_and_name'
 }
-StatP 101 'Game FPS (avg, sampled)' 'Average of HWiNFO''s PresentMon framerate samples over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
-    Q "SELECT mean(""other"") AS ""fps"", count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+StatP 101 'Game FPS (avg, sampled)' ('Average of HWiNFO''s PresentMon framerate samples over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' + $NOTE_GAMES) @(
+    Q "SELECT mean(""other"") AS ""fps"", $samples1 AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+    if ($TRANSITION) { Get-Game20Row '"fps", "samples"' "mean(""value"") AS ""fps"", count(""value"") * $CollectionIntervalSeconds AS ""samples""" 'framerate_presented_avg' }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
-StatP 102 '1% low FPS (sampled)' 'Average of the 1%-low framerate HWiNFO computes over its recent frames, for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' @(
-    Q "SELECT count(""other"") AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
+StatP 102 '1% low FPS (sampled)' ('Average of the 1%-low framerate HWiNFO computes over its recent frames, for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture, install.ps1 -FrameCapture, gives exact session values). A big gap to the average FPS means stutter.' + $NOTE_GAMES) @(
+    Q "SELECT $samples1 AS ""samples"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
     Q "SELECT mean(""other"") AS ""fps"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
+    if ($TRANSITION) {
+        Get-Game20Row '"samples"' "count(""value"") * $CollectionIntervalSeconds AS ""samples""" 'framerate_presented_avg'
+        Get-Game20Row '"fps"' 'mean("value") AS "fps"' 'framerate_presented_1_low'
+    }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 102
 Add-CrashStatPanel -TimeFilter $TF
@@ -171,22 +226,34 @@ BarP 109 'Peak temperatures (range)' 'Highest reading of each key temperature ov
     (Ov 'byName' 'DIMM (hottest)' @{ 'thresholds' = (Th 'green:0,orange:60,red:75') })
     (Ov 'byName' 'SSD (hottest)' @{ 'thresholds' = (Th 'green:0,orange:60,red:70') })
 )
-BarP 110 'Time spent limited / throttling (range)' 'Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU "Reliability Voltage" is reported as always on by modern NVIDIA cards and is not shown.)' @(
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Power'" 'GPU power limit' (Has $GPU '^Performance Limit - Power$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Thermal'" 'GPU thermal limit' (Has $GPU '^Performance Limit - Thermal$' 'other')
+# A limiter's flag is 0 or 1: its mean is the share of the time it was set. A transition dashboard reads it as a line
+# (a share over two measurements cannot be one InfluxQL value), in fractions of 1 so the values stay the readings'.
+$shareUnit = 'percent'; $shareMax = 100; $shareTh = 'green:0,orange:1,red:10'; $sharePowerTh = 'green:0,orange:50,red:101'
+if ($TRANSITION) { $shareUnit = 'percentunit'; $shareMax = 1; $shareTh = 'green:0,orange:0.01,red:0.1'; $sharePowerTh = 'green:0,orange:0.5,red:1.01' }
+function Share($sel, [string]$reading, [string]$label) {
+    $rx = '^' + [regex]::Escape($reading) + '$'
+    if ($TRANSITION) { return TQ 'mean' 'other' $sel $rx $label }
+    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($sel.Influx) AND ""readingName"" = '$reading'" $label (Has $sel $rx 'other')
+}
+BarP 110 'Time spent limited / throttling (range)' ('Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU "Reliability Voltage" is reported as always on by modern NVIDIA cards and is not shown.)' + $(if ($TRANSITION) { ' Across the upgrade from 1.x it is the percent of the intervals with data, so 1.x and 2.0 data count by time.' })) @(
+    Share $GPU 'Performance Limit - Power' 'GPU power limit'
+    Share $GPU 'Performance Limit - Thermal' 'GPU thermal limit'
     # AMD GPUs (HWiNFO names, as on a captured Radeon): Throttle Reason - Power / Thermal / Current
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Power'" 'GPU power limit (AMD)' (Has $GPU '^Throttle Reason - Power$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Throttle Reason - Thermal'" 'GPU thermal limit (AMD)' (Has $GPU '^Throttle Reason - Thermal$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Max Operating Voltage'" 'GPU max voltage limit' (Has $GPU '^Performance Limit - Max Operating Voltage$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (HTC)'" 'CPU thermal throttle (HTC)' (Has $CPU '^Thermal Throttling \(HTC\)$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT CPU)'" 'CPU PROCHOT' (Has $CPU '^Thermal Throttling \(PROCHOT CPU\)$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Thermal Throttling (PROCHOT EXT)'" 'PROCHOT external (VRM)' (Has $CPU '^Thermal Throttling \(PROCHOT EXT\)$' 'other')
+    Share $GPU 'Throttle Reason - Power' 'GPU power limit (AMD)'
+    Share $GPU 'Throttle Reason - Thermal' 'GPU thermal limit (AMD)'
+    Share $GPU 'Performance Limit - Max Operating Voltage' 'GPU max voltage limit'
+    Share $CPU 'Thermal Throttling (HTC)' 'CPU thermal throttle (HTC)'
+    Share $CPU 'Thermal Throttling (PROCHOT CPU)' 'CPU PROCHOT'
+    Share $CPU 'Thermal Throttling (PROCHOT EXT)' 'PROCHOT external (VRM)'
     # Intel reports core throttling per core (P-core 0 Thermal Throttling, ...): share of intervals in which any core throttled.
-    Q "SELECT mean(""m"")*100 FROM (SELECT max(""other"") AS ""m"" FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval)) WHERE `$timeFilter" 'CPU core thermal throttling (any core)' (Has $CPU '^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$' 'other')
-    Q "SELECT mean(""other"")*100 FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" = 'Package/Ring Thermal Throttling'" 'CPU package thermal throttling' (Has $CPU '^Package\/Ring Thermal Throttling$' 'other')
-) 'percent' 0 100 'green:0,orange:1,red:10' @(
-    (Ov 'byRegexp' '/power limit|max voltage/' @{ 'thresholds' = (Th 'green:0,orange:50,red:101') })
+    $(if ($TRANSITION) { TQ 'max' 'other' $CPU '^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$' 'CPU core thermal throttling (any core)' }
+      else { Q "SELECT mean(""m"")*100 FROM (SELECT max(""other"") AS ""m"" FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval)) WHERE `$timeFilter" 'CPU core thermal throttling (any core)' (Has $CPU '^Core Thermal Throttling$|^[PE]-core \d+ Thermal Throttling$' 'other') })
+    Share $CPU 'Package/Ring Thermal Throttling' 'CPU package thermal throttling'
+) $shareUnit 0 $shareMax $shareTh @(
+    (Ov 'byRegexp' '/power limit|max voltage/' @{ 'thresholds' = (Th $sharePowerTh) })
 )
+# A share of the time, over the whole range: the mean of the line's intervals.
+if ($TRANSITION -and (Get-DashboardPanels)['p110']) { (Get-DashboardPanels)['p110'].options.reduceOptions.calcs = @('mean') }
 GaugeP 111 'Peak VRAM used' 'Highest share of the GPU''s memory in use. Near 100% = VRAM exhaustion, which causes stutter and can crash games.' @(
     HV 'max' 'usage' $GPU '^GPU Memory Usage$' 'VRAM'
 ) 'percent' 0 100 'green:0,orange:80,red:95'
@@ -205,9 +272,13 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 
 # ======================================================================== 2. GAMING
 $fpsCol = { param($n) Ov 'byName' $n @{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } } }
-TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (an estimate: the number of samples times the interval, $HwinfoInterval; gaps in HWiNFO's data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
+TableP 204 'Games in this range' ("Every game HWiNFO's PresentMon sensor saw in the selected range, played longest first: time played (an estimate: the number of samples times the interval, $HwinfoInterval; gaps in HWiNFO's data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." + $NOTE_GAMES) @(
     Q "SELECT count(""other"") * $hwiv / 60 AS ""Played (est. min)"", mean(""other"") AS ""FPS avg"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName""" '' $PM 'table'
     Q "SELECT mean(""other"") AS ""1% low FPS"" FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (1% low)' GROUP BY ""sensorName""" '' $PM 'table'
+    if ($TRANSITION) {
+        Get-Game20Row '"Played (est. min)", "FPS avg"' "count(""value"") * $CollectionIntervalSeconds / 60 AS ""Played (est. min)"", mean(""value"") AS ""FPS avg""" 'framerate_presented_avg'
+        Get-Game20Row '"1% low FPS"' 'mean("value") AS "1% low FPS"' 'framerate_presented_1_low'
+    }
 ) @(
     (Ov 'byName' 'sensorName' @{ 'displayName' = 'Game'; 'mappings' = @([ordered]@{ type = 'regex'; options = [ordered]@{ pattern = $GAMENAME; result = [ordered]@{ text = '$1'; index = 0 } } }) })
     (Ov 'byName' 'Played (est. min)' @{ 'unit' = 'suffix: min'; 'decimals' = 0 })
@@ -218,16 +289,31 @@ TableP 204 'Games in this range' "Every game HWiNFO's PresentMon sensor saw in t
     [ordered]@{ id = 'sortBy'; options = [ordered]@{ sort = @([ordered]@{ field = 'Played (est. min)'; desc = $true }) } })
 # Games: a line breaks after 15 s without frames (loading, menus, alt-tab), or three HWiNFO intervals if longer.
 $gameGap = [long][math]::Max(15000, 3000 * $hwiv)
+if ($TRANSITION) { $gameGap = [long][math]::Max($gameGap, 3000 * $CollectionIntervalSeconds) }
+# The 2.0 half of a per-game graph: one query per reading, its lines named as the 1.x ones, so a game keeps its colour.
+function Get-Game20Query([string]$agg, [string]$unit, [Collections.IDictionary]$names) {
+    if (-not $TRANSITION) { return }
+    foreach ($r in $names.Keys) {
+        Q "SELECT $agg(""value"") FROM ""wtf_sensor"" WHERE $(GW $r $unit) GROUP BY time(`$__interval), ""process"" fill(null)" "PresentMon [`$tag_process] $($names[$r])" $PM
+    }
+}
 $gameTs = TSCustom 'line' 10 'none' $gameGap 'auto'
-TS 201 'FPS (per game, sampled)' 'HWiNFO PresentMon framerate per game (each point is HWiNFO''s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO''s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' @(
+TS 201 'FPS (per game, sampled)' ('HWiNFO PresentMon framerate per game (each point is HWiNFO''s value over its recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). 1%/0.1% lows here are HWiNFO''s short-window values, not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.' + $NOTE_GAMES) @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^Framerate Presented \(avg\)$|^Framerate Presented \(1% low\)$|^Framerate Presented \(0\.1% low\)$|^Framerate Displayed \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
+    Get-Game20Query 'mean' 'fps' ([ordered]@{ framerate_presented_avg = 'Framerate Presented (avg)'; framerate_presented_1_low = 'Framerate Presented (1% low)'; framerate_presented_0_1_low = 'Framerate Presented (0.1% low)'; framerate_displayed_avg = 'Framerate Displayed (avg)' })
 ) 'suffix: FPS' 0 $null 'green:0' @() $gameTs
 TS 202 'Frame time & pacing (per game, worst per interval)' 'Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter, Animation Error = pacing irregularity. Uses the worst sample per interval so spikes are not averaged away; single-frame hitches shorter than HWiNFO''s window can still be smoothed out.' @(
     Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^Frame Time Presented \(avg\)$|^Frame Time Presented \(99%\)$|^Animation Error \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
+    Get-Game20Query 'max' 'ms' ([ordered]@{ frame_time_presented_avg = 'Frame Time Presented (avg)'; frame_time_presented_99 = 'Frame Time Presented (99%)'; animation_error_avg = 'Animation Error (avg)' })
 ) 'ms' 0 $null 'green:0' @() $gameTs
 TS 203 'CPU-bound vs GPU-bound (per game)' 'PresentMon per-frame timings (averaged by HWiNFO). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" =~ /^CPU Busy \(avg\)$|^GPU Busy \(avg\)$|^CPU Wait \(avg\)$|^GPU Wait \(avg\)$|^Frame Time Presented \(avg\)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' $PM
+    Get-Game20Query 'mean' 'ms' ([ordered]@{ cpu_busy_avg = 'CPU Busy (avg)'; gpu_busy_avg = 'GPU Busy (avg)'; cpu_wait_avg = 'CPU Wait (avg)'; gpu_wait_avg = 'GPU Wait (avg)'; frame_time_presented_avg = 'Frame Time Presented (avg)' })
 ) 'ms' 0 $null 'green:0' @() (TSCustom 'line' 0 'none' $gameGap 'auto')
+
+if ($TRANSITION) {
+    foreach ($id in 201, 202, 203) { if ((Get-DashboardPanels)["p$id"]) { (Get-DashboardPanels)["p$id"].fieldConfig.defaults.color = [ordered]@{ mode = 'palette-classic-by-name' } } }
+}
 
 # ======================================================================== 3. GPU
 TS 301 'GPU temperatures' 'Core, hot spot and memory-junction temperature (peak per interval). Dashed red: the temperature at which the driver starts slowing the GPU (nvidia-smi), when reported. Hot spot more than ~20 C above core suggests poor paste/mount.' @(
@@ -258,20 +344,59 @@ TS 305 'VRAM in use' 'Dedicated VRAM in use (peak per interval), with the card''
     (Ov 'byRegexp' '/Total VRAM/' @{ 'custom.lineStyle' = $DASHED; 'custom.fillOpacity' = 0; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } })
 )
 BarP 306 'VRAM module temps (peak in range)' 'Peak temperature of each memory module. One module much hotter than the rest = thermal pad/contact problem.' @(
-    Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY ""readingName""" '$tag_readingName' (Has $GPU '^GPU Memory [A-H][01] Temperature$' 'temp')
+    if ($TRANSITION) {
+        TEach 'max' 'temp' $GPU '^GPU Memory [A-H][01] Temperature$'
+    } else {
+        Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^GPU Memory [A-H][01] Temperature$/ GROUP BY ""readingName""" '$tag_readingName' (Has $GPU '^GPU Memory [A-H][01] Temperature$' 'temp')
+    }
 ) 'celsius' 0 110 'green:0,orange:90,red:100'
 StateP 307 'GPU limit reasons' 'What caps GPU boost at each moment (red = active, empty = no data). Power = power limit; Thermal = temperature limit; Max Operating Voltage = top of the V/F curve; Utilization = GPU not fully loaded (CPU-bound or menu/loading). AMD GPUs report Throttle Reason - Power / Thermal / Current (current = electrical limit). Power and voltage limits are normal under load. Reliability Voltage is blue: modern NVIDIA cards report it as active all the time, even at idle; it is not a problem.' @(
-    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$' 'other')
-    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Throttle Reason - (Power|Thermal|Current)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Throttle Reason - (Power|Thermal|Current)$' 'other')
-    Q "SELECT max(""other"")*2 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Reliability Voltage' GROUP BY time(`$__interval) fill(null)" 'Reliability Voltage (normal)' (Has $GPU '^Performance Limit - Reliability Voltage$' 'other')
+    if ($TRANSITION) {
+        HQ 'max' 'other' $GPU '^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$'
+        HQ 'max' 'other' $GPU '^Throttle Reason - (Power|Thermal|Current)$'
+        HQ 'max' 'other' $GPU '^Performance Limit - Reliability Voltage$' 'Reliability Voltage (normal)'
+    } else {
+        Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Performance Limit - (Power|Thermal|Max Operating Voltage|Utilization)$' 'other')
+        Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /^Throttle Reason - (Power|Thermal|Current)$/ GROUP BY time(`$__interval), ""readingName"" fill(null)" '$tag_readingName' (Has $GPU '^Throttle Reason - (Power|Thermal|Current)$' 'other')
+        Q "SELECT max(""other"")*2 FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" = 'Performance Limit - Reliability Voltage' GROUP BY time(`$__interval) fill(null)" 'Reliability Voltage (normal)' (Has $GPU '^Performance Limit - Reliability Voltage$' 'other')
+    }
 )
+if ($TRANSITION -and (Get-DashboardPanels)['p307']) {
+    # The 1.x query doubles this flag so that "active" reads as normal; a transition query keeps the reading's value.
+    (Get-DashboardPanels)['p307'].fieldConfig.overrides = @(Ov 'byName' 'Reliability Voltage (normal)' ([ordered]@{
+        thresholds = (Th 'green:0,blue:0.5')
+        mappings = @([ordered]@{ type = 'value'; options = [ordered]@{ '0' = [ordered]@{ text = 'OK'; color = 'green'; index = 0 }; '1' = [ordered]@{ text = 'normal (always on)'; color = 'blue'; index = 1 } } }) }))
+}
+# The 2.0 series of the map rows of one component, sensor and unit, as an InfluxQL filter.
+function Get-TransitionRowFilter([object[]]$rows, [string]$sensor) {
+    $names = @($rows | ForEach-Object { [regex]::Escape($_.reading).Replace('/', '\/') } | Select-Object -Unique) -join '|'
+    """component"" = $(ConvertTo-InfluxText $rows[0].component) AND ""sensor"" = $sensor AND ""unit"" = $(ConvertTo-InfluxText $rows[0].unit) AND ""reading"" =~ /^($names)`$/ AND ""hwinfoReading"" = ''"
+}
+# A query over the two measurements written by hand: its panel joins their two lines, as it does HQ's.
+function New-TransitionText([string]$query, [string]$alias) {
+    $q = Q $query $alias
+    $q | Add-Member -NotePropertyName Transition -NotePropertyValue 'series'
+    $q
+}
+function Get-PcieErrorQuery {
+    $one = "SELECT non_negative_difference(max(""other"")) AS ""d"" FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /$pcieErrRx/ GROUP BY time(`$__interval), ""readingName"""
+    if (-not $TRANSITION) { return Q "SELECT sum(""d"") FROM ($one) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" 'PCIe errors (all counters)' (Has $GPU $pcieErrRx 'other') }
+    $rows = @(Get-TransitionRow $GPU $pcieErrRx 'other')
+    if (-not $rows.Count) { return Q '' '' $false }
+    # The picked GPU's counters; a lane's counter is told apart by its lane tag.
+    $two = foreach ($g in @($rows | Group-Object component, unit)) {
+        "SELECT non_negative_difference(max(""value"")) AS ""d"" FROM ""wtf_sensor"" WHERE $TF AND $(Get-TransitionRowFilter $g.Group '''gpu[${gpu}]''') AND ""gpuIndex"" = '`${gpu}' GROUP BY time(`$__interval), ""reading"", ""lane"""
+    }
+    $from = @(@($two) + $one | ForEach-Object { "($_)" }) -join ', '
+    New-TransitionText "SELECT sum(""d"") FROM $from WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" 'PCIe errors (all counters)'
+}
 $pcieErrRx = '^(Replay Count|Replay Rollover Count|Receiver Errors|Correctable Error Count|Non-Fatal Error Count|Fatal Error Count|Bad TLP Count|Bad DLLP Count|NAKs Received Count|NAKs Sent Count|LCRC Error Count|Unsupported Request Count|PCIe Lane [0-9]+ Errors)$'
 TS 308 'GPU PCIe link health' 'Bars: PCIe link recoveries per interval by classification - SUSPECTED under load (red: GPU busy, link steady at its reference speed), during link-speed changes (grey: idle power saving, or a driver reset), at low load (blue), and unclassified (yellow: not enough fresh evidence, e.g. right after a restart or a data gap) - plus actual PCIe error counter increases (orange). Line (right axis): link speed in GT/s. Older data (before the classifier update) only has under load / other.' @(
     Q "SELECT sum(""recoveries_under_load"") FROM ""gpu_pcie_health"" WHERE $TF AND $GPUTAG GROUP BY time(`$__interval) fill(null)" 'Suspected (under load)' $PCIE
     Q "SELECT sum(""recoveries_link_transition"") FROM ""gpu_pcie_health"" WHERE $TF AND $GPUTAG GROUP BY time(`$__interval) fill(null)" 'Link speed change / reset' $PCIE
     Q "SELECT sum(""recoveries_low_load"") FROM ""gpu_pcie_health"" WHERE $TF AND $GPUTAG GROUP BY time(`$__interval) fill(null)" 'Low load' $PCIE
     Q "SELECT sum(""recoveries_unclassified"") FROM ""gpu_pcie_health"" WHERE $TF AND $GPUTAG GROUP BY time(`$__interval) fill(null)" 'Unclassified' $PCIE
-    Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(max(""other"")) AS ""d"" FROM ""hwinfo"" WHERE $TF AND $($GPU.Influx) AND ""readingName"" =~ /$pcieErrRx/ GROUP BY time(`$__interval), ""readingName"") WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" 'PCIe errors (all counters)' (Has $GPU $pcieErrRx 'other')
+    Get-PcieErrorQuery
     HQ 'min' 'other' $GPU '^PCIe Link Speed$' 'Link speed'
 ) 'short' 0 $null 'green:0' @(
     (Ov 'byName' 'Suspected (under load)' @{ 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'red' } })
@@ -290,7 +415,17 @@ TS 308 'GPU PCIe link health' 'Bars: PCIe link recoveries per interval by classi
 # keywords. Queries match loosely (field type + "pin"/"total") so small naming differences still work.
 # Note: Grafana override regexes run in the browser (JavaScript): no (?i), use [Xx] classes.
 $WVNOTE = ' Software monitoring is informational: it cannot guarantee electrical safety and does not replace the WireView''s own alarms or a correctly seated, rated cable.'
-$WVSPREAD = "SELECT max(""spread"") FROM (SELECT max(""current"") - min(""current"") AS ""spread"" FROM ""hwinfo"" WHERE $TF AND $($WV.Influx) AND ""readingName"" =~ /(?i)pin/ GROUP BY time(10s)) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)"
+$pinSpread = "SELECT max(""current"") - min(""current"") AS ""spread"" FROM ""hwinfo"" WHERE $TF AND $($WV.Influx) AND ""readingName"" =~ /(?i)pin/ GROUP BY time(10s)"
+function Get-PinSpreadQuery {
+    if (-not $TRANSITION) { return Q "SELECT max(""spread"") FROM ($pinSpread) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" 'Max - min pin current' (Has $WV '(?i)pin' 'current') }
+    $rows = @(Get-TransitionRow $WV '(?i)pin' 'current')
+    if (-not $rows.Count) { return Q '' '' $false }
+    $two = foreach ($g in @($rows | Group-Object component, sensor, unit)) {
+        "SELECT max(""value"") - min(""value"") AS ""spread"" FROM ""wtf_sensor"" WHERE $TF AND $(Get-TransitionRowFilter $g.Group (ConvertTo-InfluxText $g.Group[0].sensor)) GROUP BY time(10s)"
+    }
+    $from = @(@($two) + $pinSpread | ForEach-Object { "($_)" }) -join ', '
+    New-TransitionText "SELECT max(""spread"") FROM $from WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" 'Max - min pin current'
+}
 $wvCustom = TSCustom; $wvCustom.thresholdsStyle = [ordered]@{ mode = 'dashed' }
 TS 361 'Pin currents (12V-2x6)' ('Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.' + $WVNOTE) @(
     HQ 'max' 'current' $WV '(?i)pin'
@@ -299,7 +434,7 @@ TS 368 'Pin power' 'Power through each of the six 12V pins (peak per interval): 
     HQ 'max' 'power' $WV '(?i)^pin'
 ) 'watt' 0 $null 'green:0' @() $wvCustom
 TS 362 'Pin current imbalance' ('Highest minus lowest pin current at the same moment (worst per interval, compared within 10 s buckets). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' + $WVNOTE) @(
-    Q $WVSPREAD 'Max - min pin current' (Has $WV '(?i)pin' 'current')
+    Get-PinSpreadQuery
 ) 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
 TS 363 'Connector power & current' 'Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU''s own board power reading. The dashed line is the power the PSU cable advertises through its sense pins (600 / 450 / 300 / 150 W): power above it means the cable is being asked for more than it is rated for.' @(
     HQ 'max' 'power' $WV '(?i)total'
@@ -343,7 +478,11 @@ TS 405 'CPU effective clocks' 'Average and per-core effective clocks, with the g
 )
 StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT EXT = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.' @(
     HQ 'max' 'other' $CPU '^Thermal Throttling \((HTC|PROCHOT CPU|PROCHOT EXT)\)$|^Core Thermal Throttling$|^Package\/Ring Thermal Throttling$|^Core Critical Temperature$|^Package\/Ring Critical Temperature$'
-    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval) fill(null)" 'Any core thermal throttling' (Has $CPU '^[PE]-core \d+ Thermal Throttling$' 'other')
+    if ($TRANSITION) {
+        TQ 'max' 'other' $CPU '^[PE]-core \d+ Thermal Throttling$' 'Any core thermal throttling'
+    } else {
+        Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($CPU.Influx) AND ""readingName"" =~ /^[PE]-core \d+ Thermal Throttling$/ GROUP BY time(`$__interval) fill(null)" 'Any core thermal throttling' (Has $CPU '^[PE]-core \d+ Thermal Throttling$' 'other')
+    }
 ) 'THROTTLING'
 
 # ======================================================================== 5. MEMORY
@@ -360,20 +499,36 @@ TS 502 'Commit charge vs limit' 'Stacked: committed memory + remaining commit he
     (Ov 'byName' 'Virtual Memory Available' @{ 'displayName' = 'Headroom'; 'color' = [ordered]@{ mode = 'fixed'; fixedColor = 'text' } })
 ) (TSCustom 'line' 40 'normal')
 TS 503 'DIMM temperatures' 'Temperature per DIMM (peak per interval): DDR5 SPD hub, or the thermal sensor on DDR4 modules that have one. Memory errors become more likely above ~60-70 C, especially with EXPO/XMP or overclocks.' @(
-    Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" = 'SPD Hub Temperature' GROUP BY time(`$__interval), ""sensorName"" fill(null)" '$tag_sensorName' (Has $DIMM '^SPD Hub Temperature$' 'temp')
+    if ($TRANSITION) {
+        HQ 'max' 'temp' $DIMM '^SPD Hub Temperature$' '$tag_sensorName'
+    } else {
+        Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" = 'SPD Hub Temperature' GROUP BY time(`$__interval), ""sensorName"" fill(null)" '$tag_sensorName' (Has $DIMM '^SPD Hub Temperature$' 'temp')
+    }
     HQ 'max' 'temp' $DIMMT $RX_DIMMT
 ) 'celsius' 0 $null 'green:0,orange:60,red:75'
 TS 504 'DIMM voltages' 'On-DIMM PMIC output rails (lowest per interval). VDD/VDDQ should sit at the EXPO/XMP voltage; dips under load can cause memory errors.' @(
-    Q "SELECT min(""volt"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" =~ /^VDD \(SWA\) Voltage$|^VDDQ \(SWB\) Voltage$|^VPP \(SWC\) Voltage$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName - $tag_sensorName' (Has $DIMM '^VDD \(SWA\) Voltage$' 'volt')
+    if ($TRANSITION) {
+        HQ 'min' 'volt' $DIMM '^VDD \(SWA\) Voltage$|^VDDQ \(SWB\) Voltage$|^VPP \(SWC\) Voltage$' '$tag_readingName - $tag_sensorName'
+    } else {
+        Q "SELECT min(""volt"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" =~ /^VDD \(SWA\) Voltage$|^VDDQ \(SWB\) Voltage$|^VPP \(SWC\) Voltage$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName - $tag_sensorName' (Has $DIMM '^VDD \(SWA\) Voltage$' 'volt')
+    }
 ) 'volt' $null $null 'green:0'
 StateP 505 'DRAM PMIC fault flags' 'DDR5 power-management-chip alarms per DIMM: over-temperature, over-voltage, under-voltage (red = active, empty = no data). Any red = memory power delivery tripped - a strong lead for random crashes.' @(
-    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" =~ /^PMIC (High Temperature|Over Voltage|Under Voltage)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName - $tag_sensorName' (Has $DIMM '^PMIC (High Temperature|Over Voltage|Under Voltage)$' 'other')
+    if ($TRANSITION) {
+        HQ 'max' 'other' $DIMM '^PMIC (High Temperature|Over Voltage|Under Voltage)$' '$tag_readingName - $tag_sensorName'
+    } else {
+        Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($DIMM.Influx) AND ""readingName"" =~ /^PMIC (High Temperature|Over Voltage|Under Voltage)$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName - $tag_sensorName' (Has $DIMM '^PMIC (High Temperature|Over Voltage|Under Voltage)$' 'other')
+    }
 ) 'FAULT'
 StatP 506 'Memory configuration (latest)' 'Current memory clock (MCLK), memory-controller clock (UCLK), Infinity Fabric clock (FCLK) and primary timings. If these change after a crash, the BIOS reset or EXPO/XMP was disabled.' @(
     HV 'last' 'clock' $MEMT '^Memory Clock$' 'MCLK'
     HV 'last' 'clock' $CPU '^Memory Controller Clock \(UCLK\)$' 'UCLK'
     HV 'last' 'clock' $CPU '^Infinity Fabric Clock \(FCLK\)$' 'FCLK'
-    Q "SELECT last(""other"") FROM ""hwinfo"" WHERE $TF AND $($MEMT.Influx) AND ""readingName"" =~ /^(Tcas|Trcd|Trp|Tras|Trc|Trfc|Command Rate)$/ GROUP BY ""readingName""" '$tag_readingName' (Has $MEMT '^(Tcas|Trcd|Trp|Tras)$' 'other')
+    if ($TRANSITION) {
+        TEach 'last' 'other' $MEMT '^(Tcas|Trcd|Trp|Tras|Trc|Trfc|Command Rate)$'
+    } else {
+        Q "SELECT last(""other"") FROM ""hwinfo"" WHERE $TF AND $($MEMT.Influx) AND ""readingName"" =~ /^(Tcas|Trcd|Trp|Tras|Trc|Trfc|Command Rate)$/ GROUP BY ""readingName""" '$tag_readingName' (Has $MEMT '^(Tcas|Trcd|Trp|Tras)$' 'other')
+    }
 ) 'none' 'text:0' 'lastNotNull' 'n/a' @( (Ov 'byRegexp' '/CLK/' @{ 'unit' = 'suffix: MHz' }) ) 'value_and_name'
 
 # ======================================================================== 6. POWER / BOARD / COOLING
@@ -392,7 +547,11 @@ TS 604 'Motherboard / VRM temps' 'Board, CPU-socket, chipset and VRM temperature
     HQ 'max' 'temp' $MB '^Motherboard$|^CPU$|^VRM$|^VRM MOS$|^MOS$|^Chipset$|^PCH$|^System\d*$|^CPU Socket$'
 ) 'celsius' 0 $null 'green:0,orange:85,red:100'
 TS 605 'Fans & pumps (RPM)' 'Every fan/pump HWiNFO reports (motherboard headers, GPU, fan controllers). A fan or pump dropping to 0 RPM before a thermal crash is the smoking gun (some fans stop at idle on purpose).' @(
-    Q "SELECT mean(""fan"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object Field -eq 'fan'))
+    if ($TRANSITION) {
+        HQ 'mean' 'fan' (New-Selector -Rx '.' -Influx '"sensorName" =~ /./') '.'
+    } else {
+        Q "SELECT mean(""fan"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object Field -eq 'fan'))
+    }
 ) 'rpm' 0 $null 'green:0'
 
 # ======================================================================== 6b. OTHER DEVICES
@@ -421,22 +580,40 @@ foreach ($s in $otherSensors) {
         $units = @($rs | ForEach-Object { "$($_.Unit)" } | Select-Object -Unique)
         $unit = if ($k.Field -ne 'other') { $k.Unit } elseif ($units.Count -eq 1 -and $units[0]) { "suffix: $($units[0])" } else { 'none' }
         $q = "SELECT $($k.Agg)(""$($k.Field)"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" = '$($s.Replace('\', '\\').Replace("'", "\'"))' GROUP BY time(`$__interval), ""readingName"" fill(null)"
-        TS $nextId "${s}: $($k.Title)" "Every $($k.Title) reading HWiNFO reports for $s ($($k.Agg) per interval). Found by the hardware scan; no panel is made for this device otherwise." @(Q $q '$tag_readingName') $unit
+        TS $nextId "${s}: $($k.Title)" "Every $($k.Title) reading HWiNFO reports for $s ($($k.Agg) per interval). Found by the hardware scan; no panel is made for this device otherwise." @(
+            if ($TRANSITION) { HQ $k.Agg $k.Field (New-Selector -Rx ('^' + [regex]::Escape($s) + '$') -Influx '"sensorName" =~ /./') '.' }
+            else { Q $q '$tag_readingName' }
+        ) $unit
         $otherIds += $nextId; $nextId++
     }
 }
 
 # ======================================================================== 7. STORAGE
 TS 701 'SSD temperatures' 'NVMe/SATA drive temperatures (peak per interval). Most NVMe drives throttle around 70-80 C.' @(
-    Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" =~ /^(S\.M\.A\.R\.T\.|Drive): / AND ""readingName"" =~ /^Drive Temperature( \d)?$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object { $_.Sensor -match '^(S\.M\.A\.R\.T\.|Drive): ' -and $_.Reading -match '^Drive Temperature' }))
+    if ($TRANSITION) {
+        HQ 'max' 'temp' (New-Selector -Rx '^(S\.M\.A\.R\.T\.|Drive): ') '^Drive Temperature( \d)?$' '$tag_sensorName $tag_readingName'
+    } else {
+        Q "SELECT max(""temp"") FROM ""hwinfo"" WHERE $TF AND ""sensorName"" =~ /^(S\.M\.A\.R\.T\.|Drive): / AND ""readingName"" =~ /^Drive Temperature( \d)?$/ GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_sensorName $tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object { $_.Sensor -match '^(S\.M\.A\.R\.T\.|Drive): ' -and $_.Reading -match '^Drive Temperature' }))
+    }
 ) 'celsius' 0 $null 'green:0,orange:60,red:70'
 Add-DiskIoPanel -TimeFilter $TF -SystemDrive @($Profiles | ForEach-Object { if ($_.SystemDrive) { $_.SystemDrive } else { 'C:' } })
-StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining Life / Available Spare should be high; Failure/Warning must read OK.' @(
-    Q "SELECT last(""usage"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Remaining Life$|^Drive Available Spare$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Remaining Life$|^Drive Available Spare$' 'usage')
-    Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Failure$|^Drive Warning$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Failure$|^Drive Warning$' 'other')
-) 'percent' 'red:0,orange:10,green:20' 'lastNotNull' 'n/a' @(
-    (Ov 'byRegexp' '/Failure|Warning/' @{ 'unit' = 'none'; 'thresholds' = (Th 'green:0,red:0.5'); 'mappings' = $OKBAD_MAP })
-) 'value_and_name'
+if ($TRANSITION) {
+    # Two panels: a stat reduces all its values one way, and across both measurements the latest life is the last
+    # value while a failure flag set at any time in the range must show.
+    StatP 703 'SSD health (SMART)' 'Latest remaining life and available spare per drive (SMART); they should be high.' @(
+        TEach 'last' 'usage' $SMART '^Drive Remaining Life$|^Drive Available Spare$'
+    ) 'percent' 'red:0,orange:10,green:20' 'lastNotNull' 'n/a' @() 'value_and_name'
+    StatP 704 'SSD failure flags (SMART)' 'SMART failure and warning flags per drive, the worst in the range; they must read OK.' @(
+        TEach 'max' 'other' $SMART '^Drive Failure$|^Drive Warning$'
+    ) 'none' 'green:0,red:0.5' 'lastNotNull' 'n/a' @() 'value_and_name' $OKBAD_MAP
+} else {
+    StatP 703 'SSD health (SMART)' 'Latest SMART values per drive. Remaining Life / Available Spare should be high; Failure/Warning must read OK.' @(
+        Q "SELECT last(""usage"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Remaining Life$|^Drive Available Spare$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Remaining Life$|^Drive Available Spare$' 'usage')
+        Q "SELECT max(""other"") FROM ""hwinfo"" WHERE $TF AND $($SMART.Influx) AND ""readingName"" =~ /^Drive Failure$|^Drive Warning$/ GROUP BY ""sensorName"", ""readingName""" '$tag_readingName' (Has $SMART '^Drive Failure$|^Drive Warning$' 'other')
+    ) 'percent' 'red:0,orange:10,green:20' 'lastNotNull' 'n/a' @(
+        (Ov 'byRegexp' '/Failure|Warning/' @{ 'unit' = 'none'; 'thresholds' = (Th 'green:0,red:0.5'); 'mappings' = $OKBAD_MAP })
+    ) 'value_and_name'
+}
 
 # ======================================================================== 7b. NETWORK
 Add-NetworkPanel -TimeFilter $TF
@@ -449,6 +626,8 @@ Add-BenchmarkPanel -TimeFilter $TF -FrameCapture:$FrameCapture
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 # Legend and help: a collapsed row at the top (one line until opened).
 Add-HelpPanel
+$storage = @(@(701, 8, 7), @(702, 8, 7), @(703, 8, 7))
+if ($TRANSITION) { $storage = @(@(701, 8, 7), @(702, 8, 7), @(703, 4, 7), @(704, 4, 7)) }
 $layout = @(
     @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
@@ -463,7 +642,7 @@ $layout = @(
     @{ Title = 'CPU'; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 8, 8), @(604, 8, 8), @(605, 8, 8))) }
-    @{ Title = 'Storage'; Lines = @(, @(@(701, 8, 7), @(702, 8, 7), @(703, 8, 7))) }
+    @{ Title = 'Storage'; Lines = @(, $storage) }
     @{ Title = 'Other devices (found by HWiNFO)'; Lines = @(for ($i = 0; $i -lt $otherIds.Count; $i += 2) { , @($otherIds[$i..([Math]::Min($i + 1, $otherIds.Count - 1))] | ForEach-Object { , @($_, 12, 8) }) }) }
     @{ Title = 'Network - was it lag or the PC?'; Lines = @(@(@(1101, 18, 8), @(1104, 6, 8)), @(@(1102, 18, 6), @(1103, 6, 6))) }
     @{ Title = 'Windows Event Log & configuration changes'; Lines = @(@(, @(801, 24, 11)), @(, @(802, 24, 7))) }

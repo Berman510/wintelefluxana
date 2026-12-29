@@ -156,6 +156,8 @@ $mustHaveData = @(1001, 301, 401, 801, 802, 803, 5001, 5002, 5004, 5005, 5006, 5
 # gets 10 minutes of 1.x points, then 10 minutes of 2.0 points: the same constant in the 1.x unit (entry i: 10 + i),
 # written in the 2.0 unit. And a second 2.0 series under the same name (tag hwinfoReading), 1000 higher, which no
 # query may read. Every transition query must then read both halves, and only its readings' constants.
+# PresentMon is selected by process, not through the map: a game of its own gets 1.x and 2.0 points (and dwm.exe, the
+# map's own, stays out of the game panels). Error counters and pin spreads are differences: 0 for constant values.
 $transHost = 'IT-TRANSITION-PC'
 $transMapPath = Join-Path $repo 'examples\transition-map.json'
 $transDashPath = Join-Path $WorkDir 'transition-dashboard.json'
@@ -164,6 +166,10 @@ $transDash = Get-Content -LiteralPath $transDashPath -Raw -Encoding UTF8 | Conve
 $transPanels = @(@($transDash.panels) + @($transDash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object { $_.PSObject.Properties['transformations'] })
 $transEntries = @(((Get-Content -LiteralPath $transMapPath -Raw -Encoding UTF8) | ConvertFrom-Json).entries | Where-Object { [double]$_.factor -ne 0 })
 $transConst = @{}; for ($i = 0; $i -lt $transEntries.Count; $i++) { $transConst["$($transEntries[$i].field)|$($transEntries[$i].sensorName)|$($transEntries[$i].readingName)"] = 10.0 + $i }
+$transGame = 'itgame'
+# The game's readings (1.x name, 2.0 name, unit): the ones the dashboard's game panels read, each with a constant.
+$transGameReadings = @(@(Get-Content -LiteralPath $transMapPath -Raw -Encoding UTF8 | ConvertFrom-Json).entries | Where-Object { $_.sensorName -eq 'PresentMon [dwm.exe]' })
+$transGameConst = @{}; for ($i = 0; $i -lt $transGameReadings.Count; $i++) { $transGameConst[$transGameReadings[$i].reading] = 2000.0 + $i }
 Write-Host "Transition dashboard: $(@($transPanels | ForEach-Object { $_.targets }).Count) queries in $($transPanels.Count) panels, $($transEntries.Count) 1.x readings"
 function New-TransitionFixture([datetime]$End) {
     for ($i = 0; $i -lt $transEntries.Count; $i++) {
@@ -181,6 +187,18 @@ function New-TransitionFixture([datetime]$End) {
             }
         }
     }
+    for ($i = 0; $i -lt $transGameReadings.Count; $i++) {
+        $e = $transGameReadings[$i]; $c = 2000.0 + $i
+        $new = [ordered]@{ host = $transHost; component = 'other'; sensor = "other[presentmon_${transGame}_exe]"; reading = $e.reading; unit = $e.unit; source = 'hwinfo'; process = "$transGame.exe" }
+        for ($s = 0; $s -lt 60; $s++) {
+            $ts = $End.AddSeconds(-1200 + 20 * $s)
+            if ($s -lt 30) {
+                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = "PresentMon [$transGame.exe]"; readingName = $e.readingName }) -Fields @{ other = $c } -Timestamp $ts
+            } else {
+                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c } -Timestamp $ts
+            }
+        }
+    }
 }
 function Expand-TransitionQuery([string]$q) {
     # The dashboard variables, as the browser fills them in: the GPU dropdown's value is the index (the reference machine's "dGPU [#0]").
@@ -193,6 +211,12 @@ function Get-TransitionConstant([string]$query) {
         if (-not $transConst.ContainsKey($k)) { throw "query reads a 1.x reading not in the map: $k" }
         $transConst[$k]
     }
+}
+function Test-GameQuery([string]$query) { $query -match '"process"' }
+function Get-TransitionWanted([string]$query) {
+    # The values a transition query may answer: its readings' constants, or 0 for a difference of constants.
+    if ($query -match 'non_negative_difference|AS "spread"') { return 0.0 }
+    Get-TransitionConstant $query
 }
 function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
 
@@ -531,7 +555,26 @@ foreach ($v in $Versions) {
         foreach ($p in $transPanels) {
             foreach ($t in $p.targets) {
                 if ($t.query -notmatch '"wtf_sensor"') { continue }
-                $n++; $want = @(Get-TransitionConstant $t.query)
+                $n++
+                if (Test-GameQuery $t.query) {
+                    # 2.0 PresentMon: the game only (not dwm.exe), each mean the constant of its reading.
+                    $r = Invoke-WtfQuery -Connection $conn -Query ((Expand-TransitionQuery $t.query).Replace('$timeFilter', $tf).Replace('$__interval', '30s'))
+                    $series = @(if ($r.PSObject.Properties['series']) { $r.series })
+                    # The game is in the 1.x column of a table query, and in the process tag of a graph's.
+                    $games = @($series | ForEach-Object { $s = $_; $at = [array]::IndexOf(@($s.columns), 'sensorName')
+                            if ($at -ge 0) { $s.values | ForEach-Object { $_[$at] } } else { $s.tags.process } } | Select-Object -Unique)
+                    if (($games -join ',') -ne "$transGame.exe") { $bad += "panel $($p.id) $($t.refId): games $($games -join ',')"; continue }
+                    $reading = [regex]::Match($t.query, '"reading" = ''([a-z0-9_]+)''').Groups[1].Value
+                    foreach ($s in $series) {
+                        $col = @($s.columns | Where-Object { $_ -in 'mean', 'max', 'fps', 'FPS avg', '1% low FPS' })[0]
+                        if (-not $col) { continue }      # the samples-only query
+                        $at = [array]::IndexOf(@($s.columns), $col)
+                        $off = @($s.values | ForEach-Object { $_[$at] } | Where-Object { $null -ne $_ -and -not (Test-Near ([double]$_) $transGameConst[$reading]) })
+                        if ($off.Count) { $bad += "panel $($p.id) $($t.refId) ${reading}: $($off[0]), expected $($transGameConst[$reading])" }
+                    }
+                    continue
+                }
+                $want = @(Get-TransitionWanted $t.query)
                 $r = Invoke-WtfQuery -Connection $conn -Query ((Expand-TransitionQuery $t.query).Replace('$timeFilter', $tf).Replace('$__interval', '30s'))
                 $series = @(if ($r.PSObject.Properties['series']) { $r.series })
                 $names = @($series | ForEach-Object { $_.name } | Sort-Object)
@@ -590,6 +633,48 @@ foreach ($v in $Versions) {
         }
         Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 5) -join ' | '))
         "$n queries, $checked of them on wtf_sensor, every value from the readings its panel names"
+    }
+    $null = Test-Step "InfluxDB $v.x: incident report and benchmark telemetry read 2.0 data (HWiNFO and LibreHardwareMonitor)" -If $sensorDbUp -Body {
+        $c20 = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $sensorDb }
+        if ($org) { $c20.Organization = $org }
+        if ($sec) { $c20.Token = $sec }
+        $said = @()
+        foreach ($pc in $sensorPcs | Where-Object { $_.Host -in 'IT-HWINFO-PC', 'IT-LHM-PC' }) {
+            $lhm = $pc.Host -eq 'IT-LHM-PC'
+            $out = Join-Path $WorkDir "incident20-$v-$($pc.Host)"
+            & (Join-Path $repo 'src\scripts\Get-IncidentReport.ps1') -Start $script:end20.AddMinutes(-8) -End $script:end20 -HostName $pc.Host -OutDir $out `
+                -IntervalSeconds 10 @c20 6>$null | Out-Null
+            $j = Get-ChildItem $out -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert (-not @($j.queriesFailed).Count) "$($pc.Host): queries failed: $($j.queriesFailed -join ', ')"
+            Assert ($j.coveragePct -ge 90) "$($pc.Host): coverage $($j.coveragePct)%"
+            Assert ($null -ne $j.metrics.gpu_temp_max_c -and $null -ne $j.metrics.cpu_temp_max_c) "$($pc.Host): no GPU or CPU temperature"
+            Assert ([bool](@($j.notes) -match 'LibreHardwareMonitor') -eq $lhm) "$($pc.Host): notes: $($j.notes -join ' ')"
+            Assert (($null -ne $j.metrics.sampled_fps_avg) -ne $lhm) "$($pc.Host): sampled FPS $($j.metrics.sampled_fps_avg)"
+            $t = Get-BenchmarkTelemetry -Connection $script:conn20 -HostName $pc.Host -Start $script:end20.AddMinutes(-8) -End $script:end20 -SensorIntervalSec 10 -Gpu 0 `
+                -ExcludePattern ((Get-DefaultPresentMonExclude) -join '|')
+            Assert (-not $t.Contains('telemetry_failed')) "$($pc.Host): queries failed: $($t['telemetry_failed'])"
+            foreach ($k in 'gpu_temp_max_c', 'cpu_temp_max_c', 'samples', 'coverage_pct') { Assert ($t.Contains($k)) "$($pc.Host): missing $k (got: $($t.Keys -join ', '))" }
+            Assert ($t['coverage_pct'] -ge 95) "$($pc.Host): coverage $($t['coverage_pct'])%"
+            Assert ($t.Contains('sampled_fps_note') -eq $lhm -and $t.Contains('sampled_fps_avg') -ne $lhm) "$($pc.Host): $($t['sampled_fps_note']) $($t['sampled_fps_avg'])"
+            $said += "$($pc.Host): $($j.coveragePct)% coverage, $($t.Count) benchmark values"
+        }
+        $said -join '; '
+    }
+    $null = Test-Step "InfluxDB $v.x: the export's CSVs of 2.0 data, with a tag called name" -If $sensorDbUp -Body {
+        # The export itself needs administrator rights (the step below); each measurement's CSV does not.
+        $plan = Get-DiagnosticsPlan -Start $script:end20.AddMinutes(-9) -End $script:end20
+        $raw = Join-Path $WorkDir "csv20-$v-raw"; $met = Join-Path $WorkDir "csv20-$v"; foreach ($d in $raw, $met) { [void][IO.Directory]::CreateDirectory($d) }
+        $said = foreach ($name in 'wtf_sensor', 'wtf_collector_health', 'diskio') {
+            $m = Export-DiagnosticsMeasurement -Connection $script:conn20 -Measurement $name -HostName 'IT-HWINFO-PC' -Plan $plan -RawDir $raw -OutDir $met
+            Assert ($m.status -eq 'ok' -and $m.rows -gt 0) "${name}: $($m.status), $($m.rows) rows ($($m.detail))"
+            "$name $($m.rows) rows"
+        }
+        $csv = [IO.File]::ReadAllText((Join-Path $met 'wtf_sensor.csv'))
+        Assert ($csv -match 'gpu_temperature' -and $csv -match 'synthetic-game\.exe' -and $csv -notmatch 'IT-HWINFO-PC') 'wtf_sensor.csv: no readings, no game, or the host name'
+        # The CSV's first column is the measurement name, also headed "name": the tag of that name is the drive.
+        $drives = @(Import-Csv -LiteralPath (Join-Path $met 'diskio.csv') | ForEach-Object { $_.name } | Select-Object -Unique)
+        Assert (($drives -join ',') -ceq 'C:') "diskio.csv: names [$($drives -join ', ')]"
+        $said -join ', '
     }
     $null = Test-Step "InfluxDB $v.x: telemetry coverage panel is exact (partial minutes, gaps, interval)" {
         # A host with one sample every 10 s (the dashboard's collection interval) over 20 min, except a 5-minute gap.
@@ -756,8 +841,29 @@ foreach ($v in $Versions) {
                     Assert ($all -match [regex]::Escape($hostName)) "${tag}: no host column in a full export"
                 }
             }
+            # A 2.0 PC (its own database): the sensor values and the collector's health, shareable.
+            if ($sensorDbUp) {
+                $c20 = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $sensorDb }
+                if ($org) { $c20.Organization = $org }
+                if ($sec) { $c20.Token = $sec }
+                $out = Join-Path $WorkDir "export$v-20"
+                $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $script:end20.AddMinutes(-9) -End $script:end20 -HostName 'IT-HWINFO-PC' -OutDir $out `
+                    -Privacy Shareable -DataRoot $diagRoot @c20 6>$null 3>$null
+                $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
+                Assert (-not @($r.Failed).Count -and -not $r.ReportFailed) "2.0: failed $(@($r.Failed) -join ', '); report: $($r.ReportFailed)"
+                $x = Join-Path $out 'unzipped'; Expand-Archive -LiteralPath $r.Copy -DestinationPath $x
+                $mf = Get-Content (Join-Path $x 'manifest.json') -Raw | ConvertFrom-Json
+                foreach ($name in 'wtf_sensor', 'wtf_collector_health') {
+                    $mm = @($mf.measurements | Where-Object name -eq $name)[0]
+                    Assert ($mm.status -eq 'ok' -and $mm.rows -gt 0) "2.0: $name $($mm.status), $($mm.rows) rows"
+                }
+                $csv = [IO.File]::ReadAllText((Join-Path $x 'metrics\wtf_sensor.csv'))
+                Assert ($csv -match 'gpu_temperature' -and $csv -match 'synthetic-game\.exe') '2.0: no GPU temperature or no game in wtf_sensor.csv'
+                $all = (Get-ChildItem $x -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+                Assert ($all -notmatch 'IT-HWINFO-PC') '2.0: not shareable (host name)'
+            }
             # Limits: cut short, said so, and the time it reaches.
-            $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-10) -End $end -HostName $hostName -RowLimit 100 -DataRoot $diagRoot @common 6>$null 3>$null
+            $r = &(Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-10) -End $end -HostName $hostName -RowLimit 100 -DataRoot $diagRoot @common 6>$null 3>$null
             $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
             $hw = @($r.Measurements | Where-Object name -eq 'hwinfo')[0]
             Assert ($hw.status -eq 'truncated' -and $hw.rows -eq 100 -and $hw.rowLimitReached -and $hw.lastTime) "row limit: hwinfo $($hw.status), $($hw.rows) rows"
@@ -947,8 +1053,8 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             & $node (Join-Path $gdata 'transform.cjs') $in $out
             Assert ($LASTEXITCODE -eq 0) "panel $($p.id): transform.cjs exited $LASTEXITCODE"
             $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
-            foreach ($t in @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' })) {
-                $n++; $want = @(Get-TransitionConstant $t.query)
+            foreach ($t in @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' -and -not (Test-GameQuery $_.query) })) {
+                $n++; $want = @(Get-TransitionWanted $t.query)
                 $lines = @($frames | ForEach-Object { $f = $_; @($f.fields | Where-Object { $_.type -eq 'number' -and $_.name -ceq "$($t.alias)" }) | ForEach-Object { [pscustomobject]@{ Frame = $f; Field = $_ } } })
                 if ($lines.Count -ne 1) { $bad += "panel $($p.id) $($t.refId) '$($t.alias)': $($lines.Count) lines"; continue }
                 $time = @($lines[0].Frame.fields | Where-Object type -eq 'time')[0].values
@@ -963,8 +1069,32 @@ if ($Grafana -and $conns.ContainsKey('1')) {
                 } elseif ($at.Count -lt 1) { $bad += "panel $($p.id) '$($t.alias)': no value" }
             }
         }
+        # The game panels: one game across the upgrade, named the same from both (a stat's one value, a graph's two lines).
+        foreach ($p in $transPanels | Where-Object { @($_.targets | Where-Object { Test-GameQuery $_.query }).Count }) {
+            $qs = @(foreach ($t in $p.targets) { @{ refId = $t.refId; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = (Expand-TransitionQuery $t.query); rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
+            $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ from = $from; to = $to; queries = $qs } | ConvertTo-Json -Depth 10 -Compress)))
+            $in = Join-Path $WorkDir "game-$($p.id).json"; $out = Join-Path $WorkDir "game-$($p.id)-out.json"
+            [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($p.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
+            & $node (Join-Path $gdata 'transform.cjs') $in $out
+            Assert ($LASTEXITCODE -eq 0) "panel $($p.id): transform.cjs exited $LASTEXITCODE"
+            $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
+            $names = @($frames | ForEach-Object { $_.fields } | Where-Object type -eq 'number' | ForEach-Object name)
+            $rows = @($frames | ForEach-Object { $_.fields } | Where-Object name -eq 'sensorName' | ForEach-Object { $_.values } | Sort-Object)
+            if ($p.id -in 101, 102) {
+                # The game played longest, one row (Grafana's app then names the value by it, rowsToFields): the 2.0
+                # half here, played ten times as long as the 1.x one.
+                if (($rows -join ',') -cne "$transGame.exe") { $bad += "panel $($p.id): games [$($rows -join ', ')]" }
+            } elseif ($p.id -eq 204) {
+                # The table: one row for the game's 1.x data and one for its 2.0 data, in one Game column.
+                if (($rows -join ',') -cne "$transGame.exe,PresentMon [$transGame.exe]") { $bad += "panel 204: games [$($rows -join ', ')]" }
+            } else {
+                $line = "PresentMon [$transGame.exe] $(if ($p.id -eq 201) { 'Framerate Presented (avg)' } elseif ($p.id -eq 202) { 'Frame Time Presented (avg)' } else { 'CPU Busy (avg)' })"
+                $count = @($names | Where-Object { $_ -ceq $line }).Count
+                if ($count -ne 2) { $bad += "panel $($p.id): $count lines named '$line' (1.x and 2.0), got [$(@($names | Select-Object -First 4) -join ', ')]" }
+            }
+        }
         Assert (-not $bad.Count) ("$($bad.Count) of ${n}: " + (($bad | Select-Object -First 5) -join ' | '))
-        "$n queries in $($transPanels.Count) panels: one line each, 1.x and 2.0 halves joined"
+        "$n queries in $($transPanels.Count) panels: one line each, 1.x and 2.0 halves joined; the game panels name one game"
     }
     $null = Test-Step 'Grafana: the 2.0 dashboards import, and every query returns its own readings through Grafana' -If ([bool]$gImported) -Body {
         $ds20 = 'wtf-it-influx20'

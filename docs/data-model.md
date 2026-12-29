@@ -306,14 +306,27 @@ so a time range across the upgrade has no gap.
   own transformation code (`@grafana/data` at the shipped Grafana version, `tests/grafana-data`)
   then applies each panel's transformations to Grafana's answer: one line per query, unbroken
   across the upgrade.
+- **The queries written by hand** read both too:
+  - **Share of time throttled or limited:** one line per limiter over both measurements (one
+    InfluxQL value cannot span two), and the panel takes the mean of its intervals. So the share is
+    of the time with data, and 1.x and 2.0 data count by time, not by number of samples.
+  - **Differences** (PCIe error counters, the spread between a WireView's pins) are worked out in
+    each measurement on its own and then joined.
+  - **Game FPS** is not mapped row by row: a new game has no row. 2.0 games are selected by
+    component, reading, unit and `process`, and named as 1.x names them
+    (`PresentMon [<process>]`), so a graph draws a game's two lines in one colour. The tables list a
+    game once for its 1.x data and once for its 2.0 data; a game's one-value panels pick the one
+    played longest. With LibreHardwareMonitor there is no game FPS after the upgrade.
+  - **SMART failure flags** have a panel of their own, so that a flag set at any time in the range
+    shows while remaining life shows the latest value.
+  - **Freshness and gaps** read the collector's `wtf_collector_health`.
 
-So far the sensor queries built from the 1.x profile read both measurements (93 queries on the
-reference machine). The hand-written queries (throttling shares, PresentMon, drive health, the
-case display, benchmarks) still read only `hwinfo`; they follow. The All PCs overview and the
-[alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and `wtf_collector_health` next to `hwinfo`,
-for every PC on the server. A transition dashboard
-reads the PC's 1.x names, so it is a bridge: once a PC has no 1.x data left in the range anyone
-looks at, it should get a 2.0 dashboard without the 1.x subqueries, before its 1.x retention runs out.
+Benchmark results, incident reports and the diagnostics export read both measurements as well. The
+All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and
+`wtf_collector_health` next to `hwinfo`, for every PC on the server. The case display of an upgraded
+PC is the 2.0 one, made from its 2.0 profile. A transition dashboard reads the PC's 1.x names, so it
+is a bridge: once a PC has no 1.x data left in the range anyone looks at, it should get a 2.0
+dashboard without the 1.x subqueries, before its 1.x retention runs out.
 
 ## Changing the schema
 

@@ -145,8 +145,9 @@ function Get-TransitionSubquery($row, [string]$field, $sel) {
         ('"reading" = ' + (ConvertTo-InfluxText $row.reading)), ('"unit" = ' + (ConvertTo-InfluxText $row.unit)))
     $keys = @(if ($row.tags) { $row.tags.PSObject.Properties.Name | Sort-Object })
     foreach ($k in $keys) { $w += ('"' + $k + '" = ' + (ConvertTo-InfluxText $row.tags.$k)) }
-    # The GPU picked in the dropdown (in transition mode its value is the GPU's index, the n of 1.x "GPU [#n]").
-    if ($keys -contains 'gpuIndex') { $w += '"gpuIndex" = ''${gpu}''' }
+    # The GPU picked in the dropdown (in transition mode its value is the GPU's index, the n of 1.x "GPU [#n]"), for
+    # a selector that follows the dropdown: a panel of every GPU's readings (fans) keeps them all, as in 1.x.
+    if ($keys -contains 'gpuIndex' -and $sel.Influx.Contains('${gpu')) { $w += '"gpuIndex" = ''${gpu}''' }
     # A second reading HWiNFO lists under the same name has its own series (tag hwinfoReading).
     $w += '"hwinfoReading" = '''''
     '(SELECT ' + $v + ' AS "v" FROM "wtf_sensor" WHERE ' + $tf + ' AND ' + ($w -join ' AND ') + ')'
@@ -384,5 +385,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable
