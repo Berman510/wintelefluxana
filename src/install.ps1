@@ -996,7 +996,9 @@ try {
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
-                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec)
+                # 2.0: whose readings, and which kinds this PC gives none of, by fixed names (Get-SensorGap); the profile itself is administrators-only.
+                sensorSource = "$SensorSource"; missingReadings = @(if ($SensorSource) { Get-SensorGap -SensorProfile $sensorProfile }) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue

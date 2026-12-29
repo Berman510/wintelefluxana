@@ -182,6 +182,16 @@ function Get-SensorGap {
     }
 }
 
+function Update-TrayMissingReading {
+    <# After a new scan: the kinds of readings it has no value for, in the tray's public settings (tray.json). Nothing else in it changes. #>
+    param([Parameter(Mandatory)][string]$TrayDir, [Parameter(Mandatory)]$SensorProfile)
+    $file = Join-Path $TrayDir 'tray.json'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    $j = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $j | Add-Member -NotePropertyName missingReadings -NotePropertyValue ([string[]]@(Get-SensorGap -SensorProfile $SensorProfile)) -Force
+    Write-PublicReadFile -Path $file -Content ($j | ConvertTo-Json)
+}
+
 function Get-SensorSourceNote {
     <#
     What the chosen sensor source means for this PC, said before anything is changed. HWiNFO is the default and the
@@ -305,4 +315,4 @@ function Get-CollectorDeliveryProblem {
 }
 
 Export-ModuleMember -Function Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
-    Test-PawnIOInstalled, Get-SensorGap, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem
+    Test-PawnIOInstalled, Get-SensorGap, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem

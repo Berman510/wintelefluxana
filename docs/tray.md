@@ -54,6 +54,18 @@ A grey pause badge means collection is paused on purpose (below). The blue arrow
 yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
 
+**With the 2.0 collector** the second line follows the collector's own report. It is called **HWiNFO**, or **Sensors** on a
+PC that uses LibreHardwareMonitor instead. It turns amber when:
+
+- two gathers in a row gave no readings: HWiNFO is closed (or the Free version's 12 hours are over), LibreHardwareMonitor
+  could not read the sensors, or no sensors were found;
+- readings were read but could not be stored, or came with errors;
+- the collector stopped reporting while Telegraf goes on.
+
+**Not measured: ...** appears below the three lines when the last hardware scan found no value for some kinds of
+readings, such as CPU temperatures, with the reason: for example that the PawnIO driver is not installed. Choose it for the
+full list and what to do. It does not change the icon: a PC can be healthy without them.
+
 **A game under the wrong name.** HWiNFO can record a game's frames under another program's name (seen with 8.70: hours of
 a game under `powershell.exe`). The **Gaming** panels leave desktop programs out, so they are empty although everything
 seems to work. Once a minute the tray compares the program HWiNFO names with the one in front: when that one keeps the GPU
@@ -270,6 +282,11 @@ plus one older file. Only those counters and the names of the Telegraf plugins a
 host name, database name, address, credential or sensor value (an allow-list in the config, tested
 against the real Telegraf binary). The tray reads the end of that file every 15 seconds; it never
 reads `telegraf.conf` or any credential, and it never queries InfluxDB or Grafana itself.
+
+With the 2.0 collector the file also has the collector's health line (`wtf_collector_health`): which source it reads, how many
+readings it read and wrote, its errors, how long it took, and one word for the outcome. The kinds of readings the PC does not
+give are in `tray.json` (`sensorSource` and `missingReadings`), written by the installer and by **Rescan hardware...**: names
+from a fixed list, no values and no device names. Whether PawnIO is installed is looked up in Windows' list of installed apps.
 
 The dashboard's **Dropped metrics**, **Write errors** and throughput panels, and the
 telemetry-dropped alert, count only the InfluxDB output, so this extra output does not change them.

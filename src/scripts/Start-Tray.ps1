@@ -141,6 +141,8 @@ $miTitle.Font = New-Object Drawing.Font($miTitle.Font, [Drawing.FontStyle]::Bold
 $miCollector = Add-Item 'Collector: checking...' -Disabled
 $miHwinfo = Add-Item 'HWiNFO: checking...' -Disabled
 $miInflux = Add-Item 'InfluxDB: checking...' -Disabled
+$miGap = Add-Item 'Not measured' { if ($script:gap) { Show-Message $script:gap.Detail } }      # 2.0 collector: kinds of readings this PC gives none of
+$miGap.Visible = $false
 $miFinish = Add-Item 'Finish the update...' { Open-PackageSetup }      # shown when the installed package is newer than the collector
 $miFinish.Visible = $false
 Add-Separator
@@ -199,7 +201,7 @@ function Test-Quiet {
 # Once a minute, in the background: does HWiNFO record the game in front under its own name (Update-TrayFrameState)?
 $script:frame = $null; $script:frameShell = $null; $script:frameJob = $null; $script:frameSaid = $null
 function Start-FrameCheck {
-    if ($script:frameJob) { return }
+    if ($script:frameJob -or ($script:settings -and $script:settings.SensorSource -eq 'lhm')) { return }      # no HWiNFO: no frame rates to misname
     $id = [uint32]0; [void][Wtf.TrayNative]::GetWindowThreadProcessId([Wtf.TrayNative]::GetForegroundWindow(), [ref]$id)
     if (-not $script:frameShell) { $script:frameShell = [powershell]::Create() }      # one for all checks: the reader is compiled once
     $script:frameShell.Commands.Clear(); $script:frameShell.Streams.Error.Clear()
@@ -215,7 +217,7 @@ function Complete-FrameCheck {
     $running = -not ($script:frame -and $script:frame.Pid) -or [bool](Get-Process -Id $script:frame.Pid -ErrorAction SilentlyContinue | Where-Object ProcessName -eq $script:frame.Game)
     $script:frame = Update-TrayFrameState -State $script:frame -Fact $fact -Running $running
 }
-$script:busy = $false; $script:lastOverall = $null
+$script:busy = $false; $script:lastOverall = $null; $script:gap = $null
 function Update-Health {
     if ($script:busy) { return }                     # never overlapping
     $script:busy = $true
@@ -228,13 +230,15 @@ function Update-Health {
         $svcState = if ($svc) { "$($svc.Status)" } else { 'Missing' }
         $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes 20000 } else { @{ Records = @(); Exists = $false } }
         $pause = if ($script:settings.StatusFile) { Read-TrayCollectionState -Path (Join-Path (Split-Path -Parent $script:settings.StatusFile) 'collection.json') } else { $null }
-        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' })
+        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' }) -SensorSource $script:settings.SensorSource
+        $script:gap = if ($script:settings.MissingReadings.Count) { Get-TraySensorGap -Settings $script:settings }
+        $miGap.Visible = [bool]$script:gap; if ($script:gap) { $miGap.Text = "$($script:gap.Text)..." }
         $script:paused = $h.Overall -eq 'Paused'
         if (-not $script:collectionProc) {
             $miPause.Text = if ($script:paused) { 'Resume collection...' } else { 'Pause collection...' }
             $miPause.Enabled = $svcState -ne 'Missing'
         }
-        foreach ($p in @(@($miCollector, 'Collector', $h.Collector), @($miHwinfo, 'HWiNFO', $h.HWiNFO), @($miInflux, 'InfluxDB', $h.InfluxDB))) {
+        foreach ($p in @(@($miCollector, 'Collector', $h.Collector), @($miHwinfo, $h.SensorName, $h.HWiNFO), @($miInflux, 'InfluxDB', $h.InfluxDB))) {
             $t = "$($p[1]): $($p[2].State.ToLower()) - $($p[2].Detail)"
             $p[0].Text = if ($t.Length -gt 110) { $t.Substring(0, 107) + '...' } else { $t }
             $p[0].Image = $dots[$p[2].State]
@@ -244,7 +248,7 @@ function Update-Health {
         else {
             $line = { param($n, $x) $l = "${n}: $($x.State.ToLower())"; if ($x.State -ne 'Healthy') { $l += " - $($x.Detail)" }; if ($l.Length -gt 36) { $l.Substring(0, 35) + '...' } else { $l } }
             $head = if ($script:bench -and $script:bench.Running -and -not $script:bench.Interrupted) { "wintelefluxana: benchmark running" } else { 'wintelefluxana' }
-            Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
+            Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line $h.SensorName $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
         }
         $bad = 'Degraded', 'Stale', 'Unavailable'
         $frame = if ($script:frame -and $script:frame.Problem) { $script:frame } else { $null }
