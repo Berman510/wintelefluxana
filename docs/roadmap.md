@@ -313,9 +313,8 @@ weekly Security workflow.
    release is pinned or signed, `-AllowUntrustedCollector` installs development builds
    ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
    ([signing](development.md#signing-the-20-collector)) signs a single-file build in CI, by hand and
-   with the owner's approval; its first real run is still to come. Remaining in this phase: that run,
-   the tray's collector health and the wizard's source
-   choice.
+   with the owner's approval; its first real run is still to come. Remaining in this phase: that run
+   and the tray's collector health. The setup wizard asks for the source when the collector is installed or given.
    The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
    (`SensorProfile.psm1`), and the Telegraf config and the dashboards are generated from it. The installer
    does this (2026-12-28): with `-SensorSource` it scans the PC with the checked collector, so `lhm` needs no
