@@ -337,10 +337,13 @@ weekly Security workflow.
    Signing uses Azure Artifact Signing (account and certificate profile set up 2026-12-14; a test
    signature verified the same day), the same signature the phase 3 collector gets, so Windows shows
    a verified publisher (a new download can still get a SmartScreen warning until it has a reputation).
+   The installer installs, upgrades, rolls back and removes the compiled app, and the release and MSI can carry it
+   and the collector (2026-12-28, [the 2.0 packages](development.md#the-20-packages)); the install steps are in the CI
+   lifecycle run, not yet tried on a real PC. Remaining: signing the app, and passing both signed packages to the release.
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
-   PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM; installation and security guides;
+   PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM (done 2026-12-28); installation and security guides;
    fixtures from LHM dumps of several machines; integration and lifecycle tests with the new collector.
 
 8. **Linux (2.x, after the Windows release; added 2026-12-10).** The source-neutral data model

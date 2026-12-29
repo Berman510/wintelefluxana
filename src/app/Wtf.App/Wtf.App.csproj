@@ -17,4 +17,6 @@
     <ProjectReference Include="..\Wtf.Wizard\Wtf.Wizard.csproj" />
   </ItemGroup>
 
+  <Import Project="..\ThirdPartyNotices.targets" />
+
 </Project>

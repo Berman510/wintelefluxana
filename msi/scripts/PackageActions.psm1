@@ -13,11 +13,15 @@ function Test-WtfSetupSession {
 
 function Get-WtfSetupLaunch {
     <#
-    How the setup wizard is started from the package's folder: Windows PowerShell by its full path, elevated, through
-    Invoke-TrayAction.ps1 as the tray does, so the window closes when it worked and stays when there is something to read.
+    How setup is started from the package's folder. With the app (2.0): app\wintelefluxana.exe setup, which asks for
+    administrator rights itself, so it is started as this user. Without it, the setup wizard of 1.x: Windows PowerShell by
+    its full path, elevated, through Invoke-TrayAction.ps1 as the tray does, so the window closes when it worked and stays
+    when there is something to read.
     #>
     param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$SystemDirectory)
     $root = $Folder.TrimEnd('\')
+    $app = "$root\app\wintelefluxana.exe"
+    if ([IO.File]::Exists($app)) { return @{ FilePath = $app; WorkingDirectory = $SystemDirectory; ArgumentList = @('setup') } }
     @{
         FilePath         = "$SystemDirectory\WindowsPowerShell\v1.0\powershell.exe"
         WorkingDirectory = $SystemDirectory          # not the package's folder: an open window must not keep it from being removed

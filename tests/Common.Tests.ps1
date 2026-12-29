@@ -1469,6 +1469,9 @@ Describe 'The setup folder as the signed-in user sees it' {
         $allow.Count | Should -BeGreaterThan 5
         $top = @(git -C $script:Repo ls-files | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count } |
             ForEach-Object { ($_ -replace '^src/', '' -replace '^\.github/', '').Split('/')[0] }) + 'VERSION' | Sort-Object -Unique
+        # The compiled packages are not tracked files: Build-Release.ps1 adds them with -AppDir and -CollectorDir.
+        foreach ($p in 'AppDir', 'CollectorDir') { @($build.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Contain $p }
+        $top = @($top) + @('app', 'collector' | ForEach-Object { (Get-ProgramKind -Kind $_).Folder }) | Sort-Object -Unique
         $list = & (Get-Module Wtf.Common) { $script:PackageEntries }
         ($list | Sort-Object) -join ' ' | Should -Be ($top -join ' ')
     }
@@ -1486,6 +1489,17 @@ Describe 'Setup folder for the tray' {
         [void][IO.Directory]::CreateDirectory((Join-Path $src '.git'))
     }
     AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $root), $src -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'copies the compiled packages of the setup folder, and not the source code a checkout keeps in app' {
+        [void][IO.Directory]::CreateDirectory("$src\app\Wtf.App\obj"); [IO.File]::WriteAllText("$src\app\Wtf.App\Program.cs", 'code')
+        $null = New-TestCollectorPackage -Dir "$src\collector"
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        Test-Path (Join-Path $s.Directory 'app') | Should -BeFalse
+        Test-CollectorPackage -Path (Join-Path $s.Directory 'collector') | Should -BeNullOrEmpty
+        Remove-Item -LiteralPath "$src\app" -Recurse
+        $null = New-TestCollectorPackage -Dir "$src\app" -Kind app
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        Test-CollectorPackage -Path (Join-Path $s.Directory 'app') -Kind app | Should -BeNullOrEmpty
+    }
     It 'run from the setup folder itself: nothing changes' {
         $d = Join-Path $root 'setup'; [void][IO.Directory]::CreateDirectory($d)
         $s = Update-SetupFolder -Source $d -InstallRoot $root

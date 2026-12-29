@@ -458,6 +458,35 @@ Describe 'Release build is reproducible' {
     }
 }
 
+Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Wtf.Common.psm1') -Force
+        $script:buildRelease = Join-Path $PSScriptRoot '..\tools\Build-Release.ps1'
+        $script:packs = @{ app = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'a') -Kind app); collector = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'c')) }      # both say 1.13.0
+    }
+    It 'carries both where install.ps1 finds them, intact, with the notices, and names what is inside in the SBOM' {
+        $o = Join-Path $TestDrive 'with'
+        $said = & $buildRelease -Version 1.13.0 -OutDir $o -AppDir $packs.app -CollectorDir $packs.collector 3>&1 6>$null | Out-String -Width 4000
+        $said | Should -Match 'only with -AllowUntrustedApp'; $said | Should -Match 'only with -AllowUntrustedCollector'
+        $x = Join-Path $TestDrive 'x'; Expand-Archive -LiteralPath (Join-Path $o 'wintelefluxana-1.13.0.zip') -DestinationPath $x
+        foreach ($k in 'app', 'collector') {
+            Test-CollectorPackage -Path "$x\wintelefluxana\$k" -Kind $k | Should -BeNullOrEmpty
+            Get-TestManifestSha256 "$x\wintelefluxana\$k" $k | Should -Be (Get-TestManifestSha256 $packs[$k] $k)
+        }
+        "$x\wintelefluxana\THIRD-PARTY-NOTICES.txt" | Should -Exist
+        "$x\wintelefluxana\licenses\MPL-2.0.txt" | Should -Exist
+        $bom = [IO.File]::ReadAllText((Join-Path $o 'wintelefluxana-1.13.0.sbom.cdx.json')) | ConvertFrom-Json
+        foreach ($n in 'wtf-app', 'wtf-collector', 'LibreHardwareMonitorLib') { @($bom.components | Where-Object name -eq $n).Count | Should -Be 1 -Because $n }
+        @($bom.components | Where-Object name -eq 'wtf-app')[0].hashes[0].content | Should -Be (Get-FileHash -LiteralPath "$($packs.app)\wintelefluxana.exe").Hash.ToLower()
+    }
+    It 'takes neither another version nor a changed package' {
+        { & $buildRelease -Version 1.14.0 -OutDir (Join-Path $TestDrive 'v') -AppDir $packs.app 3>$null 6>$null } | Should -Throw '*Not adding the app*it is version 1.13.0, and the release is 1.14.0*'
+        $bad = New-TestCollectorPackage -Dir (Join-Path $TestDrive 'bad'); [IO.File]::WriteAllText("$bad\Wtf.Collector.exe", 'exe xx')
+        { & $buildRelease -Version 1.13.0 -OutDir (Join-Path $TestDrive 'v') -CollectorDir $bad 3>$null 6>$null } | Should -Throw '*Not adding the collector*does not match its SHA-256*'
+    }
+}
+
 Describe 'Release SBOM (CycloneDX 1.5)' {
     BeforeAll {
         $o = Join-Path $TestDrive 'sbom'

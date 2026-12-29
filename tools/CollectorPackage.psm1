@@ -1,7 +1,49 @@
-# The 2.0 collector package: what tools/Build-Collector.ps1 (build) and tools/Complete-SignedCollector.ps1
-# (after signing) share, and the checks on a signed single-file build. Reads files; signs nothing.
-# Whether a package may be installed is decided by Confirm-CollectorPackage (src/scripts/Wtf.Common.psm1).
+# The 2.0 program packages, collector and app (-Kind): what tools/Build-Collector.ps1, tools/Build-App.ps1 (build)
+# and tools/Complete-SignedCollector.ps1 (after signing) share, and the checks on a signed single-file build. Reads
+# files; signs nothing. Whether a package may be installed is decided by Confirm-CollectorPackage, and what each kind
+# is called by Get-ProgramKind (both src/scripts/Wtf.Common.psm1).
 Set-StrictMode -Version 2
+$script:Src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+Import-Module (Join-Path $script:Src 'scripts\Wtf.Common.psm1')
+
+function Get-BuildSource {
+    <# What a package built from this checkout is called: Version (src\VERSION) and Commit ('unknown' without git). #>
+    $version = [IO.File]::ReadAllText((Join-Path $script:Src 'VERSION')).Trim()
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "src\VERSION must be semver MAJOR.MINOR.PATCH, got '$version'" }
+    $commit = 'unknown'
+    try {
+        $gitCommit = (& git -C $script:Src rev-parse --short HEAD 2>$null | Select-Object -First 1)
+        if ($gitCommit) { $commit = "$gitCommit".Trim() }
+    } catch {
+        # No git (an export, not a checkout): the package still builds; its commit stays unknown.
+        Write-Verbose "git is unavailable ($($_.Exception.Message)); the package builds with commit 'unknown'."
+    }
+    [pscustomobject]@{ Version = $version; Commit = $commit }
+}
+
+function Get-SingleFileOption {
+    <# The publish options of a single-file package. Each is .NET's default today; said here because signed trust and
+    the unmodified libraries rest on them: nothing is trimmed, precompiled, compressed or unpacked to a folder. #>
+    '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=false', '-p:IncludeAllContentForSelfExtract=false'
+    '-p:EnableCompressionInSingleFile=false', '-p:PublishTrimmed=false', '-p:PublishReadyToRun=false', '-p:DebugType=embedded'
+}
+
+function Get-PublishedPackageProblem {
+    <#
+    Whether a publish left a package that may be made ($null when it may): its executable and the licences of what it
+    contains; and, for a single file, no other program or configuration file next to the executable.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][ValidateSet('collector', 'app')][string]$Kind, [switch]$SingleFile)
+    $k = Get-ProgramKind -Kind $Kind
+    if (-not (Test-Path -LiteralPath (Join-Path $Package $k.Executable))) { return "publish produced no $($k.Executable)" }
+    foreach ($f in 'THIRD-PARTY-NOTICES.txt', 'licenses\MPL-2.0.txt', 'licenses\dotnet-LICENSE.txt', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt') {
+        if (-not (Test-Path -LiteralPath (Join-Path $Package $f))) { return "publish produced no $f (the package must carry the licenses of what it contains)" }
+    }
+    if (-not $SingleFile) { return $null }
+    $loose = @(Get-ChildItem -LiteralPath $Package -Recurse -File | Where-Object { $_.Extension -ne '.txt' -and $_.Name -ne $k.Executable } | ForEach-Object Name)
+    if ($loose.Count) { return "single-file publish left files next to the executable: $($loose -join ', ')" }
+    $null
+}
 
 $script:Latin1 = [Text.Encoding]::GetEncoding(28591)      # one character per byte: fast searches in large files
 $script:BundleMarker = [byte[]](0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38, 0x72, 0x7b, 0x93, 0x02, 0x14, 0xd7, 0xa0, 0x32,
@@ -9,12 +51,13 @@ $script:BundleMarker = [byte[]](0x8b, 0x12, 0x02, 0xb9, 0x6a, 0x61, 0x20, 0x38, 
 
 function Write-CollectorManifest {
     <#
-    Writes collector-manifest.json (the install contract) for the files in -Package as they are now, so
+    Writes the package's manifest (the install contract) for the files in -Package as they are now, so
     it is always written last: signing changes the executable. Returns the number of files listed.
     #>
-    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Runtime)
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Runtime, [ValidateSet('collector', 'app')][string]$Kind = 'collector')
+    $k = Get-ProgramKind -Kind $Kind
     $root = [IO.Path]::GetFullPath($Package).TrimEnd('\')
-    $target = Join-Path $root 'collector-manifest.json'
+    $target = Join-Path $root $k.Manifest
     if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
     $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
         [pscustomobject]@{
@@ -29,12 +72,12 @@ function Write-CollectorManifest {
     $m = New-Object System.Collections.Generic.List[string]
     $m.Add('{')
     $m.Add('  "schemaVersion": 1,')
-    $m.Add('  "name": "wtf-collector",')
+    $m.Add(('  "name": "{0}",' -f $k.Name))
     $m.Add(('  "version": "{0}",' -f $Version))
     $m.Add(('  "commit": "{0}",' -f $Commit))
     $m.Add(('  "builtUtc": "{0}",' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')))
     $m.Add(('  "runtime": "{0}",' -f $Runtime))
-    $m.Add('  "executable": "Wtf.Collector.exe",')
+    $m.Add(('  "executable": "{0}",' -f $k.Executable))
     $m.Add('  "files": [')
     for ($i = 0; $i -lt $files.Count; $i++) {
         $comma = if ($i -lt $files.Count - 1) { ',' } else { '' }
@@ -72,6 +115,20 @@ function Invoke-CollectorSmokeTest {
     "smoke ok: $($health.Count) health lines, $(@($outLines | Where-Object { $_ -like 'wtf_sensor,*' }).Count) sensor lines; $(Test-CollectorScan -Package $Package -LogDirectory $LogDirectory)"
 }
 
+function Invoke-AppSmokeTest {
+    <#
+    Starts the packaged app with --version and throws unless it exits 0 and prints exactly -Version ("1.2.3+commit").
+    It opens no window; that the tray and setup start is for the tests of each.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Version, [int]$TimeoutSec = 60)
+    Import-Module (Join-Path $script:Src 'scripts\CollectorInstall.psm1')
+    $r = Invoke-BoundedProcess -Exe (Join-Path ([IO.Path]::GetFullPath($Package)) (Get-ProgramKind -Kind app).Executable) -Arguments @('--version') -TimeoutSec $TimeoutSec
+    if ($r.TimedOut) { throw "smoke test: the app did not end within $TimeoutSec s" }
+    if ($r.ExitCode -ne 0) { throw "smoke test: the app exited $($r.ExitCode); stderr: $($r.Errors -join '; ')" }
+    if (($r.Output -join '|') -cne $Version) { throw "smoke test: the app says it is '$($r.Output -join '|')', not '$Version'" }
+    "smoke ok: the app starts and is $Version"
+}
+
 function Test-CollectorScan {
     <#
     Runs the packaged collector's one-shot sensor scan (Wtf.Collector profile --source lhm) as install.ps1 does,
@@ -80,8 +137,8 @@ function Test-CollectorScan {
     Anything else throws. Returns one line saying which it was.
     #>
     param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$LogDirectory, [int]$TimeoutSec = 120)
-    $scripts = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts'
-    Import-Module (Join-Path $scripts 'Wtf.Common.psm1'); Import-Module (Join-Path $scripts 'SensorProfile.psm1'); Import-Module (Join-Path $scripts 'CollectorInstall.psm1')
+    $scripts = Join-Path $script:Src 'scripts'
+    Import-Module (Join-Path $scripts 'SensorProfile.psm1'); Import-Module (Join-Path $scripts 'CollectorInstall.psm1')
     # Elevated, the collector writes only into an administrators-only folder: one is made for it, and deleted after.
     $own = if (Test-WtfElevated) { New-RestrictedDirectory -Path (Join-Path $env:ProgramData ('wtf-collector-smoke-' + [guid]::NewGuid().ToString('N'))) }
     $dir = if ($own) { $own.FullName } else { [IO.Path]::GetFullPath($LogDirectory) }
@@ -218,4 +275,4 @@ function Test-Rfc3161Timestamp {
     $script:Latin1.GetString($b, [int]$l.Table, [int]$l.Size).IndexOf($oid, [StringComparison]::Ordinal) -ge 0
 }
 
-Export-ModuleMember -Function Write-CollectorManifest, Invoke-CollectorSmokeTest, Test-CollectorScan, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp
+Export-ModuleMember -Function Get-BuildSource, Get-SingleFileOption, Get-PublishedPackageProblem, Write-CollectorManifest, Invoke-CollectorSmokeTest, Invoke-AppSmokeTest, Test-CollectorScan, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp

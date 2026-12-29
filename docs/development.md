@@ -24,13 +24,14 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
 | `src/dependencies.json` | Every pinned third-party download and container image |
+| `src/THIRD-PARTY-NOTICES.txt`, `src/licenses/` | Third-party software in a release or downloaded by the installer, with its licenses: [the one copy](#the-20-packages) |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
-| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`, not yet shipped |
+| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`. The source never ships; the [compiled packages](#the-20-packages) can |
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
+| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`) and app (`Build-App.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
@@ -382,6 +383,39 @@ to the allowlist in `tools/Build-Release.ps1`. This is deliberate: nothing ships
 The build puts `src/` at the top of the package, `.github/SECURITY.md` and `CONTRIBUTING.md` next
 to the README, and rewrites Markdown links that point there.
 
+## The 2.0 packages
+
+The compiled 2.0 programs are built as packages: a folder with the program, the license texts and a manifest of
+every file's SHA-256, and a ZIP of it. `tools/CollectorPackage.psm1` holds what both builds share.
+
+```powershell
+.\tools\Build-Collector.ps1      # output\collector\wtf-collector-<version>-<commit>\package
+.\tools\Build-App.ps1            # output\app\wtf-app-<version>-<commit>\package
+```
+
+Both restore from the lock files, publish with the .NET runtime inside and run the result once. The same commit
+and SDK give the same program; the manifest's build time differs. The app is one uncompressed file: compressing
+it saves disk space but not download size, and makes the tray start slower and use about 35 MB more memory.
+
+**A release with them.** `Build-Release.ps1` puts the packages at `app\` and `collector\`, where `install.ps1` looks:
+
+```powershell
+.\tools\Build-Release.ps1 -AppDir <app package folder> -CollectorDir <collector package folder>
+```
+
+It refuses a damaged package or one of another version, and lists the programs and their libraries in the SBOM.
+Unsigned packages are fine for a test build: it warns, and the installer needs `-AllowUntrustedApp` and
+`-AllowUntrustedCollector`. [The Windows Installer package](#the-windows-installer-package) made from that release
+folder has both too; its shortcut and last page then start the app's setup window instead of the wizard.
+`New-MsiSigningInput.ps1` refuses a release whose app or collector the installer would not trust, so an unsigned
+one never reaches a signed package. The published release does not have them yet: neither CI nor the
+Release workflow passes these parameters.
+
+**Third-party notices.** `src/THIRD-PARTY-NOTICES.txt` and `src/licenses/` are the only copy, for the whole release.
+The release ZIP, the Windows Installer package and both compiled packages take them from there
+(`src/app/ThirdPartyNotices.targets`). `tests/CollectorSigning.Tests.ps1` fails when a library in the collector's lock
+file, a pinned download or the WiX version is not in them.
+
 ## Signing the 2.0 collector
 
 `install.ps1` takes a collector package without `-AllowUntrustedCollector` when it is a signed
@@ -446,9 +480,12 @@ that it is the commit you mean before approving. `wtf-collector-signed` holds th
 dependencies exactly as published: the build compares each with its NuGet package, so trimming,
 ReadyToRun and compression, which would change them, stay off. They are not signed one by one. Their
 licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next to the executable;
-`src/app/Wtf.Collector/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test
+`src/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test
 checks). `Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference,
 is left out.
+
+**The app is not signed yet.** The workflow signs exactly one file, and its tests hold it to that. Signing
+`wintelefluxana.exe` in the same approval means changing the workflow, its tests and the copy on `master` together.
 
 **What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
 Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.

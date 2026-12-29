@@ -605,6 +605,8 @@ Other useful parameters:
 | `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin, and scan this PC's sensors with it; `lhm` needs no HWiNFO but can show fewer sensors ([details](#20-pre-release-the-collector)). |
 | `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
 | `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
+| `-AppDir` | (2.0 pre-release) The unzipped [app](#20-pre-release-the-app) package to install: the compiled tray and setup window. Default: `app\` next to `install.ps1`, when it is there. Checked and trusted like `-CollectorDir`. |
+| `-AllowUntrustedApp` | (2.0 pre-release) `-AllowUntrustedCollector`, for the app package. |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
@@ -648,7 +650,8 @@ the end ([missing sensors](#20-pre-release-the-collector)). The setup wizard ask
 collector is installed or `-CollectorDir` names it: HWiNFO is first and preselected, a PC keeps the source it
 has, and choosing LibreHardwareMonitor says what can be missing before it goes on.
 
-`-CollectorDir` names the unzipped package. The installer accepts it
+`-CollectorDir` names the unzipped package. Without it, `-SensorSource` takes the package in `collector\`
+next to `install.ps1`, when the setup folder has one. The installer accepts a package
 only when it is both intact and trusted:
 
 - **Intact:** the manifest is well formed (relative file names inside the package only, each listed
@@ -739,6 +742,39 @@ collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
 Two things change for the user: lines arrive about every ten seconds (the collection interval)
 instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
 item does not apply yet — it watches the 1.x plugin's alias ([details](data-model.md#the-collector)).
+
+## 2.0 pre-release: the app
+
+The app is one Windows program, `wintelefluxana.exe`: the tray icon (`tray`) and the setup window
+(`setup`). It is optional while 2.0 is a pre-release. Without it you get the PowerShell tray and the setup
+wizard of 1.x. It works with either sensor source, and with a 1.x install.
+
+Take the `wtf-app-*.zip` of a `2.0-beta` CI run (the **App build and tests (.NET)** job's `wtf-app` artifact),
+or build it from the checkout:
+
+```powershell
+.\tools\Build-App.ps1      # writes output\app\wtf-app-<version>-<commit>.zip (+ .sha256)
+```
+
+Install it with any install or upgrade (elevated, in the setup folder):
+
+```powershell
+.\install.ps1 -Upgrade -AppDir <unzipped package folder> -AllowUntrustedApp
+```
+
+- **Where it comes from.** `-AppDir`, or else `app\` next to `install.ps1`. A setup folder that has the package
+  installs it with no switch once the package is signed.
+- **What is accepted.** The same rules as for the collector: intact, and pinned, signed or allowed with
+  `-AllowUntrustedApp` ([security](security.md#the-20-app-package)). Nothing signed exists yet, so today
+  every package needs the switch. A refused package stops the install before anything is touched (exit `2`).
+- **What changes.** The app goes to `C:\Program Files\wintelefluxana\app`, which only administrators can
+  change, and the tray's scheduled task starts `app\wintelefluxana.exe tray`. The manifest records it.
+- **If the install fails,** the previous app comes back with its tray task, or the new one is removed.
+- **While it runs.** A running tray is ended for the change and started again. A setup window that runs from
+  a folder the install replaces is yours to close: the installer says so and changes nothing (exit `2`).
+- **Later runs.** An upgrade or repair without a package keeps the installed app. If its files are missing or
+  changed, the installer warns and the PowerShell tray is used.
+- **Uninstalling** ends the app and removes it.
 
 ## Upgrade, repair and rollback
 

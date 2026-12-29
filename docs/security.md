@@ -43,7 +43,8 @@ URL, SHA-256 and license. Downloads fail closed:
 |---|---|
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
 | hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
-| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies` or the SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| wintelefluxana.exe (2.0 pre-release, `-AppDir`) | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
 | PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
@@ -104,7 +105,8 @@ Today nothing is pinned. The packages the **Sign collector** workflow makes
 ([signing](development.md#signing-the-20-collector)) are signed by the configured publisher; every other
 one, CI's `wtf-collector` artifact included, is a development build that needs
 `-AllowUntrustedCollector`. The signed executable contains third-party libraries (LibreHardwareMonitorLib
-and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources.
+and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources. The same file covers
+everything else the project ships or downloads, and is in the release ZIP, the Windows Installer package and the installed setup folder.
 
 The checks run on the bytes that are installed: the package is copied from the folder you name,
 one listed file at a time (never a wildcard copy, never more than the recorded size), into a new
@@ -126,6 +128,28 @@ run decides from the folders' contents and the committed install manifest: it pu
 otherwise deletes nothing and says what to do. Only `<install folder>\collector`,
 `collector.previous` and staging folders named `collector.staging-<random>` in the install root
 are ever moved or deleted, and never through a link or junction.
+
+### The 2.0 app package
+
+The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#20-pre-release-the-app))
+is a folder too: `wintelefluxana.exe`, the license texts and `app-manifest.json`. The installer applies
+the collector's rules to it with the same code: integrity, provenance, the copy into an administrators-only
+staging folder that is checked again, and the move with `app.previous` and rollback. The differences:
+
+- Its pins are in `app.pinned` of `dependencies.json`. The accepted signature is the collector's
+  (`collector.signature`), so there is one publisher and one signing identity to review.
+  The project's own files (`wintelefluxana.*` and `Wtf.*`) count only when the publisher itself signed them.
+- The switch for development builds is `-AllowUntrustedApp`. One switch never allows the other package.
+- It is installed to `C:\Program Files\wintelefluxana\app`. Users may read and start it; only administrators can
+  change it. The tray runs as the signed-in user and not elevated. The setup window asks Windows for
+  administrator rights itself.
+- The installer ends the tray it replaces, found by the full path of its program file. It never ends a setup
+  window; only the uninstaller does.
+- An installed app that no longer matches the SHA-256 the install manifest recorded is not started: the
+  PowerShell tray is used, with a warning.
+
+The package's shortcut and button for setup start `app\wintelefluxana.exe` of the package's own folder, which
+Windows Installer writes and only administrators can change.
 
 ### Checking where a release came from
 
