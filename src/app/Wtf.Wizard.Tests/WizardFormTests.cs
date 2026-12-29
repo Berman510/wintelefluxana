@@ -4,46 +4,9 @@ using Xunit;
 namespace Wtf.Wizard.Tests;
 
 /// <summary>The window itself, off the screen, with a stand-in engine and a stand-in for everything it asks of Windows.</summary>
+[Collection(WindowTests.Name)]
 public sealed class WizardFormTests
 {
-    private sealed class FakeEngine : ISetupEngine
-    {
-        public List<SetupRequest> Requests { get; } = [];
-        public Dictionary<string, Func<SetupResult>> Answers { get; } = [];
-        public bool Hang { get; set; }
-
-        public async Task<SetupResult> RunAsync(SetupRequest request, Action<LogLine> log, CancellationToken cancel)
-        {
-            Requests.Add(request);
-            await Task.Yield();
-            log(new(LogLevel.Info, "==> Preflight"));
-            if (Hang)
-            {
-                try { await Task.Delay(Timeout.Infinite, cancel); } catch (OperationCanceledException) { }
-                return SetupResult.Failed(SetupResult.StoppedByUser, "stopped");
-            }
-            return Answers.TryGetValue(request.Operation, out var a) ? a() : new SetupResult(true, 0, "done", default);
-        }
-    }
-
-    private sealed class FakeShell : WizardShell
-    {
-        public List<string> Asked { get; } = [];
-        public bool Yes { get; set; }
-        public Action? WhileAsking { get; set; }
-        /// <summary>Null: Windows starts the elevated wizard; else why it does not.</summary>
-        public string? Refuses { get; set; } = "";
-        public SetupAction? Restarted { get; private set; }
-        public bool Blocked { get; private set; }
-        public string Copied { get; private set; } = "";
-
-        public override string? RestartElevated(string setupFolder, SetupAction action) { Restarted = action; return Refuses; }
-        public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) { Asked.Add(heading); WhileAsking?.Invoke(); return Yes; }
-        public override void Open(string target) { }
-        public override bool Copy(string text) { Copied = text; return true; }
-        public override void BlockShutdown(IntPtr window, bool on) => Blocked = on;
-    }
-
     private readonly FakeEngine _engine = new();
     private readonly FakeShell _shell = new();
 
@@ -119,14 +82,29 @@ public sealed class WizardFormTests
     });
 
     [Fact]
-    public void What_setup_was_started_for_survives_getting_administrator_rights() => Run(Snapshots.Sample(elevated: false, locked: true), SetupAction.Change, async f =>
+    public void What_setup_was_started_for_survives_getting_administrator_rights() => Run(Snapshots.Sample(elevated: false, locked: true), SetupAction.Upgrade, async f =>
     {
         Assert.Equal(SetupAction.Manage, f.Model!.Action);
         await f.NextAsync();
-        Assert.Equal(SetupAction.Change, _shell.Restarted);
+        Assert.Equal(SetupAction.Upgrade, _shell.Restarted);
         f.Model.Action = SetupAction.Generate;
         await f.NextAsync();
         Assert.Equal(WizardPage.Influx, f.CurrentPage);
+    });
+
+    [Fact]
+    public void Changing_the_settings_opens_their_own_window_and_closes_setup() => Run(Snapshots.Sample(installed: "remote"), null, async f =>
+    {
+        f.Model!.Action = SetupAction.Change;
+        _shell.Refuses = "blocked.";
+        await f.NextAsync();
+        Assert.Equal(WizardPage.Action, f.CurrentPage);
+        Assert.Contains("(blocked)", f.CurrentLayout!.ProblemText);
+        _shell.Refuses = null;
+        await f.NextAsync();
+        Assert.Equal([SetupAction.Change, SetupAction.Change], _shell.Continued);
+        Assert.True(f.IsDisposed);
+        Assert.Empty(_engine.Requests);
     });
 
     [Fact]
@@ -388,7 +366,7 @@ public sealed class WizardFormTests
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
             var names = Directory.GetFiles(folder, "*.png").Select(Path.GetFileNameWithoutExtension).ToArray();
-            Assert.Equal(55, names.Length);
+            Assert.Equal(54, names.Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

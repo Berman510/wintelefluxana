@@ -111,12 +111,12 @@ function Get-AppReplacedFolder {
 
 function Get-OpenSetupProblem {
     <#
-    Why this install cannot replace the folders it has to ($null when it can): a setup window of the app runs from one of
-    them, and Windows does not rename a folder with a running program in it. It is the user's window, so it is not ended.
+    Why this install cannot replace the folders it has to ($null when it can): a setup or settings window of the app runs
+    from one of them, and Windows does not rename a folder with a running program in it. It is the user's window, so it is not ended.
     #>
     param([string[]]$Folder = @())
     $open = @(foreach ($f in $Folder | Where-Object { $_ }) { Get-AppProcess -AppDir $f | Where-Object { -not $_.Tray } })
-    if ($open.Count) { "A wintelefluxana setup window is open and runs from a folder this install replaces: close it, then run the installer again." } else { $null }
+    if ($open.Count) { "A wintelefluxana settings or setup window is open and runs from a folder this install replaces: close it, then run the installer again." } else { $null }
 }
 
 Export-ModuleMember -Function Find-SetupPackage, Get-PackageRecord, Test-SamePackageInstalled, Get-AppPlan, Get-AppReplacedFolder, Get-OpenSetupProblem

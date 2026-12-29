@@ -70,14 +70,26 @@ public sealed class WizardOptionsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(SetupAction.Change, "setup --setup-dir C:\\a b --start change")]
+    [InlineData(SetupAction.Change, "settings --setup-dir C:\\a b")]
+    [InlineData(SetupAction.Upgrade, "setup --setup-dir C:\\a b --start upgrade")]
     [InlineData(null, "setup --setup-dir C:\\a b")]
     public void Handing_over_keeps_the_rights_and_what_was_asked_for(object? action, string arguments)
     {
         var i = Elevation.Handover(@"C:\p\wintelefluxana.exe", @"C:\a b", (SetupAction?)action);
         Assert.Equal(("", false, Environment.SystemDirectory), (i.Verb, i.UseShellExecute, i.WorkingDirectory));
         Assert.Equal(arguments, string.Join(" ", i.ArgumentList));
-        Assert.Equal(new WizardOptions(@"C:\a b", (SetupAction?)action), WizardOptions.Parse([.. i.ArgumentList.Skip(1)]));
+        Assert.Equal(new WizardOptions(@"C:\a b", (SetupAction?)action), WizardOptions.Parse([.. i.ArgumentList.Skip(1)], settings: i.ArgumentList[0] == "settings"));
+    }
+
+    [Fact]
+    public void Changing_an_install_is_the_settings_window()
+    {
+        Assert.True(WizardOptions.Parse([], settings: true)!.Settings);
+        Assert.True(WizardOptions.Parse(["--start", "change"])!.Settings);      // what the tray of an older version starts
+        Assert.False(WizardOptions.Parse(["--start", "upgrade"])!.Settings);
+        Assert.False(WizardOptions.Parse([])!.Settings);
+        Assert.Null(WizardOptions.Parse(["--start", "upgrade"], settings: true));
+        Assert.Equal(2, WizardEntry.RunSettings(["--start", "local"]));
     }
 
     [Fact]

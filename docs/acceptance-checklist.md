@@ -79,8 +79,13 @@ folder it names). Note the version and the dashboard's address first:
 | Tick it, then press **Only show what would be done**. | A list of steps. `Get-Service wintelefluxana-telegraf` still runs, and the tray is unchanged. |
 | Press **Upgrade**. | "wintelefluxana is set up". One tray icon, not two; its menu says HWiNFO: healthy. |
 | Open the 2.0 dashboard, then its **1.x history** menu. | New readings in the first; the earlier ones, up to the upgrade, in the other. With your own Grafana and no saved token, import the new dashboard first: the end of the log names the file. |
-| Tray: **Settings...** | One UAC prompt. The setup window opens at the settings. It does not ask about development builds again. |
-| Change an option and apply it. | It works, without "Close the other setup window first". |
+| Tray: **Settings...** | One UAC prompt. The settings window opens, with the settings of this install on its tabs. **Apply** is off. |
+| Look at the password and token fields. | Empty, and each says that empty keeps the saved one. |
+| Tray: **Settings...** again, with the window open. | The open window comes to the front. There is only one. |
+| Database: press **Test connection**. Then change the address to `influx`. | It says which InfluxDB answers. Then the line above the buttons says what is wrong, and **Apply** is off. Put the address back: the line is gone. |
+| Change **Keep unsent data on disk** and press **Apply**. | The line above the buttons says that collecting restarts briefly. It works, without "Close the other setup window first", and does not ask about development builds again. |
+| **Back to the settings**. | The change is there. New readings arrive in Grafana, with no new password typed. |
+| Tray: **Settings...**, and answer **No** to Windows. | Nothing opens, or a window that says the settings are for administrators only. Never "Access is denied". |
 | Leave that window open, start `app\wintelefluxana.exe setup` of a newer test folder, and upgrade. | "Close the other setup window first", and nothing changed. Close it and press **Try again**: it works. |
 | Tray: **Pause collection**, **Resume collection**, **Start benchmark**, **Export diagnostics**, **Rescan hardware...** | As with 1.x. |
 | Sign out and in again. | The tray icon comes back. |

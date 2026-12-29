@@ -113,7 +113,7 @@ internal sealed partial class WizardForm
             p.Field(nameof(m.AdminPasswordAgain), "The same password again", m.AdminPasswordAgain, v => m.AdminPasswordAgain = v, secret: true);
         }
         else if (m.State.GrafanaExists)
-            p.Hint(@"The password is the one you chose. If you never chose one, it is in C:\ProgramData\wintelefluxana\grafana\admin-password.txt (administrators only).");
+            p.Hint(Wording.AdminPassword);
         else p.Hint("A random admin password is saved for changing Grafana's own settings.");
         p.Hint("Both programs together use about 400 MB of memory and little CPU. A separate machine (NAS, Home Assistant, home server) keeps your history if this PC is reinstalled.");
     }
@@ -121,11 +121,9 @@ internal sealed partial class WizardForm
     private void SourcePage(PageLayout p, SetupModel m)
     {
         if (m.SwitchesTo2)
-            p.Note("This changes how this PC is read. Version 1.x reads HWiNFO through a plugin; 2.0 has a collector of its own, with a choice of two sources. " +
-                "The PC gets a new 2.0 dashboard. The 1.x dashboard and its history stay, but get no new readings. Choose HWiNFO to keep the source you have.");
+            p.Note(Wording.SwitchTo2 + " Choose HWiNFO to keep the source you have.");
         p.Choices(nameof(m.Source), p.Title,
-            [(SetupModel.Hwinfo, "HWiNFO", "recommended: the most sensors, and game FPS. HWiNFO must be installed and running"),
-             (SetupModel.Lhm, "LibreHardwareMonitor", "works without HWiNFO, but can show fewer sensors, and no game FPS")],
+            ((string[])[SetupModel.Hwinfo, SetupModel.Lhm]).Select(s => (s, Wording.Source(s).Title, Wording.Source(s).Description)),
             m.Source, v => { m.Source = v; Refresh(nameof(m.Source)); });
         if (m.Source == SetupModel.Lhm) p.Note(string.Join("\n", m.State.SourceNote));
     }
@@ -133,39 +131,32 @@ internal sealed partial class WizardForm
     private static void TrustPage(PageLayout p, SetupModel m)
     {
         p.Say("These programs in this setup folder are not a release of wintelefluxana, and nobody signed them. Windows and setup cannot tell who made them:");
-        p.Note(string.Join("\n", Wording.UntrustedParts(m.UntrustedParts).Select(x => $"- {char.ToUpperInvariant(x.Name[0])}{x.Name[1..]}: {x.What}.")));
+        p.Note(Wording.UntrustedList(m.UntrustedParts));
         p.Check(nameof(m.TrustPackages), "Install these development builds on this PC", "only if you built them yourself or trust where they came from", m.TrustPackages, on => m.TrustPackages = on);
     }
 
     private void DriverPage(PageLayout p, SetupModel m)
     {
-        p.Say("LibreHardwareMonitor reads the CPU, the motherboard and the memory modules through PawnIO, a separate kernel driver by namazso with its own license. It is not part of wintelefluxana. Other hardware tools use it too. Without it the install works, with fewer sensors.");
-        if (!m.State.Winget) p.Note("WinGet (App Installer) is not available on this PC, so setup cannot install the driver. You can install it yourself and then run rescan-hardware.ps1.");
+        p.Say(Wording.PawnIO + " Other hardware tools use it too. Without it the install works, with fewer sensors.");
+        if (!m.State.Winget) p.Note(Wording.NoWingetForPawnIO);
         else p.Choices(nameof(m.InstallPawnIO), p.Title,
             [(true, "Yes, install it with WinGet", "package namazso.PawnIO; its own setup opens. Adds CPU temperatures and power, motherboard, fan and memory module sensors"),
              (false, "No, go on without it", "those sensors will be missing; it can be added later")], m.InstallPawnIO, v => m.InstallPawnIO = v);
-        p.Link("About PawnIO (pawnio.eu)", "https://pawnio.eu", _shell.Open);
+        p.Link("About PawnIO (pawnio.eu)", Wording.PawnIOSite, _shell.Open);
     }
 
     private void HwinfoPage(PageLayout p, SetupModel m)
     {
         var h = m.State.Hwinfo;
-        p.Say(h.Missing ? "HWiNFO64 was not found on this PC. The sensor readings come from it." : h.Message);
+        p.Say(h.Missing ? Wording.HwinfoMissing : h.Message);
         if (h.Missing) p.Say("HWiNFO is a program by REALiX with its own license; it is not part of wintelefluxana. The free version stops sharing its readings after 12 hours; HWiNFO Pro has no limit.");
-        var changes = h.Changes.Count > 0 ? $"Setup changes these HWiNFO settings (a backup is kept): {string.Join("; ", h.Changes)}. Then it starts HWiNFO." : "Setup starts it.";
-        (HwinfoChoice, string, string) Describe(HwinfoChoice c) => c switch
-        {
-            HwinfoChoice.Install => (c, "Install it with WinGet", "official package REALiX.HWiNFO; HWiNFO's own installer opens so you can review its license"),
-            HwinfoChoice.Portable => (c, "Use a portable HWiNFO64.exe", "enter the path of HWiNFO64.exe or of its folder"),
-            HwinfoChoice.Configure => (c, "Let setup start HWiNFO", h.Changes.Count > 0 ? "with the settings listed below" : "with the settings it has"),
-            _ => (c, h.Missing ? "I install it myself" : "I start it myself", h.Missing ? "then turn on Shared Memory Support in HWiNFO's settings, leave it running, and press Next" : "with Shared Memory Support on in HWiNFO's settings; then press Next"),
-        };
+        (HwinfoChoice, string, string) Describe(HwinfoChoice c) => (c, Wording.Hwinfo(c, h).Title, Wording.Hwinfo(c, h).Description);
         if (m.HwinfoChoices.Count > 0)
             p.Choices(nameof(m.HwinfoChoice), p.Title, m.HwinfoChoices.Select(Describe), m.HwinfoChoice, v => { m.HwinfoChoice = v; Refresh(nameof(m.HwinfoChoice)); });
         else p.Hint("Press Next once HWiNFO is ready: setup looks again.");
-        if (m.HwinfoChoice is HwinfoChoice.Install or HwinfoChoice.Configure) p.Note(changes);
+        if (m.HwinfoChoice is HwinfoChoice.Install or HwinfoChoice.Configure) p.Note(Wording.HwinfoChanges(h));
         if (m.HwinfoChoice == HwinfoChoice.Portable) p.Field(nameof(m.HwinfoPath), "HWiNFO64.exe or its folder", m.HwinfoPath, v => m.HwinfoPath = v);
-        if (h.Missing) p.Link("HWiNFO's download page (hwinfo.com)", "https://www.hwinfo.com/download/", _shell.Open);
+        if (h.Missing) p.Link("HWiNFO's download page (hwinfo.com)", Wording.HwinfoSite, _shell.Open);
     }
 
     private static void OptionsPage(PageLayout p, SetupModel m)
@@ -187,31 +178,27 @@ internal sealed partial class WizardForm
 
     private void GrafanaPage(PageLayout p, SetupModel m)
     {
-        if (!m.ChangesRemote)
+        p.Choices(nameof(m.SendDashboard), p.Title,
+            [(true, "Send it to my Grafana now", "a service-account token or a user with the Editor role; checked before anything is installed"),
+             (false, "I will import dashboard.json myself", "Dashboards > New > Import; the end of the install says where the file is")],
+            m.SendDashboard, v => { m.SendDashboard = v; Refresh(nameof(m.SendDashboard)); });
+        if (m.SendDashboard)
         {
-            p.Choices(nameof(m.SendDashboard), p.Title,
-                [(true, "Send it to my Grafana now", "a service-account token or a user with the Editor role; checked before anything is installed"),
-                 (false, "I will import dashboard.json myself", "Dashboards > New > Import; the end of the install says where the file is")],
-                m.SendDashboard, v => { m.SendDashboard = v; Refresh(nameof(m.SendDashboard)); });
-            if (m.SendDashboard)
+            p.Field(nameof(m.GrafanaUrl), "Grafana address", m.GrafanaUrl, v => m.GrafanaUrl = v, "For example https://grafana.example.lan");
+            p.Field(nameof(m.GrafanaDatasource), "Name of the InfluxDB data source in Grafana", m.GrafanaDatasource, v => m.GrafanaDatasource = v);
+            p.Hint("Recommended: a Grafana organization just for wintelefluxana, with its own InfluxDB data source and a service account that is Admin there only (needed for the kiosk link). How: docs/installation.md, \"Accounts wintelefluxana uses on your servers\".");
+            p.Choices(nameof(m.GrafanaUsesToken), "Sign in to Grafana with",
+                [(true, "A service-account token", "recommended; kept on this PC for administrators only, for later upgrades"),
+                 (false, "A user name and password", "a Grafana user just for wintelefluxana; https only, never kept")],
+                m.GrafanaUsesToken, v => { m.GrafanaUsesToken = v; Refresh(nameof(m.GrafanaUsesToken)); });
+            if (m.GrafanaUsesToken) p.Field(nameof(m.GrafanaToken), "Service-account token", m.GrafanaToken, v => m.GrafanaToken = v, m.HasSavedGrafanaToken ? "Leave it empty to keep the saved one." : "", secret: true);
+            else
             {
-                p.Field(nameof(m.GrafanaUrl), "Grafana address", m.GrafanaUrl, v => m.GrafanaUrl = v, "For example https://grafana.example.lan");
-                p.Field(nameof(m.GrafanaDatasource), "Name of the InfluxDB data source in Grafana", m.GrafanaDatasource, v => m.GrafanaDatasource = v);
-                p.Hint("Recommended: a Grafana organization just for wintelefluxana, with its own InfluxDB data source and a service account that is Admin there only (needed for the kiosk link). How: docs/installation.md, \"Accounts wintelefluxana uses on your servers\".");
-                p.Choices(nameof(m.GrafanaUsesToken), "Sign in to Grafana with",
-                    [(true, "A service-account token", "recommended; kept on this PC for administrators only, for later upgrades"),
-                     (false, "A user name and password", "a Grafana user just for wintelefluxana; https only, never kept")],
-                    m.GrafanaUsesToken, v => { m.GrafanaUsesToken = v; Refresh(nameof(m.GrafanaUsesToken)); });
-                if (m.GrafanaUsesToken) p.Field(nameof(m.GrafanaToken), "Service-account token", m.GrafanaToken, v => m.GrafanaToken = v, secret: true);
-                else
-                {
-                    p.Field(nameof(m.GrafanaUser), "Grafana user name", m.GrafanaUser, v => m.GrafanaUser = v);
-                    p.Field(nameof(m.GrafanaPassword), "Password", m.GrafanaPassword, v => m.GrafanaPassword = v, secret: true);
-                }
+                p.Field(nameof(m.GrafanaUser), "Grafana user name", m.GrafanaUser, v => m.GrafanaUser = v);
+                p.Field(nameof(m.GrafanaPassword), "Password", m.GrafanaPassword, v => m.GrafanaPassword = v, secret: true);
             }
         }
-        p.Field(nameof(m.DashboardLink), "Address you open the dashboard at, for the tray (optional)", m.DashboardLink, v => m.DashboardLink = v,
-            "Copy it from your browser while the dashboard is open. For Grafana in Home Assistant it is the panel address, such as https://<host>/a0d7b954_grafana. Leave it empty for none.");
+        p.Field(nameof(m.DashboardLink), "Address you open the dashboard at, for the tray (optional)", m.DashboardLink, v => m.DashboardLink = v, Wording.DashboardLink);
     }
 
     private void SummaryPage(PageLayout p, SetupModel m)

@@ -52,6 +52,7 @@ the list of `Invoke-Setup.ps1`.
 | `wintelefluxana.exe setup --setup-dir <folder>` | Uses that folder's `install.ps1` (in a checkout: the full path of `src`). **It really installs.** |
 | `wintelefluxana.exe setup --start <choice>` | Starts at `change`, `upgrade`, `repair`, `manage`, `local`, `remote` or `generate`; setup uses it when it restarts itself with administrator rights |
 | `wintelefluxana.exe setup --snapshot <folder>` | Draws every page with made-up answers to PNG files, also in a small window and at another display scaling. Reads and changes nothing on the PC. Look at them after changing a page |
+| `wintelefluxana.exe settings --snapshot <folder>` | The same for the tabs of the settings window. The pictures leave out the text in empty fields and the red mark of a problem |
 
 ## Tests
 

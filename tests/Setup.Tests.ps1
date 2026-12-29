@@ -83,9 +83,14 @@ Describe 'Invoke-Setup: running the installer' {
         $said | Should -Not -BeNullOrEmpty
         Set-Installer "Write-Host 'ERROR: $said Nothing was changed.' -ForegroundColor Red; exit 2"
         $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
-        $r.ExitCode | Should -Be 2; $r.Last.data.reason | Should -Be 'setup-window'; $r.Last.message | Should -BeLike 'Another wintelefluxana setup window is open*Close that window, then press Try again. Nothing was changed.'
+        $r.ExitCode | Should -Be 2; $r.Last.data.reason | Should -Be 'setup-window'; $r.Last.message | Should -BeLike 'Another wintelefluxana settings or setup window is open*Close that window, then press Try again. Nothing was changed.'
         Set-Installer "Write-Host 'ERROR: something else' -ForegroundColor Red; exit 2"
         (Invoke-Engine (New-Request 'install' @{ Upgrade = $true })).Last.data.PSObject.Properties['reason'] | Should -BeNullOrEmpty
+    }
+    It 'forgetting the Grafana token and the choice about an edited dashboard reach the installer' {
+        Set-Installer 'exit 0'
+        $null = Invoke-Engine (New-Request 'install' @{ Upgrade = $true; ForgetGrafanaToken = $true; DashboardUpdate = 'Replace' })
+        (Get-Seen).ForgetGrafanaToken | Should -BeTrue; (Get-Seen).DashboardUpdate | Should -Be 'Replace'
     }
     It 'exit code 10 is an install that works, with what was not checked' {
         Set-Installer 'exit 10'
@@ -323,6 +328,21 @@ Describe 'Invoke-Setup: state' {
         $c.conflict.code | Should -Be 6; $c.installed | Should -BeNullOrEmpty
         Remove-Item -LiteralPath $ManifestDir -Recurse
     }
+    It 'a saved Grafana token is said to be there, for its own address only, and never shown' {
+        $null = New-Item -ItemType Directory -Path $ManifestDir -Force
+        $record = Join-Path $ManifestDir 'install-manifest.json'; $token = Join-Path $ManifestDir 'grafana-token.json'
+        @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'remote'; paths = @{}; settings = @{ grafanaUrl = 'https://grafana.example.lan/' } } | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
+        try {
+            (Invoke-Engine (New-Request 'state')).Last.data.grafanaTokenSaved | Should -BeFalse
+            foreach ($case in @('{"url":"https://GRAFANA.example.lan","token":"S3ntinel-token"}', $true), @('{"url":"https://other.example.lan","token":"S3ntinel-token"}', $false), @('{"url":"https://grafana.example.lan","token":""}', $false), @('S3ntinel, not JSON', $false)) {
+                Set-Content -LiteralPath $token -Value $case[0] -Encoding UTF8
+                $r = Invoke-Engine (New-Request 'state')
+                $r.Last.data.grafanaTokenSaved | Should -Be $case[1] -Because $case[0]
+                $r.Out | Should -Not -Match 'S3ntinel'
+            }
+            $r.Last.data.folders.data | Should -Be $ManifestDir; $r.Last.data.folders.program | Should -Be (Join-Path $env:ProgramFiles 'wintelefluxana')
+        } finally { Remove-Item -LiteralPath $ManifestDir -Recurse -Force }
+    }
     It 'files are suggested where this account can write them: <Name>' -ForEach @(
         @{ Name = 'a download'; Default = 'D:\wtfa\output'; Elevated = $false; Own = $false }
         @{ Name = 'an installed package'; Default = 'C:\ProgramData\wintelefluxana\output'; Elevated = $false; Own = $true }
@@ -384,6 +404,24 @@ Describe 'Invoke-Setup: checking the servers' {
         $bad.Last.ok | Should -BeFalse; $bad.Last.data.problems[0] | Should -Match 'did not accept the token'; $bad.Out | Should -Not -Match 'S3ntinel'
         $other = Invoke-Engine (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'Other' } @{ GrafanaToken = 'good-token' })
         $other.Last.ok | Should -BeFalse; $other.Last.message | Should -Match "No InfluxDB datasource named 'Other'"
+    }
+    It 'Grafana: with the saved token, which goes to its own address only and is not repeated' {
+        $dir = Join-Path $Data 'wintelefluxana'; $null = New-Item -ItemType Directory -Path $dir -Force
+        try {
+            $ask = @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'PC Metrics'; SavedGrafanaToken = $true }
+            $save = { param($url, $token) @{ url = $url; token = $token } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'grafana-token.json') -Encoding UTF8 }
+            & $save "http://localhost:$Port/" 'good-token'
+            $r = Invoke-Engine (New-Request 'test-grafana' $ask)
+            $r.Last.ok | Should -BeTrue; $r.Last.data.identity | Should -Be 'sa-wtf'; $r.Out | Should -Not -Match 'good-token'
+            & $save "http://localhost:$Port" 'S3ntinel-token'
+            $bad = Invoke-Engine (New-Request 'test-grafana' $ask)
+            $bad.Last.ok | Should -BeFalse; $bad.Last.message | Should -Match 'did not accept the token'; $bad.Out | Should -Not -Match 'S3ntinel'
+            # One that was typed counts, not the saved one.
+            (Invoke-Engine (New-Request 'test-grafana' $ask @{ GrafanaToken = 'good-token' })).Last.ok | Should -BeTrue
+            & $save 'https://grafana.example.lan' 'good-token'
+            $none = Invoke-Engine (New-Request 'test-grafana' $ask)
+            $none.Last.ok | Should -BeFalse; $none.Last.message | Should -Match 'No Grafana token is saved for this address'
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
     }
 }
 

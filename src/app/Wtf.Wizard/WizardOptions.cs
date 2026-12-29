@@ -5,16 +5,21 @@ using Microsoft.Win32;
 namespace Wtf.Wizard;
 
 /// <summary>
-/// The command line of <c>wintelefluxana.exe setup</c>: <c>--setup-dir &lt;folder&gt;</c> (where install.ps1 is),
-/// <c>--start change|upgrade|repair|manage|local|remote|generate</c> (what is chosen on the first page) and
-/// <c>--snapshot &lt;folder&gt;</c> (pictures of every page, for review; starts nothing).
+/// The command line of <c>wintelefluxana.exe setup</c> and <c>settings</c>: <c>--setup-dir &lt;folder&gt;</c> (where
+/// install.ps1 is), <c>--start change|upgrade|repair|manage|local|remote|generate</c> (setup only: what is chosen on the
+/// first page; <c>change</c> is the settings window) and <c>--snapshot &lt;folder&gt;</c> (pictures of every page, for
+/// review; starts nothing).
 /// </summary>
 internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? Start = null, string? SnapshotFolder = null)
 {
+    /// <summary>The settings window, which is what changing an install is.</summary>
+    public bool Settings => Start == SetupAction.Change;
+
     /// <summary>The options, or null when the arguments are not understood.</summary>
-    public static WizardOptions? Parse(string[] args)
+    /// <param name="settings">The arguments are those of <c>settings</c>, which has no <c>--start</c>.</param>
+    public static WizardOptions? Parse(string[] args, bool settings = false)
     {
-        var o = new WizardOptions();
+        var o = new WizardOptions(Start: settings ? SetupAction.Change : null);
         for (var i = 0; i < args.Length; i += 2)
         {
             if (i + 1 >= args.Length || args[i + 1].Length == 0) return null;
@@ -23,7 +28,7 @@ internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? St
             {
                 case "--setup-dir" when Path.IsPathFullyQualified(value): o = o with { SetupFolder = Path.GetFullPath(value) }; break;
                 case "--snapshot": o = o with { SnapshotFolder = Path.GetFullPath(value) }; break;
-                case "--start" when !value.Any(char.IsAsciiDigit) && Enum.TryParse<SetupAction>(value, ignoreCase: true, out var a): o = o with { Start = a }; break;
+                case "--start" when !settings && !value.Any(char.IsAsciiDigit) && Enum.TryParse<SetupAction>(value, ignoreCase: true, out var a): o = o with { Start = a }; break;
                 default: return null;
             }
         }
@@ -73,7 +78,7 @@ internal static class SetupFolder
     }
 }
 
-/// <summary>Asks Windows for administrator rights: the wizard starts once more, elevated, at what was chosen.</summary>
+/// <summary>Starts this program once more, at what was chosen: with administrator rights, which Windows asks for, or as it is.</summary>
 internal static class Elevation
 {
     public static ProcessStartInfo StartInfo(string program, string setupFolder, SetupAction action)
@@ -84,17 +89,20 @@ internal static class Elevation
         return info;
     }
 
-    /// <summary>The same setup in another copy of this program, with the rights this one has.</summary>
+    /// <summary>The same setup in another copy of this program, with the rights this one has. Changing an install is the settings window.</summary>
     public static ProcessStartInfo Handover(string program, string setupFolder, SetupAction? action)
     {
         var info = new ProcessStartInfo(program) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
-        foreach (var a in (string[])["setup", "--setup-dir", setupFolder]) info.ArgumentList.Add(a);
-        if (action is { } start) { info.ArgumentList.Add("--start"); info.ArgumentList.Add(start.ToString().ToLowerInvariant()); }
+        foreach (var a in (string[])[action == SetupAction.Change ? "settings" : "setup", "--setup-dir", setupFolder]) info.ArgumentList.Add(a);
+        if (action is { } start and not SetupAction.Change) { info.ArgumentList.Add("--start"); info.ArgumentList.Add(start.ToString().ToLowerInvariant()); }
         return info;
     }
 
     /// <summary>Null when the elevated wizard was started; else why not: empty when the person said no, or Windows' own reason.</summary>
     public static string? Restart(string setupFolder, SetupAction action) => Start(StartInfo(Environment.ProcessPath!, setupFolder, action));
+
+    /// <summary>The same without asking Windows: with the rights this program has.</summary>
+    public static string? Continue(string setupFolder, SetupAction? action) => Start(Handover(Environment.ProcessPath!, setupFolder, action));
 
     internal static string? Start(ProcessStartInfo info)
     {

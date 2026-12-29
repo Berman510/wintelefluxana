@@ -1311,18 +1311,20 @@ try {
             Assert ((Read-WtfManifest -Path $manifest).dependencies.'wtf-app' -eq $info) "the manifest does not record the program's version, $info"
             "$info, recorded as untrusted; the PowerShell tray's task now starts it"
         }
-        Test-Step '2.0 app: another package replaces it; a running setup window stops an upgrade before anything is touched' {
+        Test-Step '2.0 app: another package replaces it; a running setup or settings window stops an upgrade before anything is touched' {
             $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app1, '-AllowUntrustedApp'))
             Assert ($code -in 0, 10) "exit $code"
             & $testApp $app1
-            $window = & $startApp 'setup'
-            try {
-                $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 2
-                Assert ($code -eq 2 -and (& $readLog) -match 'setup window is open') "exit $code"
-                Assert (-not $window.HasExited) 'the user''s setup window was ended'
-            } finally { if (-not $window.HasExited) { Stop-Process -Id $window.Id -Force; $window.WaitForExit() } }
-            & $testApp $app1
-            'replaced; then exit 2 with a setup window open, the window still running'
+            foreach ($mode in 'setup', 'settings') {
+                $window = & $startApp $mode
+                try {
+                    $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 2
+                    Assert ($code -eq 2 -and (& $readLog) -match 'setup window is open') "exit $code with a $mode window"
+                    Assert (-not $window.HasExited) "the user's $mode window was ended"
+                } finally { if (-not $window.HasExited) { Stop-Process -Id $window.Id -Force; $window.WaitForExit() } }
+                & $testApp $app1
+            }
+            'replaced; then exit 2 with a setup window and with a settings window open, the window still running'
         }
         Test-Step '2.0 app: a failed upgrade puts the previous app back although its tray was running' {
             $mHash = (Get-FileHash $manifest).Hash; $running = & $startApp 'tray'

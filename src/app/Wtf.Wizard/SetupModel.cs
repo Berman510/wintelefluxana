@@ -169,7 +169,7 @@ internal sealed class SetupModel
     private bool UsesPackage => EffectiveSource.Length > 0 && State.Collector.Usable;
 
     /// <summary>This run moves an install of 1.x, whose plugin reads HWiNFO, to the 2.0 collector.</summary>
-    public bool SwitchesTo2 => State.Installed is not null && RecordedSource.Length == 0 && AsksSource;
+    public bool SwitchesTo2 => State.Installed is not null && RecordedSource.Length == 0 && AsksSource && Source.Length > 0;
 
     /// <summary>
     /// The programs this run would install that are neither a release nor signed. The app is installed with every
@@ -212,6 +212,9 @@ internal sealed class SetupModel
         (State.Installed is { IsLocal: false } && State.Setting("influxVersion") == InfluxMajor.ToString(CultureInfo.InvariantCulture) && SameHost(State.Setting("influxUrl"), InfluxUrl)) ||
         (State.Legacy && MigrateLegacy);
 
+    /// <summary>The same for the Grafana token. As the installer does it: only for exactly the address it was given for.</summary>
+    public bool HasSavedGrafanaToken => State.GrafanaTokenSaved && string.Equals(State.Setting("grafanaUrl")?.TrimEnd('/'), GrafanaUrl.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
     private static bool SameHost(string? a, string b) =>
         Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b.Trim(), UriKind.Absolute, out var y) && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
 
@@ -224,6 +227,7 @@ internal sealed class SetupModel
     public IReadOnlyList<WizardPage> Pages()
     {
         var pages = new List<WizardPage> { WizardPage.Action };
+        if (Action == SetupAction.Change) return pages;      // the settings window goes on from there
         void Add(WizardPage p, bool when) { if (when) pages.Add(p); }
         Add(WizardPage.Legacy, Installs && State.Legacy);
         Add(WizardPage.Influx, Action is SetupAction.Remote or SetupAction.Generate);
@@ -235,7 +239,7 @@ internal sealed class SetupModel
         Add(WizardPage.Hwinfo, NeedsHwinfo && !State.Hwinfo.Healthy);
         Add(WizardPage.Options, !Settled);
         Add(WizardPage.CaseDisplay, !Settled);
-        Add(WizardPage.Grafana, Action == SetupAction.Remote || ChangesRemote);
+        Add(WizardPage.Grafana, Action == SetupAction.Remote);
         pages.Add(WizardPage.Summary);
         return pages;
     }
@@ -292,14 +296,14 @@ internal sealed class SetupModel
             case WizardPage.Hwinfo:
                 return HwinfoChoice == HwinfoChoice.Portable && !IsLocalFolder(HwinfoPath) ? new("Enter the full path of HWiNFO64.exe, or of its folder.", nameof(HwinfoPath)) : null;
             case WizardPage.Grafana:
-                if (SendDashboard && !ChangesRemote)
+                if (SendDashboard)
                 {
                     if (AddressProblem(GrafanaUrl, "https://grafana.example.lan") is { } g) return new(g, nameof(GrafanaUrl));
-                    if (GrafanaUsesToken && GrafanaToken.Length == 0) return new("Enter the token.", nameof(GrafanaToken));
+                    if (GrafanaUsesToken && GrafanaToken.Length == 0 && !HasSavedGrafanaToken) return new("Enter the token.", nameof(GrafanaToken));
                     if (!GrafanaUsesToken && GrafanaUser.Trim().Length == 0) return new("Enter the user name.", nameof(GrafanaUser));
                     if (!GrafanaUsesToken && GrafanaPassword.Length == 0) return new("Enter the password.", nameof(GrafanaPassword));
-                    if (GrafanaDatasource.Trim().Length == 0) return new("Enter the name of the InfluxDB data source in Grafana.", nameof(GrafanaDatasource));
                 }
+                if ((SendDashboard || ChangesRemote) && GrafanaDatasource.Trim().Length == 0) return new("Enter the name of the InfluxDB data source in Grafana.", nameof(GrafanaDatasource));
                 return DashboardLink.Trim().Length > 0 && AddressProblem(DashboardLink, "https://grafana.example.lan/d/...") is { } l ? new(l, nameof(DashboardLink)) : null;
             default:
                 return null;
@@ -351,14 +355,14 @@ internal sealed class SetupModel
         if (Action == SetupAction.Repair) p["Repair"] = true;
         if (Installs && State.Legacy) p[MigrateLegacy ? "MigrateLegacy" : "KeepLegacy"] = true;
 
-        if (Action is SetupAction.Remote or SetupAction.Generate)
+        if (Action is SetupAction.Remote or SetupAction.Generate || ChangesRemote)
         {
             p["InfluxUrl"] = InfluxUrl.Trim();
             p["InfluxVersion"] = InfluxMajor is 1 or 2 or 3 ? InfluxMajor.ToString(CultureInfo.InvariantCulture) : "auto";
             p["Database"] = Database.Trim();
         }
         if (Action == SetupAction.Generate) { p["GenerateOnly"] = true; p["OutputDir"] = OutputDir.Trim(); }
-        if (Action == SetupAction.Remote)
+        if (Action == SetupAction.Remote || ChangesRemote)
         {
             if (InfluxMajor >= 2)
             {
@@ -382,7 +386,7 @@ internal sealed class SetupModel
             if (NeedsAdminPassword) r.Secrets["GrafanaPassword"] = AdminPassword;
         }
 
-        if (AsksSource) p["SensorSource"] = Source;
+        if (AsksSource && Source.Length > 0) p["SensorSource"] = Source;
         // Not where the packages are: the installer finds those of its own folder, and then knows the ones this PC has already.
         if (TrustPackages)
         {
@@ -414,9 +418,14 @@ internal sealed class SetupModel
                 p["FrameCapture"] = FrameCapture;
             }
         }
-        if (Action == SetupAction.Remote && SendDashboard) AddGrafana(r);
+        if (ChangesRemote)
+        {
+            p["GrafanaDatasource"] = GrafanaDatasource.Trim();      // the dashboard file opens on it, also when it is not sent
+            if (!SendDashboard && State.GrafanaTokenSaved) p["ForgetGrafanaToken"] = true;      // with it, every upgrade would go on sending
+        }
         if (Action == SetupAction.Remote || ChangesRemote)
         {
+            if (SendDashboard) AddGrafana(r);
             var link = DashboardLink.Trim();
             if (link.Length > 0 || State.Setting("dashboardLink") is not null) p["DashboardLink"] = link;      // empty removes the recorded one
         }
@@ -427,7 +436,12 @@ internal sealed class SetupModel
     {
         r.Parameters["GrafanaUrl"] = GrafanaUrl.Trim();
         r.Parameters["GrafanaDatasource"] = GrafanaDatasource.Trim();
-        if (GrafanaUsesToken) { r.Secrets["GrafanaToken"] = GrafanaToken; return; }
+        if (GrafanaUsesToken)
+        {
+            if (GrafanaToken.Length > 0 || !HasSavedGrafanaToken) r.Secrets["GrafanaToken"] = GrafanaToken;
+            else if (r.Operation == "test-grafana") r.Parameters["SavedGrafanaToken"] = true;      // the installer looks for it itself
+            return;
+        }
         r.Parameters["GrafanaCredential"] = GrafanaUser.Trim();
         r.Secrets["GrafanaPassword"] = GrafanaPassword;
     }

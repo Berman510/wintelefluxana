@@ -6,8 +6,8 @@ namespace Wtf.App;
 
 /// <summary>
 /// wintelefluxana.exe, the one signed program of the 2.0 app: <c>tray</c> is the notification-area icon,
-/// <c>setup</c> (also without arguments) the setup wizard. It runs as whoever starts it; setup asks Windows for
-/// administrator rights itself, the tray never does.
+/// <c>setup</c> (also without arguments) the setup wizard, <c>settings</c> the settings window of an install. It runs as
+/// whoever starts it; setup and settings ask Windows for administrator rights themselves, the tray never does.
 /// </summary>
 internal static class Program
 {
@@ -20,6 +20,7 @@ internal static class Program
         {
             case "tray": return TrayEntry.Run(rest);
             case "setup": return WizardEntry.Run(rest);
+            case "settings": return WizardEntry.RunSettings(rest);
             case "--version":
                 Console.Out.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
                 return 0;

@@ -379,8 +379,8 @@ function Write-PublicReadFile {
 
 function Get-AppProcess {
     <#
-    Running copies of the app started from the folder -AppDir (any user's session): Id, and Tray (false: a setup
-    window). By the program's full path, so nothing else of that name counts.
+    Running copies of the app started from the folder -AppDir (any user's session): Id, and Tray (false: a setup or
+    settings window). By the program's full path, so nothing else of that name counts.
     #>
     param([Parameter(Mandatory)][string]$AppDir)
     $exe = Join-Path ([IO.Path]::GetFullPath($AppDir).TrimEnd('\')) $script:ProgramKind.app.Executable
