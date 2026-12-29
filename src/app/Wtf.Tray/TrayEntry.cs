@@ -9,7 +9,7 @@ public static class TrayEntry
     const int Ok = 0, BadArguments = 2;
 
     /// <summary>One tray per Windows session, whichever version: the 1.x tray takes the same lock.</summary>
-    const string InstanceName = @"Local\wintelefluxana-tray";
+    internal const string InstanceName = @"Local\wintelefluxana-tray";
 
     public static int Run(string[] args)
     {
@@ -25,9 +25,16 @@ public static class TrayEntry
             return Ok;
         }
 
+        var paths = arguments.Root is { } root ? TrayPaths.Under(root) : TrayPaths.Installed(AppContext.BaseDirectory);
+        using var platform = new WindowsPlatform();
+        if (arguments.Startup && !StartsFor(paths.SettingsFile, platform.Sid))
+        {
+            return Ok;      // the tray is another account's
+        }
+
         if (IsElevated())
         {
-            MessageBox.Show("The wintelefluxana tray does not run as administrator. Start it normally (it starts by itself when you sign in).", "wintelefluxana",
+            MessageBox.Show("The wintelefluxana tray does not run as administrator. Start it normally: wintelefluxana in the Start menu.", "wintelefluxana",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return Ok;
         }
@@ -39,11 +46,23 @@ public static class TrayEntry
             return Ok;      // already running in this session
         }
 
-        using var platform = new WindowsPlatform();
-        using var app = new TrayApp(arguments.Root is { } root ? TrayPaths.Under(root) : TrayPaths.Installed(AppContext.BaseDirectory), platform);
+        using var app = new TrayApp(paths, platform);
         app.Start();
         Application.Run(app);
         return Ok;
+    }
+
+    /// <summary>Whether the tray starts by itself for this account. When its settings cannot be read it does, and its menu says why it knows nothing.</summary>
+    internal static bool StartsFor(string settingsFile, string sid)
+    {
+        try
+        {
+            return TraySettings.Read(settingsFile).StartsFor(sid);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return true;
+        }
     }
 
     static bool IsElevated()
@@ -79,6 +98,25 @@ internal sealed class SingleInstance : IDisposable
         }
 
         return new SingleInstance(mutex);
+    }
+
+    /// <summary>Whether a copy has it in this session, or waits for it.</summary>
+    public static bool IsTaken(string name)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(name, out var mutex))
+            {
+                return false;
+            }
+
+            mutex.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>On the thread that took it.</summary>

@@ -11,7 +11,7 @@ namespace Wtf.Wizard;
 internal sealed partial class SettingsForm : Form
 {
     public const string Title = "wintelefluxana settings";
-    private static readonly Size Wanted = new(620, 600);
+    private static readonly Size Wanted = new(640, 640);
 
     public static Color Quiet => SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(0x5a, 0x5f, 0x66);
 
@@ -222,6 +222,7 @@ internal sealed partial class SettingsForm : Form
             _syncing = false;
         }
         foreach (var g in _groups) g.Fit();
+        FitChoices();
     }
 
     // ---- applying

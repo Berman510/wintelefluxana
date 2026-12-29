@@ -30,6 +30,9 @@ internal sealed record TraySettings
     /// <summary><c>lhm</c> or <c>hwinfo</c> with the 2.0 collector; "" with the 1.x HWiNFO plugin.</summary>
     public string SensorSource { get; init; } = "";
 
+    /// <summary>Whose tray it is: a SID, or <c>*</c> for every account. Null in a tray.json from before there was a startup entry.</summary>
+    public string? StartFor { get; init; }
+
     /// <summary>The kinds of readings the last hardware scan found no value for.</summary>
     public IReadOnlyList<string> MissingReadings { get; init; } = [];
 
@@ -37,6 +40,9 @@ internal sealed record TraySettings
     public string? DataRoot => StatusFile is null ? null : Path.GetDirectoryName(Path.GetDirectoryName(StatusFile));
 
     public string? PauseFile => StatusFile is null ? null : Path.Combine(Path.GetDirectoryName(StatusFile)!, "collection.json");
+
+    /// <summary>Whether the tray starts by itself for an account. Windows' startup entry is the same for every account of the PC.</summary>
+    public bool StartsFor(string sid) => StartFor is null or "*" || string.Equals(StartFor, sid, StringComparison.OrdinalIgnoreCase);
 
     public static TraySettings Read(string path)
     {
@@ -61,6 +67,7 @@ internal sealed record TraySettings
             SetupFolder = LocalPath(j, "setupDir"),
             ServiceName = Regex.IsMatch(service, @"^[A-Za-z0-9_.-]{1,80}\z") ? service : new TraySettings().ServiceName,
             IntervalSeconds = int.TryParse(JsonText.Text(j, "intervalSeconds"), NumberStyles.None, CultureInfo.InvariantCulture, out var s) && s is >= 1 and <= 3600 ? s : 10,
+            StartFor = JsonText.Get(j, "startFor") is { } who ? JsonText.Text(who) : null,
             SensorSource = source is "lhm" or "hwinfo" ? source : "",
             MissingReadings = missing,
         };

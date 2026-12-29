@@ -36,7 +36,7 @@ It starts at that user's sign-in, and right after installing if they are signed 
 ### Starting with Windows
 
 In 2.0, the compiled tray is one of the PC's startup items, `wintelefluxana` (Settings > Apps > Startup, or Task Manager >
-**Startup apps**), and needs no scheduled task. **wintelefluxana** in the Start menu opens it too, with its settings.
+**Startup apps**), and needs no scheduled task. **wintelefluxana** in the Start menu starts it when it is not running, and opens its settings.
 
 ```powershell
 .\install.ps1 -Upgrade -TrayStartup:$false        # do not start it with Windows

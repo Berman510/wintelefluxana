@@ -50,6 +50,48 @@ internal sealed record LaunchCommand(string File, string Arguments)
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
     public static LaunchCommand SetupWindow(string program, string setupFolder, string start) => Window(program, "setup", setupFolder, $" --start {start}");
 
+    /// <summary>The tray itself, as this user. Its working folder is Windows' own, for the same reason as the windows'.</summary>
+    public static LaunchCommand Tray(string program) => new(program, "tray") { WorkingFolder = Environment.SystemDirectory };
+
+    /// <summary>The settings window of an install, as administrator, or why it is not started: only what only administrators can change
+    /// is. From the setup folder when that has the app: an install can then replace the installed app, which it could not while a
+    /// window ran from there. Slow.</summary>
+    /// <param name="findProblem"><see cref="PathTrust.FindProblem"/>.</param>
+    public static (LaunchCommand? Command, string Problem) FindSettingsWindow(string root, string? setupFolder, Func<string, string?> findProblem)
+    {
+        if (setupFolder is null)
+        {
+            return (null, "no installer folder is recorded");
+        }
+
+        var program = AppProgram(setupFolder);
+        var why = Problem(setupFolder, Path.Combine(setupFolder, "install.ps1"), findProblem);
+        if (why is null && !System.IO.File.Exists(program))
+        {
+            program = AppProgram(root);
+            why = Problem(Path.GetDirectoryName(program)!, program, findProblem);
+        }
+
+        return why is null ? (SettingsWindow(program, setupFolder), "") : (null, why);
+    }
+
+    /// <summary>Why a program of a folder is not started as administrator; null when it can be.</summary>
+    public static string? Problem(string folder, string file, Func<string, string?> findProblem)
+    {
+        try
+        {
+            return findProblem(folder) ?? (System.IO.File.Exists(file) ? null : $"{file} is missing");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"{folder} could not be checked ({ex.Message})";
+        }
+    }
+
+    public static string CannotStartSetup(string why) =>
+        $"The installer cannot be started from here: {why}.\n\nTo change settings, open PowerShell as administrator and run install.ps1 again "
+            + @"(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.";
+
     /// <summary>The settings window, which applies with the installer of a setup folder.</summary>
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
     public static LaunchCommand SettingsWindow(string program, string setupFolder) => Window(program, "settings", setupFolder, "");

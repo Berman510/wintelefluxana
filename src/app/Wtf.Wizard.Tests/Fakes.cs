@@ -50,7 +50,8 @@ internal sealed class FakeShell : WizardShell
     public override string? RestartElevated(string setupFolder, SetupAction action) { Restarted = action; return Refuses; }
     public override string? Continue(string setupFolder, SetupAction? action) { Continued.Add(action); return Refuses; }
     public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) { Asked.Add(heading); WhileAsking?.Invoke(); return Yes; }
-    public override void Open(string target) { }
+    public string Opened { get; private set; } = "";
+    public override void Open(string target) => Opened = target;
     public override bool Copy(string text) { Copied = text; return true; }
     public override void BlockShutdown(IntPtr window, bool on) => Blocked = on;
 }

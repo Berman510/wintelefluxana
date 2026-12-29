@@ -14,6 +14,12 @@ public sealed class SettingsFormTests
     private static SetupState Remote(string source = SetupModel.Hwinfo, string? app = null, string hwinfo = "healthy") =>
         Snapshots.Sample(installed: "remote", source: source, collector: "signed", app: app, hwinfo: hwinfo, grafanaToken: true);
 
+    private static SetupState WithSensors(string source = SetupModel.Hwinfo, bool token = true) => Snapshots.Sample(installed: "remote", source: source, collector: "signed", grafanaToken: token, change: d =>
+    {
+        d["catalog"] = SampleCatalog.Catalog();
+        d["choices"] = SampleCatalog.Off(notCollected: ["not|here", SampleCatalog.Id("gpu0", "GPU Fan1")]);
+    });
+
     private static SetupState Local() => Snapshots.Sample(installed: "local", source: SetupModel.Hwinfo, collector: "signed");
 
     /// <summary>Runs a test on a thread of its own with a message loop, as the program does.</summary>
@@ -47,7 +53,7 @@ public sealed class SettingsFormTests
     [Fact]
     public void Every_setting_is_there_at_once_and_nothing_changed_cannot_be_applied() => Run(Remote(), async f =>
     {
-        Assert.Equal(["General", "Sensors", "Database", "Grafana", "Case display", "About"], f.Tabs!.TabPages.Cast<TabPage>().Select(p => p.Text));
+        Assert.Equal(["General", "Sensors", "Dashboard", "Database", "Grafana", "Case display", "About"], f.Tabs!.TabPages.Cast<TabPage>().Select(p => p.Text));
         Assert.False(f.CanApply);
         Assert.Equal("", f.MessageText);
         Assert.Equal("https://influx.example.lan:8086", On<TextBox>(f, SettingsTab.Database, "Address").Text);
@@ -239,6 +245,226 @@ public sealed class SettingsFormTests
         });
     }
 
+    // ---- sensors and panels
+    private static ChoiceView View(SettingsForm f, string list) => (ChoiceView)f.Field(list).Parent!;
+
+    private static void Send(Control c, int message, nint wide, nint low = 0)
+    {
+        var m = Message.Create(c.Handle, message, wide, low);
+        if (!c.PreProcessMessage(ref m)) SendMessage(c.Handle, message, wide, low);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint wide, nint low);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(nint window, int message, nint wide, nint low);
+
+    private static void Space(ChoiceTree t) => Send(t, 0x0100, (nint)Keys.Space);
+
+    /// <summary>A click on the box of a node, or on its name.</summary>
+    private static void Click(ChoiceTree t, TreeNode n, bool box, int message = 0x0201)
+    {
+        n.EnsureVisible();
+        var (y, x) = (n.Bounds.Top + n.Bounds.Height / 2, box ? Enumerable.Range(0, n.Bounds.Left + 1).Reverse().First(x => t.HitTest(x, n.Bounds.Top + n.Bounds.Height / 2).Location == TreeViewHitTestLocations.StateImage) : n.Bounds.Left + 4);
+        // Windows waits for the button to come up again after a click on a name: that has to be in the queue already.
+        PostMessage(t.Handle, 0x0202, 0, (y << 16) | x);
+        Send(t, message, 1, (y << 16) | x);
+        Application.DoEvents();
+    }
+
+    /// <summary>The picture Windows has for a node's box: 1 off, 2 on, 3 some, 4 greyed out.</summary>
+    private static int Box(ChoiceTree t, TreeNode n) => (int)(SendMessage(t.Handle, 0x1127, n.Handle, 0xF000) >> 12);
+
+    [Fact]
+    public void Ticking_sensors_with_the_mouse_and_the_keyboard_sends_the_new_list() => Run(WithSensors(), async f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;
+        var tree = View(f, "Choices").Tree;
+        var (cpu, gpu) = (tree.Nodes[0], tree.Nodes[1]);
+        Assert.Equal((2, 3), (Box(tree, cpu), Box(tree, gpu)));
+        Assert.EndsWith("(78 of 79)", gpu.Text);
+        Assert.False(f.CanApply);
+
+        Click(tree, cpu, box: false);
+        Assert.False(f.CanApply);      // the name only selects
+        cpu.Expand();
+        Click(tree, cpu.Nodes[1], box: true);
+        Assert.Equal((1, 3), (Box(tree, cpu.Nodes[1]), Box(tree, cpu)));
+        Assert.True(f.CanApply);
+        Click(tree, cpu.Nodes[1], box: true, message: 0x0203);      // a fast second click is one more click
+        Assert.Equal((2, 2), (Box(tree, cpu.Nodes[1]), Box(tree, cpu)));
+        Assert.False(f.CanApply);
+
+        tree.SelectedNode = gpu;
+        Space(tree);      // some: all of them
+        Assert.Equal((2, 2), (Box(tree, gpu), Box(tree, gpu.Nodes[7])));
+        Assert.EndsWith("(79 of 79)", gpu.Text);
+        Space(tree);
+        Assert.Equal((1, 1), (Box(tree, gpu), Box(tree, gpu.Nodes[7])));
+        Space(tree);
+        await f.ApplyAsync(close: false);
+        var sent = Assert.Single(_engine.Requests).Parameters;
+        Assert.Equal(["ExcludeSensor", "Upgrade"], sent.Keys);
+        Assert.Equal(["not|here"], (string[])sent["ExcludeSensor"]);
+    });
+
+    [Fact]
+    public void A_screen_reader_hears_the_boxes_and_can_press_them() => Run(WithSensors(), f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;
+        var tree = View(f, "Choices").Tree;
+        AccessibleObject At(int i) => tree.AccessibilityObject.GetChild(i)!;
+        // What UI Automation asks a node for; .NET has no public name for it.
+        object? Call(int i, string member, System.Reflection.BindingFlags kind) => typeof(AccessibleObject).InvokeMember(member, kind | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null, At(i), null);
+        string Ticked(int i) => Call(i, "ToggleState", System.Reflection.BindingFlags.GetProperty)!.ToString()!;
+        // Half ticked is only in the name: .NET knows on and off for a node.
+        Assert.Contains("78 of 79", At(1).Name);
+        Assert.EndsWith("On", Ticked(0));
+        Call(0, "Toggle", System.Reflection.BindingFlags.InvokeMethod);
+        Assert.Equal(1, Box(tree, tree.Nodes[0]));
+        Assert.EndsWith("Off", Ticked(0));
+        Assert.Contains("(0 of ", At(0).Name);
+        Assert.True(f.CanApply);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void A_search_shows_less_and_its_buttons_change_only_that() => Run(WithSensors(), f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;
+        var view = View(f, "Choices");
+        var total = f.Model!.Choices!.Collected.Total;
+        view.Search.Text = "hot spot";
+        Assert.False(f.CanApply);
+        Assert.Equal((2, "All shown", "None shown"), (view.Tree.Nodes.Count, view.AllButton.Text, view.NoneButton.Text));
+        Assert.All(view.Tree.Nodes.Cast<TreeNode>(), n => Assert.True(n.IsExpanded));
+        view.NoneButton.PerformClick();
+        Assert.Contains($"{total - 3} of {total} sensors are collected. The search shows 2;", view.CountText);
+        Assert.Equal(3, f.Model.Choices.Collected.Off.Length - 1);      // the two, the fan from before, and one that is not here
+
+        view.Search.Focus();
+        Send(view.Search, 0x0100, (nint)Keys.Enter);      // to what was found, and not OK
+        Assert.False(f.IsDisposed);
+        Assert.Empty(_engine.Requests);
+        Send(view.Search, 0x0100, (nint)Keys.Escape);      // clears the search, and does not close the window
+        Assert.False(f.IsDisposed);
+        Assert.Equal(("", "All"), (view.Search.Text, view.AllButton.Text));
+        Assert.All(view.Tree.Nodes.Cast<TreeNode>(), n => Assert.False(n.IsExpanded));
+        view.Search.Text = "no such sensor";
+        Assert.False(view.AllButton.Enabled);
+        Assert.Contains("Nothing matches", view.CountText);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void With_no_sensor_left_apply_is_off_and_ok_goes_to_the_list() => Run(WithSensors(), async f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;      // a button that is not on the screen cannot be pressed
+        View(f, "Choices").NoneButton.PerformClick();
+        f.Tabs.SelectedIndex = (int)SettingsTab.General;
+        Assert.False(f.CanApply);
+        Assert.StartsWith("Sensors: No sensor is ticked", f.MessageText);
+        await f.ApplyAsync(close: true);
+        Assert.Equal((int)SettingsTab.Sensors, f.Tabs!.SelectedIndex);
+        Assert.Empty(_engine.Requests);
+    });
+
+    [Fact]
+    public void What_is_not_collected_is_greyed_out_on_the_dashboard_tab() => Run(WithSensors(token: false), f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Dashboard;
+        Assert.True(View(f, "HiddenPanels").Visible);
+        ((RadioButton)f.Field("ShowSensors")).Checked = true;
+        var view = View(f, "HiddenSensors");
+        Assert.Equal((true, false), (view.Visible, View(f, "HiddenPanels").Visible));
+        var fan = view.Tree.Nodes[1].Nodes[7];
+        view.Tree.Nodes[1].Expand();
+        Assert.Equal(4, Box(view.Tree, fan));
+        Assert.EndsWith(" - not collected", fan.Text);
+        Click(view.Tree, fan, box: true);
+        Assert.False(f.CanApply);
+        Assert.Contains(All(f.Tabs.SelectedTab!).OfType<Label>(), l => l.Visible && l.Text.Contains("import the changed dashboard.json"));
+        f.Tabs.SelectedIndex = (int)SettingsTab.Sensors;
+        View(f, "Choices").AllButton.PerformClick();
+        f.Tabs.SelectedIndex = (int)SettingsTab.Dashboard;
+        Assert.Equal(2, Box(view.Tree, fan));
+        Assert.DoesNotContain("not collected", fan.Text);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Boxes_search_and_open_groups_survive_another_scaling() => Run(WithSensors(), f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;
+        View(f, "Choices").Tree.Nodes[0].Expand();
+        View(f, "Choices").Tree.SelectedNode = View(f, "Choices").Tree.Nodes[0].Nodes[2];
+        Space(View(f, "Choices").Tree);
+        ((ChoiceView)f.Field("HiddenPanels").Parent!).Search.Text = "gpu";
+        Snapshots.ChangeDpi(f, f.DeviceDpi == 144 ? 96 : 144);
+        var tree = View(f, "Choices").Tree;
+        Assert.True(tree.Nodes[0].IsExpanded);
+        Assert.Equal((3, 1), (Box(tree, tree.Nodes[0]), Box(tree, tree.Nodes[0].Nodes[2])));
+        Assert.Equal("gpu", View(f, "HiddenPanels").Search.Text);
+        Assert.True(f.CanApply);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Generous limits, for a busy machine: what they catch is work that grows with the square of the sensors.</summary>
+    [Fact]
+    public void Hundreds_of_sensors_stay_quick() => Run(WithSensors(), f =>
+    {
+        f.Tabs!.SelectedIndex = (int)SettingsTab.Sensors;
+        var view = View(f, "Choices");
+        view.Tree.ExpandAll();
+        long Took(int times, Action<int> work) { var clock = System.Diagnostics.Stopwatch.StartNew(); for (var i = 0; i < times; i++) work(i); return clock.ElapsedMilliseconds / times; }
+        var tick = Took(20, _ => Space(view.Tree));
+        var type = Took(10, i => view.Search.Text = i % 2 == 0 ? "core" : "c");
+        view.Search.Text = "";
+        var all = Took(10, i => (i % 2 == 0 ? view.NoneButton : view.AllButton).PerformClick());
+        var build = Took(3, _ => f.ShowSettings());
+        Assert.True(tick < 300 && type < 700 && all < 1500 && build < 4000, $"tick {tick} ms, type {type} ms, all {all} ms, build {build} ms");
+        Console.WriteLine($"tick {tick} ms, type {type} ms, all {all} ms, build {build} ms");
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Without_a_list_of_sensors_both_tabs_say_why() => Run(Remote(source: ""), f =>
+    {
+        foreach (var tab in (SettingsTab[])[SettingsTab.Sensors, SettingsTab.Dashboard])
+        {
+            Assert.Contains(All(f.Tabs!.TabPages[(int)tab]).OfType<Label>(), l => l.Text.Contains("needs the 2.0 collector"));
+            Assert.Empty(All(f.Tabs.TabPages[(int)tab]).OfType<TreeView>());
+        }
+        On<ComboBox>(f, SettingsTab.Sensors, "Read them from").SelectedIndex = 1;
+        Assert.Contains(All(f.Tabs!.TabPages[(int)SettingsTab.Dashboard]).OfType<Label>(), l => l.Text.Contains("not listed yet"));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void The_tray_starts_with_windows_or_not() => Run(Snapshots.Sample(installed: "remote", source: SetupModel.Hwinfo, collector: "signed", change: d => d["trayStartup"] = "disabled"), async f =>
+    {
+        var box = On<CheckBox>(f, SettingsTab.General, "Start with Windows");
+        Assert.Equal((false, true), (box.Checked, box.Enabled));
+        Assert.Contains("Task Manager", box.AccessibleDescription);
+        On<CheckBox>(f, SettingsTab.General, "Tray icon").Checked = false;
+        Assert.False(box.Enabled);
+        On<CheckBox>(f, SettingsTab.General, "Tray icon").Checked = true;
+        Assert.False(f.CanApply);
+        box.Checked = true;
+        await f.ApplyAsync(close: false);
+        Assert.Equal(true, Assert.Single(_engine.Requests).Parameters["TrayStartup"]);
+    });
+
+    [Fact]
+    public void About_links_to_the_website() => Run(Remote(), f =>
+    {
+        var l = On<LinkLabel>(f, SettingsTab.About, "Website (wtfa.bermanoc.net)");
+        typeof(LinkLabel).GetMethod("OnLinkClicked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(l, [new LinkLabelLinkClickedEventArgs(l.Links[0])]);
+        Assert.Equal("https://wtfa.bermanoc.net/", _shell.Opened);
+        return Task.CompletedTask;
+    });
+
     // ---- without settings to show
     [Fact]
     public void Without_administrator_rights_it_says_so_and_asks_windows_again() => Run(Snapshots.Sample(elevated: false, locked: true), f =>
@@ -322,10 +548,10 @@ public sealed class SettingsFormTests
     [Fact]
     public void Everything_that_takes_an_answer_has_a_name()
     {
-        foreach (var state in (SetupState[])[Remote(hwinfo: "missing"), Local()])
+        foreach (var state in (SetupState[])[Remote(hwinfo: "missing"), Local(), WithSensors()])
             Run(state, f =>
             {
-                foreach (var c in All(f.Tabs!).Where(c => c is RadioButton or CheckBox or ComboBox or NumericUpDown || (c is TextBox && c.Parent is not NumericUpDown)))
+                foreach (var c in All(f.Tabs!).Where(c => c is TreeView or RadioButton or CheckBox or ComboBox or NumericUpDown || (c is TextBox && c.Parent is not NumericUpDown)))
                     Assert.False(string.IsNullOrWhiteSpace(c.AccessibleName), $"{c.GetType().Name} '{c.Text}'");
                 return Task.CompletedTask;
             });
@@ -335,7 +561,7 @@ public sealed class SettingsFormTests
     [InlineData(96)]
     [InlineData(144)]
     [InlineData(192)]
-    public void Typing_survives_another_scaling_and_everything_stays_inside(int dpi) => Run(Remote(), f =>
+    public void Typing_survives_another_scaling_and_everything_stays_inside(int dpi) => Run(WithSensors(), f =>
     {
         On<TextBox>(f, SettingsTab.Database, "Database").Text = "games";
         Snapshots.ChangeDpi(f, dpi);
@@ -371,7 +597,7 @@ public sealed class SettingsFormTests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
-            Assert.Equal(34, Directory.GetFiles(folder, "*.png").Length);
+            Assert.Equal(53, Directory.GetFiles(folder, "*.png").Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }
