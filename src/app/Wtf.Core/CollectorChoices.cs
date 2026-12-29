@@ -35,6 +35,9 @@ public sealed class CollectorChoices
             : reading.MetricKey;
     }
 
+    /// <summary>Whether any reading of the games is written: if none is, their frames need not be captured.</summary>
+    public bool CollectsGames => GameStatistics.Kinds().Any(Collects);
+
     /// <summary>Whether the reading is written.</summary>
     public bool Collects(CanonicalReading reading) => notCollected.Count == 0 || !notCollected.Contains(Id(reading));
 

@@ -77,5 +77,5 @@ public class FrameTests
 
     [Fact]
     public void Leaves_out_the_same_programs_as_the_dashboards() =>
-        Assert.Equal(Repository.TrayModule("@(& (Get-Module Tray) { $script:NotGames })").EnumerateArray().Select(e => e.GetString()), GameNames.NotGames);
+        Assert.Equal(Repository.TrayModule("@(& (Get-Module Tray) { $script:NotGames })").EnumerateArray().Select(e => e.GetString()), GamePrograms.NotGames);
 }
