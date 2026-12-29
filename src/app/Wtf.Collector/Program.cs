@@ -49,6 +49,7 @@ if (args.Length > 0 && args[0] == "map-profile")
 if (args.Length > 0 && args[0] == "run")
 {
     string? profileOut = null;
+    string? choicesPath = null;
     var sourceName = "hwinfo";      // the default source (docs/roadmap.md); the installer always names it
     for (int i = 1; i < args.Length; i++)
     {
@@ -60,9 +61,13 @@ if (args.Length > 0 && args[0] == "run")
         {
             sourceName = args[++i];
         }
+        else if (args[i] == "--choices" && i + 1 < args.Length)
+        {
+            choicesPath = args[++i];
+        }
         else
         {
-            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>]");
+            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>] [--choices <sensor-choices.json>]");
             return 2;
         }
     }
@@ -76,7 +81,9 @@ if (args.Length > 0 && args[0] == "run")
     var kind = sourceName == "lhm" ? SensorSource.Lhm : SensorSource.Hwinfo;
     var (source, session) = CreateSource(kind);
     using var sessionScope = session;
-    var loop = new CollectorLoop([source], new CollectorOptions(kind, profileOut, Privileged()));
+    // Read once: a change to the file takes effect when Telegraf starts the collector again.
+    var choices = choicesPath is null ? null : CollectorChoices.Load(choicesPath, Console.Error);
+    var loop = new CollectorLoop([source], new CollectorOptions(kind, profileOut, Privileged(), choices));
     var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = false };
     loop.Run(Console.In, stdout, Console.Error);
     stdout.Flush();

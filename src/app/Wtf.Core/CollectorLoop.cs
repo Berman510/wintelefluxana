@@ -10,14 +10,17 @@ namespace Wtf.Core;
 /// <param name="ProfilePath">Where to keep the 2.0 profile (<c>--profile-out</c>); null: not written.</param>
 /// <param name="RequireProtectedProfileFolder">Write the profile only into an administrators-only folder
 /// (<see cref="ProfileFile"/>): set when the collector runs privileged.</param>
+/// <param name="Choices">What is not collected (<c>--choices</c>); null: everything is.</param>
 public sealed record CollectorOptions(
     SensorSource Primary,
     string? ProfilePath = null,
-    bool RequireProtectedProfileFolder = false);
+    bool RequireProtectedProfileFolder = false,
+    CollectorChoices? Choices = null);
 
 /// <summary>The collector as a Telegraf <c>execd</c> input with <c>signal = "STDIN"</c> (docs/data-model.md):
 /// each line Telegraf writes to standard input asks for one gather. A gather polls every source, applies
-/// the one-source rule (<see cref="SourceSelection"/>), and writes one <c>wtf_sensor</c> line per reading,
+/// the one-source rule (<see cref="SourceSelection"/>), and writes one <c>wtf_sensor</c> line per reading
+/// that is collected (<see cref="CollectorChoices"/>),
 /// stamped with when the source observed it (<see cref="SourcePoll.ObservedAt"/>, else the gather time),
 /// plus one <c>wtf_collector_health</c> line per source stamped with the gather time. An observation
 /// already written (a source that has not updated since), older than the last one written, or ahead of
@@ -114,7 +117,7 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
                 refused.Add(reading);
                 dropped[reading.Source] = dropped.GetValueOrDefault(reading.Source) + 1;
             }
-            else if (line is not null)
+            else if (line is not null && (options.Choices?.Collects(reading) ?? true))
             {
                 WriteLine(output, line);
                 written[reading.Source] = written.GetValueOrDefault(reading.Source) + 1;
@@ -131,7 +134,8 @@ public sealed class CollectorLoop(IReadOnlyList<IReadingSource> sources, Collect
 
         // The profile lists the series the PC has (a reading without a value right now included, so
         // the profile does not change each time one comes and goes), not the ones line protocol
-        // refused. A gather that kept nothing (a failed or repeated poll) leaves the last profile.
+        // refused. A reading that is not collected is listed too, so that it can be turned on again.
+        // A gather that kept nothing (a failed or repeated poll) leaves the last profile.
         if (kept.Count > 0)
         {
             WriteProfileIfChanged(refused.Count == 0 ? kept : kept.Where(r => !refused.Contains(r)).ToList(), time, error);
