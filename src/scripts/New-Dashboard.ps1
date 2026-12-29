@@ -139,6 +139,7 @@ StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (s
     Q "SELECT last(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 30d" 'Telegraf' $true 'table'
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
+Set-TimeFieldName 1002 (@($(if ($TRANSITION) { 'Sensors', 'HWiNFO (1.x history)' } else { 'HWiNFO' })) + 'Telegraf' + 'Windows event')
 Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds
 if ($TRANSITION) {
     TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values received per interval: HWiNFO temperature values in the 1.x history, every value the collector wrote after the upgrade, so the height changes at the upgrade. Zero or a missing stretch = a gap: the sensor source gave no values, or the PC or collector was off.' @(
@@ -634,7 +635,7 @@ $layout = @(
             @(@(101, 3, 4), @(102, 3, 4), @(103, 3, 4), @(104, 3, 4), @(105, 3, 4), @(106, 3, 4), @(107, 3, 4), @(108, 3, 4)),
             @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
     @{ Title = 'Collector & pipeline health - is this PC''s telemetry complete?'; Lines = @(
-            @(@(1001, 8, 5), @(1002, 7, 5), @(1003, 3, 5), @(1004, 4, 5), @(1005, 2, 5)),
+            @(@(1001, 7, 5), @(1002, 6, 5), @(1003, 4, 5), @(1004, 4, 5), @(1005, 3, 5)),
             @(@(1006, 8, 7), @(1007, 8, 7), @(1008, 8, 7))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(, @(204, 24, 6)), @(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = 'GPU'; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(306, 12, 8)), @(@(307, 12, 7), @(308, 12, 7))) }

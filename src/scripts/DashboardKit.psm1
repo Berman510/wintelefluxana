@@ -223,6 +223,14 @@ function Ov([string]$matcher, [string]$opt, [Collections.IDictionary]$props) {
     $pl = @(); foreach ($k in $props.Keys) { $pl += [ordered]@{ id = $k; value = $props[$k] } }
     [ordered]@{ matcher = [ordered]@{ id = $matcher; options = $opt }; properties = $pl }
 }
+function Set-TimeFieldName([int]$id, [string[]]$Name) {
+    <# For a stat that shows when each query's newest point was: names the Time field of each result, by position. Grafana gives an alias only to the values. #>
+    $p = $script:Panels["p$id"]; if (-not $p) { return }
+    $p.transformations = @(for ($i = 0; $i -lt $Name.Count; $i++) {
+            [ordered]@{ id = 'organize'; filter = [ordered]@{ id = 'byRefId'; options = "$([char](65 + $i))" }; options = [ordered]@{ renameByName = [ordered]@{ Time = $Name[$i] } } }
+        })
+    $p.options.reduceOptions.fields = '/^(' + (@($Name | ForEach-Object { [regex]::Escape($_) -replace '\\ ', ' ' }) -join '|') + ')$/'
+}
 function TSCustom([string]$draw = 'line', [int]$fill = 10, [string]$stack = 'none', [object]$span = $script:Ctx.GapMs, [string]$points = 'never') {
     [ordered]@{ axisBorderShow = $false; axisCenteredZero = $false; axisColorMode = 'text'; axisLabel = ''; axisPlacement = 'auto'
         barAlignment = 0; drawStyle = $draw; fillOpacity = $fill; gradientMode = 'none'
@@ -441,5 +449,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Set-TimeFieldName, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

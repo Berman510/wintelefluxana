@@ -200,9 +200,9 @@ No samples are missing: the HWiNFO bars have no gap, and coverage stays near 100
 |---|---|---|
 | **Pipeline status (last 3 min)** | OK for HWiNFO sensors, Telegraf collector and Windows counters | **NO RECENT DATA** for one source: Telegraf fresh + HWiNFO stale = HWiNFO closed or its shared memory expired; everything stale = Telegraf, the PC or the network is down. |
 | **Last seen** | a few seconds ago | How long ago each source last reported (up to 30 days back). Windows events are naturally sparse. |
-| **Telemetry coverage (range)** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
+| **Telemetry coverage** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
 | **Dropped / failed writes** | 0 | Metrics lost because the buffer overflowed, failed writes, failed collections. "not collected" = this PC's collector predates self-monitoring: run `install.ps1 -Upgrade`. |
-| **Windows uptime** | | A reset you did not cause = an unexpected reboot. |
+| **PC uptime** | | A reset you did not cause = an unexpected reboot. |
 | **Collector throughput** | gathered ≈ written | Written dropping to 0 while gathered continues = InfluxDB or network problem; data is buffered until the buffer is full. |
 | **Output buffer fill** | near 0% | Rises during an outage. At 100% the oldest metrics are dropped. |
 | **HWiNFO samples per interval** | steady bars | Zero = a gap in HWiNFO data. |
