@@ -80,6 +80,19 @@ $pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'       # what the Wi
 $pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
 if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
+function Wait-TrayHealth([scriptblock]$Until, [int]$Seconds = 90) {
+    # What the installed tray would show, from the real service: with the sensor source its tray.json names. The last look when -Until never holds.
+    $set = Read-TraySettings -Path (Join-Path $trayDir 'tray.json'); $h = $null
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $st = Read-TrayStatusFile -Path (Join-Path $statusDir 'collector.json')
+        $h = Get-TrayHealth -Records $st.Records -ServiceState "$((Get-Service $svc).Status)" -StatusFileExists $st.Exists -IntervalSeconds $set.IntervalSeconds -SensorSource $set.SensorSource
+        if (& $Until $h) { break }
+    }
+    $h
+}
+
 function Test-TrayInstalled([switch]$AllUsers, [switch]$App) {
     # Public files only administrators can change, a task that starts the tray for one user (or, -AllUsers, for each
     # member of Users at their own sign-in), not elevated: the PowerShell tray or, -App, the installed app's.
@@ -310,13 +323,7 @@ try {
         Test-TrayInstalled
         $sf = Join-Path $statusDir 'collector.json'
         # What the tray would show, from the real service writing to the real (test) InfluxDB.
-        $deadline = (Get-Date).AddSeconds(90); $h = $null
-        while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 5
-            $st = Read-TrayStatusFile -Path $sf
-            $h = Get-TrayHealth -Records $st.Records -ServiceState "$((Get-Service $svc).Status)" -StatusFileExists $st.Exists
-            if ($h.Collector.State -eq 'Healthy' -and $h.InfluxDB.State -eq 'Healthy') { break }
-        }
+        $h = Wait-TrayHealth { param($x) $x.Collector.State -eq 'Healthy' -and $x.InfluxDB.State -eq 'Healthy' }
         Assert ($h.Collector.State -eq 'Healthy') "collector: $($h.Collector.State) ($($h.Collector.Detail))"
         Assert ($h.InfluxDB.State -eq 'Healthy') "InfluxDB: $($h.InfluxDB.State) ($($h.InfluxDB.Detail))"
         $raw = Get-Content -LiteralPath $sf -Raw
@@ -1158,6 +1165,10 @@ try {
                 $n = if ($r.series) { $r.series[0].values[0][1] } else { 0 }
             }
             Assert ($n -gt 0) 'no collector health lines in InfluxDB within 150 s'
+            # The tray reads the 2.0 collector's own health line, not the 1.x plugin's. What it says depends on the runner's sensors.
+            Assert ((Read-TraySettings -Path (Join-Path $trayDir 'tray.json')).SensorSource -eq 'lhm') 'tray.json does not name the sensor source'
+            $h = Wait-TrayHealth { param($x) $x.HWiNFO.State -in 'Healthy', 'Degraded' -and $x.InfluxDB.State -eq 'Healthy' }
+            Assert ($h.SensorName -eq 'Sensors' -and $h.HWiNFO.State -in 'Healthy', 'Degraded') "the tray does not read the collector's health: $($h.SensorName) $($h.HWiNFO.State) ($($h.HWiNFO.Detail))"
             "the 1.x plugin is gone; the collector (recorded as untrusted) runs under execd and delivered $n health points"
         }
         Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
