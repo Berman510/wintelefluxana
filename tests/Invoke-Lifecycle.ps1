@@ -18,7 +18,7 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 6. a Windows Installer package's folder (a copy of src and its registry record, no MSI): a failed upgrade from it puts the
    tray's setup folder back, a good one retires it; other copies are refused (exit 6), as is an older version (exit 7);
 7. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
-8. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built): a
+8. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built, and -AppPackage a wtf-app one): a
    package the installer does not accept, or an unpinned unsigned one without -AllowUntrustedCollector,
    is refused before anything is touched; a failed upgrade to the collector brings the 1.x plugin back;
    -Upgrade -SensorSource lhm -CollectorDir -AllowUntrustedCollector replaces the 1.x plugin with the
@@ -31,6 +31,11 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
    Faked: scans that find nothing, crash or never end, and a collector that runs but writes nothing, are a test
    double's (tests/CollectorDouble.cs, a package installed with -AllowUntrustedCollector); the installer has no
    switch for it. Its scan, time limit, rollback and checks are the real ones.
+9. 2.0 pre-release: the app (wintelefluxana.exe). An untrusted or changed package is refused; a failed upgrade that adds it
+   takes it away again and the PowerShell tray stays; app\ of the setup folder installs it, and the tray's task starts it; an
+   upgrade is refused while its setup window runs, and not blocked by its tray; a failed one puts the previous app back;
+   -Repair keeps it; the uninstaller ends its tray and removes it. The programs that run meanwhile are a test double's
+   (tests/AppDouble.cs): they hold their file open as the real one does, and need no signed-in user.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -43,13 +48,13 @@ Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a 
 under C:\Program Files\wintelefluxana.
 #>
 [CmdletBinding()]
-param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage,
+param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage, [string]$AppPackage,
     [ValidateSet('all', 'install', 'capture', 'collector-refused', 'collector')][string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 # Scope-wide: an error outside the test steps still shows up as a CI annotation.
 trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
 if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This test installs a real Windows service. It runs in CI; pass -AllowOnThisMachine to run it here anyway.' }
-if ($Part -like 'collector*' -and -not $CollectorPackage) { throw "-Part $Part needs -CollectorPackage." }
+if (($Part -like 'collector*' -or $CollectorPackage -or $AppPackage) -and -not ($CollectorPackage -and $AppPackage)) { throw 'The 2.0 parts need both -CollectorPackage and -AppPackage.' }
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run from an elevated shell.' }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -70,13 +75,14 @@ $dataDir = Join-Path $env:ProgramData 'wintelefluxana\telegraf'
 $manifest = Get-WtfManifestPath
 $rootDir = Join-Path $env:ProgramFiles 'wintelefluxana'
 $setupDir = Join-Path $rootDir 'setup'
+$appDir = Join-Path $rootDir 'app'
 $pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'       # what the Windows Installer package will own
 $pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
 if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
-function Test-TrayInstalled([switch]$AllUsers) {
+function Test-TrayInstalled([switch]$AllUsers, [switch]$App) {
     # Public files only administrators can change, a task that starts the tray for one user (or, -AllUsers, for each
-    # member of Users at their own sign-in), not elevated.
+    # member of Users at their own sign-in), not elevated: the PowerShell tray or, -App, the installed app's.
     $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue
     Assert ([bool]$task) 'no tray task'
     $logon = if ($AllUsers) { 'Group' } else { 'Interactive' }
@@ -87,8 +93,9 @@ function Test-TrayInstalled([switch]$AllUsers) {
         Assert (-not @($task.Triggers | Where-Object { $_.UserId }).Count) 'the sign-in trigger names one user'
     }
     Assert (@($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1) 'tray task does not start at sign-in'
-    Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)"
-    foreach ($d in $trayDir, $statusDir) {
+    if ($App) { Assert ($task.Actions[0].Execute -eq (Join-Path $appDir 'wintelefluxana.exe') -and $task.Actions[0].Arguments -eq 'tray') "the tray task does not start the app: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)" }
+    else { Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)" }
+    foreach ($d in @($trayDir, $statusDir) + @(if ($App) { $appDir })) {
         $why = Find-TrayPathProblem -Path $d
         Assert (-not $why) "non-administrators could change ${d}: $why"
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
@@ -99,7 +106,7 @@ function Test-TrayInstalled([switch]$AllUsers) {
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     # As the tray runs, without administrator rights: it reads these folders before it starts anything elevated from them
     # (until 1.13.1 the installer left the setup folder and the folder above closed, so Settings and Rescan were refused).
-    foreach ($d in $trayDir, ($tj | ConvertFrom-Json).setupDir) {
+    foreach ($d in @($trayDir, ($tj | ConvertFrom-Json).setupDir) + @(if ($App) { $appDir })) {
         $why = Invoke-AsStandardUser { try { Find-TrayPathProblem -Path $d } catch { "cannot check: $_" } }
         Assert (-not $why) "the tray, not elevated, would refuse ${d}: $why"
     }
@@ -119,7 +126,7 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
 function Test-Part([ValidateSet('install', 'capture', 'collector-refused', 'collector')][string]$Name) {
     if ($Part -ne 'all') { return $Part -eq $Name }
     if ($CollectorPackage -or $Name -notlike 'collector*') { return $true }
-    Write-Host "Part '$Name' did not run: pass -CollectorPackage with a wtf-collector-*.zip."; $false
+    Write-Host "Part '$Name' did not run: pass -CollectorPackage and -AppPackage (wtf-collector-*.zip, wtf-app-*.zip)."; $false
 }
 function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
 function Write-CiError([string]$Title, [string]$Text) {
@@ -222,6 +229,8 @@ try {
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
+        Assert (-not (Test-Path $appDir) -and -not (Test-Path "$appDir.previous")) 'the app still exists'
+        Assert (-not @(Get-AppProcess -AppDir $appDir).Count) 'the app still runs'
         Assert (-not (Test-Path $output)) 'the generated files in the data folder still exist'
         'nothing left'
     }
@@ -933,7 +942,15 @@ try {
         $noLeftovers = {
             Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'
             Assert (-not @(Get-ChildItem -LiteralPath $installRoot -Directory -Filter 'collector.staging-*' -ErrorAction SilentlyContinue).Count) 'a collector staging folder was left behind'
+            Assert (-not (Test-Path "$appDir.previous")) 'the app folder kept for a rollback was left behind'
+            Assert (-not @(Get-ChildItem -LiteralPath $installRoot -Directory -Filter 'app.staging-*' -ErrorAction SilentlyContinue).Count) 'an app staging folder was left behind'
         }
+        # The app, on a 1.x install: it does not depend on the sensor source. Unsigned like the collector.
+        $appPkg = Join-Path $work 'app-pkg'
+        Expand-Archive -LiteralPath $AppPackage -DestinationPath $appPkg
+        $appSha = { param($dir) Get-TestManifestSha256 $dir app }
+        $toApp = @('-Upgrade', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-app'))
+        $failLate = @('-VerifyTimeoutSec', $noDataSec, '-Interval', '15s')       # no HWiNFO data arrives: fails after the app and tray steps
     }
     if (Test-Part 'collector-refused') {
         Test-Step 'install for the refused and failed 2.0 upgrades' { & $installForPart @('-FrameCapture') }
@@ -1027,6 +1044,28 @@ try {
             Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
             & $noLeftovers
             'its health lines arrived with written=0: exit 4, the 1.x install is back and running'
+        }
+        Test-Step '2.0 app: a changed package, and one neither pinned nor signed, are refused before anything is touched' {
+            $mHash = (Get-FileHash $manifest).Hash; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $appPkg)) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'was not accepted: .*Nothing was changed') "without -AllowUntrustedApp: exit $code"
+            $bad = Join-Path $work 'app-bad'; Copy-Item -LiteralPath $appPkg -Destination $bad -Recurse
+            [IO.File]::AppendAllText((Join-Path $bad 'THIRD-PARTY-NOTICES.txt'), 'x')
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $bad, '-AllowUntrustedApp')) -ExpectExit 2
+            Assert ($code -eq 2) "a changed package: exit $code"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the manifest or the service changed'
+            Assert (-not (Test-Path $appDir)) 'the app was installed'
+            Test-TrayInstalled; & $noLeftovers
+            'both exit 2; same service process, manifest and tray'
+        }
+        Test-Step '2.0 app: a failed upgrade that adds the app takes it away again, and the PowerShell tray stays' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer ($toApp + $failLate + @('-AppDir', $appPkg, '-AllowUntrustedApp')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'Installed the app \(') "exit $code, or it failed before the app was in place"
+            Assert (-not (Test-Path $appDir) -and (Get-FileHash $manifest).Hash -eq $mHash) 'the app or its record stayed'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            Test-TrayInstalled; & $noLeftovers
+            'exit 4; no app folder, the task starts the PowerShell tray again'
         }
         Test-Step 'uninstall before the first 2.0 installs' {
             $code = & $uninstall @('-RemoveData') 'uninstall-before-f20.log'
@@ -1208,7 +1247,73 @@ try {
             & $noLeftovers
             '1.x profile, plugin, config and dashboard uid; running'
         }
-        Test-Step 'uninstall after the 2.0 steps' {
+        # ---- 2.0: the app ----
+        $app1 = New-AppDouble -Dir (Join-Path $work 'app-double1') -Tag 'v1'; $app2 = New-AppDouble -Dir (Join-Path $work 'app-double2') -Tag 'v2'
+        $testApp = { param([string]$Package)
+            $why = Test-CollectorPackage -Path $appDir -Kind app
+            Assert (-not $why) "the installed app is not intact: $why"
+            Assert ((& $appSha $appDir) -eq (& $appSha $Package)) 'another app is installed'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.app.manifestSha256 -eq (& $appSha $Package) -and $m.settings.app.trust -eq 'untrusted' -and $m.paths.appDir -eq $appDir) "the manifest records the app as $($m.settings.app | ConvertTo-Json -Compress)"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            Test-TrayInstalled -App; & $noLeftovers
+        }
+        $startApp = { param([string]$Command)
+            $proc = Start-Process -FilePath (Join-Path $appDir 'wintelefluxana.exe') -ArgumentList $Command -PassThru
+            Start-Sleep -Seconds 2
+            Assert (@(Get-AppProcess -AppDir $appDir | Where-Object Id -eq $proc.Id).Count -eq 1) "test setup: the app ($Command) does not run"
+            $proc
+        }
+        Test-Step '2.0 app: app\ of the setup folder is installed without -AppDir, the tray''s task starts it, and the notices come along' {
+            $src = Join-Path $work 'src-app'; New-Item -ItemType Directory -Path $src | Out-Null
+            Get-ChildItem -LiteralPath (Join-Path $repo 'src') | Where-Object Name -ne 'app' | Copy-Item -Destination $src -Recurse
+            Copy-Item -LiteralPath $appPkg -Destination (Join-Path $src 'app') -Recurse
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AllowUntrustedApp')) -From $src
+            Assert ($code -in 0, 10) "exit $code"
+            & $testApp $appPkg
+            $in = Join-Path $setupDir 'app'
+            Assert (-not (Test-CollectorPackage -Path $in -Kind app)) "the tray's setup folder has no intact app: $(Test-CollectorPackage -Path $in -Kind app)"
+            foreach ($d in $setupDir, $appDir) { Assert ((Test-Path (Join-Path $d 'THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $d 'licenses\MPL-2.0.txt'))) "$d has no third-party notices" }
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $appDir 'wintelefluxana.exe')).ProductVersion
+            Assert ((Read-WtfManifest -Path $manifest).dependencies.'wtf-app' -eq $info) "the manifest does not record the program's version, $info"
+            "$info, recorded as untrusted; the PowerShell tray's task now starts it"
+        }
+        Test-Step '2.0 app: another package replaces it; a running setup window stops an upgrade before anything is touched' {
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app1, '-AllowUntrustedApp'))
+            Assert ($code -in 0, 10) "exit $code"
+            & $testApp $app1
+            $window = & $startApp 'setup'
+            try {
+                $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 2
+                Assert ($code -eq 2 -and (& $readLog) -match 'setup window is open') "exit $code"
+                Assert (-not $window.HasExited) 'the user''s setup window was ended'
+            } finally { if (-not $window.HasExited) { Stop-Process -Id $window.Id -Force; $window.WaitForExit() } }
+            & $testApp $app1
+            'replaced; then exit 2 with a setup window open, the window still running'
+        }
+        Test-Step '2.0 app: a failed upgrade puts the previous app back although its tray was running' {
+            $mHash = (Get-FileHash $manifest).Hash; $running = & $startApp 'tray'
+            $code = Invoke-Installer ($toApp + $failLate + @('-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'Installed the app \(') "exit $code, or it failed before the app was replaced"
+            Assert ($running.HasExited) 'the old tray still runs'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            & $testApp $app1
+            'exit 4; the previous app is back and intact, its task too'
+        }
+        Test-Step '2.0 app: a running tray does not block an upgrade, and -Repair keeps the app' {
+            $running = & $startApp 'tray'
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp'))
+            Assert ($code -in 0, 10) "exit $code"
+            Assert ($running.HasExited) 'the old tray still runs'
+            & $testApp $app2
+            $code = Invoke-Installer @('-Repair', '-SkipVerify', '-NonInteractive', '-OutputDir', (Join-Path $work 'out-app-repair'))
+            Assert ($code -in 0, 10) "-Repair: exit $code"
+            & $testApp $app2
+            'replaced with its tray running; kept by a run without a package'
+        }
+        Test-Step 'uninstall after the 2.0 steps, with the app''s tray running' {
+            $running = & $startApp 'tray'
+            Assert (-not $running.HasExited) 'test setup: no tray runs'
             $code = & $uninstall @('-RemoveData') 'uninstall-after-c20.log'
             Assert ($code -eq 0) "exit $code"
             & $nothingLeft

@@ -319,6 +319,17 @@ Describe 'The lifecycle check branch protection requires' {
         $check | Should -Match 'RESULT: \$\{\{ needs\.lifecycle-parts\.result \}\}'
         $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
     }
+    It 'gets both compiled packages from the app job, which builds and smoke-tests them' {
+        $app = [regex]::Match($lcCi, '(?ms)^  app:\n.*?(?=^  \S|^  #)').Value
+        $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
+        $jobs | Should -Match 'needs: \[changes, app\]'
+        foreach ($k in 'collector', 'app') {
+            $app | Should -Match "(?m)^          \.\\tools\\Build-$k\.ps1 -OutDir output\\$k`$"
+            $app | Should -Match "(?m)^          name: wtf-$k`$"; $jobs | Should -Match "(?m)^          name: wtf-$k`$"
+            $jobs | Should -Match "-$($k)Package \`$"
+        }
+        $app | Should -Not -Match '-NoSmoke'
+    }
     It 'has no step outside a part: it would run in every job, or in none' {
         $ast = [Management.Automation.Language.Parser]::ParseInput($lcText, [ref]$null, [ref]$null)
         $steps = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-Step' }, $true))
