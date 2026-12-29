@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-28 (1.14.0).
+Last updated: 2026-12-28 (1.15.0).
 
 ## Next up
 
@@ -98,6 +98,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.15.0 | 2026-12-28 | **Windows updates, Microsoft Store app updates and installed, updated or removed programs** are recorded under Configuration changes & notes and as markers on the graphs (Microsoft Defender's definitions in the table only); closing HWiNFO is no longer recorded as a change. **The tray notices when HWiNFO records a game under another program's name**, which left the Gaming panels empty while everything looked healthy, and says to restart HWiNFO. A benchmark for a game that is not running (often its title instead of its program's name) is asked about before it starts, and a window title typed in full is recognised. The installer runs only Windows' own signed WinGet for HWiNFO, not one found through PATH. When Grafana's certificate is why the dashboard was not sent, the installer says so. |
 | 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
 | 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
 | 1.13.0 | 2026-12-12 | **The tray for every user**: `-TrayAllUsers` (or **Tray icon for every user** in the wizard) starts the tray at each person's sign-in, in their own session and not elevated, with pausing, benchmarks and diagnostics exports for each; every action that needs administrator rights still asks, and acts only for the account whose tray asked; a standard account's tray works with an administrator's password (its benchmarks kept in an admin-only folder it can read, listed by the tray and the benchmark scripts). The folder trust checks no longer count an entry that only allows reading as a problem. Works with nobody signed in (remote or scripted installs); upgrades keep it, `-TrayAllUsers:$false` goes back to one account. Each release now also publishes the [website content](website-content.md) (`website-content-1.13.0.*`, attested), checked against the docs and code. |

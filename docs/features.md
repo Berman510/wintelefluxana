@@ -142,6 +142,8 @@ Automatic configuration snapshots are compared every ten minutes by default; the
 | GPU power | NVIDIA power limit. |
 | Windows | Windows build, hardware-accelerated GPU scheduling and active power plan. |
 | Monitoring software | HWiNFO and Telegraf versions. |
+| Updates | Windows updates and Microsoft Store app updates, at the time Windows installed them; Microsoft Defender definitions in the table only. |
+| Programs | Programs installed, updated or removed, as in Windows' installed apps. |
 
 - Detected changes stored as timestamped annotations with old/new values.
 - Manual timestamped annotations with titles, descriptions and categories for changes that software cannot detect (overclocks, undervolts, cables, cooling, reseating hardware, game patches, etc.).

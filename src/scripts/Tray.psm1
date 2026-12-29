@@ -80,7 +80,7 @@ function Get-TrayHealth {
     output or input; a counter that went down (Telegraf restarted) gives "unknown", not "healthy".
     #>
     param([object[]]$Records = @(), [Parameter(Mandatory)][string]$ServiceState, [int]$IntervalSeconds = 10,
-          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true, $Pause)
+          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true, $Pause, [string]$FrameProblem = '')
     # Paused on purpose (Set-Collection.ps1) and still stopped: not a failure. Once the collector runs
     # again the pause is over, whatever the record says (a restart ends a pause unless it was kept).
     if ($Pause -and $Pause.Paused -and $ServiceState -ne 'Running') {
@@ -111,6 +111,7 @@ function Get-TrayHealth {
         if ($null -eq $d -or $d -lt 0) { $res.HWiNFO = New-TrayState Unknown 'collector restarted; waiting for new samples' }
         elseif ($d -eq 0) { $res.HWiNFO = New-TrayState Degraded 'no new readings: HWiNFO closed, or its shared memory stopped (HWiNFO Free: after 12 h)' }
         elseif ($e -gt 0) { $res.HWiNFO = New-TrayState Degraded "readings arriving, with plugin errors" }
+        elseif ($FrameProblem) { $res.HWiNFO = New-TrayState Degraded $FrameProblem }
         else { $res.HWiNFO = New-TrayState Healthy "$([int]$d) readings in the last interval" }
     }
 
@@ -133,6 +134,87 @@ function Get-TrayHealth {
     }
     $worst = @($res.Values | Sort-Object { $script:StateRank[$_.State] } -Descending)[0].State
     [pscustomobject]@{ Collector = $res.Collector; HWiNFO = $res.HWiNFO; InfluxDB = $res.InfluxDB; Overall = $worst }
+}
+
+# Programs whose frames the dashboards leave out: they draw, but are not games. The same list as Get-DefaultPresentMonExclude
+# (HardwareProfile.psm1), which the tray does not load; tests/Tray.Tests.ps1 compares them. Regular expressions, without ".exe".
+$script:NotGames = @('dwm', 'explorer', 'ApplicationFrameHost', 'ShellHost', 'SearchHost', 'StartMenuExperienceHost', 'LockApp', 'SystemSettings',
+    'TextInputHost', 'smartscreen', 'backgroundTaskHost', 'StoreDesktopExtension', 'csrss', 'audiodg', 'WindowsTerminal', 'powershell', 'pwsh',
+    'firefox', 'chrome', 'msedge', 'msedgewebview2', 'opera', 'brave', 'vivaldi', 'Discord', 'Slack', 'Teams', 'ms-teams', 'Spotify', 'Code', 'claude',
+    '1Password', 'steamwebhelper', 'Steam', 'EpicWebHelper', 'EpicGamesLauncher', 'Battle\.net', 'EADesktop', 'EACefSubProcess', 'Link2EA',
+    'Launcher', 'REDlauncher', 'SocialClubHelper', 'RockstarService', 'GalaxyClient', 'UbisoftConnect', 'upc', 'Overwolf', 'obs64',
+    'lghub', 'lghub_software_manager', 'iCUE', 'SignalRgb', 'FanControl', 'HWiNFO64', 'MSIAfterburner', 'RTSS', 'RadeonSoftware',
+    'NVIDIA App', 'NVIDIA Overlay', 'aquasuite', 'vlc', 'mpc-hc64', 'CrashReportClient', 'Vortex')
+function Test-TrayGameName([string]$Name) { [bool]$Name -and $Name -notmatch ('^(' + ($script:NotGames -join '|') + ')$') }
+
+function Get-TrayGpuShare {
+    <# Share of the GPU's 3D and compute engines (percent) per process id, from Windows' own counters between two reads. #>
+    param([int]$Milliseconds = 1000)
+    $cat = New-Object Diagnostics.PerformanceCounterCategory 'GPU Engine'
+    $a = $cat.ReadCategory()['Utilization Percentage']; [Threading.Thread]::Sleep($Milliseconds); $b = $cat.ReadCategory()['Utilization Percentage']
+    $sum = @{}
+    foreach ($k in $b.Keys) {
+        if ("$k" -notmatch '^pid_(\d+)_.*engtype_(3D|Compute|Graphics)' -or -not $a.Contains($k)) { continue }
+        $id = [int]$Matches[1]; $sum[$id] = [double]$sum[$id] + [Diagnostics.CounterSample]::Calculate($a[$k].Sample, $b[$k].Sample)
+    }
+    $sum
+}
+
+function Get-TrayFrameFact {
+    <#
+    What says whether HWiNFO records the game's frames under the game's name: Label (the program its PresentMon sensor
+    names, without .exe), the program in front (Pid, Name) and the GPU share of both. Nothing without that sensor. The
+    GPU is only measured when the names differ and the one in front may be a game. Slow (seconds): run in the background.
+    #>
+    param([Parameter(Mandatory)][int]$ForegroundPid)
+    $label = $null
+    foreach ($r in (Get-HwinfoSnapshot).Readings) { if ("$($r.SensorName)" -match '^PresentMon \[(.+?)(\.exe)?\]$') { $label = $Matches[1]; break } }
+    if (-not $label) { return }
+    $p = Get-Process -Id $ForegroundPid -ErrorAction SilentlyContinue
+    $f = [pscustomobject]@{ Label = $label; Pid = $ForegroundPid; Name = $(if ($p) { $p.ProcessName } else { '' }); Gpu = $null; LabelGpu = $null }
+    if ($f.Name -and $f.Name -ne $label -and (Test-TrayGameName $f.Name)) {
+        $gpu = Get-TrayGpuShare
+        $f.Gpu = [double]$gpu[$ForegroundPid]; $f.LabelGpu = 0.0
+        foreach ($q in @(Get-Process -Name ([Management.Automation.WildcardPattern]::Escape($label)) -ErrorAction SilentlyContinue)) { $f.LabelGpu += [double]$gpu[$q.Id] }
+    }
+    $f
+}
+
+function Update-TrayFrameState {
+    <#
+    Whether a game's frames are recorded under another program's name (seen with HWiNFO 8.70: a game's frames stayed
+    under "powershell.exe" for hours, and the Gaming panels leave that out). $State is the previous result, $Fact a new
+    Get-TrayFrameFact, or nothing when it could not be read. Suspicious: the program in front is no desktop app and keeps the
+    GPU busy, while the program HWiNFO names does not use it, so it cannot be the one drawing. Said after -Checks checks in
+    a row. It then holds, also with another window in front, until HWiNFO names the game or the game (-Running) has ended.
+    Never for dwm: Windows' own compositor is named whenever nothing else is.
+    #>
+    param($State, $Fact, [bool]$Running = $true, [int]$Checks = 3)
+    $none = [pscustomobject]@{ Count = 0; Pid = 0; Game = $null; Label = $null; Problem = '' }
+    if ($State -and $State.Problem) {
+        if (-not $Running -or ($Fact -and $Fact.Label -eq $State.Game)) { return $none }
+        return $State
+    }
+    if (-not $Fact -or -not $Fact.Name -or $Fact.Label -eq $Fact.Name -or $Fact.Label -eq 'dwm' -or $null -eq $Fact.Gpu -or $Fact.Gpu -lt 30 -or $Fact.LabelGpu -ge 5) { return $none }
+    $n = if ($State -and $State.Pid -eq $Fact.Pid -and $State.Label -eq $Fact.Label) { $State.Count + 1 } else { 1 }
+    [pscustomobject]@{ Count = $n; Pid = $Fact.Pid; Game = $Fact.Name; Label = $Fact.Label
+        Problem = $(if ($n -ge $Checks) { "restart HWiNFO: it records $($Fact.Name)'s frames as $($Fact.Label)" } else { '' }) }
+}
+
+function Resolve-TrayBenchmarkGame {
+    <#
+    The running program a benchmark's game means: its program name, or the title of its window ("Star Wars - Zero
+    Company" is SWZeroCompany's; only letters and digits count, and only one program may match). Nothing when none is running.
+    #>
+    param([Parameter(Mandatory)][string]$Game, [object[]]$Process = @(Get-Process -ErrorAction SilentlyContinue | Select-Object ProcessName, MainWindowTitle))
+    $n = $Game.Trim() -replace '\.exe$', ''
+    $hit = @($Process | Where-Object { $_.ProcessName -eq $n })
+    if ($hit.Count) { return "$($hit[0].ProcessName)" }
+    $plain = { param($t) ("$t" -replace '[^\p{L}\p{Nd}]', '').ToLowerInvariant() }
+    $want = & $plain $n
+    if ($want.Length -lt 3) { return }
+    $names = @($Process | Where-Object { $_.MainWindowTitle -and (& $plain $_.MainWindowTitle) -eq $want } | ForEach-Object { "$($_.ProcessName)" } | Sort-Object -Unique)
+    if ($names.Count -eq 1) { $names[0] }
 }
 
 function Read-TrayCollectionState {
@@ -605,7 +687,7 @@ function Initialize-TrayUserStore {
     $dir
 }
 
-Export-ModuleMember -Function Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

@@ -113,7 +113,7 @@ function Add-EventLogPanel {
         (Ov 'byName' 'EventID' @{ 'custom.width' = 80 })
         (Ov 'byName' 'Log' @{ 'custom.width' = 100 })
     )
-    TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver/BIOS/Windows/hardware/power-limit changes), newest first. Also drawn as blue markers on every graph.' @(
+    TableP 802 'Configuration changes & notes' 'Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver, BIOS, Windows, hardware and power-limit changes, Windows and Store updates, and programs installed, updated or removed), newest first. Also drawn as blue markers on every graph, except Microsoft Defender''s definitions, which arrive several times a day.' @(
         Q "SELECT ""title"" AS ""Change"", ""text"" AS ""Details"", ""kind"" AS ""Kind"", ""category"" AS ""Category"" FROM ""wtf_annotation"" WHERE $TimeFilter ORDER BY time DESC LIMIT 200" '' $true 'table'
     )
 }
@@ -175,7 +175,7 @@ Markers and shaded regions come from the toggles at the top of the dashboard; ho
 | Marker | Meaning |
 |---|---|
 | $red **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |
-| $blue **Configuration changes** | Driver, BIOS, Windows and hardware changes found automatically, and notes you add with ``Add-Annotation.ps1`` |
+| $blue **Configuration changes** | Driver, BIOS, Windows and hardware changes, updates and installed programs found automatically, and notes you add with ``Add-Annotation.ps1`` |
 | $purple **Benchmark sessions** | A purple region from the start to the end of each benchmark run (to a Windows restart, if one cut it short) |
 | $purple **Benchmark start and stop** | Off by default: the older start and end lines of each run, with its results (runs before 1.7.0 have only these) |
 | $slate **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |
@@ -210,7 +210,7 @@ function Get-DashboardAnnotation {
             query = "SELECT ""Message"", ""Data_1"", ""Data_2"", ""Source"", ""EventID"" FROM ""win_eventlog"" WHERE $TimeFilter AND ""Source"" =~ $crashSource"
             textColumn = 'win_eventlog.Message'; tagsColumn = 'win_eventlog.Source,win_eventlog.EventID' }
         [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'blue'; name = 'Configuration changes'
-            query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TimeFilter"
+            query = "SELECT ""title"", ""text"", ""category"" FROM ""wtf_annotation"" WHERE $TimeFilter AND ""category"" != 'defender'"      # several a day: in the table only
             titleColumn = 'wtf_annotation.title'; textColumn = 'wtf_annotation.text'; tagsColumn = 'wtf_annotation.category' }
         [ordered]@{ datasource = $ds; enable = $true; hide = $false; iconColor = 'purple'; name = 'Benchmark sessions'
             query = "SELECT ""title"", ""text"", ""time_end"", ""benchmark"", ""status"" FROM ""wtf_benchmark_span"" WHERE $TimeFilter"
