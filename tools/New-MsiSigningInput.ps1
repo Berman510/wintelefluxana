@@ -8,7 +8,8 @@ Writes two handoffs (tools/SignedMsi.psm1) into -HandoffDir and returns the SHA-
   payload\  everything the package installs: the staged release and msi/scripts (payload-sha256)
   scripts\  its .ps1, .psm1 and .psd1 files, at the same relative paths (scripts-sha256)
 With -WriteOutput they also go to $env:GITHUB_OUTPUT. Throws when a script could not be signed without a risk of changing
-what it does, or of a signature that is not valid on every PC (Get-UnsignableScriptProblem).
+what it does, or of a signature that is not valid on every PC (Get-UnsignableScriptProblem), or when the release has an
+app or a collector the installer would not trust: those are signed before the release is built, not here.
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$ReleaseStage, [Parameter(Mandatory)][string]$HandoffDir, [switch]$WriteOutput)
@@ -21,6 +22,8 @@ try {
     New-WtfMsiPayload -ReleaseStage $ReleaseStage -Destination $work
     $version = "$(Get-Content -LiteralPath (Join-Path $work 'VERSION') -TotalCount 1)".Trim()
     $why = Get-WtfMsiPayloadProblem -Path $work -Version $version
+    if ($why) { throw "Not packaging ${ReleaseStage}: $why." }
+    $why = Get-WtfMsiProgramTrustProblem -Path $work
     if ($why) { throw "Not packaging ${ReleaseStage}: $why." }
     $scripts = @(Get-SignableScript $work)
     $bad = @(foreach ($s in $scripts) { $why = Get-UnsignableScriptProblem -Path (Join-Path $work $s); if ($why) { "${s}: $why" } })

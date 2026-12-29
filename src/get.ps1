@@ -223,7 +223,8 @@ works. Everything else stops before anything is downloaded.
                 throw "$Destination exists but is not an earlier wintelefluxana setup folder (or contains links); nothing was changed. Pass -Destination with another folder."
             }
             $previous = "$Destination.old-$([guid]::NewGuid().ToString('N').Substring(0, 6))"
-            [IO.Directory]::Move($Destination, $previous)
+            try { [IO.Directory]::Move($Destination, $previous) }
+            catch { throw "Could not move the earlier setup folder $Destination aside; nothing was changed. A program that runs from it, such as an open wintelefluxana setup window, may have it open: close it and try again. $($_.Exception.Message)" }
             try { [IO.Directory]::Move($new, $Destination) }
             catch { [IO.Directory]::Move($previous, $Destination); throw "Could not put the new setup folder in place; the previous one is unchanged. $($_.Exception.Message)" }
             try { & $removeTree $previous } catch { Write-Warning "The previous setup folder could not be removed: $previous ($($_.Exception.Message))" }

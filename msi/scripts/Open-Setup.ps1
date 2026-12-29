@@ -3,8 +3,9 @@
 Opens the setup wizard of the installed package: the Start menu entry, and the checkbox on the installer's last page.
 
 .DESCRIPTION
-Runs without administrator rights and asks for them (the UAC prompt), then starts install.ps1 -Interactive from the
-package's folder, as the tray's Settings... does. It does nothing as SYSTEM or without a desktop session, and it
+Runs without administrator rights. With the app in the package it starts app\wintelefluxana.exe setup, which asks for them
+itself; without it, it asks for them (the UAC prompt) and starts install.ps1 -Interactive from the package's folder. It
+does nothing as SYSTEM or without a desktop session, and it
 starts nothing when the folder is not the installed package's or could be changed by non-administrators.
 
 Exit codes: 0 started, cancelled at the UAC prompt, or nothing to do here | 1 not started.

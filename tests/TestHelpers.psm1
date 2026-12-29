@@ -120,14 +120,16 @@ function New-TestCollectorPackage {
     .NET build): Wtf.Collector.exe and lib\Helper.dll, and collector-manifest.json listing both. -Tag
     changes the bytes, so two packages differ (and so do their manifests' SHA-256). -Entries replaces the
     manifest's file list (for manifests that must be refused). -ExtraFile (relative path -> text) adds
-    files to the package and its manifest, such as Wtf.Collector.runtimeconfig.json. Returns the folder.
+    files to the package and its manifest, such as Wtf.Collector.runtimeconfig.json. -Kind app: an app package
+    (wintelefluxana.exe, app-manifest.json). Returns the folder.
     #>
-    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries, [hashtable]$ExtraFile = @{})
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries, [hashtable]$ExtraFile = @{}, [ValidateSet('collector', 'app')][string]$Kind = 'collector')
+    $exeName, $manifestName, $packageName = if ($Kind -eq 'app') { 'wintelefluxana.exe', 'app-manifest.json', 'wtf-app' } else { 'Wtf.Collector.exe', 'collector-manifest.json', 'wtf-collector' }
     [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'lib'))
-    $exe = Join-Path $Dir 'Wtf.Collector.exe'; [IO.File]::WriteAllText($exe, "exe $Tag")
+    $exe = Join-Path $Dir $exeName; [IO.File]::WriteAllText($exe, "exe $Tag")
     $dll = Join-Path $Dir 'lib\Helper.dll'; [IO.File]::WriteAllText($dll, "dll $Tag")
     if (-not $PSBoundParameters.ContainsKey('Entries')) {
-        $Entries = @(foreach ($f in @(@('Wtf.Collector.exe', $exe), @('lib/Helper.dll', $dll))) {
+        $Entries = @(foreach ($f in @(@($exeName, $exe), @('lib/Helper.dll', $dll))) {
             [pscustomobject]@{ path = $f[0]; sha256 = (Get-FileHash -LiteralPath $f[1] -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f[1]).Length }
         })
     }
@@ -135,8 +137,8 @@ function New-TestCollectorPackage {
         $f = Join-Path $Dir $k.Replace('/', '\'); [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f)); [IO.File]::WriteAllText($f, [string]$ExtraFile[$k])
         $Entries = @($Entries) + [pscustomobject]@{ path = $k; sha256 = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f).Length }
     }
-    $m = [ordered]@{ schemaVersion = 1; name = 'wtf-collector'; version = '1.13.0'; commit = $Tag; executable = 'Wtf.Collector.exe'; files = @($Entries) }
-    [IO.File]::WriteAllText((Join-Path $Dir 'collector-manifest.json'), (ConvertTo-Json -InputObject $m -Depth 5))
+    $m = [ordered]@{ schemaVersion = 1; name = $packageName; version = '1.13.0'; commit = $Tag; executable = $exeName; files = @($Entries) }
+    [IO.File]::WriteAllText((Join-Path $Dir $manifestName), (ConvertTo-Json -InputObject $m -Depth 5))
     $Dir
 }
 
@@ -162,6 +164,22 @@ function New-CollectorDouble {
     $Dir
 }
 
-function Get-TestManifestSha256([string]$Dir) { (Get-FileHash -LiteralPath (Join-Path $Dir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() }
+function New-AppDouble {
+    <# An app package whose wintelefluxana.exe is tests/AppDouble.cs, compiled as in New-CollectorDouble. -Tag makes packages differ. Unsigned. Returns the folder. #>
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1')
+    $null = New-TestCollectorPackage -Dir $Dir -Tag $Tag -Kind app
+    $exe = Join-Path $Dir 'wintelefluxana.exe'
+    Remove-Item -LiteralPath $exe
+    $said = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /platform:x64 "/out:$exe" (Join-Path $script:Repo 'tests\AppDouble.cs')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the app test double failed: $said" }
+    $mf = Join-Path $Dir 'app-manifest.json'
+    $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json
+    $entry = @($m.files | Where-Object path -eq 'wintelefluxana.exe')[0]
+    $entry.sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower(); $entry.bytes = (Get-Item -LiteralPath $exe).Length
+    [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, Get-TestManifestSha256
+function Get-TestManifestSha256([string]$Dir, [string]$Kind = 'collector') { (Get-FileHash -LiteralPath (Join-Path $Dir "$Kind-manifest.json") -Algorithm SHA256).Hash.ToLower() }
+
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, Get-TestManifestSha256
