@@ -413,7 +413,12 @@ Describe 'Installer and uninstaller boundaries' {
         $src | Should -Not -Match '(?i)winget\.exe|Invoke-HwinfoWinget'
         $src | Should -Not -Match '(?i)HWiNFO64\.(exe|INI)|HWiNFO64_KEY|unins000'
         @([regex]::Matches($src, 'Uninstall-HwinfoPackage')).Count | Should -Be 1
-        $src | Should -Match "\`$choice\['hwinfo'\] -ne 'remove'"
+        # In the one function that removes programs, whatever was not chosen for removal is passed over before any uninstaller
+        # is called (what it then does is tested in PawnIO.Tests.ps1).
+        $fn = [regex]::Match($src, '(?ms)^function Remove-AddedProgram.*?^\}').Value
+        $skip = $fn.IndexOf("`$choice[`$p.Id] -ne 'remove') { continue }")
+        $skip | Should -BeGreaterThan 0
+        foreach ($call in 'Uninstall-HwinfoPackage', 'Uninstall-PawnIOPackage') { $fn.IndexOf($call) | Should -BeGreaterThan $skip }
     }
     It 'Uninstall-HwinfoPackage runs the official package''s own uninstaller, interactively' {
         Mock -ModuleName $M Test-WingetAvailable { $true }

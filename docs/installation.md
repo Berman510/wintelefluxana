@@ -710,8 +710,11 @@ collector:
 
 **Missing sensors.** LibreHardwareMonitor reads the CPU, the motherboard and the memory modules
 through the PawnIO driver. Without it the install works, with fewer readings, and its summary lists
-which key readings have no value and whether the driver is there. wintelefluxana does not install
-PawnIO; if you do, run `.\rescan-hardware.ps1` for the new panels.
+which key readings have no value and whether the driver is there. The installer offers to
+install PawnIO when it is missing: it asks first, or `-InstallPawnIO` agrees in advance, and PawnIO's own
+setup opens through WinGet. It is separate software by namazso and optional: after a no, or a failed
+driver install, the install goes on, and a no is not asked about again. If you install PawnIO yourself,
+run `.\rescan-hardware.ps1` for the new panels.
 
 **From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was
 collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
@@ -864,6 +867,7 @@ optional part this install added is listed, checked to be removed or not, with a
 | Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
 | HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |
+| PawnIO driver (2.0) | the same rule as HWiNFO | kept | `-RemovePawnIO` |
 
 ```powershell
 .\uninstall.ps1                               # the defaults above
@@ -880,11 +884,11 @@ is refused before anything is changed. Benchmark results stay in the sessions wh
 captures go.
 
 `-NonInteractive` shows no menu and no confirmation, also when PowerShell is set to ask. The other
-flags change what it removes. It cannot be combined with `-Interactive`, `-Confirm` or
-`-RemoveHWiNFO`, whose uninstaller opens a window.
+flags change what it removes. It cannot be combined with `-Interactive`, `-Confirm`,
+`-RemoveHWiNFO` or `-RemovePawnIO`, whose uninstallers open a window.
 
-**Exit codes of `uninstall.ps1`:** `0` done, `1` error (including a requested HWiNFO removal that did
-not happen), `2` not elevated, or options that cannot be used (nothing changed), `3` cancelled in the
+**Exit codes of `uninstall.ps1`:** `0` done, `1` error (including a requested HWiNFO or PawnIO removal
+that did not happen), `2` not elevated, or options that cannot be used (nothing changed), `3` cancelled in the
 menu (nothing changed).
 
 What is kept of wintelefluxana's own parts is recorded in
@@ -911,7 +915,7 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
   be the `influxdb` and `grafana` folders of the install folder. Otherwise it is not used.
 
 Whatever fails a check is kept, with the reason shown. Anything that was on the PC before the
-install (HWiNFO, PresentMon, an InfluxDB or Grafana) is never listed. Data in a remote InfluxDB and
+install (HWiNFO, PawnIO, PresentMon, an InfluxDB or Grafana) is never listed. Data in a remote InfluxDB and
 dashboards in a remote Grafana are never touched.
 
 An interrupted uninstall can be run again: what is to be kept is recorded first, and the manifest

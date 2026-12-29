@@ -12,7 +12,7 @@
 $script:KeptSchema = 1
 $script:TrayTask = 'wintelefluxana-tray'
 $script:ReportFolders = [ordered]@{ incidents = 'incident reports'; diagnostics = 'diagnostics exports'; captures = 'raw benchmark captures' }
-$script:ComponentIds = @('frameCapture', 'localStack', 'localData', 'reports', 'hwinfo')
+$script:ComponentIds = @('frameCapture', 'localStack', 'localData', 'reports', 'hwinfo', 'pawnio')
 # What an install creates directly in its data folder. Removing "all local data" removes these and nothing else.
 $script:DataRootNames = '^(install-manifest\.json(\.previous)?|install-transaction\.json|grafana-token\.json|kept-components\.json|telegraf|status|influxdb|grafana|users|incidents|diagnostics|captures|output|staging-[0-9a-f]{8,32}|\..+\.tmp)$'
 
@@ -169,17 +169,17 @@ function Get-FirewallRuleOwnershipProblem {
 
 function Get-HwinfoOwnership {
     <#
-    Whether the HWiNFO the installer recorded is still that install: the same uninstall registry entry,
+    Whether the HWiNFO (or, with -Name, the PawnIO driver) the installer recorded is still that install: the same uninstall registry entry,
     in the same folder, at the same version. Anything else (updated, reinstalled, moved, or a record
     from 1.12.0 without the entry) is not offered for removal, with the reason. Returns Owned and Reason.
     #>
-    param($Record, [object[]]$Entries = @())
+    param($Record, [object[]]$Entries = @(), [string]$Name = 'HWiNFO')
     $no = { param([string]$why) [pscustomobject]@{ Owned = $false; Reason = $why } }
-    if (-not $Record) { return (& $no 'the installer did not install HWiNFO') }
+    if (-not $Record) { return (& $no "the installer did not install $Name") }
     $key = "$(Get-RecordValue $Record 'key')"; $dir = "$(Get-RecordValue $Record 'installLocation')".TrimEnd('\'); $ver = "$(Get-RecordValue $Record 'version')"
     if (-not $key -or -not $dir -or -not $ver) { return (& $no 'it was recorded by wintelefluxana 1.12, without enough to tell whether it is still the copy the installer added') }
     $e = @($Entries | Where-Object { "$($_.Key)" -ieq $key }) | Select-Object -First 1
-    if (-not $e) { return (& $no 'the uninstall entry the installer created is gone (HWiNFO was removed, or reinstalled differently)') }
+    if (-not $e) { return (& $no "the uninstall entry the installer created is gone ($Name was removed, or reinstalled differently)") }
     if ("$($e.InstallLocation)".TrimEnd('\') -ine $dir) { return (& $no "it is now in $($e.InstallLocation), not in $dir where the installer put it") }
     if ("$($e.Version)" -ne $ver) { return (& $no "it was updated or reinstalled since (the installer added $ver, now $($e.Version))") }
     [pscustomobject]@{ Owned = $true; Reason = '' }
@@ -187,11 +187,12 @@ function Get-HwinfoOwnership {
 
 function Get-UninstallOptionProblem {
     <# Why uninstall.ps1's options cannot be used together ('' when they can). -NonInteractive promises that nothing asks. #>
-    param([switch]$NonInteractive, [switch]$Interactive, [switch]$RemoveHWiNFO, [switch]$ConfirmEachStep)
+    param([switch]$NonInteractive, [switch]$Interactive, [switch]$RemoveHWiNFO, [switch]$RemovePawnIO, [switch]$ConfirmEachStep)
     if (-not $NonInteractive) { return '' }
     if ($Interactive) { return 'Use either -Interactive or -NonInteractive.' }
     if ($ConfirmEachStep) { return '-Confirm asks before each step, so it cannot be combined with -NonInteractive.' }
     if ($RemoveHWiNFO) { return "HWiNFO's own uninstaller opens and asks, so -RemoveHWiNFO cannot be combined with -NonInteractive. Remove HWiNFO in Settings > Apps > Installed apps, or run this without -NonInteractive." }
+    if ($RemovePawnIO) { return "PawnIO's own uninstaller opens and asks, so -RemovePawnIO cannot be combined with -NonInteractive. Remove PawnIO in Settings > Apps > Installed apps, or run this without -NonInteractive." }
     ''
 }
 
@@ -207,10 +208,10 @@ function Get-UninstallComponent {
     or from the kept record when an earlier uninstall kept some. Each: Id, Label, Description, Default
     (remove or keep), and what to act on (Folders, Tasks, FirewallRules, Hwinfo). The rest of the install
     (collector service, Telegraf and its config with the credentials, tray, setup copy) is not optional:
-    it is always removed. A component that was on the PC before the install is never listed. HWiNFO
+    it is always removed. A component that was on the PC before the install is never listed. HWiNFO and PawnIO
     that cannot be shown to be the installer's is left out; -Notes collects why.
     #>
-    param($Manifest, $Kept, [object[]]$HwinfoEntries = @(), [System.Collections.Generic.List[string]]$Notes)
+    param($Manifest, $Kept, [object[]]$HwinfoEntries = @(), [object[]]$PawnIOEntries = @(), [System.Collections.Generic.List[string]]$Notes)
     $src = if ($Manifest) { $Manifest } else { $Kept }
     if (-not $src) { return @() }
     $paths = Get-RecordValue $src 'paths'
@@ -268,6 +269,15 @@ function Get-UninstallComponent {
                 Default = 'keep'; Folders = @(); Tasks = @(); FirewallRules = @(); Hwinfo = $hw })
         } elseif ($null -ne $Notes) { $Notes.Add("HWiNFO is not offered for removal: $($own.Reason). Remove it in Settings > Apps > Installed apps if you want to.") }
     }
+    # The PawnIO driver (2.0 on LibreHardwareMonitor): the same rule. Its record is in Hwinfo, as the program to remove last.
+    $pw = if ($Manifest) { Get-RecordValue (Get-RecordValue $Manifest 'settings') 'pawnIOInstalled' } else { Get-RecordValue $Kept 'pawnio' }
+    if ($pw) {
+        $own = Get-HwinfoOwnership -Record $pw -Entries $PawnIOEntries -Name 'PawnIO'
+        if ($own.Owned) {
+            $out.Add([pscustomobject]@{ Id = 'pawnio'; Label = 'PawnIO driver'; Description = "installed by the wintelefluxana installer (WinGet $($pw.id) $($pw.version)); other hardware tools may use it too"
+                Default = 'keep'; Folders = @(); Tasks = @(); FirewallRules = @(); Hwinfo = $pw })
+        } elseif ($null -ne $Notes) { $Notes.Add("PawnIO is not offered for removal: $($own.Reason). Remove it in Settings > Apps > Installed apps if you want to.") }
+    }
     $out.ToArray()
 }
 
@@ -293,20 +303,21 @@ function New-KeptRecord {
     <#
     What an uninstall leaves of the install that wintelefluxana should still be able to remove: the local
     InfluxDB and Grafana, the frame capture folder, data and reports (found again in the data folder).
-    $null when nothing of that is kept. HWiNFO is recorded only with -HwinfoPending (its removal was asked
+    $null when nothing of that is kept. HWiNFO and PawnIO are recorded only with -HwinfoPending and -PawnIOPending (removal was asked
     for and did not happen, so a later uninstall can try again); kept on purpose, it is a program like any other.
     #>
-    param([object[]]$Components = @(), [System.Collections.IDictionary]$Choice, [string]$InstallRoot, [string]$DataRoot, [string]$Version, $HwinfoPending)
-    $kept = @($Components | Where-Object { $Choice[$_.Id] -eq 'keep' -and $_.Id -ne 'hwinfo' })
-    if (-not $kept.Count -and -not $HwinfoPending) { return $null }
+    param([object[]]$Components = @(), [System.Collections.IDictionary]$Choice, [string]$InstallRoot, [string]$DataRoot, [string]$Version, $HwinfoPending, $PawnIOPending)
+    $kept = @($Components | Where-Object { $Choice[$_.Id] -eq 'keep' -and $_.Id -notin 'hwinfo', 'pawnio' })
+    if (-not $kept.Count -and -not $HwinfoPending -and -not $PawnIOPending) { return $null }
     $rec = [ordered]@{ schemaVersion = $script:KeptSchema; product = 'wintelefluxana'; version = $Version; keptAt = [DateTime]::UtcNow.ToString('o')
-        installRoot = $InstallRoot; dataRoot = $DataRoot; kept = @($kept | ForEach-Object { $_.Id }); localStack = $null; hwinfo = $null }
+        installRoot = $InstallRoot; dataRoot = $DataRoot; kept = @($kept | ForEach-Object { $_.Id }); localStack = $null; hwinfo = $null; pawnio = $null }
     $ls = $kept | Where-Object Id -eq 'localStack'
     if ($ls) {
         $rec.localStack = [ordered]@{ influxHome = @($ls.Folders | Where-Object { (Split-Path -Leaf $_) -eq 'influxdb' })[0]
             grafanaHome = @($ls.Folders | Where-Object { (Split-Path -Leaf $_) -eq 'grafana' })[0]; tasks = @($ls.Tasks); firewallRules = @($ls.FirewallRules) }
     }
     if ($HwinfoPending) { $rec.hwinfo = $HwinfoPending; $rec.kept = @($rec.kept) + 'hwinfo' }
+    if ($PawnIOPending) { $rec.pawnio = $PawnIOPending; $rec.kept = @($rec.kept) + 'pawnio' }
     $rec
 }
 

@@ -163,7 +163,7 @@ Describe 'What the summary says about missing sensors' {
         @(Get-SensorGap -SensorProfile $p) | Should -Contain 'CPU temperature'
         $text = @(Get-SensorSummary -SensorProfile $p -PawnIO $false) -join "`n"
         $text | Should -BeLike '*No values for: CPU temperature, CPU power, CPU clock speeds, motherboard temperatures*'
-        $text | Should -BeLike '*PawnIO driver*not installed on this PC. wintelefluxana does not install it*rescan-hardware.ps1*'
+        $text | Should -BeLike '*PawnIO driver*not installed on this PC. *-InstallPawnIO*rescan-hardware.ps1*'
     }
     It 'does not blame the driver when it is there, or for a drive' {
         $p = New-ProfileWithout 'cpu celsius'

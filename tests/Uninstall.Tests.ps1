@@ -9,7 +9,7 @@ BeforeAll {
 
     function New-FakeInstall {
         <# A local install's folders and manifest under TestDrive. -Without: parts that are not there. #>
-        param([string[]]$Without = @(), [string]$Mode = 'local', $HwinfoInstalled)
+        param([string[]]$Without = @(), [string]$Mode = 'local', $HwinfoInstalled, $PawnIOInstalled)
         $base = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8))
         $pf = Join-Path $base 'pf'; $pd = Join-Path $base 'pd'
         $dirs = @{ presentmon = "$pf\presentmon"; influxHome = "$pf\influxdb"; grafanaHome = "$pf\grafana"; telegraf = "$pf\telegraf"
@@ -20,7 +20,7 @@ BeforeAll {
         $m = [ordered]@{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.12.0'; installedAt = '2026-12-01T00:00:00Z'; mode = $Mode; paths = $paths
             services = @(@{ name = 'wtf-uninstall-test-no-such-service'; binary = "$($dirs.telegraf)\telegraf.exe" })
             scheduledTasks = @(if ($Mode -eq 'local') { 'wtf-test InfluxDB', 'wtf-test Grafana' }) + 'wintelefluxana-tray'
-            firewallRules = @(if ($Mode -eq 'local') { 'wtf-test Grafana (TCP 3000)' }); settings = [ordered]@{ hwinfoInstalled = $HwinfoInstalled } }
+            firewallRules = @(if ($Mode -eq 'local') { 'wtf-test Grafana (TCP 3000)' }); settings = [ordered]@{ hwinfoInstalled = $HwinfoInstalled; pawnIOInstalled = $PawnIOInstalled } }
         $json = $m | ConvertTo-Json -Depth 6
         [IO.File]::WriteAllText((Join-Path (New-Item -ItemType Directory -Force -Path $pd).FullName 'install-manifest.json'), $json)
         [pscustomobject]@{ Manifest = ($json | ConvertFrom-Json); InstallRoot = $pf; DataRoot = $pd; Dirs = $dirs }
@@ -63,6 +63,29 @@ Describe 'The optional components an install added' {
         $notes[0] | Should -Match 'not offered for removal: the uninstall entry the installer created is gone'
         $g = New-FakeInstall -Mode remote          # HWiNFO that was on the PC before: never recorded, never offered
         @(Get-UninstallComponent -Manifest $g.Manifest -HwinfoEntries @($here)) | Where-Object Id -eq 'hwinfo' | Should -BeNullOrEmpty
+    }
+    It 'offers the PawnIO driver by the same rule: only the one the installer installed, kept unless asked' {
+        $rec = [pscustomobject]@{ id = 'namazso.PawnIO'; key = 'HKEY_LOCAL_MACHINE\SOFTWARE\x\PawnIO'; installLocation = 'C:\Program Files\PawnIO'; version = '2.2.0.0' }
+        $here = [pscustomobject]@{ Key = $rec.key; InstallLocation = $rec.installLocation; Version = '2.2.0.0' }
+        $f = New-FakeInstall -Mode remote -PawnIOInstalled $rec
+        $c = @(Get-UninstallComponent -Manifest $f.Manifest -PawnIOEntries @($here)) | Where-Object Id -eq 'pawnio'
+        $c.Default | Should -Be 'keep'
+        $newer = [pscustomobject]@{ Key = $rec.key; InstallLocation = $rec.installLocation; Version = '2.3.0.0' }
+        $notes = New-Object System.Collections.Generic.List[string]
+        @(Get-UninstallComponent -Manifest $f.Manifest -PawnIOEntries @($newer) -Notes $notes) | Where-Object Id -eq 'pawnio' | Should -BeNullOrEmpty
+        $notes[0] | Should -Match 'PawnIO is not offered for removal: it was updated'
+        $g = New-FakeInstall -Mode remote
+        @(Get-UninstallComponent -Manifest $g.Manifest -PawnIOEntries @($here)) | Where-Object Id -eq 'pawnio' | Should -BeNullOrEmpty
+    }
+    It 'a PawnIO and an HWiNFO whose removal failed are both recorded, read back and offered again' {
+        $hw = [pscustomobject]@{ id = 'REALiX.HWiNFO'; key = 'HKLM\x\H'; installLocation = 'C:\H'; version = '8' }; $pw = [pscustomobject]@{ id = 'namazso.PawnIO'; key = 'HKLM\x\P'; installLocation = 'C:\P'; version = '2' }
+        $f = New-FakeInstall -Mode remote
+        $rec = New-KeptRecord -Choice ([ordered]@{}) -InstallRoot $f.InstallRoot -DataRoot $f.DataRoot -Version '2.0.0' -HwinfoPending $hw -PawnIOPending $pw
+        $file = Get-KeptRecordPath -DataRoot $f.DataRoot
+        [IO.File]::WriteAllText($file, ($rec | ConvertTo-Json -Depth 5))
+        $kept = Read-KeptRecord -Path $file
+        $c = @(Get-UninstallComponent -Kept $kept -HwinfoEntries @([pscustomobject]@{ Key = $hw.key; InstallLocation = 'C:\H'; Version = '8' }) -PawnIOEntries @([pscustomobject]@{ Key = $pw.key; InstallLocation = 'C:\P'; Version = '2' }))
+        @($c | ForEach-Object Id | Where-Object { $_ -in 'hwinfo', 'pawnio' }) | Should -Be @('hwinfo', 'pawnio')
     }
 }
 
@@ -274,7 +297,7 @@ Describe 'Uninstalling without questions (-NonInteractive)' {
         Test-UninstallMenu -OptionCount 1 -Console $true | Should -BeFalse
         Test-UninstallMenu -Interactive -OptionCount 2 -Console $false | Should -BeTrue      # uninstall.ps1 then says that it needs a console
     }
-    It 'refuses the options that would ask something: <opt>' -TestCases @(@{ opt = 'Interactive' }, @{ opt = 'RemoveHWiNFO' }, @{ opt = 'ConfirmEachStep'; named = 'Confirm' }) {
+    It 'refuses the options that would ask something: <opt>' -TestCases @(@{ opt = 'Interactive' }, @{ opt = 'RemoveHWiNFO' }, @{ opt = 'RemovePawnIO' }, @{ opt = 'ConfirmEachStep'; named = 'Confirm' }) {
         $o = @{ $opt = $true }
         Get-UninstallOptionProblem -NonInteractive @o | Should -Match "-$(if ($named) { $named } else { $opt })\b"
         Get-UninstallOptionProblem @o | Should -BeNullOrEmpty
@@ -309,7 +332,7 @@ Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
     }
     It '-NonInteractive with an option that asks: exit code 2, nothing changed' {
         $f = New-FakeInstall
-        foreach ($o in '-Interactive', '-RemoveHWiNFO') {
+        foreach ($o in '-Interactive', '-RemoveHWiNFO', '-RemovePawnIO') {
             $r = Invoke-UninstallWhatIf $f.DataRoot @('-NonInteractive', $o)
             $r.Code | Should -Be 2 -Because $r.Text
             $r.Text | Should -Match 'Nothing was changed'

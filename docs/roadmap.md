@@ -326,7 +326,8 @@ weekly Security workflow.
    has expired, and the transition dashboards on the 2.0 profile.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
-   records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
+   records that it installed it. Never bundled. Done in the installer and uninstaller (2026-12-28; not yet tried on a
+   real PC without PawnIO). Remaining: the tray's health shows which readings are missing and why.
 5. **Installer, wizard and tray.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
    The code-signed MSI came first, in 1.14.0; 2.0 builds on it. Under the compiled-app decision the wizard
