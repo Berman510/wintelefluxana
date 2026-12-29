@@ -186,9 +186,10 @@ function Get-SensorSourceNote {
     <#
     What the chosen sensor source means for this PC, said before anything is changed. HWiNFO is the default and the
     more complete one. LibreHardwareMonitor on its own is a choice, and the lines say what it can cost. -PawnIO: whether
-    the driver LibreHardwareMonitor reads the CPU and the motherboard through is installed.
+    the driver LibreHardwareMonitor reads the CPU and the motherboard through is installed. -NoOption: without the
+    command-line option to use instead (the wizard asks).
     #>
-    param([Parameter(Mandatory)][ValidateSet('lhm', 'hwinfo')][string]$Source, [bool]$PawnIO = (Test-PawnIOInstalled))
+    param([Parameter(Mandatory)][ValidateSet('lhm', 'hwinfo')][string]$Source, [bool]$PawnIO = (Test-PawnIOInstalled), [switch]$NoOption)
     if ($Source -eq 'hwinfo') {
         'Sensor source: HWiNFO (the default, and the most complete). It must be installed and running on this PC, as with 1.x.'
         return
@@ -196,7 +197,7 @@ function Get-SensorSourceNote {
     'Sensor source: LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.'
     'Not available without HWiNFO: game FPS on the dashboards. Often missing: some CPU, GPU and memory temperatures, voltages and power readings.'
     if (-not $PawnIO) { 'The PawnIO driver is not installed on this PC, so CPU temperatures and power, and the motherboard, fan and memory module sensors will be missing too (https://pawnio.eu).' }
-    'For the most sensors, use HWiNFO: -SensorSource hwinfo.'
+    if (-not $NoOption) { 'For the most sensors, use HWiNFO: -SensorSource hwinfo.' }
 }
 
 function Get-SensorSummary {

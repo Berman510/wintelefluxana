@@ -644,7 +644,9 @@ HWiNFO, and an upgrade keeps the source the PC has. `lhm` is the choice for a PC
 show fewer sensors: on the reference PC HWiNFO gave 422 readings and LibreHardwareMonitor 310. Game FPS on the
 dashboards needs HWiNFO, and some CPU, GPU and memory temperatures, voltages and power readings are often
 missing. The installer says this before it changes anything, and lists the key sensors it did not find at
-the end ([missing sensors](#20-pre-release-the-collector)).
+the end ([missing sensors](#20-pre-release-the-collector)). The setup wizard asks for the source when the
+collector is installed or `-CollectorDir` names it: HWiNFO is first and preselected, a PC keeps the source it
+has, and choosing LibreHardwareMonitor says what can be missing before it goes on.
 
 `-CollectorDir` names the unzipped package. The installer accepts it
 only when it is both intact and trusted:
