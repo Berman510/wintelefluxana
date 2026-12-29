@@ -7,7 +7,7 @@ BeforeAll {
     function New-Line([string]$Path, [string]$Id = 'a') { "100644 blob $($Id * 40)`t$Path" }
     $script:Tree = 'src/install.ps1', 'src/scripts/New-SensorDashboard.ps1', 'src/app/Wtf.App/Program.cs', 'src/dependencies.json', 'examples/x.json', 'msi/Open-Setup.ps1',
         'docs/tray.md', 'tests/Common.Tests.ps1', 'tests/Fixtures.psm1' | ForEach-Object { New-Line $_ }
-    function Get-Job([string]$Id) { [regex]::Match($script:Ci, "(?ms)^  ${Id}:\n.*?(?=^  \S|\z)").Value }
+    function Get-CiJob([string]$Id) { [regex]::Match($script:Ci, "(?ms)^  ${Id}:\n.*?(?=^  \S|\z)").Value }
 }
 
 Describe 'Which test groups a change concerns' {
@@ -66,25 +66,25 @@ Describe 'When everything runs' {
 
 Describe 'ci.yml and the groups' {
     It 'uses no cached modules or packages in a full run: that one can be what a release rests on' {
-        foreach ($j in 'test-parts', 'test-pwsh-parts') { Get-Job $j | Should -Match "(?m)- id: modules\n        if: needs\.changes\.outputs\.full == 'false' && " }
-        foreach ($j in 'app', 'packages') { Get-Job $j | Should -Match "(?m)^          cache: \`$\{\{ needs\.changes\.outputs\.full == 'false' \}\}$" }
-        Get-Job 'changes' | Should -Match 'HEAD_REPO: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}'
-        Get-Job 'changes' | Should -Match '-OwnBranch:\(\$env:HEAD_REPO -ceq \$env:GITHUB_REPOSITORY\)'
+        foreach ($j in 'test-parts', 'test-pwsh-parts') { Get-CiJob $j | Should -Match "(?m)- id: modules\n        if: needs\.changes\.outputs\.full == 'false' && " }
+        foreach ($j in 'app', 'packages') { Get-CiJob $j | Should -Match "(?m)^          cache: \`$\{\{ needs\.changes\.outputs\.full == 'false' \}\}$" }
+        Get-CiJob 'changes' | Should -Match 'HEAD_REPO: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}'
+        Get-CiJob 'changes' | Should -Match '-OwnBranch:\(\$env:HEAD_REPO -ceq \$env:GITHUB_REPOSITORY\)'
     }
     It 'looks up every group, and each job runs when its group is due' {
-        $changes = Get-Job 'changes'
+        $changes = Get-CiJob 'changes'
         foreach ($g in Get-CiGroup) {
             $changes | Should -Match "(?m)^      ${g}: \`$\{\{ steps\.diff\.outputs\.code == 'true' && \(steps\.plan\.outputs\.full == 'true' \|\| steps\.$g\.outputs\.cache-hit != 'true'\) \}\}$"
             $changes | Should -Match "(?ms)- id: $g\n        uses: actions/cache/restore@[0-9a-f]{40} # v\S+\n        with: \{ path: \.ci-passed, key: 'passed-$g-\`$\{\{ steps\.plan\.outputs\.$g \}\}', lookup-only: true, enableCrossOsArchive: true \}"
         }
         foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration-servers' }, @{ lifecycle = 'packages' }, @{ lifecycle = 'lifecycle-parts' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }) {
-            foreach ($g in $j.Keys) { Get-Job $j[$g] | Should -Match "(?m)^    if: needs\.changes\.outputs\.$g == 'true'$" }
+            foreach ($g in $j.Keys) { Get-CiJob $j[$g] | Should -Match "(?m)^    if: needs\.changes\.outputs\.$g == 'true'$" }
         }
     }
     It 'remembers a group only as the last step of a job in which everything passed' {
         foreach ($j in @{ dotnet = 'app' }, @{ integration = 'integration' }, @{ lifecycle = 'lifecycle' }, @{ msi = 'msi-lifecycle' }, @{ localstack = 'localstack' }, @{ dashboards = 'test-pwsh' }) {
             foreach ($g in $j.Keys) {
-                $job = Get-Job $j[$g]
+                $job = Get-CiJob $j[$g]
                 @([regex]::Matches($job, 'actions/cache/save@')).Count | Should -Be 1
                 $job | Should -Match "(?ms)actions/cache/save@[0-9a-f]{40} # v\S+\n        if: [^\n]*needs\.changes\.outputs\.$g == 'true'[^\n]*\n        with: \{ path: \.ci-passed, key: 'passed-$g-\`$\{\{ needs\.changes\.outputs\.$g-key \}\}', enableCrossOsArchive: true \}\s*(#.*)?\s*\z"
                 [regex]::Match($job, 'actions/cache/save@[^\n]*\n        if: ([^\n]*)').Groups[1].Value | Should -Match '^success\(\) && ' -Because 'a failed run must not count as passed'
