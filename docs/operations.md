@@ -18,17 +18,17 @@ Telegraf collects into an in-memory **output buffer** and writes to InfluxDB in 
 InfluxDB or the network is unreachable, the buffer fills; when it is full, the **oldest** metrics
 are dropped.
 
-The HWiNFO plugin sends every reading **every second** (`-HwinfoInterval`, default `1s`),
-independently of Telegraf's `-Interval`. A typical gaming PC with HWiNFO reports 300-500 readings,
-so it produces 300-500 metrics per second. The installer therefore sizes the buffer from the
+The 2.0 collector sends every reading once per collection interval (`-Interval`, default `10s`). The 1.x HWiNFO plugin sends them **every
+second** (`-HwinfoInterval`, default `1s`), whatever `-Interval` is. A typical gaming PC with HWiNFO reports 300-500 readings:
+30-50 metrics per second in 2.0, 300-500 with the 1.x plugin. The installer sizes the buffer from the
 hardware profile:
 
 ```
-rate   = HWiNFO readings / HWiNFO interval + (120 + 2 x CPU threads) / Telegraf interval   [metrics/s]
+rate   = readings / sensor interval + (120 + 2 x CPU threads) / Telegraf interval   [metrics/s]
 buffer = rate x 60 x OutageMinutes, rounded up to 10 000 (minimum 20 000, maximum 1 000 000)
 ```
 
-with `OutageMinutes` = 5. On the author's PC that is ~437 metrics/s and 140 000 metrics (~5.3 minutes). The generated
+with `OutageMinutes` = 5; the sensor interval is `-Interval`, or `-HwinfoInterval` with the 1.x plugin. On the author's PC the 1.x plugin gives ~437 metrics/s and 140 000 metrics (~5.3 minutes); 2.0 gives a fraction of that, and the minimum of 20 000 covers longer. The generated
 `telegraf.conf` states the number and the outage it covers in a comment.
 
 | Situation | Without `-DiskBuffer` | With `-DiskBuffer` |
@@ -42,7 +42,7 @@ Options:
 
 - `-BufferLimit <n>`: set the buffer size directly. Memory use grows with it (budget roughly 1 KB per buffered metric when full; [measure it](performance.md) on your PC before raising it a lot).
 - `-DiskBuffer`: Telegraf's disk-backed buffer in `C:\ProgramData\wintelefluxana\telegraf\buffer`. Survives restarts; costs some disk writes.
-- `-HwinfoInterval 2s`: halves the data volume (and the buffer needed) at the cost of resolution.
+- `-Interval 5s`: twice the resolution for twice the data. With the 1.x plugin, `-HwinfoInterval 2s` halves its data volume.
 
 ### Windows events while Telegraf is not running
 
@@ -88,8 +88,9 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | | Supported | Notes |
 |---|---|---|
 | Windows | 10 and 11, x64 | Windows PowerShell 5.1 (PowerShell 7 works for the scripts; the installer is tested on 5.1). Windows counters are configured with English counter names: see limitations. |
-| HWiNFO64 | 7.x / 8.x with shared memory | Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
-| GPUs | NVIDIA (full, incl. nvidia-smi and PCIe classification), AMD and Intel (HWiNFO readings only) | |
+| Sensor source | HWiNFO64 (default) or LibreHardwareMonitor | One per PC ([compared](installation.md#the-collector)). LibreHardwareMonitor exposes fewer sensors; it is included, and PawnIO is an optional separate driver. |
+| HWiNFO64 | 7.x / 8.x with shared memory | Only for the HWiNFO source. Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
+| GPUs | NVIDIA (full, incl. nvidia-smi), AMD and Intel (readings of the sensor source only) | PCIe classification: NVIDIA, 1.x plugin only. |
 | InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
 | Grafana | 10+ | Tested: 13.3.4. Classic JSON dashboard model. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
@@ -120,6 +121,9 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 | **Everyday monitoring:** case display, large live tiles for a small screen | every tile checked against live game data, provisioned into the real Grafana | every shape from every fixture; tiles queried on InfluxDB 1.x/2.x/3.x and through Grafana |
 | Case display shown full-screen at logon | **no** second screen available: screen listing only | |
 | Tray icon: health, dashboard links, update notices | running at sign-in and after upgrades on the real PC, as a standard user with no console window | health from the real Telegraf status file; install, rollback, removal, pause/resume (stopped, start mode restored, one dashboard marker) and a timed benchmark through the elevated script (refused from an unprotected setup folder; saved, two markers) in the lifecycle test; request validation and session state in unit tests. Pausing a `-Local` install: real PC, not CI |
+| 2.0: upgrade from 1.x with setup, HWiNFO as the source | one 1.15.0 install upgraded with a development build, 2026-12-29: new readings on the 2.0 dashboard | lifecycle test: 1.x to the collector and back, failed upgrades rolled back, the 1.x profile kept |
+| 2.0: LibreHardwareMonitor as the source, without HWiNFO | the collector's readings under Telegraf on the reference PC (2026-12-15); an install on a PC without HWiNFO, and the PawnIO install and removal, not yet | lifecycle test: a real install and its uninstall with the real collector on a runner without HWiNFO; delivery verified |
+| 2.0: the setup and settings windows | the upgrade above through the setup window; applying changes in the settings window not yet | unit tests of the pages, checks and the parameters passed to the installer |
 | 2.0: Start with Windows, the Start menu entry, and the tray running again after an install | not yet on a real PC | lifecycle test: made, kept off, moved from the scheduled task, restored by a failed upgrade, removed; another program's entries left alone. The start itself only where a user is signed in (the step says when nobody was); its retry, and what it reports, in unit tests |
 | 2.0: sensors that are not collected, panels that are not shown | not yet on a real PC | lifecycle test: in the config, the choices file and the dashboard; kept by an upgrade and a rescan, restored by a failed upgrade; refused with nothing left to collect or an older collector |
 | One-line installer | every published release (quick start test) | package smoke test; tampered download refused; arguments passed through |
@@ -133,12 +137,14 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 
 ## Known limitations
 
+- **LibreHardwareMonitor** exposes fewer sensors than HWiNFO, and without the PawnIO driver no CPU, motherboard, fan and memory module sensors. On AMD Zen 4 and Zen 5 the core VID is left out ([why](sensor-mapping.md#core-vid)).
 - **HWiNFO free version:** shared memory switches off after 12 hours; collection stops (shown as stale HWiNFO data).
 - **Localized Windows:** `inputs.win_perf_counters` uses English counter names; on non-English Windows those panels may be empty. Not tested on a non-English Windows.
-- **Sampled PresentMon statistics:** FPS lows are HWiNFO's short-window values, not session-wide percentiles ([details](dashboard.md#sampled-statistics)).
-- **PCIe classification** is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
+- **Sampled PresentMon statistics:** FPS lows are short-window values, not session-wide percentiles ([details](dashboard.md#sampled-statistics)).
+- **PCIe classification** is not in the 2.0 collector yet. With the 1.x plugin it is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
 - **Sensor renames** in HWiNFO can hide sensors from the dashboard ([details](customization.md#find-sensor-and-reading-names)).
 - **InfluxDB 3 Core** tokens are always admin tokens.
+- **1.x and 2.0 readings** are on separate dashboards; only the All PCs overview, the alert rules, incident reports and exports read both.
 - **Local stack** stops collecting when the PC is off, and its history is lost with the PC unless backed up.
 
 ## Releases and versioning
@@ -148,6 +154,6 @@ A merge to `master` that bumps the version and passes the tests produces a GitHu
 - Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `src/VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
 - Assets: `wintelefluxana-<version>.zip` (only the files needed to run it) and the same file as `wintelefluxana.zip` (for the permanent "latest" download link), each with a `.sha256`; `get.ps1` (the one-line installer); and `wintelefluxana-<version>.sbom.cdx.json`, a CycloneDX SBOM of every third-party component (version, URL, hash, license, and whether every install needs it).
 - Provenance: GitHub build attestations for the ZIPs, `get.ps1` and the SBOM; check them with `gh attestation verify` ([security](security.md#checking-where-a-release-came-from)).
-- Release notes: the commits since the previous release.
+- Release notes: the commits since the previous release; for a major version also written notes ([2.0.0](release-notes-2.0.0.md)).
 
 The workflow is described in [development](development.md#releases).

@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-28 (1.15.0).
+Last updated: 2026-12-29 (2.0.0 in preparation).
 
 ## Next up
 
@@ -35,15 +35,14 @@ release instead of a hand-kept copy (first published with 1.13.0).
    [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
    [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
    failures become items here.
-4. **A local install next to an existing InfluxDB or Grafana** (1.15.0). Find an InfluxDB or
+4. **A local install next to an existing InfluxDB or Grafana** (2.x). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
 5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
    vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
-   releases. The HWiNFO plugin decision is made (2026-12-13): the plugin is replaced as part of
-   the 2.0 plan rather than kept (it is built with Go 1.19; see
-   [security scanning](security-scanning.md)). Left: proposing pin updates as pull requests (hash
+   releases. The HWiNFO plugin (built with Go 1.19; [security scanning](security-scanning.md)) is
+   replaced by the project's own collector in 2.0.0, and stays only for installs that keep it. Left: proposing pin updates as pull requests (hash
    verified, never merged automatically).
 6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
@@ -55,7 +54,11 @@ release instead of a hand-kept copy (first published with 1.13.0).
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-8. **2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan); the compiled-app decision is recorded there (2026-12-14).
+8. **Linux in 2.x**, on the 2.0 collector and data model.
+9. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
+   - evidence from real PCs: an install without HWiNFO, PawnIO installed and removed by setup, changes applied in the settings window, the overhead of 2.0;
+   - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
+   - the offer to delete the 1.x dashboard once its data has expired.
 
 ## Later
 
@@ -88,7 +91,6 @@ Agreed, not scheduled. Roughly in this order:
   screenshot (R2-11.3).
 - **P4:** a benchmark comparison dashboard (R2-6.8), minidump metadata (R2-7.5), the rebrand
   readiness review (R2-16).
-- **Docs:** [features](features.md) still describes v1.5.0.
 
 ## Released
 
@@ -98,6 +100,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 2.0.0 | not released yet | **HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors); setup, settings and the tray are one program, `wintelefluxana.exe`; sensors and panels can be turned off; benchmarks find the game that drew, also one that opens later; a new dashboard built from the PC's own sensors, with the 1.x dashboard kept as history. [Release notes](release-notes-2.0.0.md). |
 | 1.15.0 | 2026-12-28 | **Windows updates, Microsoft Store app updates and installed, updated or removed programs** are recorded under Configuration changes & notes and as markers on the graphs (Microsoft Defender's definitions in the table only); closing HWiNFO is no longer recorded as a change. **The tray notices when HWiNFO records a game under another program's name**, which left the Gaming panels empty while everything looked healthy, and says to restart HWiNFO. A benchmark for a game that is not running (often its title instead of its program's name) is asked about before it starts, and a window title typed in full is recognised. The installer runs only Windows' own signed WinGet for HWiNFO, not one found through PATH. When Grafana's certificate is why the dashboard was not sent, the installer says so. |
 | 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
 | 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
@@ -133,11 +136,13 @@ One line per release; the full notes are on the
 
 ## 2.0 plan
 
+**Status (2026-12-29):** built and in preparation for release as 2.0.0; what it brings is in the [release notes](release-notes-2.0.0.md), and what
+it leaves open is item 9 of [Next up](#next-up). The rest of this section is the plan as it was made, with its decisions and dates.
+
 Re-planned 2026-12-09. The goal of 2.0: **monitoring with no manual steps on the PC** (only the parts of a
 remote InfluxDB or Grafana that this project cannot control stay manual). HWiNFO64 is today the one
 prerequisite wintelefluxana cannot install or license for the user: a separate install, and HWiNFO Pro for
-unattended use beyond the free version's 12-hour shared-memory limit. 2.0 replaces it as the default sensor
-source. A major version because the measurements, the hardware profile and every dashboard query change.
+unattended use beyond the free version's 12-hour shared-memory limit. 2.0 makes it optional. A major version because the measurements, the hardware profile and every dashboard query change.
 
 **Kept as they are:** Telegraf as the collector framework (its buffering, outage handling, inputs and
 outputs), InfluxDB as the history and Grafana for dashboards and alerts. They are why the data survives
@@ -307,7 +312,7 @@ weekly Security workflow.
    package — a self-contained build with a per-file SHA-256 manifest the installer verifies before
    touching anything — in the normal transaction, replacing the 1.x plugin; the manifest records the
    source, so a plain `-Upgrade` keeps it
-   ([installation](installation.md#20-pre-release-the-collector)). CI builds the package on every
+   ([installation](installation.md#the-collector)). CI builds the package on every
    code run, and the elevated lifecycle run drives the 1.x to 2.0 upgrade end to end. The installer
    accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
    `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
@@ -320,7 +325,7 @@ weekly Security workflow.
    (`SensorProfile.psm1`), and the Telegraf config and the dashboards are generated from it. The installer
    does this (2026-12-28): with `-SensorSource` it scans the PC with the checked collector, so `lhm` needs no
    HWiNFO, and requires the collector to deliver readings
-   ([installation](installation.md#20-pre-release-the-collector)). An upgrade from 1.x keeps the 1.x
+   ([installation](installation.md#the-collector)). An upgrade from 1.x keeps the 1.x
    dashboard and hardware profile as history, next to the 2.0 ones, and records what is needed to offer
    removing them later.
    Next: the first install on a real PC without HWiNFO, the offer to remove the 1.x dashboard once its data

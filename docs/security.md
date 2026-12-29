@@ -42,9 +42,9 @@ URL, SHA-256 and license. Downloads fail closed:
 | Component | Verification |
 |---|---|
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
-| hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
-| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
-| wintelefluxana.exe (2.0 pre-release, `-AppDir`) | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
+| hwinfo-telegraf-plugin (only for installs on the 1.x plugin) | SHA-256 (the binary is unsigned) |
+| Wtf.Collector (`-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| wintelefluxana.exe | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
 | PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
@@ -65,7 +65,7 @@ the pinned SHA-256 again, and the Go programs scanned for what is compiled into 
 
 ### The 2.0 collector package
 
-The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#20-pre-release-the-collector))
+The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#the-collector))
 is a folder: `Wtf.Collector.exe`, the files it needs and `collector-manifest.json`, which lists
 every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, and the elevated
 installer and `rescan-hardware.ps1` run it once to scan the sensors: only from an administrators-only
@@ -101,8 +101,7 @@ separate things:
   `manifestSha256` is not 64 hexadecimal digits pins nothing: the installer warns, naming the
   entry, and ignores it.
 
-Today nothing is pinned. The packages the **Sign collector** workflow makes
-([signing](development.md#signing-the-20-collector)) are signed by the configured publisher; every other
+Nothing is pinned: the package in a release is signed by the configured publisher. Every other
 one, CI's `wtf-collector` artifact included, is a development build that needs
 `-AllowUntrustedCollector`. The signed executable contains third-party libraries (LibreHardwareMonitorLib
 and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources. The same file covers
@@ -131,7 +130,7 @@ are ever moved or deleted, and never through a link or junction.
 
 ### The 2.0 app package
 
-The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#20-pre-release-the-app))
+The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#the-app))
 is a folder too: `wintelefluxana.exe`, the license texts and `app-manifest.json`. The installer applies
 the collector's rules to it with the same code: integrity, provenance, the copy into an administrators-only
 staging folder that is checked again, and the move with `app.previous` and rollback. The differences:

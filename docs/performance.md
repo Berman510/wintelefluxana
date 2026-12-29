@@ -2,6 +2,11 @@
 
 [Back to the README](../README.md)
 
+> [!NOTE]
+> The tables here are measurements of 1.x, with the HWiNFO plugin that sends every reading every second. 2.0 sends them every 10
+> seconds through its own collector; it has not been measured over a long run yet. The tray's memory use is in
+> [the tray guide](tray.md#security).
+
 ## Last measurement: `-Local`, 2026-12-08
 
 Measured on the author's PC: Ryzen 7 9850X3D (16 logical processors), RTX 5090, Windows 11.
@@ -17,7 +22,7 @@ CPU is given as a share of **one** logical processor; divide by 16 for the share
 
 | Process | CPU, median | CPU, 95th percentile | CPU during 3DMark | Memory (working set), median / max |
 |---|---|---|---|---|
-| HWiNFO64 (needed for any setup) | 4.0% | 4.7% | 3.9% | 171 / 176 MB |
+| HWiNFO64 (1.x needed it; in 2.0 only for the HWiNFO source) | 4.0% | 4.7% | 3.9% | 171 / 176 MB |
 | Telegraf | 0.7% | 1.4% | 0.7% | 149 / 308 MB |
 | InfluxDB (`-Local` only) | 0.2% | 2.2% | 0.3% | 112 / 204 MB |
 | Grafana and its plugin (`-Local` only) | 0.3% | 2.1% | 0.3% | 202 / 547 MB |

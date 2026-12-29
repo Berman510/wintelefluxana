@@ -7,10 +7,16 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 
 | Symptom | Fix |
 |---|---|
+| LibreHardwareMonitor: no CPU, motherboard, fan or memory module sensors | These need the PawnIO driver. **Not measured** in the [tray](tray.md#what-it-shows) menu says whether it is there. Tick it on the **Sensors** tab of the [settings window](installation.md#the-settings-window), or run `.\install.ps1 -Upgrade -InstallPawnIO`; if you installed it yourself, run **Rescan hardware...**. Other missing sensors: HWiNFO exposes more ([compared](installation.md#the-collector)). |
+| After the upgrade to 2.0 the dashboard gets no new readings | That is the 1.x dashboard, kept as history. Open the one whose title ends in " 2.0" (the tray's **Open dashboard**). With your own Grafana it may still have to be [imported](installation.md#4-import-the-dashboard). |
+| After `-Upgrade` the PC is still on the 1.x plugin | On the command line the source has to be named: `.\install.ps1 -Upgrade -SensorSource hwinfo` or `lhm` ([why](installation.md#upgrade-repair-and-rollback)). |
+| Setup: `Close the other setup window first` | Another setup or settings window runs from the files to be replaced. Close it and press **Try again**. Nothing was changed. |
+| A sensor or a panel is missing | It may be turned off or hidden: settings window, **Sensors** and **Dashboard** tabs. |
+| The tray does not start with Windows | Settings window > General > **Start with Windows**, or Windows Settings > Apps > Startup. Turned off there, it stays off through upgrades. |
 | Is HWiNFO set up? | `.\scripts\Get-HwinfoStatus.ps1` shows the state (read-only): `missing`, `not-running`, `waiting-for-login`, `shm-disabled`, `shm-possibly-expired`, `shm-stale`, `shm-unavailable` or `healthy`, with what to do. |
 | Installer: `HWiNFO's Auto Start would not bring it back after a reboot` | The message names the problem. *Disabled* or *not the installed HWiNFO*: in HWiNFO's settings turn **Auto Start** off, then on again (HWiNFO re-registers its task). *Time limit*: in Task Scheduler, open the HWiNFO task > Settings and clear "Stop the task if it runs longer than". *Another user*: turn Auto Start on from the account that plays on this PC. |
 | Installer: `This installer runs as X, but Y is signed in at the screen` | You elevated with a different administrator account. Sign in as the gaming user and run the installer from that account's elevated PowerShell (or start HWiNFO yourself as that user and run the installer again). |
-| Installer: `HWiNFO64 was not found` | Let the installer install it (WinGet), or pass `-HWiNFOPath` for a portable copy. Without a console, add `-InstallHWiNFO`. |
+| Installer: `HWiNFO64 was not found` | Let the installer install it (WinGet), choose LibreHardwareMonitor as the source (`-SensorSource lhm`), or pass `-HWiNFOPath` for a portable copy. Without a console, add `-InstallHWiNFO`. |
 | Installer: `WinGet (App Installer) is not available` | Install HWiNFO from https://www.hwinfo.com/download/ (or install App Installer from the Microsoft Store), then run the installer again. |
 | Installer: `WinGet could not find the package REALiX.HWiNFO` | `winget source update`, then try again; or install from the download page. |
 | Installer: `WinGet exited with code 0x...` | The install was cancelled in HWiNFO's installer, or failed. Nothing else changed. Run the installer again, or install HWiNFO yourself. |
@@ -39,8 +45,8 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 | "not collected" in collector panels | That PC runs a collector from before self-monitoring: `.\install.ps1 -Upgrade`. |
 | Dashboard empty | Pick the right **InfluxDB** datasource and **Host**. The datasource must use **InfluxQL**, not Flux or SQL. On 2.x, InfluxQL needs the database-to-bucket mapping (`setup-influxdb.ps1` creates it). |
 | A panel is missing | No profile used for the dashboard had that reading. Check `Get-HwinfoReadings`, or regenerate with `-NoPrune`. |
-| New sensors don't show up after changing HWiNFO settings | `Restart-Service wintelefluxana-telegraf`: the plugin reads the sensor list when it starts. |
-| `E! [inputs.execd] stderr: "... No config found. Loading default config for plugin hwinfo"` | Harmless; the plugin prints it on every start. |
+| New sensors don't show up after changing HWiNFO settings | **Rescan hardware...** in the tray builds the dashboard again. With the 1.x plugin, first `Restart-Service wintelefluxana-telegraf`: it reads the sensor list when it starts. |
+| `E! [inputs.execd] stderr: "... No config found. Loading default config for plugin hwinfo"` | Harmless; the 1.x plugin prints it on every start. |
 | FPS panels show a desktop app | Add it to `PresentMon.Exclude` in the profile and regenerate. |
 | FPS lines are gappy | The game was not drawing frames (loading, minimized, paused). Gaps under 15 s are bridged. |
 | See what Telegraf collects | As Administrator: `& 'C:\Program Files\wintelefluxana\telegraf\telegraf.exe' --config 'C:\ProgramData\wintelefluxana\telegraf\telegraf.conf' --test` |

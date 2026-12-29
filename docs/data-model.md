@@ -47,9 +47,9 @@ sources, and every escaping case, with the pinned Telegraf and compare what it h
   `SELECT mean("value") FROM "wtf_sensor" WHERE "host" =~ /^$host$/ AND "reading" = 'cpu_core_clock' AND $timeFilter GROUP BY time($__interval), "coreIndex"`.
   InfluxDB 1 and 2 find those series through the tag index; InfluxDB 3 stores the measurement as
   one table with a column per tag key, 28 on the reference machine (a test keeps them few).
-- **One source per PC.** A PC is set up for LHM (open source, lighter, no time limit; the
-  default) or HWiNFO (the most complete readings; freeware, its free version's shared memory stops
-  after 12 hours), and the collector reads that one. Running both would double the polling, put two
+- **One source per PC.** A PC is set up for HWiNFO (the most complete readings and the
+  default; freeware, its free version's shared memory stops
+  after 12 hours) or LHM (open source, no time limit, fewer readings), and the collector reads that one. Running both would double the polling, put two
   programs on the board's embedded controller and SMBus at once, and need a rule for which value
   to keep. A panel groups by the instance tags and ignores `source`, so two sources of one quantity
   would be blended into one line: should two ever report one quantity, the collector writes only
@@ -169,13 +169,13 @@ does not poll the hardware itself.
 **The tray** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`), and in collector mode the
 collector's own health line (`wtf_collector_health`), which the generated configuration also writes to the
 tray's status file ([what the tray shows](tray.md#what-it-shows)). How the collector is installed is in
-[installation](installation.md#20-pre-release-the-collector).
+[installation](installation.md#the-collector).
 
 ## The 2.0 hardware profile
 
 The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
 `SchemaVersion` 2 (`src/scripts/SensorProfile.psm1`). `install.ps1 -SensorSource` and
-`rescan-hardware.ps1` do this ([installation](installation.md#20-pre-release-the-collector)); by hand
+`rescan-hardware.ps1` do this ([installation](installation.md#the-collector)); by hand
 it is the commands below. The [2.0 dashboard](#the-20-dashboard) is generated from it. The 1.x hardware profile (`SchemaVersion` 0 and 1) and its
 readers stay as they are, and each reader refuses the other's file (`Get-ProfileSchemaVersion` tells
 them apart). [`examples/sensor-profile-lhm.json`](../examples/sensor-profile-lhm.json) is the
@@ -328,7 +328,8 @@ so a time range across the upgrade has no gap.
     component, reading, unit and `process`, and named as 1.x names them
     (`PresentMon [<process>]`), so a graph draws a game's two lines in one colour. The tables list a
     game once for its 1.x data and once for its 2.0 data; a game's one-value panels pick the one
-    played longest. With LibreHardwareMonitor there is no game FPS after the upgrade.
+    played longest. With LibreHardwareMonitor the FPS after the upgrade come from Intel's PresentMon, which
+    the collector runs.
   - **SMART failure flags** have a panel of their own, so that a flag set at any time in the range
     shows while remaining life shows the latest value.
   - **Freshness and gaps** read the collector's `wtf_collector_health`.

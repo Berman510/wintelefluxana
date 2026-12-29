@@ -4,14 +4,14 @@ A benchmark session is a named, timed run with its results stored. "Did the new 
 or "did the undervolt cost performance?" then becomes a comparison of two sessions instead of a
 guess. Use a game's built-in benchmark or a fixed route.
 
-This works well with HWiNFO Free: a before/after comparison fits easily in one HWiNFO session
+Either sensor source will do. This works well with HWiNFO Free: a before/after comparison fits easily in one HWiNFO session
 (up to 12 hours). Start HWiNFO before the first run; see
 [HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
 
 ## Running one
 
 ```powershell
-# 70 s session, sampled FPS from HWiNFO (no extra tools)
+# 70 s session, sampled FPS (no extra tools)
 .\scripts\Start-Benchmark.ps1 -Name 'Cyberpunk built-in, RT Overdrive' -Game Cyberpunk2077 -DurationSeconds 70 -DelaySeconds 10
 
 # Open-ended: start, play, then stop
@@ -44,7 +44,7 @@ the notes say so. When more than one program drew frames, the tray then asks whi
 one chosen already.
 
 When one program runs several tests in a row, they are one result, from the first test's first frame to the last one's last frame:
-for a result per test, run them one at a time. Without frame capture the test's FPS are sampled by HWiNFO, and the
+for a result per test, run them one at a time. Without frame capture the test's FPS are sampled, and the
 averages cover the whole session.
 
 Each session stores:
@@ -63,7 +63,7 @@ a purple region on the dashboard from start to end.
 ![Benchmark sessions table: a 10-minute session named Benchmark with 136 FPS sampled average and 99.7 sampled 1% low, no frame capture, GPU max 75 degrees and 374 W average; and a 2-minute Span test](images/benchmark-sessions.png)
 
 The dashboard's **Benchmark sessions** table. Without frame capture the exact columns read
-`no capture`; the sampled ones come from HWiNFO. **Start** reads `not recorded` for runs saved
+`no capture`; the sampled ones come from the PC's sensors. **Start** reads `not recorded` for runs saved
 before 1.7.2 (the 2-minute run above, empty in this 1.12.1 picture): they stored only the end and
 the duration. `Stop-Benchmark.ps1 -Id <session> -Resync` sends a run's stored result again, with
 its start, if the session is still in the benchmark folder.
@@ -76,19 +76,18 @@ The same sessions as purple regions on the Gaming row.
 
 | | Sampled (every run) | Exact (frame capture) |
 |---|---|---|
-| Source | HWiNFO's PresentMon sensor, one value per second (1.x) or per collection interval (2.0) | Intel PresentMon capture of every frame |
+| Source | HWiNFO's PresentMon sensor, or with LibreHardwareMonitor the PresentMon the collector runs; one value per collection interval (1.x: per second) | Intel PresentMon capture of every frame |
 | Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or Intel's signed copy with `-PresentMonPath` |
 | Values | `sampled_fps_avg`, `sampled_fps_1pct_low` | `fps_avg`, `fps_1pct_low`, `fps_01pct_low`, frame-time percentiles, stutters |
 | Good for | trends, big differences | small differences, stutter |
 | Dashboard | **FPS avg / 1% low (sampled)** columns | **FPS avg / 1% low (exact)**, **Frame time p99 ms** and **Stutters** columns, only on installs with frame capture |
 
-**LibreHardwareMonitor has no game FPS.** A 2.0 PC that reads its sensors with LibreHardwareMonitor records no
-sampled FPS. The result says so (`sampled_fps_note`), and so does the summary at stop. For FPS on such a PC, set up
-frame capture: it does not need HWiNFO.
+**No sampled FPS?** When the PC's sensors gave no frame rates during the session, such as with HWiNFO's PresentMon support turned off, the
+result says so (`sampled_fps_note`), and so does the summary at stop. Frame capture does not depend on the sensor source.
 
 ### Setting up frame capture
 
-Frame capture is **off by default**: it adds a program. Turn it on with the setup wizard's option
+Frame capture is **off by default**: it adds a program. Turn it on with the option in setup and the settings window,
 **Exact benchmark FPS (frame capture)**, or:
 
 ```powershell

@@ -19,16 +19,16 @@
       "docs": "docs/installation.md#prerequisites",
       "source": {
         "file": "README.md",
-        "quote": "**Requirements:** Windows 10/11 x64, administrator rights for setup, and HWiNFO64 with Shared Memory Support."
+        "quote": "**Requirements:** Windows 10/11 x64 and administrator rights for setup."
       }
     },
     {
       "id": "hwinfo",
-      "text": "HWiNFO64 with Shared Memory Support. The installer can install and set it up through WinGet, asking first.",
-      "docs": "docs/installation.md#hwinfo-setup-by-the-installer",
+      "text": "A sensor source: HWiNFO64 with Shared Memory Support (the default, with the most sensors; setup can install and set it up through WinGet, asking first), or the included LibreHardwareMonitor, which needs no HWiNFO but exposes fewer sensors.",
+      "docs": "docs/installation.md#the-collector",
       "source": {
         "file": "README.md",
-        "quote": "The installer can help install and configure HWiNFO and can install InfluxDB and Grafana locally if you do not already run them."
+        "quote": "**LibreHardwareMonitor**, included, for a PC without HWiNFO: no time limit, but fewer sensors."
       }
     },
     {
@@ -46,7 +46,7 @@
       "id": "hwinfo",
       "name": "HWiNFO64",
       "vendor": "REALiX",
-      "required": true,
+      "required": false,
       "bundled": false,
       "freeLimitHours": 12,
       "licenseNote": "HWiNFO is proprietary software developed by REALiX and is not distributed as part of this project. Users are responsible for complying with the applicable HWiNFO license terms. HWiNFO Pro is required for uninterrupted shared-memory monitoring beyond the free version's 12-hour limitation.",
@@ -58,6 +58,36 @@
       "source": {
         "file": "README.md",
         "quote": "Users are responsible for complying with the applicable HWiNFO license terms. HWiNFO Pro is required for uninterrupted shared-memory monitoring beyond the free version's 12-hour limitation."
+      }
+    },
+    {
+      "id": "librehardwaremonitor",
+      "name": "LibreHardwareMonitor",
+      "vendor": "LibreHardwareMonitor contributors",
+      "required": false,
+      "bundled": true,
+      "licenseNote": "Open source under the MPL-2.0. Its library is part of the collector, unmodified. Used instead of HWiNFO when you choose it; it exposes fewer sensors.",
+      "links": [
+        "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor"
+      ],
+      "source": {
+        "file": "README.md",
+        "quote": "[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0), its library, unmodified, in the collector"
+      }
+    },
+    {
+      "id": "pawnio",
+      "name": "PawnIO",
+      "vendor": "namazso",
+      "required": false,
+      "bundled": false,
+      "licenseNote": "A separate, optional driver with its own license, not distributed as part of this project. LibreHardwareMonitor needs it for CPU, motherboard, fan and memory module sensors. Setup offers it through WinGet, asking first.",
+      "links": [
+        "https://pawnio.eu"
+      ],
+      "source": {
+        "file": "README.md",
+        "quote": "[PawnIO](https://pawnio.eu) by namazso: optional driver, separately licensed, not included"
       }
     }
   ],
@@ -90,10 +120,10 @@
       "id": "linux",
       "name": "Linux",
       "status": "planned",
-      "text": "Planned for 2.x, after the 2.0 release removes the HWiNFO64 prerequisite.",
+      "text": "Planned for 2.x, on the 2.0 collector.",
       "source": {
         "file": "docs/roadmap.md",
-        "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
+        "quote": "**Linux in 2.x**, on the 2.0 collector and data model."
       }
     }
   ],
@@ -123,7 +153,7 @@
   "commands": [
     {
       "id": "one-liner",
-      "purpose": "Download the latest release, check its SHA-256 and start the installer.",
+      "purpose": "Download the latest release, check its SHA-256 and open the setup window.",
       "elevated": true,
       "text": "irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1 | iex",
       "source": {
@@ -153,7 +183,7 @@
     },
     {
       "id": "start-installer",
-      "purpose": "In the extracted folder, allow this window to run the scripts and start the installer.",
+      "purpose": "In the extracted folder, allow this window to run the scripts and start the installer, which asks its questions in the console.",
       "elevated": true,
       "text": "Set-ExecutionPolicy -Scope Process Bypass\n.\\install.ps1",
       "script": "src/install.ps1",
@@ -164,7 +194,7 @@
     },
     {
       "id": "upgrade",
-      "purpose": "Upgrade to the newest version with the same settings.",
+      "purpose": "Upgrade to the newest version with the same settings. A 1.x install keeps its HWiNFO plugin; name a sensor source to change to the 2.0 collector.",
       "elevated": true,
       "text": "& $get -Upgrade",
       "script": "src/install.ps1",
@@ -174,8 +204,19 @@
       }
     },
     {
+      "id": "upgrade-from-1x",
+      "purpose": "Upgrade a 1.x install to the 2.0 collector and dashboard, with HWiNFO as the sensor source (lhm instead of hwinfo: LibreHardwareMonitor).",
+      "elevated": true,
+      "text": "& $get -Upgrade -SensorSource hwinfo",
+      "script": "src/install.ps1",
+      "source": {
+        "file": "README.md",
+        "quote": "& $get -Upgrade -SensorSource hwinfo                            # from 1.x to the 2.0 collector and dashboard"
+      }
+    },
+    {
       "id": "uninstall-defaults",
-      "purpose": "Uninstall with the defaults (history and HWiNFO kept).",
+      "purpose": "Uninstall with the defaults (history, HWiNFO and the PawnIO driver kept).",
       "elevated": true,
       "text": ".\\uninstall.ps1",
       "script": "src/uninstall.ps1",
@@ -227,17 +268,26 @@
     },
     {
       "id": "interval",
-      "setting": "Collection interval",
+      "setting": "Collection interval, sensors included",
       "parameter": "-Interval",
       "script": "src/install.ps1",
       "value": "10s"
     },
     {
       "id": "hwinfo-interval",
-      "setting": "HWiNFO polling interval",
+      "setting": "HWiNFO plugin's interval, only on an install that keeps the 1.x plugin",
       "parameter": "-HwinfoInterval",
       "script": "src/install.ps1",
       "value": "1s"
+    },
+    {
+      "id": "sensor-source",
+      "setting": "Sensor source",
+      "value": "HWiNFO, preselected in setup; LibreHardwareMonitor for a PC without it",
+      "source": {
+        "file": "docs/installation.md",
+        "quote": "Setup's questions ask for it: HWiNFO is first and preselected"
+      }
     },
     {
       "id": "case-display",
@@ -261,7 +311,16 @@
       "value": "on for a new install, for the signed-in user; -TrayAllUsers for everyone who signs in",
       "source": {
         "file": "docs/tray.md",
-        "quote": "A new install adds it unless you pass `-Tray:$false` or untick it in the wizard."
+        "quote": "A new install adds it unless you pass `-Tray:$false` or untick it in setup."
+      }
+    },
+    {
+      "id": "start-with-windows",
+      "setting": "Start with Windows",
+      "value": "on for a new install; can be turned off in the settings or in Windows' own list",
+      "source": {
+        "file": "docs/installation.md",
+        "quote": "Whether the tray starts [with Windows](tray.md#starting-with-windows): on for a new install"
       }
     }
   ],
@@ -315,6 +374,16 @@
         "file": "docs/installation.md",
         "quote": "| HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |"
       }
+    },
+    {
+      "id": "pawnio",
+      "part": "PawnIO driver (only if the installer installed it)",
+      "default": "kept",
+      "flag": "-RemovePawnIO",
+      "source": {
+        "file": "docs/installation.md",
+        "quote": "| PawnIO driver | the same rule as HWiNFO | kept | `-RemovePawnIO` |"
+      }
     }
   ],
   "trayMenu": [
@@ -339,6 +408,11 @@
       "what": "Starts a benchmark session and finds the game by itself, also one that opens later; the same item stops it."
     },
     {
+      "id": "change-game",
+      "label": "Change the game of the last benchmark...",
+      "what": "Shows which programs drew frames and measures another one; there when a benchmark recorded more than one."
+    },
+    {
       "id": "export",
       "label": "Export diagnostics",
       "what": "Saves this PC's data for a time window as one ZIP.",
@@ -357,7 +431,7 @@
     {
       "id": "settings",
       "label": "Settings...",
-      "what": "Opens the settings window (administrator)."
+      "what": "Opens the settings window (administrator): tray, sensors, dashboard, database, Grafana and case display."
     },
     {
       "id": "rescan",
@@ -402,10 +476,10 @@
       "title": "Hardware-aware monitoring",
       "status": "available",
       "docs": "docs/features.md#hardware-discovery-and-telemetry",
-      "summary": "CPU, GPU, RAM, storage, network, power, cooling and optional WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes.",
+      "summary": "CPU, GPU, RAM, storage, network, power, cooling and optional WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes. Turn off any sensor you do not want collected, and hide any panel you do not want to see.",
       "source": {
         "file": "README.md",
-        "quote": "CPU, GPU, RAM, storage, network, power, cooling and optional WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes."
+        "quote": "with dashboards generated for the sensors your hardware exposes. Turn off any sensor you do not want collected, and hide any panel you do not want to see."
       }
     },
     {
@@ -424,10 +498,10 @@
       "title": "Gaming performance and benchmarks",
       "status": "available",
       "docs": "docs/benchmarks.md",
-      "summary": "Per-game FPS, frame times and CPU/GPU bottleneck indicators from HWiNFO PresentMon, plus repeatable sessions, optional exact per-frame analysis and before/after comparisons.",
+      "summary": "Per-game FPS, frame times and CPU/GPU bottleneck indicators, plus repeatable sessions that find the game by themselves, optional exact per-frame analysis and before/after comparisons.",
       "source": {
         "file": "README.md",
-        "quote": "per-game FPS, frame times and CPU/GPU bottleneck indicators from HWiNFO PresentMon, plus repeatable sessions, optional exact per-frame analysis and before/after comparisons."
+        "quote": "per-game FPS, frame times and CPU/GPU bottleneck indicators, plus repeatable sessions that find the game by themselves, optional exact per-frame analysis and before/after comparisons."
       }
     },
     {
@@ -454,13 +528,13 @@
     },
     {
       "id": "tray",
-      "title": "Tray icon",
+      "title": "Tray icon, setup and settings",
       "status": "available",
       "docs": "docs/tray.md",
-      "summary": "Health at a glance, pause/resume collection, start/stop benchmarks, diagnostics export; on by default, for one user or everyone who signs in.",
+      "summary": "One Windows program for setup, settings and the tray icon: health at a glance, pause/resume collection, start/stop benchmarks, diagnostics export. The icon is on by default, for one user or everyone who signs in, and starts with Windows.",
       "source": {
         "file": "docs/tray.md",
-        "quote": "A new install adds it unless you pass `-Tray:$false` or untick it in the wizard."
+        "quote": "The tray is part of the program `wintelefluxana.exe` ([the app](installation.md#the-app)), new in 2.0."
       }
     },
     {
@@ -479,21 +553,21 @@
       "title": "Flexible self-hosted deployment",
       "status": "available",
       "docs": "docs/installation.md",
-      "summary": "Guided local setup or an existing InfluxDB 1.x, 2.x or 3.x server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.",
+      "summary": "A setup window for a guided local setup or an existing InfluxDB 1.x, 2.x or 3.x server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.",
       "source": {
         "file": "README.md",
-        "quote": "guided local setup or an existing InfluxDB 1.x, 2.x or 3.x server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads."
+        "quote": "a setup window for a guided local setup or an existing InfluxDB 1.x, 2.x or 3.x server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads."
       }
     },
     {
       "id": "open-sensor-source",
-      "title": "Open-source sensor source (no HWiNFO64 prerequisite)",
-      "status": "planned",
-      "docs": "docs/roadmap.md#20-plan",
-      "summary": "Planned for 2.0: not available yet.",
+      "title": "Works without HWiNFO",
+      "status": "available",
+      "docs": "docs/installation.md#the-collector",
+      "summary": "LibreHardwareMonitor supplies the sensors on a PC without HWiNFO: no time limit, but fewer sensors. HWiNFO stays the default. CPU, motherboard, fan and memory module sensors also need the optional PawnIO driver, which setup offers.",
       "source": {
-        "file": "docs/roadmap.md",
-        "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
+        "file": "README.md",
+        "quote": "**LibreHardwareMonitor**, included, for a PC without HWiNFO: no time limit, but fewer sensors. CPU, motherboard, fan and memory module sensors also need the optional PawnIO driver, which setup offers."
       }
     }
   ],
@@ -574,10 +648,61 @@
         "file": "docs/performance.md",
         "quote": "It has not been run yet, so no FPS impact, or absence of one, is claimed here."
       }
+    },
+    {
+      "id": "upgrade-to-2",
+      "claim": "Upgrade from 1.x to 2.0 with HWiNFO",
+      "realHardware": "tested",
+      "ci": true,
+      "docs": "docs/operations.md#what-has-been-verified-and-how",
+      "source": {
+        "file": "docs/operations.md",
+        "quote": "one 1.15.0 install upgraded with a development build, 2026-12-29: new readings on the 2.0 dashboard"
+      }
+    },
+    {
+      "id": "without-hwinfo",
+      "claim": "LibreHardwareMonitor on a PC without HWiNFO",
+      "realHardware": "partial",
+      "ci": true,
+      "docs": "docs/operations.md#what-has-been-verified-and-how",
+      "source": {
+        "file": "docs/operations.md",
+        "quote": "the collector's readings under Telegraf on the reference PC (2026-12-15); an install on a PC without HWiNFO, and the PawnIO install and removal, not yet"
+      }
+    },
+    {
+      "id": "start-with-windows",
+      "claim": "Start with Windows and the Start menu entry",
+      "realHardware": "not-tested",
+      "ci": true,
+      "docs": "docs/operations.md#what-has-been-verified-and-how",
+      "source": {
+        "file": "docs/operations.md",
+        "quote": "| 2.0: Start with Windows, the Start menu entry, and the tray running again after an install | not yet on a real PC |"
+      }
+    },
+    {
+      "id": "sensor-choices",
+      "claim": "Turning off sensors and hiding panels",
+      "realHardware": "not-tested",
+      "ci": true,
+      "docs": "docs/operations.md#what-has-been-verified-and-how",
+      "source": {
+        "file": "docs/operations.md",
+        "quote": "| 2.0: sensors that are not collected, panels that are not shown | not yet on a real PC |"
+      }
     }
   ],
   "roadmap": {
     "recent": [
+      {
+        "text": "**WTFA 2.0** (2.0.0): HWiNFO is no longer required. LibreHardwareMonitor can supply the sensors instead, with fewer of them; HWiNFO stays the default. Setup, settings and the tray are one Windows program, sensors and panels can be turned off, benchmarks find the game by themselves, and the dashboard is new; the 1.x dashboard stays as history ([release notes](docs/release-notes-2.0.0.md)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors)"
+        }
+      },
       {
         "text": "**A signed Windows installer (MSI)** (1.14.0): a normal download from a verified publisher that opens the same setup wizard, with an entry in Windows' installed apps. The package brings the setup files; setup then installs or updates the collector. The one-line install stays ([how to install with it](docs/installation.md#with-the-windows-installer-package)).",
         "source": {
@@ -605,13 +730,6 @@
           "file": "docs/roadmap.md",
           "quote": "The uninstaller removes only what it can show is wintelefluxana's"
         }
-      },
-      {
-        "text": "**The install on this PC first** (1.12.1): the wizard offers InfluxDB + Grafana on this PC as its first, preselected choice for a first install; an existing server is for people who already run one.",
-        "source": {
-          "file": "docs/roadmap.md",
-          "quote": "The install wizard offers **InfluxDB + Grafana on this PC** first and preselects it, as the recommended choice for a first install"
-        }
       }
     ],
     "next": [
@@ -630,17 +748,17 @@
         }
       },
       {
-        "text": "**A local install next to an existing InfluxDB or Grafana** (planned for 1.15.0). Find one already on the PC and offer to use it instead of installing another copy. The uninstaller never offers to remove it.",
+        "text": "**A local install next to an existing InfluxDB or Grafana** (planned for 2.x). Find one already on the PC and offer to use it instead of installing another copy. The uninstaller never offers to remove it.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "**A local install next to an existing InfluxDB or Grafana** (1.15.0)."
+          "quote": "**A local install next to an existing InfluxDB or Grafana** (2.x)."
         }
       },
       {
-        "text": "**Keeping the pinned downloads current:** a weekly check of the pinned components for known vulnerabilities and newer releases ([security scanning](docs/security-scanning.md)). The HWiNFO plugin will be replaced as part of 2.0 rather than kept.",
+        "text": "**Keeping the pinned downloads current:** a weekly check of the pinned components for known vulnerabilities and newer releases runs already ([security scanning](docs/security-scanning.md)); next, proposing the updates automatically, checked by hand.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "The HWiNFO plugin decision is made (2026-12-13): the plugin is replaced as part of the 2.0 plan rather than kept"
+          "quote": "Left: proposing pin updates as pull requests (hash verified, never merged automatically)."
         }
       },
       {
@@ -658,10 +776,17 @@
         }
       },
       {
-        "text": "**WTFA 2.0** without HWiNFO as a requirement, then Linux in 2.x ([2.0 plan](docs/roadmap.md#20-plan)).",
+        "text": "**Linux in 2.x**, on the 2.0 collector.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "**2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x."
+          "quote": "**Linux in 2.x**, on the 2.0 collector and data model."
+        }
+      },
+      {
+        "text": "**PCIe link recovery classification in 2.0:** the 1.x dashboard has it, the 2.0 dashboard does not yet. For PCs with HWiNFO.",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source"
         }
       }
     ],
@@ -722,17 +847,17 @@
         "item": "NVIDIA GeForce",
         "level": "ok",
         "label": "Tested on real hardware",
-        "notes": "RTX 5090 (everything, including the PCIe link checks); an RTX 3080 PC for hardware discovery. NVIDIA cards get the most data, including nvidia-smi.",
+        "notes": "RTX 5090 (everything, including the PCIe link checks of 1.x); an RTX 3080 PC for hardware discovery. NVIDIA cards get the most data, including nvidia-smi.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "NVIDIA (full, incl. nvidia-smi and PCIe classification)"
+          "quote": "NVIDIA (full, incl. nvidia-smi), AMD and Intel (readings of the sensor source only)"
         }
       },
       {
         "item": "AMD Radeon, discrete",
         "level": "partial",
         "label": "Synthetic data",
-        "notes": "Reading names checked on the AMD integrated graphics of the test PC; no discrete Radeon tested. HWiNFO readings only.",
+        "notes": "Reading names checked on the AMD integrated graphics of the test PC; no discrete Radeon tested. Readings of the sensor source only.",
         "source": {
           "file": "docs/operations.md",
           "quote": "reading names from the AMD iGPU of the real PC (`Throttle Reason - *`, `GPU Memory Usage` in MB); **no** discrete Radeon"
@@ -742,10 +867,10 @@
         "item": "Intel graphics",
         "level": "none",
         "label": "Expected, untested",
-        "notes": "HWiNFO readings only.",
+        "notes": "Readings of the sensor source only.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "AMD and Intel (HWiNFO readings only)"
+          "quote": "AMD and Intel (readings of the sensor source only)"
         }
       },
       {
@@ -824,10 +949,20 @@
         "item": "HWiNFO64 7.x and 8.x",
         "level": "ok",
         "label": "Tested on real hardware",
-        "notes": "Settings checked against HWiNFO 8.61. Free or Pro; Pro for continuous collection beyond 12 hours.",
+        "notes": "The default sensor source, not required. Settings checked against HWiNFO 8.61. Free or Pro; Pro for continuous collection beyond 12 hours.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "Pro license for continuous collection."
+          "quote": "Only for the HWiNFO source. Pro license for continuous collection."
+        }
+      },
+      {
+        "item": "LibreHardwareMonitor, without HWiNFO",
+        "level": "partial",
+        "label": "Partly on real hardware",
+        "notes": "Readings checked on the reference PC; whole installs in automated tests. An install on a real PC without HWiNFO is still to come. Exposes fewer sensors than HWiNFO; some need the optional PawnIO driver.",
+        "source": {
+          "file": "docs/operations.md",
+          "quote": "the collector's readings under Telegraf on the reference PC (2026-12-15); an install on a PC without HWiNFO, and the PawnIO install and removal, not yet"
         }
       },
       {
@@ -1281,6 +1416,10 @@
     {
       "path": "docs/installation.md",
       "title": "Installation"
+    },
+    {
+      "path": "docs/release-notes-2.0.0.md",
+      "title": "Release notes: 2.0.0"
     },
     {
       "path": "docs/features.md",
