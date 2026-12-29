@@ -299,6 +299,9 @@ Describe 'The integration check branch protection requires' {
         $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
         $check | Should -Match 'RESULT: \$\{\{ needs\.integration-servers\.result \}\}'
         $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+        # The one other way to pass: nothing was due, and nothing ran (a job that is due and skipped is a failure).
+        $check | Should -Match 'if \[ "\$DUE" = false \] && \[ "\$RESULT" = skipped \]; then'
+        @([regex]::Matches($check, 'exit 0')).Count | Should -Be 1
     }
 }
 
@@ -320,11 +323,14 @@ Describe 'The lifecycle check branch protection requires' {
         $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
         $check | Should -Match 'RESULT: \$\{\{ needs\.lifecycle-parts\.result \}\}'
         $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+        # The one other way to pass: nothing was due, and nothing ran (a job that is due and skipped is a failure).
+        $check | Should -Match 'if \[ "\$DUE" = false \] && \[ "\$RESULT" = skipped \]; then'
+        @([regex]::Matches($check, 'exit 0')).Count | Should -Be 1
     }
-    It 'gets both compiled packages from the app job, which builds and smoke-tests them' {
-        $app = [regex]::Match($lcCi, '(?ms)^  app:\n.*?(?=^  \S|^  #)').Value
+    It 'gets both compiled packages from a job of its own, which builds and smoke-tests them' {
+        $app = [regex]::Match($lcCi, '(?ms)^  packages:\n.*?(?=^  \S|^  #)').Value
         $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
-        $jobs | Should -Match 'needs: \[changes, app\]'
+        $jobs | Should -Match 'needs: \[changes, packages\]'
         foreach ($k in 'collector', 'app') {
             $app | Should -Match "(?m)^          \.\\tools\\Build-$k\.ps1 -OutDir output\\$k`$"
             $app | Should -Match "(?m)^          name: wtf-$k`$"; $jobs | Should -Match "(?m)^          name: wtf-$k`$"

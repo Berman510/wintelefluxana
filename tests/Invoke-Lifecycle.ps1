@@ -48,14 +48,14 @@ with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only w
 
 Parts (-Part; CI runs each on its own machine, at the same time): install (1 to 4, the tray's actions, 7), capture (frame
 capture, 5, 6), collector-refused (2.0 upgrades that are refused or fail, and first 2.0 installs), collector (the 2.0
-upgrade and what follows). Each installs what it needs and uninstalls it at its end; the default runs all, one after another.
+upgrade and what follows), collector-app (the 2.0 app and its tray, on a 1.x install). Each installs what it needs and uninstalls it at its end; the default runs all, one after another.
 
 Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a real service
 under C:\Program Files\wintelefluxana.
 #>
 [CmdletBinding()]
 param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage, [string]$AppPackage,
-    [ValidateSet('all', 'install', 'capture', 'collector-refused', 'collector')][string]$Part = 'all')
+    [ValidateSet('all', 'install', 'capture', 'collector-refused', 'collector', 'collector-app')][string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 # Scope-wide: an error outside the test steps still shows up as a CI annotation.
 trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
@@ -161,7 +161,7 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
     if (-not $ok) { $tail = @(Get-ChildItem $work -Filter 'run-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 25 }) -join "`n"; Write-CiError "Lifecycle: $Name" ("$d`n---- last installer output:`n$tail") }
     Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
-function Test-Part([ValidateSet('install', 'capture', 'collector-refused', 'collector')][string]$Name) {
+function Test-Part([ValidateSet('install', 'capture', 'collector-refused', 'collector', 'collector-app')][string]$Name) {
     if ($Part -ne 'all') { return $Part -eq $Name }
     if ($CollectorPackage -or $Name -notlike 'collector*') { return $true }
     Write-Host "Part '$Name' did not run: pass -CollectorPackage and -AppPackage (wtf-collector-*.zip, wtf-app-*.zip)."; $false
@@ -189,10 +189,14 @@ function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$Exp
     if ($Lists.Count) { $env:WTF_LC_LISTS = Join-Path $work 'lists.json'; $plain = @{}; foreach ($k in $Lists.Keys) { $plain[$k] = [string[]]@($Lists[$k] | ForEach-Object { "$_" }) }; [IO.File]::WriteAllText($env:WTF_LC_LISTS, (ConvertTo-Json -InputObject $plain -Compress), (New-Object Text.UTF8Encoding $false)) }
     # When each of the installer's own steps ("==> ...") began: where the time of a run goes is printed below.
     $clock = [Diagnostics.Stopwatch]::StartNew(); $marks = New-Object Collections.Generic.List[object]; $marks.Add(@('start', 0.0))
+    $gaps = New-Object Collections.Generic.List[string]; $lineAt = 0.0      # and its longest silences
     try {
         $ErrorActionPreference = 'Continue'      # its stderr is output here; the exit code decides
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper @Arguments *>&1 |
-            ForEach-Object { if ("$_" -match '^==> (.{1,40})') { $marks.Add(@($Matches[1], $clock.Elapsed.TotalSeconds)) }; $_ } | Out-File -FilePath $log -Width 4096
+            ForEach-Object {
+                $gap = $clock.Elapsed.TotalSeconds - $lineAt; if ($gap -ge 3) { $gaps.Add(('{0:n0} s before "{1}"' -f $gap, ("$_".Trim() -replace '^(.{60}).*', '$1'))) }
+                $lineAt = $clock.Elapsed.TotalSeconds
+                if ("$_" -match '^==> (.{1,40})') { $marks.Add(@($Matches[1], $clock.Elapsed.TotalSeconds)) }; $_ } | Out-File -FilePath $log -Width 4096
         $code = $LASTEXITCODE
     }
     finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM, Env:\WTF_LC_LISTS -ErrorAction SilentlyContinue }
@@ -200,6 +204,7 @@ function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$Exp
     $marks.Add(@('end', $clock.Elapsed.TotalSeconds))
     $slow = for ($i = 0; $i -lt $marks.Count - 1; $i++) { [pscustomobject]@{ Name = $marks[$i][0]; Seconds = $marks[$i + 1][1] - $marks[$i][1] } }
     Write-Host ("      {0:n0} s: {1}" -f $clock.Elapsed.TotalSeconds, (@($slow | Sort-Object Seconds -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:n0} s' -f $_.Name, $_.Seconds }) -join '; '))
+    if ($gaps.Count) { Write-Host "        $($gaps -join '; ')" }
     # A deliberate failure's output is labelled, so the only unlabelled ERROR lines in a passing run's log are real ones.
     $prefix = if ($ExpectExit -and $code -eq $ExpectExit) { '      expected | ' } else { '      ' }
     if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "$prefix$_" } }
@@ -976,7 +981,7 @@ try {
     }
     }
 
-    if ((Test-Part 'collector-refused') -or (Test-Part 'collector')) {
+    if ((Test-Part 'collector-refused') -or (Test-Part 'collector') -or (Test-Part 'collector-app')) {
         # ---- 2.0 pre-release: the collector (-SensorSource), on the real 1.x install above ----
         # The CI package is a development build: neither pinned in dependencies.json nor signed, so it installs only
         # with -AllowUntrustedCollector. A second package that differs only in its manifest shows which one is in place.
@@ -1416,7 +1421,15 @@ try {
             & $noLeftovers
             '1.x profile, plugin, config and dashboard uid; running'
         }
+        Test-Step 'uninstall after the 2.0 upgrade' {
+            $code = & $uninstall @('-RemoveData') 'uninstall-after-c20.log'
+            Assert ($code -eq 0) "exit $code"
+            & $nothingLeft
+        }
+    }
+    if (Test-Part 'collector-app') {
         # ---- 2.0: the app ----
+        Test-Step 'install for the app steps' { & $installForPart }
         $app1 = New-AppDouble -Dir (Join-Path $work 'app-double1') -Tag 'v1'; $app2 = New-AppDouble -Dir (Join-Path $work 'app-double2') -Tag 'v2'
         $testApp = { param([string]$Package)
             $why = Test-CollectorPackage -Path $appDir -Kind app
@@ -1553,10 +1566,10 @@ try {
             Test-TrayInstalled -App
             'exit 6; installed without the startup entry, both left alone; then both are ours again'
         }
-        Test-Step 'uninstall after the 2.0 steps, with the app''s tray running' {
+        Test-Step 'uninstall with the app''s tray running' {
             $running = & $startApp 'tray'
             Assert (-not $running.HasExited) 'test setup: no tray runs'
-            $code = & $uninstall @('-RemoveData') 'uninstall-after-c20.log'
+            $code = & $uninstall @('-RemoveData') 'uninstall-after-app.log'
             Assert ($code -eq 0) "exit $code"
             & $nothingLeft
         }

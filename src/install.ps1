@@ -1269,8 +1269,7 @@ try {
         $whyNot = { $e = @(Get-TelegrafLogError -Path (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt.AddSeconds(-2) | Select-Object -Last 3 | ForEach-Object { $_ -replace '^\S+\s+E!\s+', '' })
                     if ($e.Count) { " Telegraf reported: $($e -join ' | ')" } else { " See $(Join-Path $DataDir 'logs\telegraf.log') and the System event log (Service Control Manager)." } }
         try { Start-Service -Name $ServiceName -ErrorAction Stop } catch { Start-Sleep -Seconds 2; Fail 4 "The $ServiceName service did not start: $($_.Exception.Message).$(& $whyNot)" }
-        Start-Sleep -Seconds 10
-        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
+        if (-not (Wait-ServiceRunning -Name $ServiceName -LogPath (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt)) { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
         Ok "'$ServiceName' is running (delayed auto-start, restarts on failure)"
 
         # ========================================================== verify delivery
@@ -1283,6 +1282,7 @@ try {
             $log = Join-Path $DataDir 'logs\telegraf.log'
             while ([DateTime]::UtcNow -lt $deadline) {
                 Start-Sleep -Seconds 5
+                if ((Get-Service -Name $ServiceName).Status -eq 'Stopped') { Fail 4 "The $ServiceName service stopped after starting.$(& $whyNot)" }
                 $since = [int]([DateTime]::UtcNow - $startedAt).TotalSeconds + 1
                 if ($canRead) {
                     try {

@@ -1537,6 +1537,38 @@ Describe 'Replacing a program that may still be in use (Wait-FileFree)' {
     }
 }
 
+Describe 'Whether a service that was just started stays up (Wait-ServiceRunning)' {
+    BeforeAll {
+        $script:log = Join-Path $TestDrive 'telegraf.log'
+        function Write-Log([DateTime]$At, [string]$Text = 'I! [agent] Config: Interval:10s, Quiet:false') { [IO.File]::WriteAllText($script:log, "$($At.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) $Text`n") }
+        function Measure-Wait([int]$TimeoutSec = 3) {
+            $c = [Diagnostics.Stopwatch]::StartNew()
+            [pscustomobject]@{ Up = (Wait-ServiceRunning -Name 'test-svc' -LogPath $script:log -Since ([DateTime]::UtcNow) -TimeoutSec $TimeoutSec -SettleSec 0.5); Seconds = $c.Elapsed.TotalSeconds }
+        }
+    }
+    It 'is done a moment after Telegraf has loaded its config' {
+        Mock -ModuleName Wtf.Common Get-Service { [pscustomobject]@{ Status = 'Running' } }
+        Write-Log ([DateTime]::UtcNow)
+        $w = Measure-Wait 10; $w.Up | Should -BeTrue; $w.Seconds | Should -BeGreaterOrEqual 0.5; $w.Seconds | Should -BeLessThan 5
+    }
+    It 'waits the whole time without that line: none, one of an earlier start, or no log' {
+        Mock -ModuleName Wtf.Common Get-Service { [pscustomobject]@{ Status = 'Running' } }
+        Write-Log ([DateTime]::UtcNow.AddMinutes(-5)); $w = Measure-Wait 1; $w.Up | Should -BeTrue; $w.Seconds | Should -BeGreaterOrEqual 1
+        Write-Log ([DateTime]::UtcNow) 'I! Starting Telegraf 1.40.4'; (Measure-Wait 1).Seconds | Should -BeGreaterOrEqual 1
+        Remove-Item -LiteralPath $script:log; (Measure-Wait 1).Seconds | Should -BeGreaterOrEqual 1
+    }
+    It 'says at once that it stopped, also after its config was loaded' {
+        $script:asked = 0
+        Mock -ModuleName Wtf.Common Get-Service { $script:asked++; [pscustomobject]@{ Status = $(if ($script:asked -gt 1) { 'Stopped' } else { 'Running' }) } }
+        Write-Log ([DateTime]::UtcNow)
+        $w = Measure-Wait 10; $w.Up | Should -BeFalse; $w.Seconds | Should -BeLessThan 5
+    }
+    It 'says that a service that is gone does not run' {
+        Mock -ModuleName Wtf.Common Get-Service { }
+        (Measure-Wait 10).Up | Should -BeFalse
+    }
+}
+
 Describe 'Setup folder for the tray' {
     BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     BeforeEach {
