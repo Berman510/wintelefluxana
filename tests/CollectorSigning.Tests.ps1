@@ -356,6 +356,11 @@ Describe 'What a publish must leave (tools/CollectorPackage.psm1)' {
         Remove-Item -LiteralPath "$script:pub\licenses\dotnet-LICENSE.txt"
         Get-PublishedPackageProblem -Package $script:pub -Kind app | Should -BeLike '*no licenses\dotnet-LICENSE.txt*'
     }
+    It 'the app, whose setup runs as administrator, takes no .NET startup hook from the environment' {
+        # Its effect is checked on the built program (Invoke-AppSmokeTest, in every Build-App.ps1 run of CI).
+        [IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.App\Wtf.App.csproj')) | Should -Match '<StartupHookSupport>false</StartupHookSupport>'
+        (Get-Command Invoke-AppSmokeTest).Definition | Should -Match 'DOTNET_STARTUP_HOOKS'
+    }
     It 'the options of a single file keep the libraries unmodified and nothing is unpacked' {
         $o = @(Get-SingleFileOption)
         foreach ($x in 'IncludeNativeLibrariesForSelfExtract', 'IncludeAllContentForSelfExtract', 'EnableCompressionInSingleFile', 'PublishTrimmed', 'PublishReadyToRun') { $o | Should -Contain "-p:$x=false" }

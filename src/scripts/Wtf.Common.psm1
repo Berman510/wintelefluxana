@@ -1421,9 +1421,12 @@ function Update-SetupFolder {
     Part of the install transaction: the folder it replaces is moved aside and put back by
     Undo-SetupFolderUpdate, deleted by Complete-SetupFolderUpdate. Recovers what a killed run left first.
     -DataRoot: old incident reports in the folder are moved there before it is opened or replaced.
+    -App: the installed app, already checked (install.ps1). When -Source has an app package, the copy gets this one, not
+    the package in -Source: Settings starts it with administrator rights, and -Source may be a folder its user can change,
+    or hold a package nobody checked (-AppDir named another). Without -App the copy gets none.
     Returns a step object (New-SetupFolderStep); throws when the folder cannot be prepared.
     #>
-    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$InstallRoot, [string]$DataRoot)
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$InstallRoot, [string]$DataRoot, [string]$App)
     $parent = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
     $dest = Join-Path $parent 'setup'
     $src = [IO.Path]::GetFullPath($Source).TrimEnd('\')
@@ -1451,10 +1454,15 @@ function Update-SetupFolder {
         $noPackage = @(foreach ($k in $script:ProgramKind.Values) { if (-not (Test-Path -LiteralPath (Join-Path $src "$($k.Folder)\$($k.Manifest)") -PathType Leaf)) { $k.Folder } })
         foreach ($e in $items | Where-Object { -not $_.PSIsContainer }) {
             $rel = $e.FullName.Substring($src.Length + 1)
-            if (-not (Test-PackageEntry $rel) -or $rel.Split('\')[0] -in $noPackage) { continue }
+            if (-not (Test-PackageEntry $rel) -or $rel.Split('\')[0] -in (@($noPackage) + $script:ProgramKind.app.Folder)) { continue }
             $to = Join-Path $new $rel
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $to))
             [IO.File]::Copy($e.FullName, $to)
+        }
+        if ($App -and $script:ProgramKind.app.Folder -notin $noPackage) {
+            $to = Join-Path $new $script:ProgramKind.app.Folder
+            [void][IO.Directory]::CreateDirectory($to)
+            $null = Copy-CollectorPackage -Source $App -Destination $to -Kind app
         }
         $why = Set-SetupFolderAccess -Path $new                         # owned by Administrators, whoever copied them
         if ($why) { throw "Cannot protect ${new}: $why" }
@@ -1637,12 +1645,23 @@ function Remove-SafePath {
     <#
     Recursive delete guarded by Test-SafeRemovalPath (which also refuses paths reached through a
     junction or link); never follows links inside the tree. Throws instead of deleting an unsafe path.
+    A file in use is tried again for a few seconds: a program that was just ended (the app's tray, on a rollback or an
+    uninstall) can still be held for a moment, by Windows or by a virus scanner.
     #>
-    param([Parameter(Mandatory)][string]$Path, [string[]]$Under)
-    if (-not (Test-SafeRemovalPath -Path $Path -Under $Under)) { throw "Refusing to delete '$Path': not a safe, project-owned path." }
+    param([Parameter(Mandatory)][string]$Path, [string[]]$Under, [int]$Tries = 10)
     $full = [IO.Path]::GetFullPath($Path)
-    if ([IO.Directory]::Exists($full)) { Remove-TreeNoFollow -Directory $full }
-    elseif ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
+    for ($i = 1; ; $i++) {
+        if (-not (Test-SafeRemovalPath -Path $Path -Under $Under)) { throw "Refusing to delete '$Path': not a safe, project-owned path." }
+        try {
+            if ([IO.Directory]::Exists($full)) { Remove-TreeNoFollow -Directory $full }
+            elseif ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }
+            return
+        } catch {
+            $why = $_.Exception.GetBaseException()
+            if ($i -ge $Tries -or -not ($why -is [IO.IOException] -or $why -is [UnauthorizedAccessException])) { throw }
+        }
+        Start-Sleep -Milliseconds 300
+    }
 }
 
 function Invoke-BackupPrune {

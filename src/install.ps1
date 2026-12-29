@@ -1049,7 +1049,7 @@ try {
             # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
             if ($package.IsPackage) { $setupDir = $package.Folder }
             else {
-                $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot
+                $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot -App $(if ($appPlan.Action -ne 'none') { $appPlan.Directory })
                 $setupDir = $transaction.SetupFolder.Directory
                 if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $setupDir (copied from $PSScriptRoot)" }
             }

@@ -136,6 +136,13 @@ Describe 'Which app an install uses (Get-AppPlan)' {
         $null = New-TestCollectorPackage -Dir "$script:setup\app" -Kind app
         (Get-Plan @{ AllowUntrusted = $true }).Problem | Should -BeLike '*exists and is not an app wintelefluxana installed*'
     }
+    It '-AppDir naming an app folder in place that nobody recorded is checked and installed, not passed over in silence' {
+        $null = New-TestCollectorPackage -Dir $script:app -Kind app
+        (Get-Plan @{ AppDir = $script:app }).Problem | Should -BeLike '*not an app release this installer trusts*'
+        $p = Get-Plan @{ AppDir = $script:app; AllowUntrusted = $true }
+        $p.Problem | Should -BeNullOrEmpty; $p.Action | Should -Be 'install'
+        (Get-Plan @{ AppDir = $script:app; Manifest = (New-Record $script:app) }).Action | Should -Be 'keep'
+    }
     It 'an app moved aside by an unfinished install is the installed one' {
         $null = New-TestCollectorPackage -Dir "$script:app.previous" -Kind app
         $m = [pscustomobject]@{ settings = [pscustomobject]@{ app = [pscustomobject]@{ path = $script:app; manifestSha256 = (Get-TestManifestSha256 "$script:app.previous" app); trust = 'untrusted' } } }
@@ -184,6 +191,14 @@ Describe 'Replacing the app while its tray runs' {
         Undo-CollectorUpdate -Step $step
         Get-TestManifestSha256 $script:app app | Should -Be $old
         Test-Path "$script:app.previous" | Should -BeFalse
+    }
+    It 'a kept app can be checked and copied while its tray runs' {
+        $null = New-AppDouble -Dir $script:app
+        $null = & $script:run $script:app 'tray'
+        Test-CollectorPackage -Path $script:app -Kind app | Should -BeNullOrEmpty
+        $to = Join-Path $script:setup 'copy'; [void][IO.Directory]::CreateDirectory($to)
+        $null = Copy-CollectorPackage -Source $script:app -Destination $to -Kind app
+        Get-TestManifestSha256 $to app | Should -Be (Get-TestManifestSha256 $script:app app)
     }
     It 'after the commit the previous app is deleted' {
         $null = New-TestCollectorPackage -Dir $script:app -Kind app
@@ -244,6 +259,10 @@ Describe 'The app in install.ps1 and uninstall.ps1' {
     It 'the tray''s task starts the app when there is one, else the PowerShell tray' {
         $script:install | Should -Match "if \(\`$appPlan\.Action -ne 'none'\) \{ New-ScheduledTaskAction -Execute \`$appPlan\.Executable -Argument 'tray' \}"
         $script:install | Should -Match 'New-ScheduledTaskAction -Execute \$conhost'
+    }
+    It 'the setup folder for Settings gets the installed app, after it is in place' {
+        $put = Get-At "Update-SetupFolder -Source `$PSScriptRoot -InstallRoot `$InstallRoot -DataRoot `$DataRoot -App `$(if (`$appPlan.Action -ne 'none') { `$appPlan.Directory })"
+        $put | Should -BeGreaterThan (Get-At 'Update-CollectorFolder -InstallDir $InstallRoot -Staged $appStaged')
     }
     It 'the task that starts the app is one uninstall takes for ours' {
         Import-Module (Join-Path $script:Repo 'src\scripts\Uninstall.psm1') -Force

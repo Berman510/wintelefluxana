@@ -8,6 +8,8 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- Ships self-contained for win-x64, like the collector: the lock file pins that graph too. -->
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Setup runs as administrator. DOTNET_STARTUP_HOOKS, which any program of the user can set, must not load code into it. -->
+    <StartupHookSupport>false</StartupHookSupport>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>

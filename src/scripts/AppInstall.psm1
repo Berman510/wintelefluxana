@@ -65,7 +65,8 @@ function Get-AppPlan {
     # What will be in place once an unfinished install's leftovers are recovered.
     $installed = if ($plan.Recovery.Action -eq 'restore-previous') { $folders.Previous } else { $folders.Directory }
 
-    if ($source -and $source -ine $folders.Directory -and -not (Test-SamePackageInstalled -Package $source -InstallDir $InstallRoot -Recorded $recorded -Kind app)) {
+    # The installed app itself as the source is kept when it is recorded; an unrecorded one is installed like any package.
+    if ($source -and -not ($recorded -and $source -ieq $folders.Directory) -and -not (Test-SamePackageInstalled -Package $source -InstallDir $InstallRoot -Recorded $recorded -Kind app)) {
         # The package of the setup folder is the recorded one when only the installed copy is damaged: it keeps its trust.
         $check = Confirm-CollectorPackage -Path $source -AllowUntrusted:$AllowUntrusted -Recorded $(if (-not $AppDir) { $recorded }) @confirm
         if ($check.Problem) { $plan.Problem = "The app package in '$source' was not accepted: $("$($check.Problem)".TrimEnd('.'))."; return $plan }

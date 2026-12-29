@@ -1477,6 +1477,30 @@ Describe 'The setup folder as the signed-in user sees it' {
     }
 }
 
+Describe 'Deleting a folder with a file in use (Remove-SafePath)' {
+    BeforeEach {
+        $script:base = New-TestDirectory 'wtf-inuse'; $script:dir = Join-Path $base 'app'
+        [void][IO.Directory]::CreateDirectory($dir); $script:file = Join-Path $dir 'wintelefluxana.exe'; [IO.File]::WriteAllText($file, 'x')
+    }
+    AfterEach { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'waits for one that is let go of, as a program that was just ended is' {
+        $ready = Join-Path $base 'ready'
+        $holder = Start-Job { param($f, $r) $h = [IO.File]::Open($f, 'Open', 'Read', 'Read'); [IO.File]::WriteAllText($r, ''); while (-not (Test-Path "$r.tried")) { Start-Sleep -Milliseconds 50 }; $h.Dispose() } -ArgumentList $file, $ready
+        try {
+            $until = [DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path $ready) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            { Remove-SafePath -Path $dir -Under @($base) -Tries 1 } | Should -Throw '*being used by another process*'
+            [IO.File]::WriteAllText("$ready.tried", '')
+            Remove-SafePath -Path $dir -Under @($base) -Tries 40
+            Test-Path $dir | Should -BeFalse
+        } finally { $holder | Stop-Job -PassThru | Remove-Job -Force }
+    }
+    It 'gives up with the reason when it stays in use' {
+        $h = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+        try { { Remove-SafePath -Path $dir -Under @($base) -Tries 2 } | Should -Throw '*being used by another process*' } finally { $h.Dispose() }
+        Test-Path $file | Should -BeTrue
+    }
+}
+
 Describe 'Setup folder for the tray' {
     BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     BeforeEach {
@@ -1497,8 +1521,21 @@ Describe 'Setup folder for the tray' {
         Test-CollectorPackage -Path (Join-Path $s.Directory 'collector') | Should -BeNullOrEmpty
         Remove-Item -LiteralPath "$src\app" -Recurse
         $null = New-TestCollectorPackage -Dir "$src\app" -Kind app
-        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        $installed = New-TestCollectorPackage -Dir "$root\app" -Kind app
+        $s = Update-SetupFolder -Source $src -InstallRoot $root -App $installed
         Test-CollectorPackage -Path (Join-Path $s.Directory 'app') -Kind app | Should -BeNullOrEmpty
+    }
+    It 'its app is the installed one that was checked, never the bytes in the source folder (needs admin)' -Skip:(-not $isAdminD) {
+        # Settings starts it with administrator rights. The source's app was changed after the check, or -AppDir named another.
+        $null = New-TestCollectorPackage -Dir "$src\app" -Kind app -Tag 'unchecked'
+        $installed = New-TestCollectorPackage -Dir "$root\app" -Kind app -Tag 'checked'
+        $s = Update-SetupFolder -Source $src -InstallRoot $root -App $installed
+        Get-TestManifestSha256 (Join-Path $s.Directory 'app') app | Should -Be (Get-TestManifestSha256 $installed app)
+        [IO.File]::ReadAllText((Join-Path $s.Directory 'app\wintelefluxana.exe')) | Should -Be 'exe checked'
+        # No app in use: none in the copy. And a source without the package gets none either.
+        Test-Path (Join-Path (Update-SetupFolder -Source $src -InstallRoot $root).Directory 'app') | Should -BeFalse
+        Remove-Item -LiteralPath "$src\app" -Recurse
+        Test-Path (Join-Path (Update-SetupFolder -Source $src -InstallRoot $root -App $installed).Directory 'app') | Should -BeFalse
     }
     It 'run from the setup folder itself: nothing changes' {
         $d = Join-Path $root 'setup'; [void][IO.Directory]::CreateDirectory($d)

@@ -117,15 +117,27 @@ function Invoke-CollectorSmokeTest {
 
 function Invoke-AppSmokeTest {
     <#
-    Starts the packaged app with --version and throws unless it exits 0 and prints exactly -Version ("1.2.3+commit").
+    Starts the packaged app with --version and throws unless it exits 0 and prints exactly -Version ("1.2.3+commit"),
+    also with a .NET startup hook in its environment, which it must ignore: setup runs as administrator.
     It opens no window; that the tray and setup start is for the tests of each.
     #>
     param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Version, [int]$TimeoutSec = 60)
     Import-Module (Join-Path $script:Src 'scripts\CollectorInstall.psm1')
-    $r = Invoke-BoundedProcess -Exe (Join-Path ([IO.Path]::GetFullPath($Package)) (Get-ProgramKind -Kind app).Executable) -Arguments @('--version') -TimeoutSec $TimeoutSec
+    $exe = Join-Path ([IO.Path]::GetFullPath($Package)) (Get-ProgramKind -Kind app).Executable
+    $r = Invoke-BoundedProcess -Exe $exe -Arguments @('--version') -TimeoutSec $TimeoutSec
     if ($r.TimedOut) { throw "smoke test: the app did not end within $TimeoutSec s" }
     if ($r.ExitCode -ne 0) { throw "smoke test: the app exited $($r.ExitCode); stderr: $($r.Errors -join '; ')" }
     if (($r.Output -join '|') -cne $Version) { throw "smoke test: the app says it is '$($r.Output -join '|')', not '$Version'" }
+    # Again with a startup hook, which Invoke-BoundedProcess would remove. A program that takes hooks fails on the missing file.
+    $psi = New-Object Diagnostics.ProcessStartInfo $exe, '--version'
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
+    $psi.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = Join-Path ([IO.Path]::GetFullPath($Package)) 'no-such-hook.dll'
+    $p = [Diagnostics.Process]::Start($psi)
+    try {
+        $out = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit($TimeoutSec * 1000)) { $p.Kill(); throw "smoke test: the app did not end within $TimeoutSec s with a startup hook set" }
+        if ($p.ExitCode -ne 0 -or $out.Result.Trim() -cne $Version) { throw 'smoke test: the app loads code named by DOTNET_STARTUP_HOOKS (Wtf.App.csproj: StartupHookSupport must be false)' }
+    } finally { $p.Dispose() }
     "smoke ok: the app starts and is $Version"
 }
 

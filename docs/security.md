@@ -145,8 +145,12 @@ staging folder that is checked again, and the move with `app.previous` and rollb
   administrator rights itself.
 - The installer ends the tray it replaces, found by the full path of its program file. It never ends a setup
   window; only the uninstaller does.
-- An installed app that no longer matches the SHA-256 the install manifest recorded is not started: the
-  PowerShell tray is used, with a warning.
+- An upgrade or repair checks the installed app again. If it no longer matches the SHA-256 the install manifest
+  recorded, and no package replaces it, the task starts the PowerShell tray instead, with a warning.
+- The tray's **Settings** can start setup from `app\` of the installed setup folder. That copy is made from the installed app
+  that was checked, never from the folder the installer ran in.
+- The app ignores .NET startup hooks (`DOTNET_STARTUP_HOOKS`). Any program of the user can set that variable, and it
+  would load other code into the setup window, which runs as administrator. Each build is tested for it.
 
 The package's shortcut and button for setup start `app\wintelefluxana.exe` of the package's own folder, which
 Windows Installer writes and only administrators can change.

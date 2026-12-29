@@ -613,6 +613,16 @@ exit 7
         { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*not an earlier wintelefluxana setup folder*'
         Get-Content "$fake\setup\mine.txt" | Should -Be 'keep'
     }
+    It 'says what to close when a program runs from the earlier setup folder, and leaves the folder as it was' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        New-Item -ItemType Directory "$fake\setup\app" | Out-Null
+        foreach ($f in 'install.ps1', 'VERSION', 'app\wintelefluxana.exe') { Set-Content "$fake\setup\$f" 'old' }
+        $open = [IO.File]::Open("$fake\setup\app\wintelefluxana.exe", 'Open', 'Read', 'Read')      # as the running program holds it
+        try { { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*nothing was changed*setup window*close it and try again*' }
+        finally { $open.Dispose() }
+        Get-Content "$fake\setup\VERSION" | Should -Be 'old'
+        @(Get-ChildItem $fake -Directory | ForEach-Object Name | Where-Object { $_ -like 'setup.*' }).Count | Should -Be 0
+    }
     It 'passes installer options through unchanged, including -Switch:$false and quotes (needs admin)' -Skip:(-not $isAdminDiscovery) {
         $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
         $prot = New-AdminOnlyDirectory
