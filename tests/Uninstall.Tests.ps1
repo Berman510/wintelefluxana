@@ -326,7 +326,7 @@ Describe 'What starts the 2.0 app, when it is uninstalled' {
         $code | Should -Match 'Get-StartupOwnership'
         $script:Part = [scriptblock]::Create("[CmdletBinding(SupportsShouldProcess)] param(`$hasApp, `$appDir, `$m, `$Is)
             function Info(`$t) { `"info: `$t`" }
-            function Get-StartupOwnership(`$Own) { `"asked for: `$Own`" | Out-Host; `$script:AskedFor = `$Own; `$Is }
+            function Get-StartupOwnership(`$Own) { `$script:AskedFor = `$Own; `$Is }
             function Remove-StartupEntry { 'removed entry' }
             function Clear-StartupDisabled(`$UserSid) { `"cleared for `$(`$UserSid -join ',')`" }
             function Get-DesktopUser { [pscustomobject]@{ Sid = 'S-1-5-21-9' } }
