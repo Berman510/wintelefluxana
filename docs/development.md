@@ -100,9 +100,16 @@ generator makes from that profile.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on every pull request and after every merge.
 
-- **test**: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
+**What a pull request skips.** Six groups of tests run again only when a file they depend on has changed since they last
+passed, in the same pull request or on the branch it goes to: the dashboard tests, the .NET tests, the integration servers, the
+lifecycle, the MSI lifecycle and the local stack. `tools/CiGroups.psm1` says which files each depends on; the **What runs** step of
+**Detect changes** shows the result. If a test starts to read another part of the repository, add it there. After a merge, for a manual
+run and for a pull request that changes `src/VERSION`, everything runs, so a file missing from that list cannot reach a release.
+
+- **test-parts**, **test-pwsh-parts**: unit tests, in two parts for each PowerShell version (`-Part`). **test** and **test-pwsh** are the
+  checks branch protection requires: they pass only when both parts do. The Windows PowerShell part also lints: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
   Telegraf downloaded and verified like the installer does. Every PSScriptAnalyzer finding fails
   the job, warnings included; suppress a false positive where it occurs, with the reason
   (`[Diagnostics.CodeAnalysis.SuppressMessageAttribute]`).
@@ -114,6 +121,7 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   InfluxDB 1). Downloads are cached by the hash of `dependencies.json`. **integration** is the check
   branch protection requires: it passes only when all of them do.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
+- **app**: the .NET tests. **packages** builds the collector and app packages the lifecycle jobs install.
 - **lifecycle-parts**: `tests/Invoke-Lifecycle.ps1`, one job per `-Part`, at the same time. Each prints what its installer
   runs spent their time on. **lifecycle** is the check branch protection requires: it passes only when all of them do.
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
