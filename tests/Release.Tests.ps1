@@ -466,8 +466,8 @@ Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
         $script:packs = @{ app = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'a') -Kind app); collector = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'c')) }      # both say 1.13.0
     }
     It 'carries both where install.ps1 finds them, intact, with the notices, and names what is inside in the SBOM' {
-        $o = Join-Path $TestDrive 'with'
-        $said = & $buildRelease -Version 1.13.0 -OutDir $o -AppDir $packs.app -CollectorDir $packs.collector 3>&1 6>$null | Out-String -Width 4000
+        $o = Join-Path $TestDrive 'output\with'      # below a folder named output, as the default -OutDir is
+        $said = & $buildRelease -Version 1.13.0 -OutDir $o -AppDir $packs.app -CollectorDir $packs.collector -SmokeTest 3>&1 6>$null | Out-String -Width 4000
         $said | Should -Match 'only with -AllowUntrustedApp'; $said | Should -Match 'only with -AllowUntrustedCollector'
         $x = Join-Path $TestDrive 'x'; Expand-Archive -LiteralPath (Join-Path $o 'wintelefluxana-1.13.0.zip') -DestinationPath $x
         foreach ($k in 'app', 'collector') {

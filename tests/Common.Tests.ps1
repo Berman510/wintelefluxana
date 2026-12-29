@@ -1489,7 +1489,7 @@ Describe 'Setup folder for the tray' {
         [void][IO.Directory]::CreateDirectory((Join-Path $src '.git'))
     }
     AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $root), $src -Recurse -Force -ErrorAction SilentlyContinue }
-    It 'copies the compiled packages of the setup folder, and not the source code a checkout keeps in app' {
+    It 'copies the compiled packages of the setup folder, and not the source code a checkout keeps in app (needs admin)' -Skip:(-not $isAdminD) {
         [void][IO.Directory]::CreateDirectory("$src\app\Wtf.App\obj"); [IO.File]::WriteAllText("$src\app\Wtf.App\Program.cs", 'code')
         $null = New-TestCollectorPackage -Dir "$src\collector"
         $s = Update-SetupFolder -Source $src -InstallRoot $root

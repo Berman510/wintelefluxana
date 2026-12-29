@@ -295,7 +295,7 @@ if ($SmokeTest) {
     $got = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force).Count
     if ($got -ne $expected) { throw "Smoke test: $got files extracted, expected $expected." }
     foreach ($p in $programs) { $why = Test-CollectorPackage -Path (Join-Path $root $p.Kind) -Kind $p.Kind; if ($why) { throw "Smoke test: $($p.Kind): $why" } }
-    $bad = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.Name -match '^\.env$|\.log$|\.Tests\.ps1$' -or $_.FullName -match '\\(tests|\.github|output)\\' })
+    $bad = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.Name -match '^\.env$|\.log$|\.Tests\.ps1$' -or $_.FullName.Substring($root.Length) -match '\\(tests|\.github|output)\\' })      # in the package: -OutDir itself may be below output\
     if ($bad.Count) { throw "Smoke test: files that must not ship: $($bad.FullName -join ', ')" }
     # Version, and offline generation from the shipped example profile: config + dashboard, no network, no admin.
     Invoke-PackageSmokeTest -Root $root -Version $Version -OutputDir (Join-Path $x 'gen')
