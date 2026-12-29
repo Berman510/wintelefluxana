@@ -1,84 +1,171 @@
-using Wtf.Branding;
+using Timer = System.Windows.Forms.Timer;
 
 namespace Wtf.Tray;
 
-/// <summary>
-/// The 2.0 tray: the 1.x tray (Start-Tray.ps1) as a branded notification-area icon with the same
-/// menu — dashboard, pause/resume, benchmarks, diagnostics export, settings. As a 2.0 design
-/// prototype the actions are not wired to collection yet; each explains that rather than pretending.
-/// </summary>
-internal sealed class TrayApplicationContext : ApplicationContext
+/// <summary>The icon in the notification area, its menu, dialogs and timers, around a <see cref="TrayController"/>.</summary>
+internal sealed class TrayApp : ApplicationContext, ITrayUi
 {
-    private readonly NotifyIcon _trayIcon;
-    private readonly Icon _icon;
-    private readonly ContextMenuStrip _menu;
-    private readonly Font _font = new("Segoe UI", 9f);
-    private readonly Font _bold = new("Segoe UI", 9f, FontStyle.Bold);
+    const string Product = "wintelefluxana";
 
-    public TrayApplicationContext()
+    readonly TrayIcons icons;
+    readonly TrayMenu menu;
+    readonly NotifyIcon notify;
+    readonly TrayController controller;
+    readonly Timer regular = new() { Interval = (int)TrayController.Period.TotalMilliseconds };
+    readonly Timer actions = new() { Interval = (int)TrayController.ActionPeriod.TotalMilliseconds };
+    bool disposed;
+
+    /// <summary>The tooltip as Windows has it now (tests).</summary>
+    internal string Tooltip => notify.Text;
+
+    /// <param name="visible">Whether the icon is really put in the notification area (not in tests).</param>
+    public TrayApp(TrayPaths paths, ITrayPlatform platform, bool visible = true)
     {
-        _icon = Brand.CreateIcon(32);
-        _trayIcon = new NotifyIcon
-        {
-            Icon = _icon,
-            Text = "wintelefluxana 2.0 (prototype)",
-            Visible = true,
-        };
-
-        var menu = _menu = new ContextMenuStrip { Font = _font };
-
-        var status = new ToolStripMenuItem("wintelefluxana — 2.0 prototype, not collecting")
-        {
-            Enabled = false,
-            Font = _bold,
-        };
-        menu.Items.Add(status);
-        menu.Items.Add(new ToolStripSeparator());
-
-        menu.Items.Add(Item("Open dashboard", Prototype("Open dashboard")));
-        menu.Items.Add(Item("Pause collection...", Prototype("Pause collection")));
-        menu.Items.Add(Item("Start benchmark...", Prototype("Start a benchmark")));
-
-        var export = new ToolStripMenuItem("Export diagnostics");
-        export.DropDownItems.Add(Item("Last 30 minutes...", Prototype("Export the last 30 minutes")));
-        export.DropDownItems.Add(Item("Around a crash", Prototype("Export around a crash")));
-        export.DropDownItems.Add(Item("Custom range...", Prototype("Export a custom range")));
-        export.DropDownItems.Add(new ToolStripSeparator());
-        export.DropDownItems.Add(Item("Open exports folder", Prototype("Open the exports folder")));
-        menu.Items.Add(export);
-
-        menu.Items.Add(Item("Settings...", Prototype("Open settings")));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Exit", (_, _) => ExitThread()));
-
-        _trayIcon.ContextMenuStrip = menu;
-        _trayIcon.DoubleClick += (_, _) => NotWiredYet("Open dashboard");
+        icons = new TrayIcons(Math.Max(16, SystemInformation.SmallIconSize.Width));
+        menu = new TrayMenu(icons);
+        notify = new NotifyIcon { Icon = icons[HealthState.Unknown], Text = $"{Product}: checking", ContextMenuStrip = menu.Strip };
+        controller = new TrayController(paths, this, platform);
+        menu.Chosen += command => Run(() => ExecuteAsync(command));
+        menu.CrashChosen += crash => Run(() => controller.ExportCrashAsync(crash));
+        menu.CrashesOpening += () => Run(controller.ListCrashesAsync, quietly: true);
+        menu.Strip.Opening += (_, _) => Run(controller.MenuOpeningAsync, quietly: true);
+        notify.DoubleClick += (_, _) => Run(() => ExecuteAsync(TrayCommand.OpenDashboard));
+        regular.Tick += (_, _) => Run(controller.TickAsync, quietly: true);
+        actions.Tick += (_, _) => Run(controller.CheckActionsAsync, quietly: true);
+        controller.WaitingChanged += () => actions.Enabled = !disposed && controller.Waiting;
+        notify.Visible = visible;
     }
 
-    private static ToolStripMenuItem Item(string text, EventHandler onClick)
+    /// <summary>The first look, then the timer. What it waits for comes back through the message loop.</summary>
+    public void Start() => Run(async () =>
     {
-        var item = new ToolStripMenuItem(text);
-        item.Click += onClick;
-        return item;
+        try
+        {
+            await controller.StartAsync();
+        }
+        finally
+        {
+            regular.Enabled = !disposed;
+        }
+    }, quietly: true);
+
+    Task ExecuteAsync(TrayCommand command)
+    {
+        switch (command)
+        {
+            case TrayCommand.FinishUpdate: return controller.FinishUpdateAsync();
+            case TrayCommand.PauseOrResume: return controller.PauseOrResumeAsync();
+            case TrayCommand.Benchmark: return controller.BenchmarkItemAsync();
+            case TrayCommand.CancelBenchmark: return controller.CancelBenchmarkAsync();
+            case TrayCommand.ExportLast30Minutes: return controller.ExportLast30MinutesAsync();
+            case TrayCommand.ExportCustomRange: return controller.ExportCustomRangeAsync();
+            case TrayCommand.OpenExports: return controller.OpenExportsAsync();
+            case TrayCommand.Update: return controller.UpdateItemAsync();
+            case TrayCommand.Settings: return controller.OpenSettingsAsync();
+            case TrayCommand.RescanHardware: return controller.RescanHardwareAsync();
+            case TrayCommand.ShowGap: controller.ShowGap(); break;
+            case TrayCommand.OpenDashboard: controller.OpenDashboard(); break;
+            case TrayCommand.OpenCaseDisplay: controller.OpenCaseDisplay(); break;
+            case TrayCommand.Exit: controller.Exit(); break;
+        }
+
+        return Task.CompletedTask;
     }
 
-    private static EventHandler Prototype(string what) => (_, _) => NotWiredYet(what);
-
-    private static void NotWiredYet(string what) => MessageBox.Show(
-        $"\"{what}\" is not wired up yet.\n\nThis is the 2.0 design prototype: the tray's shape and menu, not the collector. " +
-        "The 1.x tray (Start-Tray.ps1) still does these for real.",
-        "wintelefluxana 2.0 prototype",
-        MessageBoxButtons.OK,
-        MessageBoxIcon.Information);
-
-    protected override void ExitThreadCore()
+    /// <summary>An action from the menu says when it did not work; the timers try again (<paramref name="quietly"/>).</summary>
+    async void Run(Func<Task> action, bool quietly = false)
     {
-        _trayIcon.Visible = false;
-        _trayIcon.Dispose();
-        _menu.Dispose();
-        _icon.Dispose();
-        _font.Dispose();
-        _bold.Dispose();
-        base.ExitThreadCore();
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!quietly && !disposed)
+            {
+                ((ITrayUi)this).Message($"That did not work: {ex.Message}", Severity.Warning);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- ITrayUi
+
+    void ITrayUi.Show(TrayView view)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        menu.Show(view);
+        if (notify.Icon != icons[view.Icon])
+        {
+            notify.Icon = icons[view.Icon];
+        }
+
+        if (notify.Text != view.Tooltip)
+        {
+            notify.Text = view.Tooltip;
+        }
+    }
+
+    void ITrayUi.Balloon(int milliseconds, string title, string text, Severity severity)
+    {
+        if (!disposed)
+        {
+            notify.ShowBalloonTip(milliseconds, title, text, severity == Severity.Warning ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        }
+    }
+
+    void ITrayUi.Message(string text, Severity severity) =>
+        MessageBox.Show(text, Product, MessageBoxButtons.OK, severity == Severity.Warning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+
+    bool ITrayUi.Ask(string text, bool yesNo) =>
+        MessageBox.Show(text, Product, yesNo ? MessageBoxButtons.YesNo : MessageBoxButtons.OKCancel, MessageBoxIcon.Information) is DialogResult.OK or DialogResult.Yes;
+
+    BenchmarkRequest? ITrayUi.AskBenchmark(BenchmarkDefaults defaults)
+    {
+        using var dialog = new BenchmarkDialog(defaults, RunningProgram.WithWindows(RunningProgram.All()))
+        {
+            Warn = Warn,
+            Running = RunningProgram.All,
+            StartAnyway = text => MessageBox.Show(text, Product, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes,
+        };
+        return dialog.ShowDialog() == DialogResult.OK ? dialog.Request : null;
+    }
+
+    ExportRequest? ITrayUi.AskExport(ExportQuestion question)
+    {
+        using var dialog = new ExportDialog(question) { Warn = Warn };
+        return dialog.ShowDialog() == DialogResult.OK ? dialog.Request : null;
+    }
+
+    void Warn(string text) => ((ITrayUi)this).Message(text, Severity.Warning);
+
+    void ITrayUi.ShowCrashes(IReadOnlyList<CrashEvent> events)
+    {
+        if (!disposed)
+        {
+            menu.ShowCrashes(events);
+        }
+    }
+
+    void ITrayUi.Exit() => ExitThread();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !disposed)
+        {
+            disposed = true;
+            regular.Dispose();
+            actions.Dispose();
+            controller.Dispose();
+            notify.Visible = false;
+            notify.Dispose();
+            menu.Dispose();
+            icons.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 }

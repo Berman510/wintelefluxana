@@ -8,7 +8,7 @@
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1`, `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, game) from the session id alone (validated: never a path) and trusts only that record, never the session file in the user's profile. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. The session file is still read, and links in its path are refused, but that check cannot rule out a change between the check and the read (the user's account owns that folder): so nothing from it decides what runs elevated or which file is read elevated. |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
@@ -43,7 +43,8 @@ URL, SHA-256 and license. Downloads fail closed:
 |---|---|
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
 | hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
-| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies` or the SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| wintelefluxana.exe (2.0 pre-release, `-AppDir`) | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
 | PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
@@ -104,7 +105,8 @@ Today nothing is pinned. The packages the **Sign collector** workflow makes
 ([signing](development.md#signing-the-20-collector)) are signed by the configured publisher; every other
 one, CI's `wtf-collector` artifact included, is a development build that needs
 `-AllowUntrustedCollector`. The signed executable contains third-party libraries (LibreHardwareMonitorLib
-and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources.
+and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources. The same file covers
+everything else the project ships or downloads, and is in the release ZIP, the Windows Installer package and the installed setup folder.
 
 The checks run on the bytes that are installed: the package is copied from the folder you name,
 one listed file at a time (never a wildcard copy, never more than the recorded size), into a new
@@ -126,6 +128,53 @@ run decides from the folders' contents and the committed install manifest: it pu
 otherwise deletes nothing and says what to do. Only `<install folder>\collector`,
 `collector.previous` and staging folders named `collector.staging-<random>` in the install root
 are ever moved or deleted, and never through a link or junction.
+
+### The 2.0 app package
+
+The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#20-pre-release-the-app))
+is a folder too: `wintelefluxana.exe`, the license texts and `app-manifest.json`. The installer applies
+the collector's rules to it with the same code: integrity, provenance, the copy into an administrators-only
+staging folder that is checked again, and the move with `app.previous` and rollback. The differences:
+
+- Its pins are in `app.pinned` of `dependencies.json`. The accepted signature is the collector's
+  (`collector.signature`), so there is one publisher and one signing identity to review.
+  The project's own files (`wintelefluxana.*` and `Wtf.*`) count only when the publisher itself signed them.
+- The switch for development builds is `-AllowUntrustedApp`. One switch never allows the other package.
+- It is installed to `C:\Program Files\wintelefluxana\app`. Users may read and start it; only administrators can
+  change it. The tray runs as the signed-in user and not elevated. The setup window asks Windows for
+  administrator rights itself.
+- The installer ends the tray it replaces, found by the full path of its program file. It never ends a setup
+  window; only the uninstaller does.
+- An upgrade or repair checks the installed app again. If it no longer matches the SHA-256 the install manifest
+  recorded, and no package replaces it, the task starts the PowerShell tray instead, with a warning.
+- The tray's **Settings** can start setup from `app\` of the installed setup folder. That copy is made from the installed app
+  that was checked, never from the folder the installer ran in.
+- The app ignores .NET startup hooks (`DOTNET_STARTUP_HOOKS`). Any program of the user can set that variable, and it
+  would load other code into the setup window, which runs as administrator. Each build is tested for it.
+
+**The setup window's passwords and tokens.** The window starts `scripts\Invoke-Setup.ps1` of its setup folder with Windows
+PowerShell, by its full path, and hands it what you typed as follows:
+
+- Only through the script's standard input, in one message. Never on a command line, in an environment variable or in a
+  file. The buffers of that message are cleared on both sides. The text in the window's fields and the program's memory cannot
+  be cleared reliably, so a program that can read the memory of an administrator's process could read it there.
+- Windows is asked for administrator rights after the first page, before anything secret is typed. The window that
+  takes over gets the setup folder and the chosen action, never an answer.
+- The script turns each into a secure string at once, takes only the names it knows, and refuses one among the ordinary
+  parameters or in an address. What it refuses is never repeated.
+- Every line the installer and its programs write passes the script, which replaces the passwords and tokens in it.
+  So they are not in the window's log or in **Copy the log**.
+- The summary says only whether one was given. The window forgets them after a successful install and when it closes. After
+  a failed one it keeps them until then, for another try.
+- A check of your InfluxDB sends no credential. A check of your Grafana sends its token or password to the address you
+  entered, as the install would.
+
+**Unsigned programs.** The setup window asks before it installs an app or collector that is neither pinned nor signed. It
+cannot vouch for itself: someone who can change the setup folder can change the window too. Start setup only from a folder you
+trust.
+
+The package's shortcut and button for setup start `app\wintelefluxana.exe` of the package's own folder, which
+Windows Installer writes and only administrators can change.
 
 ### Checking where a release came from
 
@@ -161,7 +210,8 @@ An earlier copy is replaced only if it is one of ours with no links in it; it is
 deleted, until the new one is in place, and put back if that fails. Nothing is downloaded when a
 newer version is installed. `install.ps1` runs in Windows
 PowerShell started by its full path in the Windows folder, not whatever `powershell.exe` comes
-first on PATH. With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
+first on PATH. Without options, a release that has the 2.0 app opens its setup window instead, from the same checked folder.
+With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
 skips the administrator-only checks.
 
 What it does not add: the hash protects against a damaged or swapped download, but both files come
@@ -186,7 +236,7 @@ the signature.
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\grafana-token.json` | the Grafana token given with `-GrafanaToken`, and its Grafana address (remote installs) | SYSTEM + Administrators only |
-| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, no secrets) | Users read; SYSTEM + Administrators change (checked) |
+| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, sensor source and the kinds of readings missing; no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
 | `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |

@@ -3,6 +3,7 @@
 Set-StrictMode -Version 2
 
 $script:Repo = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1')
 # msi/Package.wxs holds the same value (a test compares them). It never changes: it is how one version finds another.
 $script:UpgradeCode = 'F2930C99-528F-490B-9EB3-02D05D1E95F7'
 
@@ -50,10 +51,13 @@ function New-WtfMsiPayload {
 }
 
 function Get-WtfMsiPayloadProblem {
-    <# Why a folder must not be packaged ('' when nothing is wrong): incomplete, or holding what a release never does. #>
+    <#
+    Why a folder must not be packaged ('' when nothing is wrong): incomplete, or holding what a release never does. The
+    app and the collector (2.0) are optional; one that is there must be an intact package of the same version.
+    #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Version)
     $root = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\')
-    foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'VERSION', 'LICENSE', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
+    foreach ($must in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'VERSION', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
                       'msi\PackageActions.psm1', 'msi\Open-Setup.ps1', 'msi\Remove-Package.ps1', 'msi\Remove-Collector.ps1') {
         if (-not (Test-Path -LiteralPath (Join-Path $root $must) -PathType Leaf)) { return "$must is missing" }
     }
@@ -65,7 +69,29 @@ function Get-WtfMsiPayloadProblem {
         if ($i.PSIsContainer) { if ($rel -eq 'output') { return 'it has an output folder (generated files)' } }
         elseif ($i.Name -like '*.log' -or ($i.Name -like '.env*' -and $i.Name -ne '.env.example')) { return "$rel does not belong in a release" }
     }
+    foreach ($kind in 'app', 'collector') {
+        $dir = Join-Path $root (Get-ProgramKind -Kind $kind).Folder
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $state = Get-CollectorPackageState -Path $dir -Kind $kind
+        if ($state.Problem) { return "its $kind folder is not an intact package: $($state.Problem)" }
+        if ("$($state.Manifest.version)" -ne $Version) { return "its $kind is version $($state.Manifest.version), not $Version" }
+    }
     ''
 }
 
-Export-ModuleMember -Function Get-WtfMsiUpgradeCode, Test-WtfMsiVersion, Get-WtfMsiProductCode, New-WtfMsiPayload, Get-WtfMsiPayloadProblem
+function Get-WtfMsiProgramTrustProblem {
+    <#
+    Why the installer would not trust the app or the collector in a payload ('' when it would, or there is none). The
+    signing workflow signs the scripts and the package, not these: they must come signed (or pinned) already.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    foreach ($kind in 'app', 'collector') {
+        $dir = Join-Path $Path (Get-ProgramKind -Kind $kind).Folder
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $check = Confirm-CollectorPackage -Path $dir -Kind $kind
+        if ($check.Problem) { return "the ${kind}: $("$($check.Problem)".TrimEnd('.'))" }
+    }
+    ''
+}
+
+Export-ModuleMember -Function Get-WtfMsiUpgradeCode, Test-WtfMsiVersion, Get-WtfMsiProductCode, New-WtfMsiPayload, Get-WtfMsiPayloadProblem, Get-WtfMsiProgramTrustProblem

@@ -1,0 +1,113 @@
+# The compiled app (2.0)
+
+One program, `wintelefluxana.exe` (project `src/app/Wtf.App`), replaces the PowerShell windows of 1.x. The PowerShell
+scripts stay the engine: the installer, its transaction and rollback, benchmarks and exports are not rewritten.
+
+| Command | What it is | Project | Replaces |
+|---|---|---|---|
+| `wintelefluxana.exe tray` | notification-area icon, as the signed-in user, never elevated | `Wtf.Tray` | `Start-Tray.ps1`, `Tray.psm1` |
+| `wintelefluxana.exe setup` | setup wizard; asks Windows for administrator rights itself | `Wtf.Wizard` | `Install-Wizard.ps1` |
+| `wintelefluxana.exe --version` | prints the version, for checks | `Wtf.App` | |
+
+Without arguments it is `setup`. Arguments it does not understand end it with exit code 2, without a window.
+
+The logic of each is kept out of the forms, in classes the test projects (`Wtf.Tray.Tests`, `Wtf.Wizard.Tests`) cover.
+
+## Where it lives
+
+- Installed: `<InstallRoot>\app\` (`C:\Program Files\wintelefluxana\app`), changeable only by administrators. The
+  tray's scheduled task starts `app\wintelefluxana.exe tray`.
+- In a setup folder (the package, the ZIP, `<InstallRoot>\setup`): `app\` next to `install.ps1`. `setup` finds its
+  setup folder there, or takes `--setup-dir <folder>`.
+- The app package is built like the collector's: `tools/Build-App.ps1` writes a self-contained single file with a
+  manifest (`app-manifest.json`: schema version, version, commit, SHA-256 per file). `install.ps1 -AppDir <folder>`
+  takes one; without it, `app\` of the setup folder. The same trust rules apply as for the collector.
+- A folder named `app` is the package only when it holds `app-manifest.json` or `wintelefluxana.exe`: in a checkout,
+  `src\app` is source code.
+- The install manifest records it: `settings.app` (`path`, `version`, `commit`, `manifestSha256`, `trust`),
+  `settings.allowUntrustedApp`, `paths.appDir` and `dependencies.wtf-app`.
+- Without an app package the installer uses the PowerShell tray and wizard, as in 1.x.
+
+## Tray
+
+Reads what `Start-Tray.ps1` reads: `<InstallRoot>\tray\tray.json` (settings) and `<DataRoot>\status\collector.json`
+(health). Same menu, same wording, same security model as [the tray](tray.md). Elevated actions start the same scripts,
+with the same validated, encoded requests, from the same checked folders.
+
+- It does not run as administrator: it says so and ends. The compiled and the PowerShell tray take the same lock
+  (`Local\wintelefluxana-tray`), so a session has one of them.
+- **Settings** opens the setup window at `--start change`: `<setup folder>\app\wintelefluxana.exe`, or the installed
+  `<InstallRoot>\app\wintelefluxana.exe` when the setup folder has none. **Finish the update** opens the package's own
+  setup window at `--start upgrade`, or its `msi\Open-Setup.ps1` when it has no app. Both start through the UAC prompt, after
+  the path check of the whole folder. **Rescan hardware** runs its script.
+- `tray.json` also has `sensorSource` (`lhm`, `hwinfo`, or empty for the 1.x plugin) and `missingReadings` (the kinds of
+  readings this PC has none of, by fixed names).
+- For development: `tray --root <folder>` uses another install folder, with the user's own state in `<folder>\user`.
+  `tray --snapshot <folder>` writes pictures of the menu and dialogs, and starts nothing.
+
+With the 2.0 collector, `collector.json` also carries its health, one `wtf_collector_health` metric per source: tag
+`source` (`lhm`, `hwinfo`), fields `readings`, `written`, `errors`, `poll_ms`, `state`.
+
+## Setup
+
+The wizard asks the questions; `src/scripts/Invoke-Setup.ps1` does the work. The wizard starts it with Windows
+PowerShell, writes one JSON request to its standard input and closes it. **Secrets go only through standard input**,
+never an argument, environment variable or file.
+
+| Argument | Meaning |
+|---|---|
+| `--setup-dir <folder>` | the setup folder to use (a full path); without it: the folder around the program, `<InstallRoot>\setup`, or the installed package's |
+| `--start change\|upgrade\|repair\|manage\|local\|remote\|generate` | the first answer; the wizard then opens at the next question |
+| `--snapshot <folder>` | writes pictures of every page, and starts nothing |
+
+Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": { ... } }`
+
+| Operation | Does |
+|---|---|
+| `state` | what is on this PC (below); changes nothing. Takes `HWiNFOPath`, to look for a portable HWiNFO |
+| `test-influx` | reaches the InfluxDB server and reports its version |
+| `test-grafana` | the installer's own check of the Grafana address, account and data source |
+| `plan` | `install.ps1 -WhatIf` with these parameters. Refused with `GenerateOnly`, which writes its files either way |
+| `install` | `install.ps1 -NonInteractive` with these parameters |
+
+`parameters` are `install.ps1` parameter names, from a fixed list in the script; anything else is refused. `secrets`:
+`Password`, `Token`, `GrafanaToken`, `GrafanaPassword`, turned into secure strings at once.
+
+- `GrafanaPassword` with the parameter `GrafanaCredential` (the user name) is an account of your own Grafana. Alone, it is
+  the first admin password of the Grafana a local install sets up.
+- `InstallPawnIO` false is a no the installer records: an upgrade or repair does not ask again.
+- `AppDir`, `CollectorDir`, `AllowUntrustedApp` and `AllowUntrustedCollector` are accepted. The wizard sends only the last
+  two, and only [after a yes](#development-builds): the installer finds the packages of its own folder itself, and so knows
+  the ones the PC has already.
+
+`state` answers with: `version` (of the setup files), `elevated`, `needsAdministrator` (an install is there, but its record
+cannot be read without administrator rights), `installed` (`version`, `mode`, `installedAt`), `settings` (named ones only, no
+secrets), `conflict` (why this copy must not install), `frameCapture`, `localStack`, `grafanaExists`, `app` and `collector`
+(below), `hwinfo`, `pawnio`, `sourceNote`, `legacy` and `outputDir`.
+
+Standard output is UTF-8, one JSON object per line: `{"type":"log","level":"info|ok|warn|error","text":"..."}` while it
+works, then one `{"type":"result","ok":true|false,"exitCode":n,"message":"...","data":{...}}`. `exitCode` is the installer's.
+
+### Development builds
+
+`state` gives `app` and `collector` the same members: `package` (the folder), `trust` (`pinned`, `signed`, `untrusted`),
+`problem` and `consent`; `collector` also has `installed`. They are the installer's own decisions, from the same functions.
+
+- `consent` is true for a package that is neither pinned nor signed and that this install does not have yet. The wizard then
+  asks once, on one page, for all such programs this run would install. It names each and says with which rights it runs.
+  The box is not ticked in advance. The yes covers the programs named then: if a later answer adds one, it asks again.
+- `problem` means the installer would stop at the package, such as files that are not the ones of its manifest. That is never
+  a question: the wizard says it on the first page, and offers only to generate the files.
+
+### Replacing the program that runs
+
+Windows does not rename a folder that a running program was started from. An install replaces `<InstallRoot>\app`, and
+`<InstallRoot>\setup` unless it runs from there. So:
+
+- The setup window belongs in the setup folder it installs from. Started from the installed `app\`, it hands over to
+  `<setup folder>\app\wintelefluxana.exe` when there is one, with the same rights and the same start, and ends.
+- An install from `<InstallRoot>\setup` never replaces that folder, so **Settings** is not in its own way.
+- The window and the scripts it starts have Windows' system folder as their current folder.
+- The tray is ended and started again. Another open setup window is not ended: the installer stops before it changes anything
+  (exit code 2, `data.reason` `setup-window`), and the wizard asks to close that window, with a **Try again** button.
+  **Try again** is there after most failures and sends the same answers.

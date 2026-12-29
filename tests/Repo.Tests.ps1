@@ -246,6 +246,8 @@ Describe 'Install options survive upgrade and repair' {
             HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'; InstallPawnIO = 'consent for this run only'
             CollectorDir = 'this run: the package source; an upgrade without it re-verifies the installed collector in place'
             AllowUntrustedCollector = 'consent for this run only (the installed collector keeps the trust recorded in settings.collector)'
+            AppDir = 'this run: the package source; an upgrade without it takes app\ of the setup folder, or keeps the installed app'
+            AllowUntrustedApp = 'consent for this run only (the installed app keeps the trust recorded in settings.app)'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value
@@ -316,6 +318,17 @@ Describe 'The lifecycle check branch protection requires' {
         $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
         $check | Should -Match 'RESULT: \$\{\{ needs\.lifecycle-parts\.result \}\}'
         $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+    }
+    It 'gets both compiled packages from the app job, which builds and smoke-tests them' {
+        $app = [regex]::Match($lcCi, '(?ms)^  app:\n.*?(?=^  \S|^  #)').Value
+        $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
+        $jobs | Should -Match 'needs: \[changes, app\]'
+        foreach ($k in 'collector', 'app') {
+            $app | Should -Match "(?m)^          \.\\tools\\Build-$k\.ps1 -OutDir output\\$k`$"
+            $app | Should -Match "(?m)^          name: wtf-$k`$"; $jobs | Should -Match "(?m)^          name: wtf-$k`$"
+            $jobs | Should -Match "-$($k)Package \`$"
+        }
+        $app | Should -Not -Match '-NoSmoke'
     }
     It 'has no step outside a part: it would run in every job, or in none' {
         $ast = [Management.Automation.Language.Parser]::ParseInput($lcText, [ref]$null, [ref]$null)

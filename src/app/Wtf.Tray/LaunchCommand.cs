@@ -1,0 +1,75 @@
+namespace Wtf.Tray;
+
+/// <summary>A program the tray starts. The tray itself is never elevated: what needs administrator rights is this program's
+/// setup window, or one of the installed PowerShell scripts with Windows' own powershell.exe, through the UAC prompt. No
+/// secret is ever part of it.</summary>
+internal sealed record LaunchCommand(string File, string Arguments)
+{
+    /// <summary>Through the UAC prompt.</summary>
+    public bool AsAdministrator { get; init; }
+
+    /// <summary>Without a window.</summary>
+    public bool Hidden { get; init; }
+
+    public string? WorkingFolder { get; init; }
+
+    /// <summary>Windows PowerShell by its full path, never what a search path finds.</summary>
+    public static string PowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+
+    static string Explorer => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
+    /// <summary>Set-Collection.ps1: pause or resume.</summary>
+    public static LaunchCommand Collection(string trayFolder, bool pause) => new(PowerShell,
+        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(CollectionScript(trayFolder))} -Action {(pause ? "Pause" : "Resume")}")
+    { AsAdministrator = true, Hidden = true };
+
+    /// <summary>Invoke-TrayBenchmark.ps1. The request is base64: nothing in it to quote.</summary>
+    /// <param name="status">With a stop: <c>aborted</c> or <c>interrupted</c>; null for a completed one.</param>
+    /// <param name="sid">Whose tray asks: the tray for every user acts for this account.</param>
+    public static LaunchCommand Benchmark(string trayFolder, BenchmarkRequest? start, string? status, string sid) => new(PowerShell,
+        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(BenchmarkScript(trayFolder))} -Action {(start is null ? "Stop" : "Start")}"
+        + (start is null ? "" : $" -Request {start.Encode()}") + (status is null ? "" : $" -Status {status}") + $" -User {sid}")
+    { AsAdministrator = true, Hidden = true };
+
+    /// <summary>Invoke-TrayExport.ps1, in a window that shows the progress.</summary>
+    public static LaunchCommand Export(string trayFolder, ExportRequest request, string sid) => new(PowerShell,
+        $"-NoProfile -ExecutionPolicy Bypass -File {Quote(ExportScript(trayFolder))} -Request {request.Encode()} -User {sid}")
+    { AsAdministrator = true };
+
+    /// <summary>A script of the setup folder, through Invoke-TrayAction.ps1: its window closes by itself when the script worked,
+    /// and stays open when it failed or has something to read. A setup folder from before that script keeps it open.</summary>
+    public static LaunchCommand Setup(string setupFolder, string script, string arguments)
+    {
+        var action = Path.Combine(setupFolder, @"scripts\Invoke-TrayAction.ps1");
+        var run = System.IO.File.Exists(action) ? $"-File {Quote(action)} -Script {script}" : $"-NoExit -File {Quote(Path.Combine(setupFolder, script))}";
+        return new(PowerShell, $"-NoProfile -ExecutionPolicy Bypass {run}{(arguments.Length > 0 ? " " + arguments : "")}")
+        { AsAdministrator = true, WorkingFolder = setupFolder };
+    }
+
+    /// <summary>The setup window for a setup folder, at one of its actions (<c>change</c>, <c>upgrade</c>). Its working folder is
+    /// Windows' own: an install may have to rename the setup folder.</summary>
+    /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
+    public static LaunchCommand SetupWindow(string program, string setupFolder, string start) =>
+        new(program, $"setup --setup-dir {Quote(Path.TrimEndingDirectorySeparator(setupFolder))} --start {start}")
+        { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
+
+    /// <summary>The app's program in a setup or install folder.</summary>
+    public static string AppProgram(string folder) => Path.Combine(folder, @"app\wintelefluxana.exe");
+
+    /// <summary>The setup of a package without the app. Not elevated: the script checks the package again and asks for administrator rights
+    /// itself, as the Start menu entry does.</summary>
+    public static LaunchCommand PackageSetup(PendingSetup pending) => new(PowerShell, $"-NoProfile -ExecutionPolicy Bypass -File {Quote(pending.OpenSetup)}") { Hidden = true };
+
+    public static LaunchCommand ShowFolder(string folder) => new(Explorer, Quote(folder));
+
+    public static LaunchCommand ShowFile(string file) => new(Explorer, $"/select,{Quote(file)}");
+
+    public static string CollectionScript(string trayFolder) => Path.Combine(trayFolder, "Set-Collection.ps1");
+
+    public static string BenchmarkScript(string trayFolder) => Path.Combine(trayFolder, "Invoke-TrayBenchmark.ps1");
+
+    public static string ExportScript(string trayFolder) => Path.Combine(trayFolder, "Invoke-TrayExport.ps1");
+
+    // Paths cannot hold a quote; one that does is not a path.
+    static string Quote(string path) => path.Contains('"', StringComparison.Ordinal) ? throw new ArgumentException($"Not a path: {path}", nameof(path)) : $"\"{path}\"";
+}

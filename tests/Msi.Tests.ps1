@@ -140,16 +140,34 @@ Describe 'What may be packaged' {
     BeforeEach {
         $script:p = Join-Path (New-TestDirectory 'payload') 'p'
         foreach ($d in 'scripts', 'msi') { [void][IO.Directory]::CreateDirectory((Join-Path $p $d)) }
-        foreach ($f in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'LICENSE', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
+        foreach ($f in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
                        'msi\PackageActions.psm1', 'msi\Open-Setup.ps1', 'msi\Remove-Package.ps1', 'msi\Remove-Collector.ps1') { Set-Content -LiteralPath (Join-Path $p $f) -Value '#' }
         Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.14.0'
     }
     AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $p) -Recurse -Force }
     It 'a complete folder of its version' { Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be '' }
     It 'not with another VERSION than the package''s' { Get-WtfMsiPayloadProblem -Path $p -Version 1.14.1 | Should -Match "VERSION file says '1\.14\.0'" }
-    It 'not without <file>' -ForEach @(@{ file = 'uninstall.ps1' }, @{ file = 'msi\Remove-Collector.ps1' }, @{ file = 'msi\Remove-Package.ps1' }, @{ file = 'VERSION' }) {
+    It 'not without <file>' -ForEach @(@{ file = 'uninstall.ps1' }, @{ file = 'THIRD-PARTY-NOTICES.txt' }, @{ file = 'msi\Remove-Collector.ps1' }, @{ file = 'msi\Remove-Package.ps1' }, @{ file = 'VERSION' }) {
         Remove-Item -LiteralPath (Join-Path $p $file)
         Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be "$file is missing"
+    }
+    It 'with an intact <kind> of its version, and not with a damaged one or another version' -ForEach @(@{ kind = 'app' }, @{ kind = 'collector' }) {
+        $dir = New-TestCollectorPackage -Dir (Join-Path $p $kind) -Kind $kind                 # says it is 1.13.0
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be "its $kind is version 1.13.0, not 1.14.0"
+        Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.13.0'
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.13.0 | Should -Be ''
+        [IO.File]::WriteAllText("$dir\lib\Helper.dll", 'dll xx')
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.13.0 | Should -BeLike "its $kind folder is not an intact package: *does not match its SHA-256*"
+    }
+    It 'an unsigned <kind> is never handed to the signing workflow' -ForEach @(@{ kind = 'app' }, @{ kind = 'collector' }) {
+        Get-WtfMsiProgramTrustProblem -Path $p | Should -Be ''
+        $null = New-TestCollectorPackage -Dir (Join-Path $p $kind) -Kind $kind
+        Get-WtfMsiProgramTrustProblem -Path $p | Should -BeLike "the ${kind}: it is not a* $kind release this installer trusts*"
+        Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.13.0'
+        $handoff = Join-Path (Split-Path -Parent $p) 'handoff'
+        Remove-Item -LiteralPath (Join-Path $p 'msi') -Recurse                                 # as a staged release: the package's scripts are added
+        { & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage $p -HandoffDir $handoff } | Should -Throw "*Not packaging*the ${kind}: it is not a*"
+        Test-Path -LiteralPath $handoff | Should -BeFalse
     }
     It 'not with <file>, which a release never has' -ForEach @(@{ file = 'run.log' }, @{ file = '.env' }, @{ file = '.env.local' }) {
         Set-Content -LiteralPath (Join-Path $p $file) -Value 'x'
@@ -189,6 +207,17 @@ Describe 'Opening setup (Get-WtfSetupLaunch, Open-Setup.ps1)' {
         $l.Verb | Should -Be 'RunAs'
         $l.WorkingDirectory | Should -Be 'C:\Windows\System32'
         $l.ArgumentList -join ' ' | Should -BeExactly '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\wintelefluxana-setup\scripts\Invoke-TrayAction.ps1" -Script install.ps1 -Interactive'
+    }
+    It 'starts the app''s setup when the package has it, not elevated: the app asks for that itself' {
+        $root = New-StandInPackage -Scripts @()
+        [void][IO.Directory]::CreateDirectory((Join-Path $root 'app'))
+        (Get-WtfSetupLaunch -Folder $root -SystemDirectory 'C:\Windows\System32').Verb | Should -Be 'RunAs'      # an app folder without the program: as before
+        Set-Content -LiteralPath (Join-Path $root 'app\wintelefluxana.exe') -Value 'x'
+        $l = Get-WtfSetupLaunch -Folder "$root\" -SystemDirectory 'C:\Windows\System32'
+        $l.FilePath | Should -BeExactly "$root\app\wintelefluxana.exe"
+        $l.ArgumentList | Should -Be @('setup')
+        $l.ContainsKey('Verb') | Should -BeFalse
+        $l.WorkingDirectory | Should -Be 'C:\Windows\System32'
     }
     It 'those arguments start the installer with its wizard, through the real Invoke-TrayAction.ps1, from a path with spaces' {
         $root = New-StandInPackage -Scripts @()

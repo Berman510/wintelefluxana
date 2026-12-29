@@ -47,6 +47,9 @@ Describe 'Offering the PawnIO driver' {
     It '-WhatIf lists it and does nothing' {
         $r = Invoke-PawnIOOffer -CanPrompt -AllowInstall -Plan
         $r.Planned | Should -Match 'PawnIO'
+        (Invoke-PawnIOOffer -Plan).Planned | Should -Match 'PawnIO'
+        $no = Invoke-PawnIOOffer -Plan -Declined
+        $no.Planned | Should -Be '' -Because 'after a no it is not installed'; $no.Message | Should -Match '-InstallPawnIO'
         Should -Invoke -ModuleName PawnIO Invoke-PawnIOWinget -Times 0
     }
     It 'a failed or cancelled install, or no WinGet, is told and does not throw: the driver is optional' {

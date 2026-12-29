@@ -481,6 +481,58 @@ Describe 'Release build is reproducible' {
     }
 }
 
+Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Wtf.Common.psm1') -Force
+        $script:buildRelease = Join-Path $PSScriptRoot '..\tools\Build-Release.ps1'
+        $script:packs = @{ app = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'a') -Kind app); collector = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'c')) }      # both say 1.13.0
+    }
+    It 'carries both where install.ps1 finds them, intact, with the notices, and names what is inside in the SBOM' {
+        $o = Join-Path $TestDrive 'output\with'      # below a folder named output, as the default -OutDir is
+        $said = & $buildRelease -Version 1.13.0 -OutDir $o -AppDir $packs.app -CollectorDir $packs.collector -SmokeTest 3>&1 6>$null | Out-String -Width 4000
+        $said | Should -Match 'only with -AllowUntrustedApp'; $said | Should -Match 'only with -AllowUntrustedCollector'
+        $x = Join-Path $TestDrive 'x'; Expand-Archive -LiteralPath (Join-Path $o 'wintelefluxana-1.13.0.zip') -DestinationPath $x
+        foreach ($k in 'app', 'collector') {
+            Test-CollectorPackage -Path "$x\wintelefluxana\$k" -Kind $k | Should -BeNullOrEmpty
+            Get-TestManifestSha256 "$x\wintelefluxana\$k" $k | Should -Be (Get-TestManifestSha256 $packs[$k] $k)
+        }
+        "$x\wintelefluxana\THIRD-PARTY-NOTICES.txt" | Should -Exist
+        "$x\wintelefluxana\licenses\MPL-2.0.txt" | Should -Exist
+        $bom = [IO.File]::ReadAllText((Join-Path $o 'wintelefluxana-1.13.0.sbom.cdx.json')) | ConvertFrom-Json
+        foreach ($n in 'wtf-app', 'wtf-collector', 'LibreHardwareMonitorLib') { @($bom.components | Where-Object name -eq $n).Count | Should -Be 1 -Because $n }
+        @($bom.components | Where-Object name -eq 'wtf-app')[0].hashes[0].content | Should -Be (Get-FileHash -LiteralPath "$($packs.app)\wintelefluxana.exe").Hash.ToLower()
+    }
+    It 'takes neither another version nor a changed package' {
+        { & $buildRelease -Version 1.14.0 -OutDir (Join-Path $TestDrive 'v') -AppDir $packs.app 3>$null 6>$null } | Should -Throw '*Not adding the app*it is version 1.13.0, and the release is 1.14.0*'
+        $bad = New-TestCollectorPackage -Dir (Join-Path $TestDrive 'bad'); [IO.File]::WriteAllText("$bad\Wtf.Collector.exe", 'exe xx')
+        { & $buildRelease -Version 1.13.0 -OutDir (Join-Path $TestDrive 'v') -CollectorDir $bad 3>$null 6>$null } | Should -Throw '*Not adding the collector*does not match its SHA-256*'
+    }
+    It 'New-TestPackage.ps1 makes an unpacked setup folder of them that says what it is, and replaces only its own' {
+        $version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\VERSION')).Trim()
+        $mine = @{}
+        foreach ($k in 'app', 'collector') {
+            $mine[$k] = New-TestCollectorPackage -Dir (Join-Path $TestDrive "t-$k") -Kind $k
+            $mf = Join-Path $mine[$k] "$k-manifest.json"; $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json; $m.version = $version
+            [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+        }
+        $o = Join-Path $TestDrive 'tp'; $new = Join-Path $PSScriptRoot '..\tools\New-TestPackage.ps1'; $t = Join-Path $o "test-$version"
+        $run = { & $new -OutDir $o -AppPackage $mine.app -CollectorPackage $mine.collector 3>$null 6>$null | Out-Null }
+        [void][IO.Directory]::CreateDirectory($t); [IO.File]::WriteAllText("$t\mine.txt", 'keep')
+        $run | Should -Throw '*is not a test folder of this script*'
+        "$t\mine.txt" | Should -Exist
+        Remove-Item -LiteralPath $t -Recurse
+        & $run
+        [IO.File]::ReadAllText("$t\DEVELOPMENT-BUILD.txt") | Should -Match "^DEVELOPMENT BUILD - for testing only(.|\n)*Version:  $([regex]::Escape($version)) (.|\n)*not signed"
+        foreach ($f in 'install.ps1', 'scripts\Invoke-Setup.ps1', 'VERSION', 'docs\installation.md') { "$t\$f" | Should -Exist }
+        foreach ($k in 'app', 'collector') { (Confirm-CollectorPackage -Path "$t\$k" -Kind $k -AllowUntrusted).Trust | Should -Be 'untrusted' }
+        [IO.File]::WriteAllText("$t\left.txt", 'x')
+        & $run
+        "$t\left.txt" | Should -Not -Exist
+        @(Get-ChildItem -LiteralPath $o | ForEach-Object Name) | Should -Be @("test-$version") -Because 'nothing it worked with stays'
+    }
+}
+
 Describe 'Release SBOM (CycloneDX 1.5)' {
     BeforeAll {
         $o = Join-Path $TestDrive 'sbom'
@@ -607,6 +659,16 @@ exit 7
         { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*not an earlier wintelefluxana setup folder*'
         Get-Content "$fake\setup\mine.txt" | Should -Be 'keep'
     }
+    It 'says what to close when a program runs from the earlier setup folder, and leaves the folder as it was' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        New-Item -ItemType Directory "$fake\setup\app" | Out-Null
+        foreach ($f in 'install.ps1', 'VERSION', 'app\wintelefluxana.exe') { Set-Content "$fake\setup\$f" 'old' }
+        $open = [IO.File]::Open("$fake\setup\app\wintelefluxana.exe", 'Open', 'Read', 'Read')      # as the running program holds it
+        try { { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*nothing was changed*setup window*close it and try again*' }
+        finally { $open.Dispose() }
+        Get-Content "$fake\setup\VERSION" | Should -Be 'old'
+        @(Get-ChildItem $fake -Directory | ForEach-Object Name | Where-Object { $_ -like 'setup.*' }).Count | Should -Be 0
+    }
     It 'passes installer options through unchanged, including -Switch:$false and quotes (needs admin)' -Skip:(-not $isAdminDiscovery) {
         $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
         $prot = New-AdminOnlyDirectory
@@ -616,6 +678,32 @@ exit 7
             $a = Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json
             $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
             $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'without options it opens the setup window of a release that has the app, and waits for it; with options, or without the app, the console installer runs (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $null = New-FakeRelease $fake
+        # The app's stand-in writes down how it was started, next to itself.
+        $app = Join-Path $fake 'pkg\wintelefluxana\app'; [void][IO.Directory]::CreateDirectory($app)
+        [IO.File]::WriteAllText("$fake\app.cs", 'using System; using System.IO; static class P { static int Main(string[] a) { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "started.txt"), string.Join(" ", a) + "|" + Environment.CurrentDirectory); return 3; } }')
+        $null = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe "/out:$app\wintelefluxana.exe" "$fake\app.cs"
+        Remove-Item "$fake\wintelefluxana-9.9.9.zip*"
+        Compress-Archive -Path (Join-Path $fake 'pkg\wintelefluxana') -DestinationPath "$fake\wintelefluxana-9.9.9.zip"
+        [IO.File]::WriteAllText("$fake\wintelefluxana-9.9.9.zip.sha256", (Get-FileHash "$fake\wintelefluxana-9.9.9.zip" -Algorithm SHA256).Hash.ToLower())
+        $u = ([uri]$fake).AbsoluteUri
+        $getSrc | Should -Match ([regex]::Escape('[Environment]::UserInteractive -and'))
+        $prot = New-AdminOnlyDirectory
+        try {
+            $run = { param([bool]$Someone, [object[]]$More = @()) & ([scriptblock]::Create($getSrc.Replace('[Environment]::UserInteractive', "`$$Someone"))) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" @More 3>$null 6>$null }
+            & $run $true
+            $LASTEXITCODE | Should -Be 3
+            [IO.File]::ReadAllText("$prot\setup\app\started.txt") | Should -Be "setup|$([Environment]::GetFolderPath('System'))"
+            Test-Path "$prot\setup\args.json" | Should -BeFalse
+            foreach ($case in @{ Someone = $true; More = @('-Local') }, @{ Someone = $false; More = @() }) {
+                & $run $case.Someone $case.More
+                $LASTEXITCODE | Should -Be 7
+                Test-Path "$prot\setup\app\started.txt" | Should -BeFalse
+                (Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json).Local | Should -Be ([bool]$case.More.Count)
+            }
         } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
     }
     It 'names a mistyped option with the closest one, runs nothing, and never takes it as -Version (needs admin)' -Skip:(-not $isAdminDiscovery) {

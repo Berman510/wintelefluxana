@@ -1,0 +1,143 @@
+using System.Drawing.Imaging;
+
+namespace Wtf.Tray;
+
+/// <summary><c>tray --snapshot &lt;folder&gt;</c>: the icons, the menu in its main states and the dialogs as PNG files, made from
+/// invented data. For looking at a change; it reads nothing of this PC and starts nothing.</summary>
+internal static class TraySnapshot
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 10, 9, 15, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 10, 9, 15, 0)));
+
+    static readonly TraySettings Installed = new() { Version = "2.0.0", DashboardUrl = "http://127.0.0.1:3000/d/example", CaseDisplayUrl = "http://127.0.0.1:3000/d/example-case", SensorSource = "hwinfo" };
+
+    static readonly TrayModel Healthy = new() { Settings = Installed, Health = Health("hwinfo", "ok") };
+
+    /// <summary>The menu's states, by file name.</summary>
+    internal static IReadOnlyDictionary<string, TrayModel> Menus { get; } = new Dictionary<string, TrayModel>
+    {
+        ["menu-starting"] = new() { Settings = Installed },
+        ["menu-healthy"] = Healthy,
+        ["menu-hwinfo-closed"] = Healthy with { Health = Health("hwinfo", "failed") },
+        ["menu-game-misnamed"] = Healthy with { Health = Health("hwinfo", "ok", "restart HWiNFO: it records SomeGame's frames as powershell") },
+        ["menu-lhm-without-pawnio"] = WithoutPawnIo(),
+        ["menu-paused"] = Healthy with
+        {
+            Health = TrayHealth.Evaluate(new HealthInput([], "Stopped", Now) { Pause = new CollectionPause(Now.AddHours(-3), true, false) }),
+        },
+        ["menu-pausing"] = Healthy with { CollectionAction = new CollectionAction(Pause: true) },
+        ["menu-service-missing"] = Healthy with { Health = TrayHealth.Evaluate(new HealthInput([], TrayHealth.ServiceMissing, Now)), ServiceInstalled = false },
+        ["menu-benchmark-running"] = Healthy with { Benchmark = new BenchmarkState(new RunningBenchmark("1", "Built-in benchmark, RT & DLSS", Now.AddSeconds(-83)), false, null) },
+        ["menu-benchmark-cut-short"] = Healthy with { Benchmark = new BenchmarkState(new RunningBenchmark("1", "Built-in benchmark", Now.AddDays(-1)), true, null) },
+        ["menu-benchmark-countdown"] = Healthy with { BenchmarkAction = new BenchmarkAction(true, Now.AddSeconds(-3), 10) },
+        ["menu-update"] = Healthy with { NewVersion = "2.1.0" },
+        ["menu-finish-update"] = Healthy with { Pending = new PendingSetup("2.1.0", @"C:\example", @"C:\example\msi\Open-Setup.ps1") },
+        ["menu-remote-without-link"] = Healthy with { Settings = Installed with { DashboardUrl = null, CaseDisplayUrl = null, Remote = true }, Exporting = true },
+        ["menu-settings-unreadable"] = new() { SettingsError = "Could not find file 'C:\\example\\tray\\tray.json'." },
+    };
+
+    public static void Save(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        void Write(string name, Bitmap picture)
+        {
+            using (picture)
+            {
+                picture.Save(Path.Combine(folder, $"{name}.png"), ImageFormat.Png);
+            }
+        }
+
+        Write("icons", Icons());
+        using var icons = new TrayIcons(16);
+        using var menu = new TrayMenu(icons);
+        foreach (var (name, model) in Menus)
+        {
+            menu.Show(TrayView.Of(model, Now));
+            Write(name, Picture(menu.Strip));
+        }
+
+        menu.ShowCrashes([
+            CrashEvent.From(new LoggedEvent("nvlddmkm", 153, 2, Now.LocalDateTime.AddMinutes(-42), "")),
+            CrashEvent.From(new LoggedEvent("Application Error", 1000, 2, Now.LocalDateTime.AddHours(-2), "SomeGame.exe")),
+            CrashEvent.From(new LoggedEvent("Microsoft-Windows-Kernel-Power", 41, 1, Now.LocalDateTime.AddHours(-9), "")),
+        ]);
+        var export = menu.Strip.Items.OfType<ToolStripMenuItem>().Single(i => i.DropDownItems.Count > 0);
+        Write("menu-export", Picture(export.DropDown));
+        Write("menu-export-crash", Picture(export.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.DropDownItems.Count > 0).DropDown));
+
+        Write("dialog-benchmark", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "SomeGame", 60, 10), ["SomeGame"])));
+        Write("dialog-export", Picture(() => new ExportDialog(new ExportQuestion("Export the last 30 minutes", ExportRequest.Last30Minutes, "30 minutes ago", "now"))));
+        Write("dialog-export-not-a-time", Picture(() => new ExportDialog(new ExportQuestion("Export diagnostics", ExportRequest.Custom, "sometime last week", "now"))));
+    }
+
+    static TrayModel WithoutPawnIo()
+    {
+        var settings = Installed with { SensorSource = "lhm", MissingReadings = ["CPU temperature", "CPU power", "fan speeds from the motherboard"] };
+        return Healthy with { Settings = settings, Health = Health("lhm", "ok"), Gap = SensorGap.Find(settings, pawnIoInstalled: false) };
+    }
+
+    static TrayHealth Health(string source, string state, string frameProblem = "")
+    {
+        var records = new[] { 20, 10, 0 }.SelectMany(ago =>
+        {
+            var time = Now.ToUnixTimeSeconds() - ago;
+            return new[]
+            {
+                new StatusRecord("wtf_collector_health", time, new Dictionary<string, string> { ["source"] = source },
+                    new Dictionary<string, double> { ["readings"] = 422, ["written"] = state == "ok" ? 422 : 0 }, new Dictionary<string, string> { ["state"] = state }),
+                new StatusRecord("internal_write", time, new Dictionary<string, string> { ["output"] = "influxdb" },
+                    new Dictionary<string, double> { ["metrics_written"] = 10000 - ago, ["metrics_dropped"] = 0, ["errors"] = 0, ["buffer_size"] = 0, ["buffer_limit"] = 1000 }, new Dictionary<string, string>()),
+            };
+        });
+        return TrayHealth.Evaluate(new HealthInput([.. records], TrayHealth.ServiceRunning, Now) { SensorSource = source, FrameProblem = frameProblem });
+    }
+
+    /// <summary>Every state, at the sizes Windows uses, on a dark and a light taskbar; four times as large.</summary>
+    static Bitmap Icons()
+    {
+        int[] sizes = [16, 20, 24, 32];
+        var states = Enum.GetValues<HealthState>();
+        const int zoom = 4, cell = 36 * zoom;
+        var picture = new Bitmap(states.Length * cell, 2 * sizes.Length * cell);
+        using var g = Graphics.FromImage(picture);
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        g.Clear(Color.FromArgb(32, 32, 32));
+        g.FillRectangle(Brushes.Gainsboro, 0, sizes.Length * cell, picture.Width, sizes.Length * cell);
+        for (var y = 0; y < 2 * sizes.Length; y++)
+        {
+            var size = sizes[y % sizes.Length];
+            for (var x = 0; x < states.Length; x++)
+            {
+                using var icon = TrayIcons.Draw(states[x], size);
+                g.DrawImage(icon, (x * cell) + (2 * zoom), (y * cell) + (2 * zoom), size * zoom, size * zoom);
+            }
+        }
+
+        return picture;
+    }
+
+    static Bitmap Picture(ToolStripDropDown menu)
+    {
+        menu.CreateControl();
+        menu.PerformLayout();
+        menu.Size = menu.GetPreferredSize(Size.Empty);
+        var picture = new Bitmap(menu.Width, menu.Height);
+        menu.DrawToBitmap(picture, new Rectangle(Point.Empty, menu.Size));
+        return picture;
+    }
+
+    /// <summary>A dialog, laid out by Windows far outside the screen.</summary>
+    static Bitmap Picture(Func<Form> create)
+    {
+        using var dialog = create();
+        dialog.ShowInTaskbar = false;
+        dialog.StartPosition = FormStartPosition.Manual;
+        dialog.Location = new Point(-32000, -32000);
+        dialog.Show();
+        Application.DoEvents();
+        var picture = new Bitmap(dialog.Width, dialog.Height);
+        dialog.DrawToBitmap(picture, new Rectangle(Point.Empty, dialog.Size));
+        dialog.Hide();
+        return picture;
+    }
+}

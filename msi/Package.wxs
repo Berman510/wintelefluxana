@@ -43,7 +43,8 @@
       <ComponentRef Id="StartMenuEntry" />
     </Feature>
 
-    <!-- The staged payload, one component per file, byte for byte (signed copies take the unsigned ones' place). -->
+    <!-- The staged payload, one component per file, byte for byte (signed copies take the unsigned ones' place),
+         with app\ and collector\ when the release has them. -->
     <ComponentGroup Id="Payload" Directory="SetupFolder">
       <Files Include="$(PayloadDir)\**" />
     </ComponentGroup>
@@ -94,7 +95,7 @@
     <WixVariable Id="WixUILicenseRtf" Value="$(LicenseRtf)" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open wintelefluxana setup now" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
-    <!-- Impersonated, from a button of the last page: Open-Setup.ps1 asks for administrator rights itself. -->
+    <!-- Impersonated, from a button of the last page: Open-Setup.ps1 (or the app it starts) asks for administrator rights itself. -->
     <CustomAction Id="OpenSetup" Directory="System64Folder" Return="asyncNoWait" Impersonate="yes"
                   ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[SetupFolder]msi\Open-Setup.ps1&quot;" />
     <UI>

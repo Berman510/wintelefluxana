@@ -605,6 +605,8 @@ Other useful parameters:
 | `-SensorSource` `lhm\|hwinfo` | (2.0 pre-release) Run the project's own collector instead of the 1.x HWiNFO plugin, and scan this PC's sensors with it; `lhm` needs no HWiNFO but can show fewer sensors ([details](#20-pre-release-the-collector)). |
 | `-CollectorDir` | (2.0 pre-release) The unzipped collector package `-SensorSource` installs. It must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#20-pre-release-the-collector)), checked before anything is touched and again on the copy that is installed. |
 | `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
+| `-AppDir` | (2.0 pre-release) The unzipped [app](#20-pre-release-the-app) package to install: the compiled tray and setup window. Default: `app\` next to `install.ps1`, when it is there. Checked and trusted like `-CollectorDir`. |
+| `-AllowUntrustedApp` | (2.0 pre-release) `-AllowUntrustedCollector`, for the app package. |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
@@ -612,11 +614,60 @@ the credentials, `4` install failed and was rolled back, `5` install failed and 
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `7` the installed version is newer than this one (nothing changed), `1` anything else.
 
+## 2.0 pre-release: the setup wizard
+
+`wintelefluxana.exe setup` asks [the same questions](#the-questions) in a window instead of the console, with the
+same suggested answers. `install.ps1` still does the work, so the result is the same install, with the same checks and
+the same rollback. The flags and the console questions stay.
+
+Ways to open it:
+
+- `app\wintelefluxana.exe setup` in the setup folder;
+- the [one-liner](#1-get-the-files) without options, when the release has the app;
+- **wintelefluxana setup** in the Start menu, with the Windows Installer package;
+- **Settings...** in the tray.
+
+What it does:
+
+- **Administrator rights:** Windows asks for them after the first page, before you type a password. Only generating the
+  files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
+- **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
+  **Next**. A wrong answer is said on the page it belongs to.
+- **Sensor source:** asked when the setup folder has the 2.0 collector. HWiNFO is preselected; LibreHardwareMonitor says
+  what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([below](#20-pre-release-the-collector)).
+  **Repair** keeps the 1.x plugin, and so does `install.ps1 -Upgrade` without `-SensorSource`. With LibreHardwareMonitor,
+  setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair does not ask again;
+  **Change the settings of this install** does.
+- **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
+  or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
+  behind the wizard: answer them there.
+- **Moving from InfluxDB on this PC to a server:** an option keeps the InfluxDB and Grafana here (`-KeepLocalStack`).
+  They are removed unless you untick it; their data is kept either way.
+- **Development builds:** when the app or the collector in the setup folder is not signed, one page names them and asks
+  whether to install them. The box is not ticked in advance. It does not ask again for a build this PC has already. When their
+  files are damaged, setup says so and installs nothing.
+- **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps
+  and makes the files to look at. It is not there for generating files, which writes them either way, nor while HWiNFO
+  still has to be installed or started: setup plans from its readings.
+- **While it works** you see the current step and the log. Closing the window asks first. If you stop an install, its
+  programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
+- **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
+  tokens are blanked out. After most failures, **Try again** starts it once more with the same answers.
+- **Another setup window** that is open can be in the way of the files. Setup then asks you to close it, and has
+  changed nothing.
+
+Passwords and tokens you type go to the installer through a private channel (its standard input). They are not in a
+command line, an environment variable, a file or the log ([details](security.md#the-20-app-package)).
+
+It works with the keyboard alone (Tab, arrow keys, Space, Enter for **Next**, Esc for **Cancel**), names its fields for
+screen readers, and follows Windows' display scaling and contrast themes.
+
 ## 2.0 pre-release: the collector
 
 `2.0-beta` can run the project's own [collector](data-model.md#the-collector) instead of the 1.x
-HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, and the wizard does not
-offer it yet.
+HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only. The
+[2.0 setup wizard](#20-pre-release-the-setup-wizard) offers it when the setup folder has the collector
+package in `collector\`.
 
 The collector arrives as a package: a self-contained Windows x64 build with a manifest listing
 every file and its SHA-256. Take the `wtf-collector-*.zip` of a `2.0-beta` CI run (the **App build
@@ -648,7 +699,8 @@ the end ([missing sensors](#20-pre-release-the-collector)). The setup wizard ask
 collector is installed or `-CollectorDir` names it: HWiNFO is first and preselected, a PC keeps the source it
 has, and choosing LibreHardwareMonitor says what can be missing before it goes on.
 
-`-CollectorDir` names the unzipped package. The installer accepts it
+`-CollectorDir` names the unzipped package. Without it, `-SensorSource` takes the package in `collector\`
+next to `install.ps1`, when the setup folder has one. The installer accepts a package
 only when it is both intact and trusted:
 
 - **Intact:** the manifest is well formed (relative file names inside the package only, each listed
@@ -713,7 +765,7 @@ through the PawnIO driver. Without it the install works, with fewer readings, an
 which key readings have no value and whether the driver is there. The installer offers to
 install PawnIO when it is missing: it asks first, or `-InstallPawnIO` agrees in advance, and PawnIO's own
 setup opens through WinGet. It is separate software by namazso and optional: after a no, or a failed
-driver install, the install goes on, and a no is not asked about again. If you install PawnIO yourself,
+driver install, the install goes on, and a no (`-InstallPawnIO:$false` says it in advance) is not asked about again. If you install PawnIO yourself,
 run `.\rescan-hardware.ps1` for the new panels.
 
 **From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was
@@ -736,9 +788,42 @@ collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
 - Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
   1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
 
-Two things change for the user: lines arrive about every ten seconds (the collection interval)
-instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
-item does not apply yet — it watches the 1.x plugin's alias ([details](data-model.md#the-collector)).
+One thing changes for the user: lines arrive about every ten seconds (the collection interval)
+instead of every second ([data model](data-model.md#the-collector)). The tray's sensor line reads the
+collector's own health.
+
+## 2.0 pre-release: the app
+
+The app is one Windows program, `wintelefluxana.exe`: the tray icon (`tray`) and the setup window
+(`setup`). It is optional while 2.0 is a pre-release. Without it you get the PowerShell tray and the setup
+wizard of 1.x. It works with either sensor source, and with a 1.x install.
+
+Take the `wtf-app-*.zip` of a `2.0-beta` CI run (the **App build and tests (.NET)** job's `wtf-app` artifact),
+or build it from the checkout:
+
+```powershell
+.\tools\Build-App.ps1      # writes output\app\wtf-app-<version>-<commit>.zip (+ .sha256)
+```
+
+Install it with any install or upgrade (elevated, in the setup folder):
+
+```powershell
+.\install.ps1 -Upgrade -AppDir <unzipped package folder> -AllowUntrustedApp
+```
+
+- **Where it comes from.** `-AppDir`, or else `app\` next to `install.ps1`. A setup folder that has the package
+  installs it with no switch once the package is signed.
+- **What is accepted.** The same rules as for the collector: intact, and pinned, signed or allowed with
+  `-AllowUntrustedApp` ([security](security.md#the-20-app-package)). Nothing signed exists yet, so today
+  every package needs the switch. A refused package stops the install before anything is touched (exit `2`).
+- **What changes.** The app goes to `C:\Program Files\wintelefluxana\app`, which only administrators can
+  change, and the tray's scheduled task starts `app\wintelefluxana.exe tray`. The manifest records it.
+- **If the install fails,** the previous app comes back with its tray task, or the new one is removed.
+- **While it runs.** A running tray is ended for the change and started again. A setup window that runs from
+  a folder the install replaces is yours to close: the installer says so and changes nothing (exit `2`).
+- **Later runs.** An upgrade or repair without a package keeps the installed app. If its files are missing or
+  changed, the installer warns and the PowerShell tray is used.
+- **Uninstalling** ends the app and removes it.
 
 ## Upgrade, repair and rollback
 

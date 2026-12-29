@@ -141,12 +141,14 @@ W
 if ($StatusFile) {
     W '# Collector health for the tray (docs/tray-design.md): Telegraf''s own counters only, in a file'
     W '# every user can read. Explicit allow-lists: no host name, versions, global tags or other fields.'
+    if ($SensorSource) { W '# With the 2.0 collector also its health line (wtf_collector_health): counts, a duration and a state word, no reading.' }
     W '# Small and bounded: about 100 bytes/s, rotated at 256 KB with one older file kept.'
     W '[[outputs.file]]'
     W "  files = [$(TomlStr $StatusFile)]"
-    W '  namepass = ["internal_agent", "internal_gather", "internal_write"]'
-    W '  fieldinclude = ["metrics_gathered", "metrics_written", "metrics_dropped", "buffer_size", "buffer_limit", "errors", "write_errors", "gather_errors"]'
-    W '  taginclude = ["output", "input", "alias", "wtf_collector"]'
+    $own = { param($names, $collector) '[' + ((@($names) + @(if ($SensorSource) { $collector }) | ForEach-Object { TomlStr $_ }) -join ', ') + ']' }
+    W "  namepass = $(& $own @('internal_agent', 'internal_gather', 'internal_write') @('wtf_collector_health'))"
+    W "  fieldinclude = $(& $own @('metrics_gathered', 'metrics_written', 'metrics_dropped', 'buffer_size', 'buffer_limit', 'errors', 'write_errors', 'gather_errors') @('readings', 'written', 'poll_ms', 'state'))"
+    W "  taginclude = $(& $own @('output', 'input', 'alias', 'wtf_collector') @('source'))"
     W '  data_format = "json"'
     W '  rotation_max_size = "256KB"'
     W '  rotation_max_archives = 1'

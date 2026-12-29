@@ -7,6 +7,11 @@ does has a way without it (below), and closing it changes nothing about collecti
 
 Design, security reasoning and the phases after this one: [tray-design.md](tray-design.md).
 
+**In 2.0** the tray is part of a compiled program, `wintelefluxana.exe tray`
+([the app](app-design.md)). It has the same menu, wording and rules, reads the same files and starts the same
+scripts, so this page holds for both. An install without that program uses the PowerShell tray as before. What differs is
+under [Limits](#limits) and [Security](#security).
+
 ## Turning it on and off
 
 A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
@@ -53,6 +58,21 @@ The icon is a small bar chart with a status badge: the worst of three lines in i
 A grey pause badge means collection is paused on purpose (below). The blue arrow means "not known
 yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
+
+**With the 2.0 collector** the second line follows the collector's own report. It is called **HWiNFO**, or **Sensors** on a
+PC that uses LibreHardwareMonitor instead. It turns amber when:
+
+- two gathers in a row gave no readings: HWiNFO is closed (or the Free version's 12 hours are over), LibreHardwareMonitor
+  could not read the sensors, or no sensors were found;
+- readings were read but could not be stored, or came with errors;
+- the collector stopped reporting while Telegraf goes on (said after 45 seconds, or ten intervals when they are shorter).
+
+When the status cannot be read at all, the compiled tray says so in the first line and in the tooltip, and calls the other two
+unknown: it never leaves the last known state there.
+
+**Not measured: ...** appears below the three lines when the last hardware scan found no value for some kinds of
+readings, such as CPU temperatures, with the reason: for example that the PawnIO driver is not installed. Choose it for the
+full list and what to do. It does not change the icon: a PC can be healthy without them.
 
 **A game under the wrong name.** HWiNFO can record a game's frames under another program's name (seen with 8.70: hours of
 a game under `powershell.exe`). The **Gaming** panels leave desktop programs out, so they are empty although everything
@@ -193,7 +213,9 @@ tag and text field it keeps. Numeric fields are always kept. Everything else is 
 
 | Measurement | Tags kept | Text kept |
 |---|---|---|
-| `hwinfo` | sensorName, sensorInst, readingName, unit, sensorType | - |
+| `hwinfo` (1.x) | sensorName, sensorInst, readingName, unit, sensorType | - |
+| `wtf_sensor` (2.0) | component, sensor, reading, unit, source and the tags that tell instances apart (GPU, core, rail, drive, process...); not the adapter name | - |
+| `wtf_collector_health` (2.0) | source | state |
 | `nvidia_smi` | name (GPU model), index, arch, compute_mode, pstate | driver_version, cuda_version, vbios_version, display_active |
 | `gpu_pcie_health` | gpu | classification |
 | `win_cpu`, `win_net` | instance, objectname | - |
@@ -201,13 +223,14 @@ tag and text field it keeps. Numeric fields are always kept. Everything else is 
 | `internal_agent`, `internal_write` | version, go_version, wtf_collector (and output) | - |
 | `win_eventlog` | Source, EventID, Level, LevelText, Channel | - (no message, no event data) |
 | `wtf_annotation`, `wtf_downtime`, `wtf_collection_pause` | category, kind, scope | - (no titles or notes) |
-| `wtf_benchmark`, `wtf_benchmark_span` | session, status | coverage_source, gpu_selection (no benchmark name, notes or game) |
+| `wtf_benchmark`, `wtf_benchmark_span` | session, status | coverage_source, gpu_selection, sampled_fps_note (no benchmark name, notes or game) |
 
 Left out of a shareable export: the PC's host name, user and domain names, event messages and event
 data, the titles and text of notes, changes and benchmarks, GPU UUIDs and serial numbers. Drive
 serial numbers inside HWiNFO drive names (`Drive: <model> (<serial>)`) are replaced with
 `(serial removed)`, and any value equal to one of this PC's identifiers is replaced with
-`<removed>`. The incident report leaves out event messages and the titles and text of changes, and
+`<removed>`. In 2.0 data a network adapter's name (which you can choose in Windows) is left out and its
+sensor is numbered (`nic[adapter 1]`). The incident report leaves out event messages and the titles and text of changes, and
 replaces names.
 
 **Checked before it is saved.** The finished ZIP, every file in it and every file name, is then
@@ -223,7 +246,7 @@ read once more and refused if it holds any of:
   profile paths, GPU UUIDs, tokens and `password=`-style text.
 
 **What it still holds, and limits of the check.** Hardware models and driver, firmware and Windows
-versions; HWiNFO sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
+versions; sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
 times of events and markers (the incident report shows them in this PC's local time); a benchmark
 session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
 are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as
@@ -234,10 +257,10 @@ only what you choose.
 
 ### Limits
 
-HWiNFO readings (hundreds a second) follow the window's length: every sample up to 15 minutes; the
+Sensor readings (hundreds a second in 1.x, hundreds each interval in 2.0) follow the window's length: every sample up to 15 minutes; the
 mean and the max of each reading per 10 seconds up to 1 hour, per minute up to 6 hours, per 5 minutes
 up to 24 hours (the longest window). Everything else is exported as recorded. An export stops at:
-a million rows per measurement, 3000 HWiNFO series (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
+a million rows per measurement, 3000 sensor series per measurement (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
 in all, 10 minutes per query, 45 minutes in all, and 3 GB free disk (1 GB while it runs). One export
 runs at a time. On a PC with about 450 HWiNFO readings and InfluxDB 1.x on a Home Assistant box,
 a shareable export took about 20 seconds and used about 240 MB of memory for each of these
@@ -271,6 +294,11 @@ host name, database name, address, credential or sensor value (an allow-list in 
 against the real Telegraf binary). The tray reads the end of that file every 15 seconds; it never
 reads `telegraf.conf` or any credential, and it never queries InfluxDB or Grafana itself.
 
+With the 2.0 collector the file also has the collector's health line (`wtf_collector_health`): which source it reads, how many
+readings it read and wrote, its errors, how long it took, and one word for the outcome. The kinds of readings the PC does not
+give are in `tray.json` (`sensorSource` and `missingReadings`), written by the installer and by **Rescan hardware...**: names
+from a fixed list, no values and no device names. Whether PawnIO is installed is looked up in Windows' list of installed apps.
+
 The dashboard's **Dropped metrics**, **Write errors** and throughput panels, and the
 telemetry-dropped alert, count only the InfluxDB output, so this extra output does not change them.
 
@@ -300,7 +328,8 @@ the case display and, for a local install, history and Grafana access, all pre-f
 installed now. Applying them upgrades the install in place with those settings. It opens only after
 checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
-can run the installer yourself from an elevated PowerShell.
+can run the installer yourself from an elevated PowerShell. In 2.0, the compiled tray opens the
+[setup window](installation.md#20-pre-release-the-setup-wizard) at the same questions instead.
 
 ## Without the tray
 
@@ -329,6 +358,9 @@ can run the installer yourself from an elevated PowerShell.
 - It opens only `http` and `https` links, without user names or passwords in them.
 - Memory: about 140 MB working set (a Windows PowerShell process with Windows Forms); CPU at idle
   under 0.01 % of a 16-thread machine (measured over 60 s).
+- The compiled tray needs no console host and no PowerShell while it waits: about 55 MB working set, of which 14 MB is its
+  own, and 0.2 s of CPU time in two minutes (one measurement over 125 s, without a game). It starts Windows PowerShell, by
+  its full path, only for the actions above.
 
 ## Limits
 
@@ -336,6 +368,8 @@ can run the installer yourself from an elevated PowerShell.
   you add [the tray for every user](#for-every-user).
 - An uninstall or upgrade ends the running tray abruptly; its icon stays until the pointer passes
   over it (a Windows behaviour).
+- The coloured dots of the menu's three lines are drawn grey by the PowerShell tray; the compiled one shows the colours. The
+  icon has the right colour in both.
 - Each pause, resume, benchmark start and stop asks for administrator rights (UAC). The privileged
   helper of [phase 2](tray-design.md#phase-2-security-proof-of-concept) could remove the prompts later.
 - Annotations and incident reports are not in the tray: use `Add-Annotation.ps1` and

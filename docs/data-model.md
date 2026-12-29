@@ -25,7 +25,7 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
 | `unit` | `celsius`, `volt`, `ampere`, `watt`, `rpm`, `mhz`, `percent`, `bytes`, `bytes_per_second`, `ms`, `s`, `fps`, `count`, `none` | Fixed per reading; values are converted to it (MB and GB to bytes, MB/s to bytes per second). |
 | `source` | `lhm`, `hwinfo` | Which source measured it. |
-| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
+| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `name`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
 Tags are written sorted by key, and empty tags are left out. A comma, equals sign or space in a tag
 takes a backslash; nothing else is escaped, because Telegraf keeps every other backslash as it is
@@ -158,10 +158,9 @@ seconds, where the 1.x plugin polled the hardware every second. With `--source h
 readings are as fresh as HWiNFO's own polling: the collector copies the shared-memory block, it
 does not poll the hardware itself.
 
-**The tray's HWiNFO item** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`); the
-collector's input carries `alias = wtf`, so in collector mode the tray shows it as *not collected
-by this configuration* until the tray watches the collector's own health
-(`wtf_collector_health`) in the next increment. How the collector is installed is in
+**The tray** watches the 1.x plugin's `internal_gather` lines (`alias = hwinfo`), and in collector mode the
+collector's own health line (`wtf_collector_health`), which the generated configuration also writes to the
+tray's status file ([what the tray shows](tray.md#what-it-shows)). How the collector is installed is in
 [installation](installation.md#20-pre-release-the-collector).
 
 ## The 2.0 hardware profile
@@ -278,7 +277,7 @@ so a time range across the upgrade has no gap.
   SELECT min("v") FROM
     (SELECT "value" AS "v" FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "component" = 'board' AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "unit" = 'volt'
-       AND "rail" = '12v' AND "hwinfoReading" = ''),
+       AND "rail" = '12v' AND ("hwinfoReading" = '' OR "source" = 'lhm')),
     (SELECT "volt" AS "v" FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "sensorName" = '<board> (Nuvoton NCT6701D)' AND "readingName" = '+12V')
   WHERE $timeFilter GROUP BY time($__interval) fill(null)
@@ -287,7 +286,10 @@ so a time range across the upgrade has no gap.
   A 2.0 value is converted back into the 1.x unit (`("value" - offset) / factor`), so panels,
   thresholds and legends stay as they were. Every identity tag is constrained (component, sensor,
   reading, unit, the row's instance tags), so no other series is blended in; `"hwinfoReading" = ''`
-  leaves out a second reading HWiNFO lists under the same name. When two 1.x readings map to one 2.0
+  leaves out a second reading HWiNFO lists under the same name. In InfluxDB 3 a condition on a tag that no PC in the
+  database ever sent matches nothing, so the query also takes every LibreHardwareMonitor reading: that source never
+  sends this tag. One case is left: on InfluxDB 3, an HWiNFO PC's 2.0 half stays empty while no PC in the database has
+  such a second reading. When two 1.x readings map to one 2.0
   series (a reading HWiNFO renamed), that series is read once per query, not counted twice. A map is
   checked before use (known fields, components and units, finite numbers, tag keys of letters,
   digits and `_`, no 1.x reading twice); a map that fails is refused with the reasons.
@@ -306,14 +308,28 @@ so a time range across the upgrade has no gap.
   own transformation code (`@grafana/data` at the shipped Grafana version, `tests/grafana-data`)
   then applies each panel's transformations to Grafana's answer: one line per query, unbroken
   across the upgrade.
+- **The queries written by hand** read both too:
+  - **Share of time throttled or limited:** one line per limiter over both measurements (one
+    InfluxQL value cannot span two), and the panel takes the mean of its intervals. So the share is
+    of the time with data, and 1.x and 2.0 data count by time, not by number of samples.
+  - **Differences** (PCIe error counters, the spread between a WireView's pins) are worked out in
+    each measurement on its own and then joined.
+  - **Game FPS** is not mapped row by row: a new game has no row. 2.0 games are selected by
+    component, reading, unit and `process`, and named as 1.x names them
+    (`PresentMon [<process>]`), so a graph draws a game's two lines in one colour. The tables list a
+    game once for its 1.x data and once for its 2.0 data; a game's one-value panels pick the one
+    played longest. With LibreHardwareMonitor there is no game FPS after the upgrade.
+  - **SMART failure flags** have a panel of their own, so that a flag set at any time in the range
+    shows while remaining life shows the latest value.
+  - **Freshness and gaps** read the collector's `wtf_collector_health`.
 
-So far the sensor queries built from the 1.x profile read both measurements (93 queries on the
-reference machine). The hand-written queries (throttling shares, PresentMon, drive health, the
-case display, benchmarks) still read only `hwinfo`; they follow. The All PCs overview and the
-[alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and `wtf_collector_health` next to `hwinfo`,
-for every PC on the server. A transition dashboard
-reads the PC's 1.x names, so it is a bridge: once a PC has no 1.x data left in the range anyone
-looks at, it should get a 2.0 dashboard without the 1.x subqueries, before its 1.x retention runs out.
+Benchmark results, incident reports and the diagnostics export read both measurements as well. Benchmarks and incident
+reports group by `hwinfoReading` and leave out the second readings themselves, so they work on every InfluxDB. The
+All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and
+`wtf_collector_health` next to `hwinfo`, for every PC on the server. The case display of an upgraded
+PC is the 2.0 one, made from its 2.0 profile. A transition dashboard reads the PC's 1.x names, so it
+is a bridge: once a PC has no 1.x data left in the range anyone looks at, it should get a 2.0
+dashboard without the 1.x subqueries, before its 1.x retention runs out.
 
 ## Changing the schema
 

@@ -211,6 +211,92 @@ Describe 'The final privacy check of the archive' {
     }
 }
 
+Describe '2.0 sensor data in the export' {
+    It 'keeps the identity tags of wtf_sensor, not host or network adapter names, in a shareable export' {
+        $tags = 'host', 'component', 'sensor', 'reading', 'unit', 'source', 'nicName', 'gpuIndex', 'driveId', 'process', 'name', 'hwinfoReading', 'addedTag'
+        $c = Get-DiagnosticsColumn -Measurement wtf_sensor -Tags $tags -Fields @{ value = 'float' }
+        $c.Tags | Should -Be @('component', 'sensor', 'reading', 'unit', 'source', 'gpuIndex', 'name', 'driveId', 'process', 'hwinfoReading')
+        $c.Numeric | Should -Be @('value')
+        (Get-DiagnosticsColumn -Measurement wtf_sensor -Tags $tags -Fields @{ value = 'float' } -Mode Full).Tags | Should -Contain 'nicName'
+        $h = Get-DiagnosticsColumn -Measurement wtf_collector_health -Tags host, source -Fields @{ written = 'integer'; state = 'string' }
+        $h.Tags | Should -Be @('source'); $h.Text | Should -Be @('state'); $h.Numeric | Should -Be @('written')
+    }
+    It 'aggregates wtf_sensor past 15 minutes, per identity, and marks the sensor identity for numbering adapters' {
+        $e = [DateTime]::UtcNow
+        $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-30) -End $e
+        $plan.Resolution | Should -Be 'Sensor readings: 10s mean and max'
+        $c = Get-DiagnosticsColumn -Measurement wtf_sensor -Tags component, sensor, reading, unit -Fields @{ value = 'float' }
+        $q = Get-DiagnosticsQuery -Measurement wtf_sensor -HostName pc -Plan $plan -Columns $c
+        $q.Query | Should -BeLike 'SELECT mean("value") AS "mean_value", max("value") AS "max_value" FROM "wtf_sensor" WHERE "host" = ''pc'' AND *GROUP BY time(10s), "component", "sensor", "reading", "unit" fill(none) SLIMIT 3000'
+        $q.Rules[[array]::IndexOf($q.Columns, 'sensor')] | Should -Be 'adapter'
+        $q.Rules[[array]::IndexOf($q.Columns, 'component')] | Should -Be 'text'
+        (Get-DiagnosticsQuery -Measurement hwinfo -HostName pc -Plan $plan -Columns (Get-DiagnosticsColumn -Measurement hwinfo -Tags sensorName -Fields @{ temp = 'float' })).Rules | Should -Not -Contain 'adapter'
+    }
+    It 'exports wtf_sensor with network adapters numbered and no adapter name, shareable; named in a full export' {
+        Mock -ModuleName Diagnostics Invoke-WtfQuery {
+            $col, $vals = if ($Query -like 'SHOW FIELD KEYS*') { 'fieldKey', @(, @('value', 'float')) }
+                elseif ($Query -like 'SHOW TAG KEYS*') { 'tagKey', @(@('host'), @('component'), @('sensor'), @('reading'), @('unit'), @('nicName')) }
+                else { throw "unexpected $Query" }
+            [pscustomobject]@{ series = @([pscustomobject]@{ columns = @(if ($col -eq 'fieldKey') { 'fieldKey', 'fieldType' } else { $col }); values = $vals }) }
+        }
+        Mock -ModuleName Diagnostics Save-InfluxCsv {
+            # What InfluxDB answers: the measurement in "name", then the columns asked for.
+            $header = if ($Query -like '*"nicName"*') { 'name,tags,time,component,nicName,reading,sensor,unit,value' } else { 'name,tags,time,component,reading,sensor,unit,value' }
+            $rows = foreach ($n in @(@('Contoso VPN', 'nic[contoso_vpn]'), @('Home LAN of A', 'nic[home_lan_of_a]'), @('Contoso VPN', 'nic[contoso_vpn]'))) {
+                if ($Query -like '*"nicName"*') { "wtf_sensor,,1,network,$($n[0]),nic_rate,$($n[1]),bytes_per_second,5" } else { "wtf_sensor,,1,network,nic_rate,$($n[1]),bytes_per_second,5" }
+            }
+            $cpu = if ($Query -like '*"nicName"*') { 'wtf_sensor,,2,cpu,,x,cpu,percent,1' } else { 'wtf_sensor,,2,cpu,x,cpu,percent,1' }
+            [IO.File]::WriteAllText($Path, ((@($header) + @($rows) + $cpu) -join "`n") + "`n")
+            [pscustomobject]@{ Bytes = 10; ByteLimitReached = $false }
+        }
+        $conn = [pscustomobject]@{ Major = 1 }
+        $e = [DateTime]::UtcNow; $plan = Get-DiagnosticsPlan -Start $e.AddMinutes(-10) -End $e
+        $text = {
+            param($mode)
+            $raw = Join-Path $TestDrive "raw-$mode"; $out = Join-Path $TestDrive "out-$mode"
+            [void][IO.Directory]::CreateDirectory($raw); [void][IO.Directory]::CreateDirectory($out)
+            $r = Export-DiagnosticsMeasurement -Connection $conn -Measurement wtf_sensor -HostName pc -Plan $plan -RawDir $raw -OutDir $out -Mode $mode
+            $r.status | Should -Be 'ok' -Because "$($r.detail)"
+            [IO.File]::ReadAllText((Join-Path $out 'wtf_sensor.csv'))
+        }
+        $shareable = & $text 'Shareable'
+        $shareable | Should -Not -Match '(?i)contoso|home'
+        $shareable | Should -Match 'nic\[adapter 1\],nic_rate[^\n]*\n[^\n]*nic\[adapter 2\],nic_rate[^\n]*\n[^\n]*nic\[adapter 1\],nic_rate'
+        $shareable | Should -Match ',cpu,cpu,x,percent,1' -Because 'other sensors keep their identity'
+        $full = & $text 'Full'
+        $full | Should -Match 'Contoso VPN'; $full | Should -Match 'nic\[home_lan_of_a\]'
+    }
+    It 'finds this PC''s identifiers in the form 2.0 sensor names have: lower case, other characters as one underscore' {
+        # As HwinfoMapper.NormalizeName writes them: other[presentmon_...], addon[...].
+        $known = 'DESK-TOP.42', 'Ann  O''Neil', 'SER-12--34', '10.0.0.1'
+        $re = [Wtf.DiagCsv]::KnownRegex($known)
+        foreach ($c in @(@('other[presentmon_desk_top_42_exe]', 'desk_top_42'), @('addon[ann_o_neil_s_hub]', 'ann_o_neil'), @('drive[disk_ser_12_34]', 'ser_12_34'), @('other[link_10_0_0_1]', '10_0_0_1'))) {
+            [Wtf.DiagCsv]::Sanitize($c[0], $re) | Should -Be $c[0].Replace($c[1], '<removed>')
+            $kinds = [string[]]@('k') * $known.Count
+            [Wtf.DiagCsv]::FindLeak((New-Object IO.StringReader $c[0]), $null, $null, $known, $kinds, $null, $null) | Should -Be 'k on line 1' -Because 'the last check before the ZIP knows this form too'
+        }
+        [Wtf.DiagCsv]::Sanitize('DESK-TOP.42 and Ann  O''Neil', $re) | Should -Be '<removed> and <removed>'      # as written, as before
+        foreach ($same in 'other[link_10_0_0_15]', 'other[link_210_0_0_1]', 'cpu', 'gpu[0]', 'other[desk_top_4]') { [Wtf.DiagCsv]::Sanitize($same, $re) | Should -Be $same }
+        [Wtf.DiagCsv]::Sanitize('a_b c', [Wtf.DiagCsv]::KnownRegex(@('-a-', 'x--'))) | Should -Be 'a_b c' -Because 'a form too short to mean anything is not looked for'
+    }
+    It 'gives the incident report in a shareable export both forms' {
+        Get-Content (Join-Path $PSScriptRoot '..\src\scripts\Export-Diagnostics.ps1') -Raw | Should -Match 'RedactWords = \[Wtf\.DiagCsv\]::WithNormalForms\(\$knownValues\)'
+        [Wtf.DiagCsv]::WithNormalForms(@('DESK-TOP', 'Ann')) | Should -Be @('DESK-TOP', 'Ann', 'desk_top')
+    }
+    It 'takes a tag or field called "name" from its own column, not from InfluxDB''s measurement column' {
+        $t = Invoke-Transform -Csv "name,tags,time,name,v`nnvidia_smi,,1,NVIDIA GeForce RTX 5090,3`n" -Columns time, name, v -Rules time, text, num
+        $t.Text | Should -Match 'NVIDIA GeForce RTX 5090,3'
+        $agg = Invoke-Transform -Csv "name,tags,time,mean_value`nwtf_sensor,name=fan_3,1,5`n" -Columns time, name, mean_value -Rules time, text, num -Tags name
+        $agg.Text | Should -Match ',fan_3,5'
+    }
+    It 'says in the README what a shareable export keeps of 2.0 data' {
+        $e = [DateTime]::UtcNow
+        $t = New-DiagnosticsReadme -Plan (Get-DiagnosticsPlan -Start $e.AddMinutes(-60) -End $e) -Mode Shareable -Version '2.0.0'
+        $t | Should -Match '2\.0 network adapter names \(the adapters are numbered\)'
+        $t | Should -Match 'wtf_sensor: one row per sensor reading'
+    }
+}
+
 Describe 'The protected store (needs admin)' {
     BeforeAll {
         if (Test-WtfElevated) {

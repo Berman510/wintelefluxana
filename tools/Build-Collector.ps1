@@ -38,8 +38,7 @@ gather instead of exiting), which is what the CI runner exercises too. It then r
 sensor scan an install starts with (Wtf.Collector profile): that must give a usable scan, or say that
 there are no sensors and write nothing.
 
-This is a test artifact, not the release: the 2.0 MSI phase will package the signed collector
-(docs/roadmap.md, phases 3 and 5).
+tools/Build-Release.ps1 -CollectorDir puts a package into the release (docs/development.md#the-20-packages).
 
 .EXAMPLE
 .\tools\Build-Collector.ps1                        # output\collector
@@ -59,16 +58,8 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'output\collector' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $project = Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj'
 
-$version = (Get-Content -LiteralPath (Join-Path $repo 'src\VERSION') -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "src\VERSION must be semver MAJOR.MINOR.PATCH, got '$version'" }
-$commit = 'unknown'
-try {
-    $gitCommit = (& git -C $repo rev-parse --short HEAD 2>$null | Select-Object -First 1)
-    if ($gitCommit) { $commit = "$gitCommit".Trim() }
-} catch {
-    # No git (an export, not a checkout): the package still builds; its commit stays unknown.
-    Write-Verbose "git is unavailable ($($_.Exception.Message)); the package builds with commit 'unknown'."
-}
+$source = Get-BuildSource
+$version = $source.Version; $commit = $source.Commit
 
 # ------------------------------------------------------------------ publish
 $name = 'wtf-collector-' + $(if ($SingleFile) { 'single-' }) + $version + '-' + $commit
@@ -83,22 +74,13 @@ Write-Host "Publishing Wtf.Collector $version ($commit), win-x64 self-contained$
 # Wtf.Core and Wtf.Collector), so nothing is resolved that the repository has not recorded.
 & dotnet restore $project --locked-mode
 if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed (exit $LASTEXITCODE)" }
-# Each of these is .NET's default today; said here because signed trust and the unmodified libraries rest on them.
-$single = @(if ($SingleFile) {
-    '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=false', '-p:IncludeAllContentForSelfExtract=false'
-    '-p:EnableCompressionInSingleFile=false', '-p:PublishTrimmed=false', '-p:PublishReadyToRun=false', '-p:DebugType=embedded'
-})
+$single = @(if ($SingleFile) { Get-SingleFileOption })
 & dotnet publish $project -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit" @single
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
-if (-not (Test-Path -LiteralPath (Join-Path $pkg 'Wtf.Collector.exe'))) { throw 'publish produced no Wtf.Collector.exe' }
-
-foreach ($f in 'THIRD-PARTY-NOTICES.txt', 'licenses\MPL-2.0.txt', 'licenses\dotnet-LICENSE.txt', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt') {
-    if (-not (Test-Path -LiteralPath (Join-Path $pkg $f))) { throw "publish produced no $f (the package must carry the licenses of what it contains)" }
-}
+$why = Get-PublishedPackageProblem -Package $pkg -Kind collector -SingleFile:$SingleFile
+if ($why) { throw $why }
 
 if ($SingleFile) {
-    $loose = @(Get-ChildItem -LiteralPath $pkg -Recurse -File | Where-Object { $_.Extension -ne '.txt' -and $_.Name -ne 'Wtf.Collector.exe' } | ForEach-Object Name)
-    if ($loose.Count) { throw "single-file publish left files next to the executable: $($loose -join ', ')" }
     # The bundled libraries are the published ones, unmodified. Versions come from the lock file.
     $nuget = @(& dotnet msbuild $project -getProperty:NuGetPackageRoot)[0]
     if ($LASTEXITCODE -or -not $nuget) { throw 'dotnet msbuild did not say where the NuGet packages are' }

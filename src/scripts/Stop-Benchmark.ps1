@@ -6,8 +6,9 @@ Ends the running benchmark session, computes its results and stores them locally
 Results:
 - exact frame statistics from the PresentMon capture, if one was made (fps_avg, fps_1pct_low,
   fps_01pct_low, frame-time percentiles, stutters);
-- a telemetry summary of the session window from InfluxDB: sampled FPS from HWiNFO, GPU/CPU
-  temperatures, power, clocks, load and memory use;
+- a telemetry summary of the session window from InfluxDB, from 1.x and 2.0 data: sampled FPS (HWiNFO's
+  PresentMon; a PC on LibreHardwareMonitor has none, and the notes say so), GPU/CPU temperatures, power, clocks,
+  load and memory use;
 - whether the data covered the whole session (samples vs expected).
 
 One application is measured, for the exact and the sampled values alike: the session's -Game, or else
@@ -141,12 +142,14 @@ if (-not $NoInflux -and $s.influx) {
     $conn = & $connect
     $gpuSel = if ($Gpu -ge -1) { $Gpu } elseif ($s.PSObject.Properties['gpu']) { [int]$s.gpu } else { -1 }
     $iv = if ($s.PSObject.Properties['hwinfoIntervalSec'] -and $s.hwinfoIntervalSec) { [double]$s.hwinfoIntervalSec } else { 1 }
+    $sensorIv = if ($s.PSObject.Properties['sensorIntervalSec'] -and $s.sensorIntervalSec) { [double]$s.sensorIntervalSec } else { 10 }      # 2.0: Telegraf's interval
     $exclude = @(Get-DefaultPresentMonExclude) -join '|'
     # The same application as the exact values; with none, the one HWiNFO sampled most.
-    $tel = Get-BenchmarkTelemetry -Connection $conn -HostName $s.host -Start $start -End $end -Game $app -Gpu $gpuSel -IntervalSec $iv -ExcludePattern $exclude
+    $tel = Get-BenchmarkTelemetry -Connection $conn -HostName $s.host -Start $start -End $end -Game $app -Gpu $gpuSel -IntervalSec $iv -SensorIntervalSec $sensorIv -ExcludePattern $exclude
     foreach ($k in $tel.Keys) { $results[$k] = $tel[$k] }
     if (-not $app -and $tel.Contains('sampled_fps_app')) { $app = "$($tel['sampled_fps_app'])"; $appSource = 'sampled' }
-    elseif ($app -and -not $tel.Contains('sampled_fps_app')) { $notes.Add("HWiNFO sampled no FPS for $app.exe") }
+    elseif ($app -and -not $tel.Contains('sampled_fps_app') -and -not $tel.Contains('sampled_fps_note')) { $notes.Add("HWiNFO sampled no FPS for $app.exe") }
+    if ($tel.Contains('sampled_fps_note')) { $notes.Add($tel['sampled_fps_note']) }
     if ($tel.Contains('gpu_note')) { $notes.Add($tel['gpu_note']) }
     if ($tel.Contains('telemetry_failed')) { $notes.Add("telemetry queries failed: $($tel['telemetry_failed']) (those values are unknown, not zero)") }
     if (-not $tel.Contains('coverage_pct')) { $notes.Add('no telemetry found for the session window') }
@@ -181,6 +184,9 @@ $label = @{ fps_avg = 'Average FPS (exact)'; fps_1pct_low = '1% low FPS (exact)'
             cpu_power_avg_w = 'CPU power avg (W)'; coverage_pct = 'Telemetry coverage (%)'; largest_gap_s = 'Largest telemetry gap (s)'
             session_duration_s = 'Session (s)'; capture_duration_s = 'Frames captured (s)'; gpu_index = 'GPU'; sampled_fps_app = 'Sampled FPS from' }
 $results.Keys | Where-Object { $label.ContainsKey($_) } | ForEach-Object { [pscustomobject]@{ Metric = $label[$_]; Value = $results[$_] } } | Format-Table -AutoSize | Out-Host
-if (-not $exact) { Write-Host 'FPS values are sampled by HWiNFO (approximate). For exact values, set up frame capture: .\install.ps1 -Upgrade -FrameCapture' -ForegroundColor DarkGray }
+if (-not $exact) {
+    $about = if ($results.Contains('sampled_fps_note')) { $results['sampled_fps_note'] } else { 'FPS values are sampled by HWiNFO (approximate).' }
+    Write-Host "$about For exact values, set up frame capture: .\install.ps1 -Upgrade -FrameCapture" -ForegroundColor DarkGray
+}
 if ($results.Contains('coverage_pct') -and $results['coverage_pct'] -lt 90) { Write-Warning "Telemetry covered only $($results['coverage_pct'])% of the session (largest gap $($results['largest_gap_s']) s): results may be incomplete." }
 if ($notes.Count) { $notes | ForEach-Object { Write-Host "Note: $_" -ForegroundColor Yellow } }

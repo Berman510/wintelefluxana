@@ -93,6 +93,10 @@
     "pinned": [],
     "signature": { "publisher": "Charles Berman", "publisherEku": "1.3.6.1.4.1.311.97.856232737.909828981.193357995.286753404", "otherPublishers": ["Microsoft Corporation"] }
   },
+  "app": {
+    "_comment": "Which 2.0 app packages (wintelefluxana.exe, the tray and the setup window) install.ps1 -AppDir installs: the same rules as for 'collector', with the SHA-256 of app-manifest.json in 'pinned' and -AllowUntrustedApp for development builds. The signature it needs is 'collector.signature': the project signs both with one identity. No release is pinned yet.",
+    "pinned": []
+  },
   "containerImages": {    "_comment": "Used by deploy/docker-compose examples only (never by the Windows installer). Pinned by tag and digest (the multi-platform index); Dependabot proposes updates.",
     "influxdb1": "influxdb:1.13.2-alpine@sha256:4c5a9e4c2178365839e41c9d11dccd9690615873ee289127a07297a09884e91a",
     "influxdb2": "influxdb:2.10.1-alpine@sha256:6df3d6c5b8530ed149ecdd66086d251f40295330aa0620ae0bfdbbf3ddab4fdc",

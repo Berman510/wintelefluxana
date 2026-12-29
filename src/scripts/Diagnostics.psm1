@@ -13,7 +13,7 @@ $script:SchemaVersion = 1
 $script:Limits = [ordered]@{
     MaxWindowHours        = 24
     MaxRowsPerMeasurement = 1000000      # rows as recorded (LIMIT, and again while writing)
-    MaxSeries             = 3000         # HWiNFO readings in an aggregated export (SLIMIT)
+    MaxSeries             = 3000         # sensor readings (series) of a measurement in an aggregated export (SLIMIT)
     MaxBytesPerQuery      = 600MB        # what InfluxDB sends for one measurement
     MaxBytesTotal         = 2GB          # what InfluxDB sends for the whole export
     QueryTimeoutSeconds   = 600
@@ -27,9 +27,13 @@ function Get-DiagnosticsLimit { [pscustomobject]$script:Limits }
 # Every measurement exported, and per measurement what a shareable export keeps: the tags and text fields named here,
 # and every numeric field. Anything else (host, user-written names and notes, event messages and data, GPU UUIDs and
 # serial numbers...) is never in a shareable export. A full export keeps every tag and field of these measurements.
-# Measurements not listed are not exported. Dense = collected every second: longer windows export mean and max.
+# Measurements not listed are not exported. Dense = collected every few seconds: longer windows export mean and max.
+# Adapter = the tag whose values name network adapters (2.0's sensor): numbered in a shareable export, and the
+# adapters' own names (nicName) are not kept.
 $script:Schema = [ordered]@{
     hwinfo               = @{ Tags = 'sensorName', 'sensorInst', 'readingName', 'unit', 'sensorType'; Text = @(); Dense = $true }
+    wtf_sensor           = @{ Tags = 'component', 'sensor', 'reading', 'unit', 'source', 'coreIndex', 'thread', 'logicalIndex', 'cstate', 'ccd', 'cpuIndex', 'gpuIndex', 'gpuKind', 'chip', 'fan', 'lane', 'engine', 'instance', 'lhmSensor', 'rail', 'probe', 'header', 'name', 'dimmSlot', 'driveId', 'op', 'addonVendor', 'process', 'hwinfoReading'; Text = @(); Dense = $true; Adapter = 'sensor' }
+    wtf_collector_health = @{ Tags = @('source'); Text = @('state') }
     nvidia_smi           = @{ Tags = 'name', 'index', 'arch', 'compute_mode', 'pstate'; Text = 'driver_version', 'cuda_version', 'vbios_version', 'display_active' }
     gpu_pcie_health      = @{ Tags = @('gpu'); Text = @('classification') }
     win_cpu              = @{ Tags = 'instance', 'objectname'; Text = @() }
@@ -41,7 +45,7 @@ $script:Schema = [ordered]@{
     internal_write       = @{ Tags = 'output', 'version', 'wtf_collector'; Text = @() }
     win_eventlog         = @{ Tags = 'Source', 'EventID', 'Level', 'LevelText', 'Channel'; Text = @() }
     wtf_annotation       = @{ Tags = 'category', 'kind'; Text = @() }
-    wtf_benchmark        = @{ Tags = 'session', 'status'; Text = 'coverage_source', 'gpu_selection' }
+    wtf_benchmark        = @{ Tags = 'session', 'status'; Text = 'coverage_source', 'gpu_selection', 'sampled_fps_note' }
     wtf_benchmark_span   = @{ Tags = 'session', 'status'; Text = @() }
     wtf_downtime         = @{ Tags = @('kind'); Text = @() }
     wtf_collection_pause = @{ Tags = @('scope'); Text = @() }
@@ -51,7 +55,7 @@ function Get-DiagnosticsSchemaVersion { $script:SchemaVersion }
 
 function Get-DiagnosticsPlan {
     <#
-    The resolution of the HWiNFO readings for a window: up to 15 minutes every sample ('raw'); up to 1 hour the
+    The resolution of the sensor readings (hwinfo, wtf_sensor) for a window: up to 15 minutes every sample ('raw'); up to 1 hour the
     mean and max per 10 seconds; up to 6 hours per minute; up to 24 hours per 5 minutes. Longer windows, an end
     before the start, or an end in the future are refused. Returns Start, End (UTC), Resolution, IntervalSeconds.
     #>
@@ -62,7 +66,7 @@ function Get-DiagnosticsPlan {
     $span = $e - $s
     if ($span.TotalHours -gt $script:Limits.MaxWindowHours) { throw "The window is $([math]::Round($span.TotalHours, 1)) hours: export at most 24 hours at a time." }
     $iv = if ($span.TotalMinutes -le 15.01) { 0 } elseif ($span.TotalHours -le 1.001) { 10 } elseif ($span.TotalHours -le 6.001) { 60 } else { 300 }
-    [pscustomobject]@{ Start = $s; End = $e; IntervalSeconds = $iv; Resolution = $(if ($iv) { "HWiNFO: ${iv}s mean and max" } else { 'raw' }) }
+    [pscustomobject]@{ Start = $s; End = $e; IntervalSeconds = $iv; Resolution = $(if ($iv) { "Sensor readings: ${iv}s mean and max" } else { 'raw' }) }
 }
 
 function Get-DiagnosticsColumn {
@@ -105,7 +109,8 @@ function Get-DiagnosticsQuery {
     $agg = Test-DiagnosticsAggregated -Measurement $Measurement -Plan $Plan
     $cols = New-Object System.Collections.Generic.List[string]; $rules = New-Object System.Collections.Generic.List[string]
     $cols.Add('time'); $rules.Add('time')
-    foreach ($t in $Columns.Tags) { $cols.Add($t); $rules.Add('text') }
+    $adapter = if ($script:Schema[$Measurement] -and $script:Schema[$Measurement].ContainsKey('Adapter')) { $script:Schema[$Measurement].Adapter }
+    foreach ($t in $Columns.Tags) { $cols.Add($t); $rules.Add($(if ($t -ceq $adapter) { 'adapter' } else { 'text' })) }
     if ($agg) {
         $sel = @(foreach ($f in $Columns.Numeric) { "mean($(& $q $f)) AS $(& $q "mean_$f")"; "max($(& $q $f)) AS $(& $q "max_$f")" })
         if (-not $sel.Count) { throw "$Measurement has no numeric field to aggregate." }
@@ -465,12 +470,13 @@ function New-DiagnosticsReadme {
     $l.Add("wintelefluxana diagnostics export ($Version), export schema $script:SchemaVersion")
     $l.Add('')
     $l.Add("Window: $($Plan.Start.ToString('yyyy-MM-ddTHH:mm:ssZ')) to $($Plan.End.ToString('yyyy-MM-ddTHH:mm:ssZ')) (UTC). All times in the CSV files are UTC.")
-    $l.Add("Resolution: $(if ($Plan.IntervalSeconds) { "HWiNFO readings: the mean and the max per $($Plan.IntervalSeconds) seconds (columns mean_<field>, max_<field>); everything else as recorded" } else { 'every sample as collected' })")
+    $l.Add("Resolution: $(if ($Plan.IntervalSeconds) { "sensor readings (hwinfo, wtf_sensor): the mean and the max per $($Plan.IntervalSeconds) seconds (columns mean_<field>, max_<field>); everything else as recorded" } else { 'every sample as collected' })")
     if ($Mode -eq 'Shareable') {
-        $l.Add('Privacy: SHAREABLE. Kept: hardware telemetry (HWiNFO sensor and reading names, GPU model, driver versions, counters),')
-        $l.Add('  Windows event sources, IDs and levels, marker kinds and times, game process names in HWiNFO''s PresentMon sensors.')
+        $l.Add('Privacy: SHAREABLE. Kept: hardware telemetry (sensor and reading names, GPU model, driver versions, counters),')
+        $l.Add('  Windows event sources, IDs and levels, marker kinds and times, game process names in HWiNFO''s PresentMon readings.')
         $l.Add('  Left out: the PC, user and domain names, event messages and data, notes and annotation text, benchmark names,')
-        $l.Add('  GPU UUIDs and serial numbers, drive serial numbers (also inside HWiNFO drive names). The finished file was')
+        $l.Add('  2.0 network adapter names (the adapters are numbered), GPU UUIDs and serial numbers, drive serial numbers')
+        $l.Add('  (also inside HWiNFO drive names). The finished file was')
         $l.Add('  checked for this PC''s names, accounts, addresses and serial numbers and the install''s credentials before it')
         $l.Add('  was saved. The report''s times are this PC''s local time.')
     } else {
@@ -485,6 +491,8 @@ function New-DiagnosticsReadme {
     $l.Add('  metrics\<name>.csv      One file per measurement, columns as in manifest.json: time (UTC), then tags, then fields.')
     $l.Add('                          hwinfo: one row per HWiNFO reading; the value is in the column of its kind')
     $l.Add('                          (temp, power, volt, current, clock, usage, fan, other).')
+    $l.Add('                          wtf_sensor: one row per sensor reading (2.0): value, with component, sensor, reading,')
+    $l.Add('                          unit and the tags that tell instances apart. wtf_collector_health: each gather of the collector.')
     $l.Add('                          A text value that starts with = + - or @ and is not a number has a leading apostrophe,')
     $l.Add('                          so a spreadsheet does not run it as a formula.')
     $l.Add('  manifest.json           Per measurement: status, resolution, rows, first and last time, limits reached; the')

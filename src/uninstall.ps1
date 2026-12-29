@@ -285,19 +285,26 @@ try {
         $stackTasks = @(if (Get-Component 'localStack') { (Get-Component 'localStack').Tasks })
         foreach ($s in @($m.services)) { Remove-OwnedService $s.name $s.binary }
         foreach ($t in @($m.scheduledTasks) | Where-Object { $_ -and $_ -notin $stackTasks }) { Remove-OwnedTask $t @($installRoot) }
-        if ($m.paths.trayDir -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { Stop-TrayProcess -TrayDir $m.paths.trayDir }
+        # The app (2.0), where install.ps1 puts it. Its programs are ended first, a setup window too: Windows does not delete a program in use.
+        $appDir = (Get-CollectorFolderPath -InstallDir $installRoot -Kind app).Directory
+        $hasApp = [bool]($m.paths.PSObject.Properties['appDir'] -and "$($m.paths.appDir)" -ieq $appDir)
+        if (($m.paths.trayDir -or $hasApp) -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { $null = Stop-TrayProcess -TrayDir "$($m.paths.trayDir)" -AppDir $(if ($hasApp) { $appDir, (Join-Path $installRoot 'setup\app') }) -SetupToo }
         Remove-OptionalPart $installRoot $dataRoot
         if (-not $KeepFiles) {
             Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files' -Kind InstallDir
             Remove-Folder $m.paths.trayDir @($installRoot) 'tray program files'
+            if ($hasApp) {
+                Remove-Folder $appDir @($installRoot) 'app (tray and setup window)'
+                Remove-Folder "$appDir.previous" @($installRoot) 'app folder kept by an unfinished install'
+            }
             # The installer copy the tray runs (Settings); get.ps1 -Uninstall deletes it itself when this runs from it.
             $setupDir = Join-Path $installRoot 'setup'
             if ([IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -ne $setupDir) { Remove-Folder $setupDir @($installRoot) 'installer copy for the tray' }
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
             }
-            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^collector\.staging-[0-9a-f]{32}$' })) {
-                Remove-Folder $l.FullName @($installRoot) 'collector staging folder left by an unfinished install'
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(collector|app)\.staging-[0-9a-f]{32}$' })) {
+                Remove-Folder $l.FullName @($installRoot) 'staging folder left by an unfinished install'
             }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             Remove-Folder (Join-Path $dataRoot 'output') @($dataRoot) 'generated dashboards and config'      # an install from a Windows Installer package

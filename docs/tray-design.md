@@ -624,6 +624,9 @@ Follow-up review findings from published documentation, not runtime validation:
   `internal_agent` sums all outputs, so it cannot tell InfluxDB from the status file. The status
   output therefore keeps `fieldinclude`/`taginclude` allow-lists at output level, and health uses
   `internal_write` per output (`output=influxdb...`) and `internal_gather` per input alias.
+- 2.0 (2026-12-28): with the 2.0 collector the output also passes `wtf_collector_health` (tag `source`; fields `readings`,
+  `written`, `errors`, `poll_ms`, `state`). The same kind of test proves that its other tags and fields, and `wtf_sensor`,
+  stay out; without the collector the lists are the 1.x ones.
 - A test runs the real Telegraf binary with sentinel host, database, credentials and global tag,
   an unreachable InfluxDB output and a 2 KB rotation size: every file, including the rotated one,
   holds only the allowed measurements, tag keys and numeric fields, no sentinel, and the InfluxDB

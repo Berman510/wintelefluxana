@@ -1,12 +1,18 @@
-Third-party software in the wintelefluxana collector (Wtf.Collector)
-====================================================================
+Third-party software in wintelefluxana
+======================================
 
-wintelefluxana is MIT-licensed (https://github.com/Berman510/wintelefluxana). Its collector contains
-the third-party components below, unmodified, as published on NuGet by their authors. In a
-single-file build they are inside Wtf.Collector.exe; a digital signature on that file is by
-wintelefluxana's publisher and does not mean that the authors below made or endorse the build.
-Your rights to each component's source code come from its own license and are not limited by
-wintelefluxana's.
+wintelefluxana is MIT-licensed (https://github.com/Berman510/wintelefluxana, the LICENSE file). This file covers the
+whole release: the setup files, the Windows Installer package, the app (wintelefluxana.exe) and the collector
+(Wtf.Collector.exe). It names the third-party software each contains or downloads, its license and where its source is.
+Your rights to each component's source code come from its own license and are not limited by wintelefluxana's.
+
+
+1. Inside the collector (Wtf.Collector)
+---------------------------------------
+
+Unmodified, as published on NuGet by their authors. In a single-file build they are inside Wtf.Collector.exe; a digital
+signature on that file is by wintelefluxana's publisher and does not mean that the authors below made or endorse the
+build.
 
 LibreHardwareMonitorLib 0.9.6
   License: Mozilla Public License 2.0 (licenses/MPL-2.0.txt)
@@ -36,10 +42,61 @@ HidSharp 2.6.4
   License: Apache License 2.0 (licenses/HidSharp-LICENSE.txt)
   Copyright 2010-2025 James F. Bellinger, https://software.seekye.com/hidsharp
 
-.NET runtime and libraries (System.*, Microsoft.*)
+
+2. Inside the app and the collector
+-----------------------------------
+
+The dotnet-*.txt files are in the licenses folder of the app and of the collector.
+
+.NET runtime, libraries and Windows Forms (System.*, Microsoft.*)
   License: MIT (licenses/dotnet-LICENSE.txt), Copyright (c) .NET Foundation and Contributors
   Its own third-party notices: licenses/dotnet-THIRD-PARTY-NOTICES.txt
   Source:  https://github.com/dotnet/dotnet
+
+
+3. Inside the Windows Installer package
+---------------------------------------
+
+WiX Toolset 7.0.1 (its dialogs and its WixQuietExec custom action)
+  License: Microsoft Reciprocal License (source); Open Source Maintenance Fee EULA (binaries)
+  Source:  https://github.com/wixtoolset/wix/tree/642f1a0f7c857ffa4fc9fa3f9d1433aab895dd29
+
+
+4. Downloaded by the installer
+------------------------------
+
+Not part of this release. Setup downloads them from their publishers, only when the chosen options need them, and checks
+each against a fixed SHA-256. The versions are in dependencies.json. Each download brings its own license.
+
+Telegraf
+  License: MIT
+  Source:  https://github.com/influxdata/telegraf
+
+hwinfo-telegraf-plugin
+  License: MIT
+  Source:  https://github.com/zachstence/hwinfo-telegraf-plugin
+
+PresentMon (only with frame capture)
+  License: MIT
+  Source:  https://github.com/GameTechDev/PresentMon
+
+InfluxDB (only when installed on this PC)
+  License: MIT
+  Source:  https://github.com/influxdata/influxdb
+
+Grafana (only when installed on this PC)
+  License: AGPL-3.0
+  Source:  https://github.com/grafana/grafana
+
+
+5. Separate programs, never included or downloaded
+--------------------------------------------------
+
+HWiNFO (https://www.hwinfo.com) and the PawnIO driver (https://pawnio.eu) are installed by you, under their own terms.
+
+
+License texts not in the licenses folder
+----------------------------------------
 
 --------------------------------------------------------------------
 MIT license (CrystalDiskInfo code in DiskInfoToolkit)

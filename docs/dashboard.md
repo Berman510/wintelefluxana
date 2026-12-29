@@ -308,7 +308,8 @@ On PCs with several GPUs, pick the GPU in the **GPU** dropdown.
 readings it needs. One shared dashboard for several PCs (as before 1.9.0) needs all their profiles:
 
 ```powershell
-# profiles for every PC that has sent data in the last 30 minutes, straight from InfluxDB
+# profiles for every 1.x PC that has sent data in the last 30 minutes, straight from InfluxDB
+# (a 2.0 PC makes its own profile and dashboard: it is named and skipped here)
 .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -AllHosts -OutDir .\output\profiles
 .\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
 ```

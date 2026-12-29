@@ -190,10 +190,10 @@ Describe 'Every workflow' {
     }
 }
 
-Describe 'Third-party notices of the collector' {
+Describe 'Third-party notices of the release (src/THIRD-PARTY-NOTICES.txt)' {
     It 'name every third-party package of the lock file at its version, and the license texts they point to are there' {
         $dir = Join-Path $script:Repo 'src\app\Wtf.Collector'
-        $notices = [IO.File]::ReadAllText((Join-Path $dir 'THIRD-PARTY-NOTICES.txt'))
+        $notices = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\THIRD-PARTY-NOTICES.txt'))
         $lock = [IO.File]::ReadAllText((Join-Path $dir 'packages.lock.json')) | ConvertFrom-Json
         $packages = @(@($lock.dependencies.PSObject.Properties)[0].Value.PSObject.Properties | Where-Object { $_.Value.type -ne 'Project' -and $_.Name -notmatch '^(System\.|runtime\.|Microsoft\.)' })
         $packages.Count | Should -BeGreaterThan 4
@@ -204,7 +204,24 @@ Describe 'Third-party notices of the collector' {
         [IO.File]::ReadAllText((Join-Path $dir 'Wtf.Collector.csproj')) | Should -Match 'Include="Mono\.Posix\.NETStandard" Version="1\.0\.0" ExcludeAssets="all"'
         foreach ($m in [regex]::Matches($notices, 'licenses/([A-Za-z0-9.-]+\.txt)')) {
             if ($m.Groups[1].Value -like 'dotnet-*') { continue }       # copied from the .NET runtime pack at build time
-            Join-Path $dir "licenses\$($m.Groups[1].Value)" | Should -Exist
+            Join-Path $script:Repo "src\licenses\$($m.Groups[1].Value)" | Should -Exist
+        }
+    }
+    It 'name every download of the installer with its license and source, and the WiX version of the MSI' {
+        $notices = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\THIRD-PARTY-NOTICES.txt')).Replace("`r`n", "`n")
+        $deps = ([IO.File]::ReadAllText((Join-Path $script:Repo 'src\dependencies.json')) | ConvertFrom-Json).dependencies
+        $installed = @($deps.PSObject.Properties | Where-Object { @($_.Value.usedBy | Where-Object { $_ -notlike 'tests/*' }).Count })
+        $installed.Count | Should -BeGreaterThan 4
+        foreach ($d in $installed) {
+            $notices | Should -Match "(?mi)^$([regex]::Escape($d.Name))( \(.*\))?\n  License: $([regex]::Escape($d.Value.license))\n  Source:  $([regex]::Escape($d.Value.homepage))$"
+        }
+        $lock = [IO.File]::ReadAllText((Join-Path $script:Repo 'msi\packages.lock.json')) | ConvertFrom-Json
+        foreach ($p in @(@($lock.dependencies.PSObject.Properties)[0].Value.PSObject.Properties)) { $notices | Should -Match "(?m)^WiX Toolset $([regex]::Escape($p.Value.resolved)) " }
+    }
+    It 'are one file for the app, the collector and the setup files' {
+        @(Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Filter 'THIRD-PARTY-NOTICES*' -File | Where-Object FullName -NotMatch '\\(bin|obj)\\').Count | Should -Be 1
+        foreach ($p in 'Wtf.App', 'Wtf.Collector') {
+            [IO.File]::ReadAllText((Join-Path $script:Repo "src\app\$p\$p.csproj")) | Should -Match '<Import Project="\.\.\\ThirdPartyNotices\.targets" />'
         }
     }
 }
@@ -314,5 +331,38 @@ Describe 'The collector manifest is written over the files as they are' {
         Test-CollectorPackage -Path $d | Should -Not -BeNullOrEmpty
         Write-CollectorManifest -Package $d -Version '1.2.3' -Commit 'abc1234' -Runtime 'r' | Should -Be 2      # the old manifest does not list itself
         Test-CollectorPackage -Path $d | Should -BeNullOrEmpty
+    }
+    It 'names the app''s executable for an app package, which the installer''s check of the app accepts and the collector''s does not' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+        $d = Join-Path $TestDrive 'app'; [void][IO.Directory]::CreateDirectory("$d\licenses")
+        [IO.File]::WriteAllText("$d\wintelefluxana.exe", 'unsigned'); [IO.File]::WriteAllText("$d\licenses\a.txt", 'text')
+        Write-CollectorManifest -Package $d -Version '1.2.3' -Commit 'abc1234' -Runtime 'r' -Kind app | Should -Be 2
+        Test-CollectorPackage -Path $d -Kind app | Should -BeNullOrEmpty
+        Test-CollectorPackage -Path $d | Should -BeLike '*collector-manifest.json is missing*'
+    }
+}
+
+Describe 'What a publish must leave (tools/CollectorPackage.psm1)' {
+    BeforeEach {
+        $script:pub = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory("$script:pub\licenses")
+        foreach ($f in 'wintelefluxana.exe', 'THIRD-PARTY-NOTICES.txt', 'licenses\MPL-2.0.txt', 'licenses\dotnet-LICENSE.txt', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt') { [IO.File]::WriteAllText("$script:pub\$f", 'x') }
+    }
+    It 'accepts the executable with its licences' { Get-PublishedPackageProblem -Package $script:pub -Kind app -SingleFile | Should -BeNullOrEmpty }
+    It 'refuses a missing executable, a missing licence and a file next to a single-file executable' {
+        Get-PublishedPackageProblem -Package $script:pub -Kind collector | Should -BeLike '*no Wtf.Collector.exe*'
+        [IO.File]::WriteAllText("$script:pub\wintelefluxana.runtimeconfig.json", '{}')
+        Get-PublishedPackageProblem -Package $script:pub -Kind app -SingleFile | Should -BeLike '*left files next to the executable: wintelefluxana.runtimeconfig.json*'
+        Get-PublishedPackageProblem -Package $script:pub -Kind app | Should -BeNullOrEmpty
+        Remove-Item -LiteralPath "$script:pub\licenses\dotnet-LICENSE.txt"
+        Get-PublishedPackageProblem -Package $script:pub -Kind app | Should -BeLike '*no licenses\dotnet-LICENSE.txt*'
+    }
+    It 'the app, whose setup runs as administrator, takes no .NET startup hook from the environment' {
+        # Its effect is checked on the built program (Invoke-AppSmokeTest, in every Build-App.ps1 run of CI).
+        [IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.App\Wtf.App.csproj')) | Should -Match '<StartupHookSupport>false</StartupHookSupport>'
+        (Get-Command Invoke-AppSmokeTest).Definition | Should -Match 'DOTNET_STARTUP_HOOKS'
+    }
+    It 'the options of a single file keep the libraries unmodified and nothing is unpacked' {
+        $o = @(Get-SingleFileOption)
+        foreach ($x in 'IncludeNativeLibrariesForSelfExtract', 'IncludeAllContentForSelfExtract', 'EnableCompressionInSingleFile', 'PublishTrimmed', 'PublishReadyToRun') { $o | Should -Contain "-p:$x=false" }
     }
 }

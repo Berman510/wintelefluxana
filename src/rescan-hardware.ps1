@@ -103,6 +103,9 @@ try {
 
     # The install's copy (an upgrade or -Repair without a new scan uses it) follows the new scan.
     if ($installed -and (Test-Path -LiteralPath $dataDir)) { Copy-Item -LiteralPath $profileFile $installed -Force }
+    if ($sensorSource -and $manifest.paths -and $manifest.paths.PSObject.Properties['trayDir'] -and $manifest.paths.trayDir) {
+        try { Update-TrayMissingReading -TrayDir "$($manifest.paths.trayDir)" -SensorProfile $new } catch { Write-Warning "The tray's list of missing readings was not updated: $($_.Exception.Message)" }
+    }
 
     Step 'Building the dashboards'
     $perPc = -not $local
