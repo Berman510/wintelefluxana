@@ -324,6 +324,17 @@ Describe 'New-SensorDashboard: other hardware' {
         $fan = @(Get-Panel $d | Where-Object id -eq 367)[0]
         $fan.targets[0].query | Should -Match 'GROUP BY [^)]*\([^)]*\)[^)]*"reading"'
     }
+    It 'names the series of the last row as the source does, or in plain words, not by the internal reading name' {
+        $path = New-Profile (@(Get-BasicReading) + @(
+            New-SensorReading cpu cpu0 cpu_iod_average_temperature celsius @{} 'CPU [#0]: Test' 'CPU IOD (average)'
+            New-SensorReading cpu cpu0 cpu_vdd_misc_vrm_temperature celsius @{} 'CPU [#0]: Test' 'CPU VDD_MISC VRM'
+            0..1 | ForEach-Object { New-SensorReading cpu cpu0 cpu_core_vid volt @{ coreIndex = "$_" } 'CPU [#0]: Test' "Core $_ VID" }))
+        $d = Get-Dashboard $path
+        $names = { param($title) $p = @(Get-Panel $d | Where-Object title -eq $title)[0]; @($p.fieldConfig.overrides | ForEach-Object { $_.properties | Where-Object id -eq 'displayName' | ForEach-Object { $_.value } }) }
+        & $names 'CPU: temperatures' | Should -Contain 'CPU IOD (average)'
+        & $names 'CPU: temperatures' | Should -Contain 'CPU VDD_MISC VRM'
+        & $names 'CPU: voltages' | Should -Be @('CPU core VID core 0', 'CPU core VID core 1') -Because 'every core has its own name for it at the source'
+    }
     It 'draws a state until the next reading, not only at the moment of each, and leaves real gaps empty' {
         $d = Get-Dashboard (New-Profile @(Get-HwinfoSensorReading) $true)
         $states = @(Get-Panel $d | Where-Object type -eq 'state-timeline'); $states.Count | Should -BeGreaterThan 2

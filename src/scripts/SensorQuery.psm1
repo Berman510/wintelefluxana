@@ -41,6 +41,12 @@ function ConvertTo-PanelText([string]$s) {
     <# A device's own name for a title or legend. Grafana fills in $x, ${x} and [[x]] there, so those lose their meaning ($ becomes a full-width $). #>
     $s.Replace('$', [string][char]0xFF04).Replace('[[', '[ [')
 }
+function ConvertTo-ReadingText([string]$Reading) {
+    <# A 2.0 reading's name in plain words, where the source has no single name for it: cpu_core_power is "CPU core power". #>
+    $words = @($Reading -split '_' | Where-Object { $_ } | ForEach-Object { if ($_ -cin 'cpu', 'gpu', 'vid', 'soc', 'vrm', 'iod', 'ccd', 'pcie', 'fps', 'vram', 'dram', 'dimm', 'd3d', 'io', 'tdc', 'edc', 'ppt', 'nic') { $_.ToUpperInvariant() } else { $_ } })
+    $text = $words -join ' '
+    if ($text) { $text.Substring(0, 1).ToUpperInvariant() + $text.Substring(1) }
+}
 function Get-SensorDisplayName([string]$Name) {
     <# A source's name of a device as people know it: without HWiNFO's prefix and a drive's serial number. #>
     $text = $Name -creplace '^(S\.M\.A\.R\.T\.|Drive|Network): ', ''
@@ -158,7 +164,7 @@ function Get-SeriesName($Set, [string]$Alias) {
                 { $_ -cin 'rail', 'probe', 'header' } { ConvertTo-PanelText $i.ReadingName; break }
                 'reading' {
                     $names = @(Get-OrdinalUnique @($Set.Items | Where-Object { $_.Reading -ceq $i.Reading } | ForEach-Object { $_.ReadingName }))
-                    if ($names.Count -eq 1 -and $names[0]) { ConvertTo-PanelText $names[0] } else { $i.Reading }
+                    if ($names.Count -eq 1 -and $names[0]) { ConvertTo-PanelText $names[0] } else { ConvertTo-ReadingText $i.Reading }
                     break
                 }
                 { $_ -cin 'driveId', 'sensor' } { Get-SensorDisplayName $i.SensorName; break }

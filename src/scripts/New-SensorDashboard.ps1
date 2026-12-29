@@ -470,8 +470,8 @@ foreach ($component in $ReadingComponents) {
         if (-not $sets.Count) { continue }
         $what, $gUnit, $agg = $KINDS[$unit]
         $several = @($sets | ForEach-Object { $_.Items.Sensor } | Select-Object -Unique).Count -gt 1 -and $component -cne 'gpu'
-        TS $nextId "$($PARTS[$component]): $what" "Readings without a panel of their own ($agg per interval), by the names they have in the database (measurement wtf_sensor, component $component, unit $unit). They are drawn as the sensor source reports them: whether a value is good or bad depends on the reading, and some are fixed limits or ratings." @(
-            foreach ($set in $sets) { SQ $agg $set $(if ($several) { '$tag_sensor $tag_reading' }) }) $gUnit
+        $q = @(foreach ($set in $sets) { SQ $agg $set $(if ($several) { '$tag_sensor $tag_reading' }) })
+        TS $nextId "$($PARTS[$component]): $what" "Readings without a panel of their own ($agg per interval), under the source's names where it has one for them (in the database: measurement wtf_sensor, component $component, unit $unit). They are drawn as the sensor source reports them: whether a value is good or bad depends on the reading, and some are fixed limits or ratings." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q)
         $restIds += $nextId; $nextId++
     }
 }
