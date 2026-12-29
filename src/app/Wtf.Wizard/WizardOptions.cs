@@ -68,11 +68,13 @@ internal static class Elevation
         return info;
     }
 
-    /// <summary>True when the elevated wizard was started; false when the person said no.</summary>
-    public static bool Restart(string setupFolder, SetupAction action)
+    /// <summary>Null when the elevated wizard was started; else why not: empty when the person said no, or Windows' own reason.</summary>
+    public static string? Restart(string setupFolder, SetupAction action) => Start(StartInfo(Environment.ProcessPath!, setupFolder, action));
+
+    internal static string? Start(ProcessStartInfo info)
     {
         const int cancelledByUser = 1223;
-        try { using var p = Process.Start(StartInfo(Environment.ProcessPath!, setupFolder, action)); return true; }
-        catch (Win32Exception e) when (e.NativeErrorCode == cancelledByUser) { return false; }
+        try { using var p = Process.Start(info); return null; }
+        catch (Win32Exception e) { return e.NativeErrorCode == cancelledByUser ? "" : e.Message; }
     }
 }

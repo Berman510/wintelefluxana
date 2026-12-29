@@ -79,11 +79,13 @@ internal sealed class PowerShellEngine(string setupFolder) : ISetupEngine
             result = end;      // always the last line
         }
         await exited;
-        if (cancel.IsCancellationRequested) return SetupResult.Failed(SetupResult.StoppedByUser, "Setup was stopped before it was done.");
+        if (result is null && cancel.IsCancellationRequested) return SetupResult.Failed(SetupResult.StoppedByUser, "Setup was stopped before it was done.");
         job.Release();      // what the installer started for good (HWiNFO) stays
         await Task.WhenAny(errors, Task.Delay(PipeGrace, CancellationToken.None));
-        if (errors.IsCompletedSuccessfully) foreach (var line in await errors) log(new LogLine(LogLevel.Warn, line));
-        return result ?? SetupResult.Failed(SetupResult.NoResult, $"The installer ended without a result (exit code {process.ExitCode}).");
+        var said = errors.IsCompletedSuccessfully ? await errors : [];
+        foreach (var line in said) log(new LogLine(LogLevel.Warn, line));
+        // Not every caller shows the log: the reason goes with the failure.
+        return result ?? SetupResult.Failed(SetupResult.NoResult, $"The installer ended without a result (exit code {process.ExitCode}).{string.Concat(said.Take(3).Select(l => "\n" + l.Trim()))}");
     }
 
     private static async Task<List<string>> ReadErrorsAsync(StreamReader reader)

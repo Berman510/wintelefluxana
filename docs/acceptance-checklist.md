@@ -63,6 +63,7 @@ Restore `clean`. In an elevated PowerShell:
 | Do | Expect |
 |---|---|
 | Start it without administrator rights; keep the first choice; press Next. | Windows asks for administrator rights before any password is asked. Saying no leaves you on the first page with an explanation. |
+| With HWiNFO running, press **Only show what would be done** on the summary, before anything is installed. | A list of steps, and no error about InfluxDB; `Get-Service wintelefluxana-telegraf` finds nothing. |
 | Let it install HWiNFO. | HWiNFO's own installer opens; the wizard says that it can be behind its window. |
 | Close the window while it installs; choose **Keep going**. | It asks first, and the install goes on. |
 | Do the whole install with the keyboard, then once with Narrator, a contrast theme, and 200% scaling. | Every question can be read, reached and answered; nothing is cut off. |

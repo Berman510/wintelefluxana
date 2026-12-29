@@ -30,13 +30,15 @@ public sealed class WizardFormTests
     {
         public List<string> Asked { get; } = [];
         public bool Yes { get; set; }
-        public bool Elevates { get; set; }
+        public Action? WhileAsking { get; set; }
+        /// <summary>Null: Windows starts the elevated wizard; else why it does not.</summary>
+        public string? Refuses { get; set; } = "";
         public SetupAction? Restarted { get; private set; }
         public bool Blocked { get; private set; }
         public string Copied { get; private set; } = "";
 
-        public override bool RestartElevated(string setupFolder, SetupAction action) { Restarted = action; return Elevates; }
-        public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) { Asked.Add(heading); return Yes; }
+        public override string? RestartElevated(string setupFolder, SetupAction action) { Restarted = action; return Refuses; }
+        public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) { Asked.Add(heading); WhileAsking?.Invoke(); return Yes; }
         public override void Open(string target) { }
         public override bool Copy(string text) { Copied = text; return true; }
         public override void BlockShutdown(IntPtr window, bool on) => Blocked = on;
@@ -108,7 +110,49 @@ public sealed class WizardFormTests
         Assert.Equal(WizardPage.Action, f.CurrentPage);
         Assert.Contains("administrator rights", f.CurrentLayout!.ProblemText);
         Assert.Empty(_engine.Requests);
+        _shell.Refuses = "This program is blocked by group policy.";
+        await f.NextAsync();
+        Assert.Contains("(This program is blocked by group policy)", f.CurrentLayout!.ProblemText);
+        _shell.Refuses = null;
+        await f.NextAsync();
+        Assert.True(f.IsDisposed);
     });
+
+    [Fact]
+    public void What_setup_was_started_for_survives_getting_administrator_rights() => Run(Snapshots.Sample(elevated: false, locked: true), SetupAction.Change, async f =>
+    {
+        Assert.Equal(SetupAction.Manage, f.Model!.Action);
+        await f.NextAsync();
+        Assert.Equal(SetupAction.Change, _shell.Restarted);
+        f.Model.Action = SetupAction.Generate;
+        await f.NextAsync();
+        Assert.Equal(WizardPage.Influx, f.CurrentPage);
+    });
+
+    [Fact]
+    public void A_preview_that_cannot_be_shown_is_not_offered()
+    {
+        static bool Offers(WizardForm f) { f.ShowPage(WizardPage.Summary); return All(f).OfType<Button>().Any(b => b.Text.Contains("&show")); }
+        Run(Snapshots.Sample(), SetupAction.Local, f => { Assert.True(Offers(f)); return Task.CompletedTask; });
+        Run(Snapshots.Sample(hwinfo: "missing"), SetupAction.Local, f => { Assert.False(Offers(f)); return Task.CompletedTask; });
+        Run(Snapshots.Sample(), SetupAction.Generate, f => { Assert.False(Offers(f)); return Task.CompletedTask; });
+    }
+
+    [Fact]
+    public void Closing_hwinfo_leads_to_letting_setup_change_and_start_it()
+    {
+        _engine.Answers["state"] = () => new SetupResult(true, 0, "", System.Text.Json.JsonSerializer.SerializeToElement(new { hwinfo = new { state = "not-running", message = "m", canStart = true } }));
+        Run(Snapshots.Sample(hwinfo: "shm-disabled"), SetupAction.Local, async f =>
+        {
+            f.ShowPage(WizardPage.Hwinfo);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Hwinfo, HwinfoChoice.Configure), (f.CurrentPage, f.Model!.HwinfoChoice));
+            Assert.Null(f.CurrentLayout!.ProblemText);
+            f.Model.HwinfoChoice = HwinfoChoice.Myself;
+            await f.NextAsync();
+            Assert.NotNull(f.CurrentLayout!.ProblemText);
+        });
+    }
 
     [Fact]
     public void A_wrong_answer_is_said_and_gets_the_keyboard() => Run(Snapshots.Sample(), SetupAction.Local, async f =>
@@ -212,6 +256,27 @@ public sealed class WizardFormTests
         Assert.False(_shell.Blocked);
     });
 
+    /// <summary>Task Manager and other programs close a window with this message, which Windows Forms tells apart from its own X.</summary>
+    [Fact]
+    public void Another_program_closing_the_window_asks_too_and_only_once() => Run(Snapshots.Sample(), SetupAction.Local, async f =>
+    {
+        const int wmClose = 0x10;
+        _engine.Hang = true;
+        var run = f.ApplyAsync(planOnly: false);
+        _shell.WhileAsking = () => SendMessage(f.Handle, wmClose, 0, 0);
+        SendMessage(f.Handle, wmClose, 0, 0);
+        Assert.Single(_shell.Asked);
+        Assert.False(run.IsCompleted);
+        _shell.Yes = true;
+        SendMessage(f.Handle, wmClose, 0, 0);
+        await run;
+        Assert.Equal(2, _shell.Asked.Count);
+        Assert.True(f.ShowsResult);
+    });
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint wide, nint low);
+
     [Fact]
     public void Stopping_a_preview_goes_back_without_a_question() => Run(Snapshots.Sample(), SetupAction.Local, async f =>
     {
@@ -284,7 +349,7 @@ public sealed class WizardFormTests
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
             var names = Directory.GetFiles(folder, "*.png").Select(Path.GetFileNameWithoutExtension).ToArray();
-            Assert.Equal(49, names.Length);
+            Assert.Equal(50, names.Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

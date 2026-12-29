@@ -50,6 +50,8 @@ public class SetupModelTests
         Assert.Equal([SetupAction.Manage, SetupAction.Generate], m.Actions);
         Assert.True(m.NeedsElevation);
         Assert.Throws<InvalidOperationException>(() => m.Build(false));
+        // The elevated wizard, which can read it, starts where one that needed no rights would have.
+        Assert.Equal(SetupAction.Upgrade, Model(SetupAction.Manage, state: Snapshots.Sample(installed: "remote")).Action);
     }
 
     [Theory]
@@ -293,10 +295,65 @@ public class SetupModelTests
     {
         var state = Snapshots.Sample(collector: "signed");
         Assert.Equal(true, Model(state: state, answers: m => m.Source = "lhm").Build(false).Parameters["InstallPawnIO"]);
-        Assert.False(Model(state: state, answers: m => { m.Source = "lhm"; m.InstallPawnIO = false; }).Build(false).Parameters.ContainsKey("InstallPawnIO"));
+        // The no is sent, so that the installer can record it and later upgrades do not ask again.
+        Assert.Equal(false, Model(state: state, answers: m => { m.Source = "lhm"; m.InstallPawnIO = false; }).Build(false).Parameters["InstallPawnIO"]);
         Assert.False(Model(state: state).Build(false).Parameters.ContainsKey("InstallPawnIO"));
         Assert.False(Model(state: Snapshots.Sample(collector: "signed", change: d => d["settings"] = new JsonObject { ["pawnIODeclined"] = true })).InstallPawnIO);
     }
+
+    [Theory]
+    [InlineData("Upgrade", true, false)]
+    [InlineData("Repair", true, false)]
+    [InlineData("Change", true, true)]
+    [InlineData("Upgrade", false, true)]
+    public void A_recorded_no_to_pawnio_is_not_asked_again_by_an_upgrade(string action, bool declined, bool asked)
+    {
+        var state = Snapshots.Sample(installed: "local", source: "lhm", collector: "signed", change: d => d["settings"]!["pawnIODeclined"] = declined);
+        var m = Model(Enum.Parse<SetupAction>(action), state: state);
+        Assert.Equal(asked, m.Pages().Contains(WizardPage.Driver));
+        Assert.Equal(asked, m.Build(false).Parameters.ContainsKey("InstallPawnIO"));
+    }
+
+    [Fact]
+    public void Without_winget_nobody_said_no_to_pawnio()
+    {
+        var state = Snapshots.Sample(collector: "signed", change: d => d["pawnio"]!["winget"] = false);
+        Assert.False(Model(state: state, answers: m => m.Source = "lhm").Build(false).Parameters.ContainsKey("InstallPawnIO"));
+    }
+
+    private static JsonElement Hwinfo(string found) => JsonSerializer.SerializeToElement(new { hwinfo = new { state = found, message = "m", winget = true, canStart = true } });
+
+    [Fact]
+    public void A_path_that_led_nowhere_is_not_sent_after_another_choice()
+    {
+        var m = Model(state: Snapshots.Sample(hwinfo: "missing"), answers: x => { x.HwinfoChoice = HwinfoChoice.Portable; x.HwinfoPath = @"C:\wrong"; });
+        Assert.Equal(@"C:\wrong", m.StateRequest().Parameters["HWiNFOPath"]);
+        m.UpdateHwinfo(Hwinfo("missing"));
+        m.HwinfoChoice = HwinfoChoice.Install;
+        Assert.False(m.Build(false).Parameters.ContainsKey("HWiNFOPath"));
+        m.HwinfoChoice = HwinfoChoice.Myself;
+        Assert.Empty(m.StateRequest().Parameters);
+        m.UpdateHwinfo(Hwinfo("healthy"));
+        Assert.False(m.Build(false).Parameters.ContainsKey("HWiNFOPath"));
+    }
+
+    [Fact]
+    public void The_path_a_portable_copy_was_found_with_goes_to_the_installer()
+    {
+        var m = Model(state: Snapshots.Sample(hwinfo: "missing"), answers: x => { x.HwinfoChoice = HwinfoChoice.Portable; x.HwinfoPath = @" C:\hw "; });
+        m.UpdateHwinfo(Hwinfo("not-running"));
+        Assert.Equal(HwinfoChoice.Configure, m.HwinfoChoice);
+        Assert.Equal(@"C:\hw", m.StateRequest().Parameters["HWiNFOPath"]);
+        var p = m.Build(false).Parameters;
+        Assert.Equal((@"C:\hw", (object)true), (p["HWiNFOPath"], p["ConfigureHWiNFO"]));
+    }
+
+    [Theory]
+    [InlineData("Local", "healthy", true)]
+    [InlineData("Local", "missing", false)]
+    [InlineData("Generate", "healthy", false)]
+    public void A_preview_is_offered_only_where_it_changes_nothing_and_can_work(string action, string hwinfo, bool offered) =>
+        Assert.Equal(offered, Model(Enum.Parse<SetupAction>(action), state: Snapshots.Sample(hwinfo: hwinfo)).CanPreview);
 
     [Theory]
     [InlineData("missing", "Install", "ConfigureHWiNFO InstallHWiNFO")]
@@ -343,13 +400,14 @@ public class SetupModelTests
         var script = File.ReadAllText(Path.Combine(Repository.Root, "src", "scripts", "Invoke-Setup.ps1"));
         SetupModel[] all =
         [
-            Model(state: Snapshots.Sample(collector: "untrusted", hwinfo: "missing", legacy: true), answers: m => { m.TrustCollector = true; m.HwinfoPath = @"C:\hw"; m.HwinfoChoice = HwinfoChoice.Install; m.GrafanaAnonymous = false; m.AdminPassword = "x"; }),
+            Model(state: Snapshots.Sample(collector: "untrusted", hwinfo: "missing", legacy: true), answers: m => { m.TrustCollector = true; m.HwinfoChoice = HwinfoChoice.Install; m.GrafanaAnonymous = false; m.AdminPassword = "x"; }),
             Model(state: Snapshots.Sample(collector: "signed", legacy: true), answers: m => { m.Source = "lhm"; m.MigrateLegacy = false; }),
             Model(SetupAction.Remote, m => { m.InfluxMajor = 2; m.Token = "t"; m.SendDashboard = true; m.GrafanaToken = "t"; }, Snapshots.Sample(installed: "local")),
             Model(SetupAction.Remote, m => { m.InfluxMajor = 1; m.SendDashboard = true; m.GrafanaUsesToken = false; m.DashboardLink = "https://x"; }),
             Model(SetupAction.Change, state: Snapshots.Sample(installed: "remote")),
             Model(SetupAction.Repair, state: Snapshots.Sample(installed: "remote")),
-            Model(SetupAction.Generate),
+            Model(SetupAction.Generate, m => { m.HwinfoChoice = HwinfoChoice.Portable; m.HwinfoPath = @"C:\hw"; }, Snapshots.Sample(hwinfo: "missing")),
+            Model(state: Snapshots.Sample(hwinfo: "missing"), answers: m => { m.HwinfoChoice = HwinfoChoice.Portable; m.HwinfoPath = @"C:\hw"; }),
         ];
         var requests = all.Select(m => m.Build(false)).ToArray();
         foreach (var name in requests.SelectMany(r => r.Parameters.Keys.Concat(r.Secrets.Keys)).Distinct())

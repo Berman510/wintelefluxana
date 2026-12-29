@@ -213,6 +213,7 @@ internal sealed partial class WizardForm
     {
         p.Rows(m.Summary());
         p.Say(m.Action == SetupAction.Generate ? "Nothing is written before you press the button below." : "Nothing on this PC is changed before you press the button below.", below: 8);
-        p.Button("Only &show what would be done", async () => await ApplyAsync(planOnly: true));
+        if (m.CanPreview) p.Button("Only &show what would be done", async () => await ApplyAsync(planOnly: true));
+        else if (m.Installs) p.Hint("What would be done can only be shown in advance while HWiNFO is running: setup plans from its readings.");
     }
 }

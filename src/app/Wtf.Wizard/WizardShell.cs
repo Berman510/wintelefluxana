@@ -7,8 +7,8 @@ namespace Wtf.Wizard;
 /// <summary>What the wizard asks of Windows besides its own window. Tests replace it.</summary>
 internal class WizardShell
 {
-    /// <summary>Starts the wizard again with administrator rights; false when the person said no.</summary>
-    public virtual bool RestartElevated(string setupFolder, SetupAction action) => Elevation.Restart(setupFolder, action);
+    /// <summary>Starts the wizard again with administrator rights. Null when it runs; else why not (empty: the person said no).</summary>
+    public virtual string? RestartElevated(string setupFolder, SetupAction action) => Elevation.Restart(setupFolder, action);
 
     /// <summary>A question whose safe answer (<paramref name="no"/>) is preselected, and is also what Esc means.</summary>
     public virtual bool Confirm(IWin32Window owner, string heading, string text, string yes, string no)

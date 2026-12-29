@@ -28,6 +28,7 @@ internal sealed partial class WizardForm : Form
     private RunView? _run;
     private CancellationTokenSource? _work;
     private bool _installing;
+    private bool _asking;
     private readonly int _builtFor;
 
     public WizardForm(ISetupEngine engine, string setupFolder, SetupAction? start = null, WizardShell? shell = null)
@@ -217,8 +218,10 @@ internal sealed partial class WizardForm : Form
         {
             case WizardPage.Action when m.NeedsElevation:
                 // Before any password is typed: the wizard that takes over asks for them itself.
-                if (_shell.RestartElevated(_setupFolder, m.Action)) Close();
-                else _layout!.ShowProblem(new("Windows did not give setup administrator rights, so nothing was started. An install needs them. 'Only generate the files' does not.", nameof(m.Action)));
+                // What it was started for (the tray's Settings) is not lost when the install can only be read after this.
+                var next = m.Action == SetupAction.Manage && _start is { } wanted ? wanted : m.Action;
+                if (_shell.RestartElevated(_setupFolder, next) is not { } refused) Close();
+                else _layout!.ShowProblem(new($"Windows did not give setup administrator rights, so nothing was started{(refused.Length > 0 ? $" ({refused.TrimEnd('.')})" : "")}. An install needs them. 'Only generate the files' does not.", nameof(m.Action)));
                 return false;
 
             case WizardPage.Influx when m.InfluxMajor == 0:
@@ -244,8 +247,8 @@ internal sealed partial class WizardForm : Form
                 if (!await RefreshHwinfoAsync()) return false;
                 if (m.State.Hwinfo.Healthy) return true;
                 ShowPage(page);
-                // A portable copy that was found and only has to be started: that question comes next, not a complaint.
-                if (before == "missing" && m.State.Hwinfo.Closed) return false;
+                // Found, or closed so that setup can change its settings: what to do with it now is the next question, not a complaint.
+                if (before != m.State.Hwinfo.State && m.State.Hwinfo.Closed) return false;
                 _layout!.ShowProblem(new(m.State.Hwinfo.Missing && m.HwinfoPath.Length > 0 ? "No HWiNFO64.exe was found there." : "HWiNFO does not publish readings yet, and setup would stop without them.", nameof(m.HwinfoPath)));
                 return false;
 
@@ -265,8 +268,8 @@ internal sealed partial class WizardForm : Form
     {
         var r = await RunQuietlyAsync(_model!.StateRequest(), "Looking for HWiNFO...");
         if (r is null) return false;
-        if (!r.Ok) { _layout!.ShowProblem(new(r.Message, "")); return false; }
-        _model.State.UpdateHwinfo(r.Data);
+        if (!r.Ok) { _layout!.ShowProblem(new(r.Message, nameof(_model.HwinfoPath))); return false; }
+        _model.UpdateHwinfo(r.Data);
         return true;
     }
 
@@ -353,11 +356,13 @@ internal sealed partial class WizardForm : Form
         base.OnFormClosing(e);
         if (!_installing) { _work?.Cancel(); return; }
         e.Cancel = true;
-        // Windows shows the reason on its own screen, and the person decides there.
-        if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing) return;
+        // Windows shows the reason on its own screen, and the person decides there. And one question at a time.
+        if (e.CloseReason == CloseReason.WindowsShutDown || _asking) return;
+        _asking = true;
         var stop = _shell.Confirm(this, "Setup is still working. Stop it?",
             "Stopping ends the installer in the middle of its work, and it cannot put things back by itself then. Run setup again afterwards to complete it.",
             "Stop setup", "Keep going");
+        _asking = false;
         if (stop) _work?.Cancel();      // the page then says that it was stopped
     }
 

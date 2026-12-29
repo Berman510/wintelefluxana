@@ -95,6 +95,7 @@ public sealed class PowerShellEngineTests : IDisposable
         var r = await Engine("[Console]::Error.WriteLine('broken'); exit 9").RunAsync(new("state"), Log, CancellationToken.None);
         Assert.Equal((false, SetupResult.NoResult), (r.Ok, r.ExitCode));
         Assert.Contains("exit code 9", r.Message);
+        Assert.Contains("broken", r.Message);      // the first look at the PC shows no log
         Assert.Contains(_log, l => l.Level == LogLevel.Warn && l.Text.Contains("broken"));
     }
 
@@ -107,6 +108,18 @@ public sealed class PowerShellEngineTests : IDisposable
         var child = Child();
         for (var i = 0; i < 50 && Runs(child); i++) await Task.Delay(100);
         Assert.False(Runs(child));
+    }
+
+    [Fact]
+    public async Task Stopping_after_the_result_does_not_hide_it()
+    {
+        using var stop = new CancellationTokenSource();
+        var run = Engine("[Console]::Out.WriteLine('{\"type\":\"result\",\"ok\":true,\"exitCode\":0,\"message\":\"done\"}'); [Console]::Out.Flush(); Set-Content (Join-Path $PSScriptRoot said) x; Start-Sleep 60")
+            .RunAsync(new("install"), Log, stop.Token);
+        for (var i = 0; i < 300 && !File.Exists(Path.Combine(_root, "scripts", "said")); i++) await Task.Delay(100);
+        await Task.Delay(1000);
+        stop.Cancel();
+        Assert.True((await run.WaitAsync(TimeSpan.FromSeconds(30))).Ok);
     }
 
     [Fact]

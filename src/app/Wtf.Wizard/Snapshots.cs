@@ -74,6 +74,7 @@ internal static class Snapshots
         Shot("summary-local", fresh, SetupAction.Local, null, WizardPage.Summary);
         Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.3.4: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
         Shot("summary-upgrade", remote, SetupAction.Upgrade, null, WizardPage.Summary);
+        Shot("summary-no-preview", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Summary);
         Shot("working", fresh, SetupAction.Local, null, WizardPage.Summary, f => _ = f.ApplyAsync(planOnly: false));
         Shot("working-other-installer", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Summary, f => _ = f.ApplyAsync(planOnly: false));
         foreach (var (name, result, plan) in Results())
@@ -94,7 +95,7 @@ internal static class Snapshots
     [
         ("done", new(true, 0, "wintelefluxana is set up, and new readings arrive in InfluxDB.", JsonSerializer.SerializeToElement(new { dashboardUrl = "http://localhost:3000/" })), false),
         ("unchecked", new(true, 10, "wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.", default), false),
-        ("plan", new(true, 0, "Nothing was changed. The log lists what setup would do.", default), true),
+        ("plan", new(true, 0, "Nothing was changed. The log lists what setup would do, and names the generated files you can look at.", default), true),
         ("failed", SetupResult.Failed(4, "No new readings arrived in InfluxDB within 90 seconds. (rolled back to the previous state)"), false),
         ("stopped", SetupResult.Failed(SetupResult.StoppedByUser, "Setup was stopped before it was done."), false),
     ];
@@ -145,7 +146,7 @@ internal static class Snapshots
 
     private sealed class SampleShell : WizardShell
     {
-        public override bool RestartElevated(string setupFolder, SetupAction action) => false;
+        public override string? RestartElevated(string setupFolder, SetupAction action) => "";
         public override bool Confirm(IWin32Window owner, string heading, string text, string yes, string no) => true;
         public override void Open(string target) { }
         public override bool Copy(string text) => true;

@@ -24,6 +24,7 @@ internal sealed class SetupModel
     public static readonly string[] CaseDisplays = ["Wide", "Tall", "Small", "None"];
 
     private HwinfoChoice? _hwinfoChoice;
+    private string _hwinfoFoundWith = "";
 
     public SetupModel(SetupState state, SetupAction? start = null)
     {
@@ -33,7 +34,8 @@ internal sealed class SetupModel
 
         Actions = Offered();
         Action = start is { } s && Actions.Contains(s) ? s : Actions[0];
-        if (start is null && Actions.Contains(SetupAction.Upgrade)) Action = SetupAction.Upgrade;
+        // Also after "work with the wintelefluxana on this PC", which only got administrator rights.
+        if (start is null or SetupAction.Manage && Actions.Contains(SetupAction.Upgrade)) Action = SetupAction.Upgrade;
 
         InfluxUrl = wasRemote ? state.Setting("influxUrl") ?? "" : "";
         Database = state.Setting("database") ?? "pcmetrics";
@@ -155,10 +157,31 @@ internal sealed class SetupModel
     /// <summary>A collector that is neither a release nor signed is installed only when the person says so.</summary>
     public bool NeedsTrust => UsesPackage && State.Collector.Trust == "untrusted";
 
-    public bool OffersPawnIO => EffectiveSource == Lhm && !State.PawnIOInstalled;
+    /// <summary>Not installed yet. An upgrade or repair does not ask again after a recorded no.</summary>
+    public bool OffersPawnIO => EffectiveSource == Lhm && !State.PawnIOInstalled && !(Settled && State.SettingOn("pawnIODeclined"));
 
     /// <summary>A repair uses the installed hardware profile, so it needs no HWiNFO.</summary>
     public bool NeedsHwinfo => Action != SetupAction.Repair && EffectiveSource != Lhm;
+
+    /// <summary>
+    /// The path of a portable HWiNFO that counts: what was typed, while that is the choice, and then the one a copy was
+    /// found with. Not one that led nowhere before another choice was made: the installer would stop at it.
+    /// </summary>
+    private string UsedHwinfoPath => !State.Hwinfo.Missing ? _hwinfoFoundWith : HwinfoChoice == HwinfoChoice.Portable ? HwinfoPath.Trim() : "";
+
+    /// <summary>Takes over what a new look (<see cref="StateRequest"/>) found out about HWiNFO.</summary>
+    public void UpdateHwinfo(System.Text.Json.JsonElement data)
+    {
+        var path = UsedHwinfoPath;
+        State.UpdateHwinfo(data);
+        _hwinfoFoundWith = State.Hwinfo.Missing ? "" : path;
+    }
+
+    /// <summary>
+    /// Whether "only show what would be done" can be answered. Generating files writes them either way, and the installer
+    /// plans from the readings of a HWiNFO that runs.
+    /// </summary>
+    public bool CanPreview => Installs && (!NeedsHwinfo || State.Hwinfo.Healthy);
 
     /// <summary>The install here already holds the password or token for this server: not for another one, which must not get it unasked.</summary>
     public bool HasSavedCredential =>
@@ -281,7 +304,7 @@ internal sealed class SetupModel
     public SetupRequest StateRequest()
     {
         var r = new SetupRequest("state");
-        if (HwinfoPath.Trim().Length > 0) r.Parameters["HWiNFOPath"] = HwinfoPath.Trim();
+        if (UsedHwinfoPath.Length > 0) r.Parameters["HWiNFOPath"] = UsedHwinfoPath;
         return r;
     }
 
@@ -338,10 +361,10 @@ internal sealed class SetupModel
         if (AsksSource) p["SensorSource"] = Source;
         if (UsesPackage) p["CollectorDir"] = State.Collector.Package!;
         if (NeedsTrust && TrustCollector) p["AllowUntrustedCollector"] = true;
-        if (OffersPawnIO && InstallPawnIO) p["InstallPawnIO"] = true;
+        if (OffersPawnIO && State.Winget) p["InstallPawnIO"] = InstallPawnIO;      // a no is sent too: the installer records it
         if (NeedsHwinfo)
         {
-            if (HwinfoPath.Trim().Length > 0) p["HWiNFOPath"] = HwinfoPath.Trim();
+            if (UsedHwinfoPath.Length > 0) p["HWiNFOPath"] = UsedHwinfoPath;
             if (!State.Hwinfo.Healthy && HwinfoChoice is (HwinfoChoice.Install or HwinfoChoice.Configure))
             {
                 if (HwinfoChoice == HwinfoChoice.Install) p["InstallHWiNFO"] = true;

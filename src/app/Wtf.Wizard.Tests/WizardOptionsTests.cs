@@ -62,4 +62,13 @@ public sealed class WizardOptionsTests : IDisposable
         Assert.Equal(["setup", "--setup-dir", @"C:\a b", "--start", "remote"], i.ArgumentList);
         Assert.Equal(new WizardOptions(@"C:\a b", SetupAction.Remote), WizardOptions.Parse([.. i.ArgumentList.Skip(1)]));
     }
+
+    [Fact]
+    public void Why_windows_could_not_start_the_elevated_wizard_is_said()
+    {
+        // Not elevated here: a program that is not there fails the same way, without a prompt.
+        var i = Elevation.StartInfo(Path.Combine(_root, "gone.exe"), _root, SetupAction.Local);
+        i.Verb = "";
+        Assert.False(string.IsNullOrEmpty(Elevation.Start(i)));
+    }
 }

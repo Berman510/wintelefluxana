@@ -619,17 +619,20 @@ same suggested answers. `install.ps1` still does the work, so the result is the 
 the same rollback. The flags and the console questions stay.
 
 - **Administrator rights:** Windows asks for them after the first page, before you type a password. Only generating the
-  files does not need them.
+  files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
 - **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
   **Next**. A wrong answer is said on the page it belongs to.
 - **Sensor source:** asked when the setup folder has the 2.0 collector. HWiNFO is preselected; LibreHardwareMonitor says
-  what can be missing. With it, setup offers the PawnIO driver and explains what it is.
+  what can be missing. With it, setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair
+  does not ask again; **Change the settings of this install** does.
 - **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
   or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
   behind the wizard: answer them there.
 - **Moving from InfluxDB on this PC to a server:** an option keeps the InfluxDB and Grafana here (`-KeepLocalStack`).
   They are removed unless you untick it; their data is kept either way.
-- **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps.
+- **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps
+  and makes the files to look at. It is not there for generating files, which writes them either way, nor while HWiNFO
+  still has to be installed or started: setup plans from its readings.
 - **While it works** you see the current step and the log. Closing the window asks first. If you stop an install, its
   programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
 - **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
