@@ -173,9 +173,28 @@ function Test-CollectorScan {
     }
 }
 
+function Wait-FileFree {
+    <#
+    Waits until no other program has a file of -Folder open, at most -TimeoutSec, then throws. A program that just ran is still
+    held for a moment, by Windows or a virus scanner, and Compress-Archive of Windows PowerShell fails on such a file.
+    #>
+    param([Parameter(Mandatory)][string]$Folder, [int]$TimeoutSec = 60)
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -Recurse -File -Force) {
+        while ($true) {
+            try { [IO.File]::Open($f.FullName, 'Open', 'Read', 'None').Dispose(); break }
+            catch {
+                if ([DateTime]::UtcNow -ge $until) { throw "$($f.FullName) is still in use after $TimeoutSec s: $($_.Exception.Message)" }
+                Start-Sleep -Milliseconds 250
+            }
+        }
+    }
+}
+
 function Compress-CollectorPackage {
     <# Zips the package folder's content to -Zip, with a .sha256 next to it. Returns the ZIP's SHA-256. #>
     param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Zip)
+    Wait-FileFree -Folder $Package
     if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
     # Compress-Archive writes backslash entry names on Windows PowerShell; the package is consumed on
     # Windows only (install.ps1), so this is fine.
@@ -289,4 +308,4 @@ function Test-Rfc3161Timestamp {
     $script:Latin1.GetString($b, [int]$l.Table, [int]$l.Size).IndexOf($oid, [StringComparison]::Ordinal) -ge 0
 }
 
-Export-ModuleMember -Function Get-BuildSource, Get-SingleFileOption, Get-PublishedPackageProblem, Write-CollectorManifest, Invoke-CollectorSmokeTest, Invoke-AppSmokeTest, Test-CollectorScan, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp
+Export-ModuleMember -Function Get-BuildSource, Get-SingleFileOption, Get-PublishedPackageProblem, Write-CollectorManifest, Invoke-CollectorSmokeTest, Invoke-AppSmokeTest, Test-CollectorScan, Wait-FileFree, Compress-CollectorPackage, Get-SingleFileBundleEntry, Get-BundledLibraryProblem, Get-SignedCopyProblem, Test-Rfc3161Timestamp

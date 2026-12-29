@@ -342,6 +342,28 @@ Describe 'The collector manifest is written over the files as they are' {
     }
 }
 
+Describe 'Zipping a package whose program just ran (tools/CollectorPackage.psm1)' {
+    BeforeEach {
+        $script:dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory "$dir\p"
+        [IO.File]::WriteAllText("$dir\p\Wtf.Collector.exe", 'x')
+    }
+    It 'waits for a file another program still has open' {
+        # Another process holds the file for a few seconds, the way a virus scanner does with a new program.
+        [IO.File]::WriteAllText("$dir\hold.ps1", "`$f = [IO.File]::Open('$dir\p\Wtf.Collector.exe', 'Open', 'Read', 'Read'); [IO.File]::WriteAllText('$dir\held', ''); Start-Sleep -Seconds 3; `$f.Dispose()")
+        $p = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$dir\hold.ps1`"" -PassThru -WindowStyle Hidden
+        try {
+            for ($i = 0; $i -lt 300 -and -not (Test-Path "$dir\held"); $i++) { Start-Sleep -Milliseconds 100 }
+            "$dir\held" | Should -Exist
+            $hash = Compress-CollectorPackage -Package "$dir\p" -Zip "$dir\p.zip"
+            $hash | Should -Be (Get-FileHash "$dir\p.zip").Hash.ToLower()
+        } finally { if (-not $p.WaitForExit(15000)) { $p.Kill() } }
+    }
+    It 'gives up after its time and says which file' {
+        $f = [IO.File]::Open("$dir\p\Wtf.Collector.exe", 'Open', 'Read', 'Read')
+        try { { Wait-FileFree -Folder "$dir\p" -TimeoutSec 1 } | Should -Throw '*Wtf.Collector.exe is still in use after 1 s*' } finally { $f.Dispose() }
+    }
+}
+
 Describe 'What a publish must leave (tools/CollectorPackage.psm1)' {
     BeforeEach {
         $script:pub = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory("$script:pub\licenses")
