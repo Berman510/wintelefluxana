@@ -724,7 +724,7 @@ foreach ($v in $Versions) {
         # In an admin-only store of its own (the export runs elevated), never the installed one.
         $diagRoot = Join-Path $env:ProgramData ('wtf-it-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         try {
-            foreach ($c in @(@{ Min = 10; Res = 'raw'; Mode = 'Shareable' }, @{ Min = 20; Res = 'HWiNFO: 10s mean and max'; Mode = 'Shareable' }, @{ Min = 10; Res = 'raw'; Mode = 'Full' })) {
+            foreach ($c in @(@{ Min = 10; Res = 'raw'; Mode = 'Shareable' }, @{ Min = 20; Res = 'Sensor readings: 10s mean and max'; Mode = 'Shareable' }, @{ Min = 10; Res = 'raw'; Mode = 'Full' })) {
                 $tag = "$($c.Mode) $($c.Min) min"
                 $out = Join-Path $WorkDir "export$v-$($c.Mode)-$($c.Min)"
                 $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-$c.Min) -End $end -HostName $hostName -OutDir $out -Privacy $c.Mode `

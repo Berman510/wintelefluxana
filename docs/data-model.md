@@ -25,7 +25,7 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |
 | `unit` | `celsius`, `volt`, `ampere`, `watt`, `rpm`, `mhz`, `percent`, `bytes`, `bytes_per_second`, `ms`, `s`, `fps`, `count`, `none` | Fixed per reading; values are converted to it (MB and GB to bytes, MB/s to bytes per second). |
 | `source` | `lhm`, `hwinfo` | Which source measured it. |
-| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
+| instance tags | `coreIndex`, `thread`, `logicalIndex`, `cstate`, `ccd`, `cpuIndex`, `gpuIndex`, `gpuKind`, `chip`, `fan`, `lane`, `engine`, `instance`, `lhmSensor`, `rail`, `probe`, `header`, `name`, `dimmSlot`, `driveId`, `op`, `nicName`, `addonVendor`, `process`, `hwinfoReading` | Only where the reading has them; they tell instances of one quantity apart. `hwinfoReading` (HWiNFO's id of the reading) only where a sensor lists two different readings under one name. |
 
 Tags are written sorted by key, and empty tags are left out. A comma, equals sign or space in a tag
 takes a backslash; nothing else is escaped, because Telegraf keeps every other backslash as it is

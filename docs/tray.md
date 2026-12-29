@@ -193,7 +193,9 @@ tag and text field it keeps. Numeric fields are always kept. Everything else is 
 
 | Measurement | Tags kept | Text kept |
 |---|---|---|
-| `hwinfo` | sensorName, sensorInst, readingName, unit, sensorType | - |
+| `hwinfo` (1.x) | sensorName, sensorInst, readingName, unit, sensorType | - |
+| `wtf_sensor` (2.0) | component, sensor, reading, unit, source and the tags that tell instances apart (GPU, core, rail, drive, process...); not the adapter name | - |
+| `wtf_collector_health` (2.0) | source | state |
 | `nvidia_smi` | name (GPU model), index, arch, compute_mode, pstate | driver_version, cuda_version, vbios_version, display_active |
 | `gpu_pcie_health` | gpu | classification |
 | `win_cpu`, `win_net` | instance, objectname | - |
@@ -201,13 +203,14 @@ tag and text field it keeps. Numeric fields are always kept. Everything else is 
 | `internal_agent`, `internal_write` | version, go_version, wtf_collector (and output) | - |
 | `win_eventlog` | Source, EventID, Level, LevelText, Channel | - (no message, no event data) |
 | `wtf_annotation`, `wtf_downtime`, `wtf_collection_pause` | category, kind, scope | - (no titles or notes) |
-| `wtf_benchmark`, `wtf_benchmark_span` | session, status | coverage_source, gpu_selection (no benchmark name, notes or game) |
+| `wtf_benchmark`, `wtf_benchmark_span` | session, status | coverage_source, gpu_selection, sampled_fps_note (no benchmark name, notes or game) |
 
 Left out of a shareable export: the PC's host name, user and domain names, event messages and event
 data, the titles and text of notes, changes and benchmarks, GPU UUIDs and serial numbers. Drive
 serial numbers inside HWiNFO drive names (`Drive: <model> (<serial>)`) are replaced with
 `(serial removed)`, and any value equal to one of this PC's identifiers is replaced with
-`<removed>`. The incident report leaves out event messages and the titles and text of changes, and
+`<removed>`. In 2.0 data a network adapter's name (which you can choose in Windows) is left out and its
+sensor is numbered (`nic[adapter 1]`). The incident report leaves out event messages and the titles and text of changes, and
 replaces names.
 
 **Checked before it is saved.** The finished ZIP, every file in it and every file name, is then
@@ -223,7 +226,7 @@ read once more and refused if it holds any of:
   profile paths, GPU UUIDs, tokens and `password=`-style text.
 
 **What it still holds, and limits of the check.** Hardware models and driver, firmware and Windows
-versions; HWiNFO sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
+versions; sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
 times of events and markers (the incident report shows them in this PC's local time); a benchmark
 session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
 are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as
@@ -234,10 +237,10 @@ only what you choose.
 
 ### Limits
 
-HWiNFO readings (hundreds a second) follow the window's length: every sample up to 15 minutes; the
+Sensor readings (hundreds a second in 1.x, hundreds each interval in 2.0) follow the window's length: every sample up to 15 minutes; the
 mean and the max of each reading per 10 seconds up to 1 hour, per minute up to 6 hours, per 5 minutes
 up to 24 hours (the longest window). Everything else is exported as recorded. An export stops at:
-a million rows per measurement, 3000 HWiNFO series (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
+a million rows per measurement, 3000 sensor series per measurement (InfluxDB 1.x and 2.x; 3.x cannot limit series, so there the other limits bound it), 600 MB from InfluxDB per measurement and 2 GB
 in all, 10 minutes per query, 45 minutes in all, and 3 GB free disk (1 GB while it runs). One export
 runs at a time. On a PC with about 450 HWiNFO readings and InfluxDB 1.x on a Home Assistant box,
 a shareable export took about 20 seconds and used about 240 MB of memory for each of these
