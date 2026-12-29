@@ -251,6 +251,7 @@ public sealed class WizardFormTests
         {
             f.ShowPage(page);
             foreach (var c in All(f).Where(c => c is TextBox or RadioButton or CheckBox)) Assert.False(string.IsNullOrWhiteSpace(c.AccessibleName), $"{page}: {c.GetType().Name}");
+            foreach (var card in All(f).OfType<ChoiceRow>()) Assert.Equal(card.Title, card.AccessibilityObject.Name);
         }
         f.ShowPage(WizardPage.Grafana);
         Assert.True(Named<TextBox>(f, "Password").UseSystemPasswordChar);

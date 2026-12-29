@@ -25,6 +25,7 @@ internal sealed class ChoiceRow : TableLayoutPanel
         Margin = new Padding(0, 0, 0, 8.Px(dpi));
         Padding = new Padding(14.Px(dpi), 8.Px(dpi), 12.Px(dpi), 9.Px(dpi));
         DoubleBuffered = true;
+        AccessibleName = title;      // without one, Windows names the card after the text above it
 
         if (multi)
         {
