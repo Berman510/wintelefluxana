@@ -482,7 +482,7 @@ Describe 'Frame capture (PresentMon console app)' {
         $script:Dir = New-TestDirectory
         $script:Fake = Join-Path $script:Dir 'PresentMon-2.6.1-x64.exe'
         [IO.File]::WriteAllBytes($script:Fake, [byte[]](0x4D, 0x5A, 0, 0))
-        $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--process_name name', '--exclude name', '--output_file path', '--session_name name', '--stop_existing_session',
+        $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--exclude name', '--qpc_time', '--output_file path', '--session_name name', '--stop_existing_session',
             '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed') | ForEach-Object { "  $_    text" }) -join "`r`n")
     }
     It 'accepts only a file named like the console app and signed by Intel' {
@@ -539,6 +539,15 @@ Describe 'Frame capture (PresentMon console app)' {
     It 'excludes desktop apps by name when capturing every process' {
         $a = Get-PresentMonExcludeArgument -Name @('dwm', 'Battle\.net', 'NVIDIA App')
         $a | Should -Be @('--exclude', 'dwm.exe', '--exclude', 'Battle.net.exe', '--exclude', 'NVIDIA App.exe')
+    }
+    It 'captures every program, the named one too when it is on the list, and never only the named one' {
+        $c = Get-BenchmarkCapture -Id '20261208-200000-run' -DataRoot 'C:\ProgramData\wintelefluxana'
+        $steam = Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'steam', 'Battle\.net' -Game 'Steam' -Seconds 70
+        $steam | Should -Not -Contain '--process_name' -Because 'the program that draws the test may open later'
+        ($steam -join ' ') | Should -BeLike '--exclude dwm.exe --exclude Battle.net.exe --output_file *'
+        ($steam -join ' ') | Should -BeLike '* --qpc_time --timed 70 --terminate_after_timed'
+        (Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'steam' -Game 'battle.net.exe' -Seconds 70) | Should -Contain 'steam.exe'
+        (Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'Battle\.net' -Game 'battle.net.exe' -Seconds 70) | Should -Not -Contain 'Battle.net.exe'
     }
     It 'needs 1 GB plus 25 MB a minute free' {
         Get-CaptureFreeSpaceProblem -Path 'C:\ProgramData' -Seconds 7200 -FreeBytes 5GB | Should -BeNullOrEmpty
