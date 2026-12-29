@@ -109,12 +109,12 @@ Nothing is taken away from an install that stays on the 1.x plugin. An install t
 Open setup with the one-line command, or install the package and leave **Open wintelefluxana setup now** ticked. Choose
 **Upgrade**. Setup keeps your settings and asks where the sensors come from: HWiNFO is chosen already.
 
-> **On the command line, name the source to get the 2.0 collector.** `-Upgrade` alone installs the 2.0 app, but keeps the 1.x plugin
-> and the 1.x dashboard. So does a new install, such as `-Local`, without `-SensorSource`.
+On the command line, `-Upgrade` does the same with HWiNFO. To read the sensors without HWiNFO, add `-SensorSource lhm`; to stay on the 1.x
+plugin and dashboard, add `-SensorSource ''`.
 
 ```powershell
 $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
-& $get -Upgrade -SensorSource hwinfo    # or lhm, for LibreHardwareMonitor
+& $get -Upgrade
 ```
 
 - **HWiNFO:** keep it running with **Shared Memory Support** on, as before. The plugin that read it is replaced; HWiNFO itself and its settings are

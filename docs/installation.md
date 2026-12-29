@@ -653,7 +653,7 @@ What it does:
   **Next**. A wrong answer is said on the page it belongs to.
 - **Sensor source:** HWiNFO is preselected; LibreHardwareMonitor says
   what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([from 1.x to 2.0](#the-collector)).
-  **Repair** keeps the 1.x plugin, and so does `install.ps1 -Upgrade` without `-SensorSource`. With LibreHardwareMonitor,
+  **Repair** keeps the 1.x plugin. With LibreHardwareMonitor,
   setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair does not ask again;
   the settings window has a box for it.
 - **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
@@ -731,8 +731,9 @@ The release has the collector in the `collector\` folder next to `install.ps1`, 
 ```
 
 **Which one is used.** Setup's questions ask for it: HWiNFO is first and preselected, a PC keeps the source it has, and choosing
-LibreHardwareMonitor says what can be missing before it goes on. With flags, `-SensorSource` has to be given: without it a new install reads HWiNFO
-through the 1.x plugin, and an upgrade keeps what the PC has, the 1.x plugin included.
+LibreHardwareMonitor says what can be missing before it goes on. With flags, `-SensorSource` names it. Without it a new install and
+the first upgrade from 1.x use the collector with HWiNFO, and later upgrades keep what the PC has. `-SensorSource ''` stays on the 1.x plugin, and that is
+remembered. So does a 1.x hardware profile given with `-ProfilePath`.
 
 **LibreHardwareMonitor exposes fewer sensors.** Some CPU, GPU and memory temperatures, voltages and power readings are often
 missing. The installer says this before it changes anything, and lists the key sensors it did not find at the end.
@@ -884,8 +885,8 @@ either sensor source, and with the 1.x plugin.
 .\install.ps1 -Repair       # service broken or files damaged: same settings, same hardware profile
 ```
 
-Both read the settings from the manifest; any flag you pass overrides the recorded value. So `-Upgrade` on a 1.x install keeps the
-1.x plugin until `-SensorSource` names a source ([from 1.x to 2.0](#the-collector); [what changes](release-notes-2.0.0.md#upgrading-from-1x)). The
+Both read the settings from the manifest; any flag you pass overrides the recorded value. The first `-Upgrade` of a 1.x install
+changes it to the 2.0 collector with HWiNFO, unless `-SensorSource` says otherwise ([from 1.x to 2.0](#the-collector); [what changes](release-notes-2.0.0.md#upgrading-from-1x)). The
 upgrade follows the same staged path as an install: if the new version fails validation, nothing is
 replaced; if it fails after the swap (service won't start, no data arrives), the previous version is
 restored automatically and the exit code is `4`. Exit code `5` means the restore itself failed: the

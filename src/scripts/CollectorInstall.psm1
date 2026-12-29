@@ -15,6 +15,21 @@ function Get-RecordValue($Object, [string]$Name) {
 }
 
 # ------------------------------------------------------------------ which hardware profile a run may use
+function Get-DefaultSensorSource {
+    <#
+    The sensor source of an install or upgrade that names none: HWiNFO through the 2.0 collector ('hwinfo'), or '' for the
+    1.x plugin. A 1.x install changes to the collector with its first upgrade; its manifest has no sensorSource. An empty one
+    was recorded by 2.0 for a PC that stays on the plugin, and is kept. A 1.x hardware profile given by hand asks for the
+    plugin too, and without a collector package there is nothing else to install.
+    #>
+    param($Manifest, [string]$ProfilePath, [switch]$HasPackage)
+    if (-not $HasPackage) { return '' }
+    $s = if ($Manifest -and $Manifest.PSObject.Properties['settings']) { $Manifest.settings } else { $null }
+    if ($s -and $s.PSObject.Properties['sensorSource']) { return "$($s.sensorSource)" }
+    if ($ProfilePath) { try { if ((Get-ProfileSchemaVersion -Path $ProfilePath) -lt 2) { return '' } } catch { return '' } }      # one that cannot be read is reported where it is used
+    'hwinfo'
+}
+
 function Get-ProfileModeProblem {
     <#
     Why -Path is not a hardware profile for this kind of install ($null when it is). With a -SensorSource it must be a
@@ -382,5 +397,5 @@ function Get-CollectorDeliveryProblem {
     "The collector on $HostName wrote $($Health.Written) sensor readings, but this service's sensor data did not reach InfluxDB within $Seconds s.$hint See $Log."
 }
 
-Export-ModuleMember -Function Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
+Export-ModuleMember -Function Get-DefaultSensorSource, Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
     Test-PawnIOInstalled, Get-SensorGap, Get-SensorChoiceProblem, Get-UnknownChoice, Get-CollectorChoiceProblem, Test-CollectorGame, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem

@@ -1064,6 +1064,21 @@ try {
             & $noLeftovers
             'both refused with exit 2; -GenerateOnly needs a 2.0 profile and writes from it; -WhatIf only lists the scan'
         }
+        Test-Step '2.0: -Upgrade without -SensorSource changes a 1.x install to the collector with HWiNFO, and leaves one that 2.0 recorded on the plugin (-WhatIf)' {
+            $plan = @('-Upgrade', '-WhatIf', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-default')) + $c20
+            $said = 'HWiNFO, through the 2\.0 collector'
+            $kept = [IO.File]::ReadAllBytes($manifest)
+            try {
+                # -ExpectExit 2: without the source the opt-in for an untrusted package is refused, with it a runner has no HWiNFO.
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -notmatch $said) 'an install recorded on the 1.x plugin was changed to the collector'
+                $m = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json; $m.settings.PSObject.Properties.Remove('sensorSource')      # as 1.x wrote it
+                [IO.File]::WriteAllText($manifest, ($m | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -match $said) 'a 1.x install was not changed to the collector'
+            } finally { [IO.File]::WriteAllBytes($manifest, $kept) }
+            'the recorded choice is kept; a 1.x manifest gives hwinfo'
+        }
         Test-Step '2.0: a scan that finds nothing, crashes or never ends fails the upgrade and leaves the 1.x install running, not even restarted (test double)' {
             $files = @($manifest, (Join-Path $dataDir 'telegraf.conf'), (Join-Path $dataDir 'hardware-profile.json'), (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))
             $before = @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' '; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId

@@ -122,6 +122,23 @@ Describe 'The scan part of the collector package''s smoke test' {
     }
 }
 
+Describe 'The sensor source of a run that names none' {
+    BeforeAll { function New-Recorded($Settings) { [pscustomobject]@{ settings = [pscustomobject]$Settings } } }
+    It 'is HWiNFO through the collector for a new install and for an upgrade from 1.x' {
+        Get-DefaultSensorSource -HasPackage | Should -BeExactly 'hwinfo'
+        Get-DefaultSensorSource -HasPackage -Manifest (New-Recorded @{ interval = '10s' }) | Should -BeExactly 'hwinfo'
+    }
+    It 'is what 2.0 recorded: the source, or the 1.x plugin' {
+        Get-DefaultSensorSource -HasPackage -Manifest (New-Recorded @{ sensorSource = 'lhm' }) | Should -BeExactly 'lhm'
+        Get-DefaultSensorSource -HasPackage -Manifest (New-Recorded @{ sensorSource = '' }) | Should -BeExactly ''
+    }
+    It 'is the 1.x plugin with a 1.x hardware profile, and without a collector package' {
+        Get-DefaultSensorSource -HasPackage -ProfilePath $script:Profile1 | Should -BeExactly ''
+        Get-DefaultSensorSource -HasPackage -ProfilePath $script:Profile2 | Should -BeExactly 'hwinfo'
+        Get-DefaultSensorSource -Manifest (New-Recorded @{ interval = '10s' }) | Should -BeExactly ''
+    }
+}
+
 Describe 'Which hardware profile a run may use' {
     It 'accepts a 2.0 profile of the chosen source, and a 1.x one without a source' {
         Get-ProfileModeProblem -Path $script:Profile2 -SensorSource lhm | Should -BeNullOrEmpty

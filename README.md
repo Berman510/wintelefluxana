@@ -103,13 +103,13 @@ $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/re
 & $get -Local -SensorSource hwinfo                              # InfluxDB + Grafana on this PC (recommended for a first install)
 & $get -Local -SensorSource lhm                                 # the same, without HWiNFO: fewer sensors
 & $get -InfluxUrl https://influx.example.lan:8086 -Username telegraf -SensorSource hwinfo   # or: an InfluxDB you already run elsewhere
-& $get -Upgrade -SensorSource hwinfo                            # from 1.x to the 2.0 collector and dashboard
+& $get -Upgrade -SensorSource lhm                               # change to LibreHardwareMonitor
 & $get -Upgrade -Tray                                           # add the tray icon (new installs have it)
-& $get -Upgrade                                                 # newest version, same settings
+& $get -Upgrade                                                 # newest version, same settings (from 1.x: with the 2.0 collector)
 & $get -Uninstall                                               # remove it again
 ```
 
-Without `-SensorSource` a new install gets the HWiNFO plugin and dashboard of 1.x, and an upgrade keeps what the PC has
+Without `-SensorSource` a new install and an upgrade from 1.x read HWiNFO; later upgrades keep the source the PC has
 ([details](docs/installation.md#the-collector)).
 
 Add `-GrafanaAnonymous` to a local install to view the dashboard without signing in. That lets

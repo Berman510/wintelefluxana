@@ -194,24 +194,24 @@
     },
     {
       "id": "upgrade",
-      "purpose": "Upgrade to the newest version with the same settings. A 1.x install keeps its HWiNFO plugin; name a sensor source to change to the 2.0 collector.",
+      "purpose": "Upgrade to the newest version with the same settings. A 1.x install changes to the 2.0 collector and dashboard, with HWiNFO as the sensor source.",
       "elevated": true,
       "text": "& $get -Upgrade",
       "script": "src/install.ps1",
       "source": {
         "file": "README.md",
-        "quote": "& $get -Upgrade                                                 # newest version, same settings"
+        "quote": "& $get -Upgrade                                                 # newest version, same settings (from 1.x: with the 2.0 collector)"
       }
     },
     {
-      "id": "upgrade-from-1x",
-      "purpose": "Upgrade a 1.x install to the 2.0 collector and dashboard, with HWiNFO as the sensor source (lhm instead of hwinfo: LibreHardwareMonitor).",
+      "id": "upgrade-lhm",
+      "purpose": "Upgrade and read the sensors with LibreHardwareMonitor instead of HWiNFO (it can show fewer sensors).",
       "elevated": true,
-      "text": "& $get -Upgrade -SensorSource hwinfo",
+      "text": "& $get -Upgrade -SensorSource lhm",
       "script": "src/install.ps1",
       "source": {
         "file": "README.md",
-        "quote": "& $get -Upgrade -SensorSource hwinfo                            # from 1.x to the 2.0 collector and dashboard"
+        "quote": "& $get -Upgrade -SensorSource lhm                               # change to LibreHardwareMonitor"
       }
     },
     {
@@ -332,7 +332,7 @@
       "flag": "-KeepFrameCapture",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| Frame capture | the PresentMon copy in `C:\\Program Files\\wintelefluxana\\presentmon` | removed | `-KeepFrameCapture` |"
+        "quote": "| Frame capture and game readings | the PresentMon copy in `C:\\Program Files\\wintelefluxana\\presentmon` | removed | `-KeepFrameCapture` |"
       }
     },
     {

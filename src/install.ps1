@@ -97,7 +97,7 @@ param(
     [string]$OutputDir,                             # default: .\output next to this script (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
-    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' (default when the setup files have the collector) reads HWiNFO shared memory through it; '' is the 1.x hwinfo-telegraf-plugin
     [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); default: collector\ next to this script, when it is there; needed with -SensorSource on a new install, and on upgrades that change the collector
     [string]$AppDir,                                # 2.0 pre-release: the app package folder (contents of the wtf-app-*.zip: wintelefluxana.exe, the tray and the setup window); default: app\ next to this script, when it is there
     [string[]]$ExcludeSensor,                       # 2.0: sensors that are not collected, by id (dashboard-catalog.json lists them): replaces the whole list, @() collects everything. Not given: as it was. What was stored stays
@@ -272,6 +272,11 @@ try {
             }
         }
         Info "Using the settings recorded in $ManifestPath"
+    }
+    # No source named: HWiNFO through the 2.0 collector, for a new install and for the first upgrade from 1.x. A repair changes nothing.
+    if (-not $PSBoundParameters.ContainsKey('SensorSource') -and -not $SensorSource -and -not ($Repair -or $GenerateOnly -or $Validate)) {
+        $SensorSource = Get-DefaultSensorSource -Manifest $manifest -ProfilePath $ProfilePath -HasPackage:([bool]$CollectorDir)
+        if ($SensorSource) { Info "Sensors: HWiNFO, through the 2.0 collector (-SensorSource lhm reads them without HWiNFO)$(if ($manifest) { '. The 1.x dashboard and its history stay' })" }
     }
     # A hardware profile is of one generation: 1.x (read from HWiNFO) or 2.0 (the collector's sensor scan).
     if (-not $Validate) {
