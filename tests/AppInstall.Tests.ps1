@@ -14,6 +14,7 @@ BeforeAll {
     function Remove-Folder { Remove-Item -LiteralPath $script:setup, $script:root -Recurse -Force -ErrorAction SilentlyContinue }
     function Get-Plan([hashtable]$More = @{}) { Get-AppPlan -SetupFolder $script:setup -InstallRoot $script:root -Policy $script:none @More }
 }
+BeforeDiscovery { $script:isAdminDiscovery = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
 Describe 'The app package: the collector''s rules, for its own names' {
     BeforeEach { New-Folder }
     AfterEach { Remove-Folder }
@@ -218,6 +219,38 @@ Describe 'Replacing the app while its tray runs' {
         Remove-SafePath -Path $script:app -Under @($script:root)
         Test-Path $script:app | Should -BeFalse
     }
+    It 'the setup window Settings opens, from the installed setup folder, is not in the way of its own install' -Skip:(-not $isAdminDiscovery) {
+        $home2 = Join-Path $script:root 'setup'
+        $null = New-AppDouble -Dir $script:app; [void][IO.Directory]::CreateDirectory($home2)
+        Copy-Item -LiteralPath $script:app -Destination $home2 -Recurse
+        foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText("$home2\$f", 'x') }
+        $window = & $script:run "$home2\app" 'setup'
+        $plan = Get-AppPlan -SetupFolder $home2 -InstallRoot $script:root -Policy $script:none -Manifest (New-Record $script:app)
+        $plan.Problem | Should -BeNullOrEmpty -Because 'a development build installed before is not asked about again'
+        $folders = @(Get-AppReplacedFolder -Plan $plan -SetupFolder $home2 -InstallRoot $script:root -RefreshesSetup)
+        $folders.Count | Should -Be 0
+        Get-OpenSetupProblem -Folder $folders | Should -BeNullOrEmpty
+        (Update-SetupFolder -Source $home2 -InstallRoot $script:root -App $script:app).Changed | Should -BeFalse
+        # A damaged installed app is replaced under that window, which runs from the other copy.
+        [IO.File]::WriteAllText("$script:app\lib\Helper.dll", 'damaged')
+        $plan = Get-AppPlan -SetupFolder $home2 -InstallRoot $script:root -Policy $script:none -Manifest (New-Record $script:app)
+        $plan.Action | Should -Be 'install'
+        $folders = @(Get-AppReplacedFolder -Plan $plan -SetupFolder $home2 -InstallRoot $script:root -RefreshesSetup)
+        $folders | Should -Be @($script:app)
+        Get-OpenSetupProblem -Folder $folders | Should -BeNullOrEmpty
+        $window.HasExited | Should -BeFalse
+    }
+    It 'a setup window from either installed folder is in the way of an install from a download' {
+        $home2 = Join-Path $script:root 'setup'
+        $null = New-TestCollectorPackage -Dir "$script:setup\app" -Kind app
+        $plan = Get-AppPlan -SetupFolder $script:setup -InstallRoot $script:root -Policy $script:none -AllowUntrusted
+        @(Get-AppReplacedFolder -Plan $plan -SetupFolder $script:setup -InstallRoot $script:root) | Should -Be @($script:app)
+        $folders = @(Get-AppReplacedFolder -Plan $plan -SetupFolder $script:setup -InstallRoot $script:root -RefreshesSetup)
+        $folders | Should -Be @($script:app, "$home2\app")
+        $null = New-AppDouble -Dir "$home2\app"
+        $null = & $script:run "$home2\app" 'setup'
+        Get-OpenSetupProblem -Folder $folders | Should -BeLike '*setup window is open*'
+    }
     It 'a program of the same name elsewhere is left alone' {
         $null = New-AppDouble -Dir $script:app; $other = New-AppDouble -Dir "$script:setup\app"
         $p = & $script:run $other 'tray'
@@ -255,6 +288,17 @@ Describe 'The app in install.ps1 and uninstall.ps1' {
         $order = @('$appPlan = Get-AppPlan', 'New-CollectorStagingDirectory -InstallRoot $InstallRoot -Kind app', "Confirm-CollectorPackage -Path `$appStaged", '# ========================================================== transaction',
             'Update-CollectorFolder -InstallDir $InstallRoot -Staged $appStaged', '$transaction.Committed = $true', 'Complete-CollectorUpdate -Step $transaction.App', "'==> Rolling back' ", 'Undo-CollectorUpdate -Step $transaction.App') | ForEach-Object { Get-At $_ }
         ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
+    }
+    It 'the tray folder gets every script the tray and its scripts use' {
+        $list = [regex]::Match($script:install, '(?m)^\s*\$trayScripts = (.+)$').Groups[1].Value
+        $installed = @([regex]::Matches($list, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $installed.Count | Should -BeGreaterThan 5
+        $scripts = Join-Path $script:Repo 'src\scripts'
+        $used = foreach ($f in $installed) { [regex]::Matches([IO.File]::ReadAllText((Join-Path $scripts $f)), "\`$PSScriptRoot\)?[ \\]+'?([A-Za-z.\-]+\.psm?1)") | ForEach-Object { $_.Groups[1].Value } }
+        # The app names its scripts in one file.
+        $app = @([regex]::Matches([IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.Tray\LaunchCommand.cs')), 'trayFolder, "([^"]+\.ps1)"') | ForEach-Object { $_.Groups[1].Value })
+        $app.Count | Should -Be 3
+        foreach ($f in @($used) + $app | Sort-Object -Unique) { $installed | Should -Contain $f }
     }
     It 'the tray''s task starts the app when there is one, else the PowerShell tray' {
         $script:install | Should -Match "if \(\`$appPlan\.Action -ne 'none'\) \{ New-ScheduledTaskAction -Execute \`$appPlan\.Executable -Argument 'tray' \}"

@@ -21,8 +21,8 @@ internal sealed class SetupState
         GrafanaExists = Flag(data, "grafanaExists");
         Legacy = Flag(data, "legacy");
         OutputDir = Text(data, "outputDir") ?? "";
-        var c = Get(data, "collector");
-        Collector = new CollectorState(Text(c, "package"), Text(c, "trust") ?? "", Text(c, "problem"));
+        App = ReadPackage(data, "app");
+        Collector = ReadPackage(data, "collector");
         Hwinfo = ReadHwinfo(data);
         PawnIOInstalled = Flag(Get(data, "pawnio"), "installed");
         Winget = Flag(Get(data, "pawnio"), "winget");
@@ -48,7 +48,16 @@ internal sealed class SetupState
 
     public bool Legacy { get; }
     public string OutputDir { get; }
-    public CollectorState Collector { get; }
+
+    /// <summary>The app that came with the setup files: the tray and this program.</summary>
+    public PackageState App { get; }
+
+    /// <summary>The 2.0 collector that came with the setup files.</summary>
+    public PackageState Collector { get; }
+
+    /// <summary>Why the installer would stop at one of them, or null: the setup files are not whole. No answer changes that.</summary>
+    public string? PackageProblem => App.Problem ?? Collector.Problem;
+
     public HwinfoState Hwinfo { get; private set; }
     public bool PawnIOInstalled { get; }
     public bool Winget { get; }
@@ -75,6 +84,12 @@ internal sealed class SetupState
         return new HwinfoState(Text(h, "state") ?? "", Text(h, "message") ?? "", Flag(h, "winget"), Flag(h, "canStart"), Lines(h, "changes"));
     }
 
+    private static PackageState ReadPackage(JsonElement data, string name)
+    {
+        var p = Get(data, name);
+        return new PackageState(Text(p, "package"), Text(p, "trust") ?? "", Text(p, "problem"), Flag(p, "consent"));
+    }
+
     private static JsonElement Get(JsonElement o, string name) =>
         o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) ? v : default;
 
@@ -91,8 +106,12 @@ internal sealed record InstalledVersion(string Version, string Mode, string Inst
     public bool IsLocal => Mode == "local";
 }
 
-/// <summary>The 2.0 collector package in the setup folder: its folder, how it is trusted, and why it cannot be used.</summary>
-internal sealed record CollectorState(string? Package, string Trust, string? Problem)
+/// <summary>A program package in the setup folder, as the installer judges it.</summary>
+/// <param name="Package">Its folder; null when there is none.</param>
+/// <param name="Trust">pinned, signed or untrusted.</param>
+/// <param name="Problem">Why the installer would stop at it (damaged files).</param>
+/// <param name="NeedsConsent">A development build this PC does not have yet: installed only when the person agrees.</param>
+internal sealed record PackageState(string? Package, string Trust, string? Problem, bool NeedsConsent)
 {
     public bool Usable => Package is not null && Problem is null;
 }

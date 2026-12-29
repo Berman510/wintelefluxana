@@ -307,7 +307,46 @@ public sealed class WizardFormTests
     });
 
     [Fact]
-    public void Everything_that_takes_an_answer_has_a_name() => Run(Snapshots.Sample(collector: "untrusted", hwinfo: "missing", legacy: true), SetupAction.Remote, f =>
+    public void Development_builds_are_named_and_not_installed_without_the_tick() => Run(Snapshots.Sample(app: "untrusted", collector: "untrusted"), SetupAction.Local, async f =>
+    {
+        f.ShowPage(WizardPage.Trust);
+        var text = string.Join("\n", All(f).OfType<Label>().Select(l => l.Text));
+        Assert.Contains("The app: ", text);
+        Assert.Contains("The sensor collector: ", text);
+        await f.NextAsync();
+        Assert.Equal(WizardPage.Trust, f.CurrentPage);
+        Assert.NotNull(f.CurrentLayout!.ProblemText);
+        All(f).OfType<ChoiceRow>().Single().Checked = true;
+        await f.NextAsync();
+        Assert.Equal(WizardPage.Options, f.CurrentPage);
+    });
+
+    [Fact]
+    public void Another_open_setup_window_is_explained_and_the_install_tried_again() => Run(Snapshots.Sample(), SetupAction.Local, async f =>
+    {
+        _engine.Answers["install"] = () => new SetupResult(false, 2, "close it", System.Text.Json.JsonSerializer.SerializeToElement(new { reason = "setup-window" }));
+        await f.ApplyAsync(planOnly: false);
+        Assert.Contains(All(f).OfType<Label>(), l => l.Text == "Close the other setup window first");
+        _engine.Answers.Clear();
+        All(f).OfType<Button>().Single(b => b.Text == "&Try again").PerformClick();
+        for (var i = 0; i < 200 && f.LastResult is not { Ok: true }; i++) await Task.Delay(10);
+        Assert.Equal(["install", "install"], _engine.Requests.Select(r => r.Operation));
+        Assert.DoesNotContain(All(f).OfType<Button>(), b => b.Text == "&Try again");
+    });
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    [InlineData(7, false)]
+    public void Trying_again_is_offered_when_it_can_help(int exitCode, bool offered) => Run(Snapshots.Sample(), SetupAction.Local, async f =>
+    {
+        _engine.Answers["install"] = () => SetupResult.Failed(exitCode, "no");
+        await f.ApplyAsync(planOnly: false);
+        Assert.Equal(offered, All(f).OfType<Button>().Any(b => b.Text == "&Try again"));
+    });
+
+    [Fact]
+    public void Everything_that_takes_an_answer_has_a_name() => Run(Snapshots.Sample(app: "untrusted", collector: "untrusted", hwinfo: "missing", legacy: true), SetupAction.Remote, f =>
     {
         f.Model!.InfluxMajor = 1;
         f.Model.SendDashboard = true;
@@ -349,7 +388,7 @@ public sealed class WizardFormTests
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
             var names = Directory.GetFiles(folder, "*.png").Select(Path.GetFileNameWithoutExtension).ToArray();
-            Assert.Equal(50, names.Length);
+            Assert.Equal(55, names.Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

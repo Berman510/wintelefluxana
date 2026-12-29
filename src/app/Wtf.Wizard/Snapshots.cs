@@ -43,6 +43,7 @@ internal static class Snapshots
         Shot("action-installed", local, null, null, WizardPage.Action);
         Shot("action-locked", Sample(elevated: false, locked: true), null, null, WizardPage.Action);
         Shot("action-conflict", Sample(conflict: "wintelefluxana 9.9.9 is installed, and this is the older 2.0.0. Nothing was changed. Use 9.9.9 or newer."), null, null, WizardPage.Action);
+        Shot("action-damaged", Sample(app: "damaged"), null, null, WizardPage.Action);
         Shot("legacy", Sample(legacy: true), null, null, WizardPage.Legacy);
         Shot("influx", fresh, SetupAction.Remote, m => m.InfluxUrl = "", WizardPage.Influx);
         Shot("influx-problem", fresh, SetupAction.Remote, m => m.InfluxUrl = "influx", WizardPage.Influx, f => f.NextAsync().Wait(0));
@@ -55,7 +56,9 @@ internal static class Snapshots
         Shot("local-change", local, SetupAction.Change, null, WizardPage.Local);
         Shot("source-hwinfo", Sample(collector: "signed"), SetupAction.Local, null, WizardPage.Source);
         Shot("source-lhm", Sample(collector: "signed"), SetupAction.Local, m => m.Source = SetupModel.Lhm, WizardPage.Source);
-        Shot("trust", Sample(collector: "untrusted"), SetupAction.Local, null, WizardPage.Trust);
+        Shot("source-from-1x", Sample(installed: "remote", collector: "signed"), SetupAction.Upgrade, null, WizardPage.Source);
+        Shot("trust", Sample(app: "untrusted", collector: "untrusted"), SetupAction.Local, null, WizardPage.Trust);
+        Shot("trust-problem", Sample(app: "untrusted"), SetupAction.Local, null, WizardPage.Trust, f => f.NextAsync().Wait(0));
         Shot("driver", Sample(collector: "signed"), SetupAction.Local, m => m.Source = SetupModel.Lhm, WizardPage.Driver);
         Shot("hwinfo-missing", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Hwinfo);
         Shot("hwinfo-portable", Sample(hwinfo: "missing"), SetupAction.Local, m => m.HwinfoChoice = HwinfoChoice.Portable, WizardPage.Hwinfo);
@@ -74,6 +77,7 @@ internal static class Snapshots
         Shot("summary-local", fresh, SetupAction.Local, null, WizardPage.Summary);
         Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.3.4: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
         Shot("summary-upgrade", remote, SetupAction.Upgrade, null, WizardPage.Summary);
+        Shot("summary-development", Sample(app: "untrusted", collector: "untrusted", installed: "local"), SetupAction.Upgrade, m => m.TrustPackages = true, WizardPage.Summary);
         Shot("summary-no-preview", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Summary);
         Shot("working", fresh, SetupAction.Local, null, WizardPage.Summary, f => _ = f.ApplyAsync(planOnly: false));
         Shot("working-other-installer", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Summary, f => _ = f.ApplyAsync(planOnly: false));
@@ -97,12 +101,14 @@ internal static class Snapshots
         ("unchecked", new(true, 10, "wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.", default), false),
         ("plan", new(true, 0, "Nothing was changed. The log lists what setup would do, and names the generated files you can look at.", default), true),
         ("failed", SetupResult.Failed(4, "No new readings arrived in InfluxDB within 90 seconds. (rolled back to the previous state)"), false),
+        ("other-window", new(false, 2, "Another wintelefluxana setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.",
+            JsonSerializer.SerializeToElement(new { reason = "setup-window" })), false),
         ("stopped", SetupResult.Failed(SetupResult.StoppedByUser, "Setup was stopped before it was done."), false),
     ];
 
     /// <summary>What the script would say about a made-up PC.</summary>
     internal static SetupState Sample(string? installed = null, bool elevated = true, bool locked = false, string? conflict = null, bool legacy = false, string source = "", bool anonymous = true,
-        string? collector = null, string hwinfo = "healthy", bool pawnio = false, Action<JsonObject>? change = null)
+        string? app = null, string? collector = null, string hwinfo = "healthy", bool pawnio = false, Action<JsonObject>? change = null)
     {
         var data = new JsonObject
         {
@@ -115,7 +121,8 @@ internal static class Snapshots
             ["grafanaExists"] = installed == "local",
             ["legacy"] = legacy,
             ["outputDir"] = @"C:\wintelefluxana\output",
-            ["collector"] = new JsonObject { ["package"] = collector is null ? null : @"C:\wintelefluxana\collector", ["trust"] = collector, ["problem"] = null },
+            ["app"] = Package("app", app),
+            ["collector"] = Package("collector", collector),
             ["pawnio"] = new JsonObject { ["installed"] = pawnio, ["winget"] = true },
             ["sourceNote"] = new JsonArray("Sensor source: LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.",
                 "Not available without HWiNFO: game FPS on the dashboards. Often missing: some CPU, GPU and memory temperatures, voltages and power readings."),
@@ -142,6 +149,15 @@ internal static class Snapshots
         };
         change?.Invoke(data);
         return new SetupState(JsonSerializer.SerializeToElement(data));
+
+        // damaged: files that are not the ones of its manifest; installed: a development build this PC has already.
+        static JsonObject Package(string name, string? trust) => new()
+        {
+            ["package"] = trust is null ? null : $@"C:\wintelefluxana\{name}",
+            ["trust"] = trust switch { "damaged" => null, "installed" => "untrusted", _ => trust },
+            ["problem"] = trust == "damaged" ? $@"The {name} package in 'C:\wintelefluxana\{name}' was not accepted: {(name == "app" ? "wintelefluxana" : "Wtf.Collector")}.exe is not the file its manifest lists (SHA-256 differs)." : null,
+            ["consent"] = trust == "untrusted",
+        };
     }
 
     private sealed class SampleShell : WizardShell

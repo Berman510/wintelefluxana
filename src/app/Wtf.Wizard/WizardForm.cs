@@ -329,7 +329,8 @@ internal sealed partial class WizardForm : Form
         if (!planOnly && result.Ok) m.ForgetSecrets();
         if (IsDisposed) return;
 
-        run.Finish(result, _shell);
+        // The same answers once more; the passwords are still here. Not when the PC is in a state only a person can sort out.
+        run.Finish(result, _shell, !planOnly && !result.Ok && result.ExitCode is not (5 or 6 or 7) ? async () => await ApplyAsync(planOnly: false) : null);
         var again = planOnly || !result.Ok;
         SetButtons(back: again, next: planOnly && result.Ok ? ApplyLabel : "&Close", cancel: planOnly && result.Ok ? "Cancel" : null);
         run.FocusTitle(_next);

@@ -96,6 +96,19 @@ function Get-AppPlan {
     $plan
 }
 
+function Get-AppReplacedFolder {
+    <#
+    The folders with the app's program that an install moves aside: the installed app when it is replaced, and the app of
+    <InstallRoot>\setup when that folder is refreshed (-RefreshesSetup: the tray is installed, or a Windows Installer
+    package takes over). Never the setup folder the install runs from: Settings opens the setup window there, so that window
+    is not in its own way.
+    #>
+    param([Parameter(Mandatory)]$Plan, [Parameter(Mandatory)][string]$SetupFolder, [Parameter(Mandatory)][string]$InstallRoot, [switch]$RefreshesSetup)
+    if ($Plan.Action -eq 'install' -or $Plan.Recovery.Action -eq 'restore-previous') { $Plan.Directory }
+    $installed = Join-Path ([IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')) 'setup'
+    if ($RefreshesSetup -and [IO.Path]::GetFullPath($SetupFolder).TrimEnd('\') -ine $installed) { Join-Path $installed (Get-ProgramKind -Kind app).Folder }
+}
+
 function Get-OpenSetupProblem {
     <#
     Why this install cannot replace the folders it has to ($null when it can): a setup window of the app runs from one of
@@ -106,4 +119,4 @@ function Get-OpenSetupProblem {
     if ($open.Count) { "A wintelefluxana setup window is open and runs from a folder this install replaces: close it, then run the installer again." } else { $null }
 }
 
-Export-ModuleMember -Function Find-SetupPackage, Get-PackageRecord, Test-SamePackageInstalled, Get-AppPlan, Get-OpenSetupProblem
+Export-ModuleMember -Function Find-SetupPackage, Get-PackageRecord, Test-SamePackageInstalled, Get-AppPlan, Get-AppReplacedFolder, Get-OpenSetupProblem

@@ -90,7 +90,8 @@ internal sealed class RunView : TableLayoutPanel
     private void ShowProgress() =>
         _text.Text = $"{(_asks.Length > 0 ? _asks + "\n" : "")}{(PlanOnly ? "Nothing is changed." : "This can take several minutes, longer when programs have to be downloaded.")} {_elapsed.Elapsed:m\\:ss} so far.";
 
-    public void Finish(SetupResult result, WizardShell shell)
+    /// <param name="again">Runs it once more; null when that is not offered.</param>
+    public void Finish(SetupResult result, WizardShell shell, Action? again)
     {
         Result = result;
         _clock.Stop();
@@ -106,6 +107,7 @@ internal sealed class RunView : TableLayoutPanel
         if (result.Text("outputDir") is { } folder) AddButton("Open the &folder", () => shell.Open(folder));
         Button copy = null!;
         copy = AddButton("&Copy the log", () => copy.Text = shell.Copy(LogText()) ? "Copied" : "The clipboard is busy: try again");
+        if (again is not null) AddButton("&Try again", again);
         _buttons.Visible = true;
         ResumeLayout(true);
         if (IsHandleCreated) _title.AccessibilityObject.RaiseLiveRegionChanged();

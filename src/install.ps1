@@ -432,10 +432,7 @@ try {
         if ($appPlan.Problem) { Fail 2 "$("$($appPlan.Problem)".TrimEnd('.')). Nothing was changed." }
         foreach ($w in $appPlan.Warnings) { Write-Warning $w }
         if ($appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') { Info "An unfinished install left the app moved aside; this run will have $($appPlan.Recovery.Message)" }
-        $replaced = @(if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -eq 'restore-previous') { $appPlan.Directory })
-        $setupHere = Join-Path $InstallRoot 'setup'
-        if (($Tray -or $package.IsPackage) -and [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -ine $setupHere) { $replaced += Join-Path $setupHere 'app' }
-        $why = if ($installing) { Get-OpenSetupProblem -Folder $replaced }
+        $why = if ($installing) { Get-OpenSetupProblem -Folder @(Get-AppReplacedFolder -Plan $appPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -RefreshesSetup:($Tray -or $package.IsPackage)) }
         if ($why) { Fail 2 "$why Nothing was changed." }
     }
     # ---- 2.0: the package is copied and checked again before anything on this PC is changed, and only that copy runs

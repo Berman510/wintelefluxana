@@ -144,7 +144,7 @@ $setupInstallParameters = @{
     Upgrade = 'switch'; Repair = 'switch'; Local = 'switch'; GenerateOnly = 'switch'; MigrateLegacy = 'switch'; KeepLegacy = 'switch'; KeepLocalStack = 'switch'
     InfluxUrl = 'url'; InfluxVersion = '^(auto|1|2|3)$'; Database = 'text'; Username = 'text?'; Organization = 'text'
     RetentionDays = 'number'; GrafanaLan = 'switch'; GrafanaAnonymous = 'switch'
-    SensorSource = '^(lhm|hwinfo)$'; CollectorDir = 'folder'; AllowUntrustedCollector = 'switch'
+    SensorSource = '^(lhm|hwinfo)$'; CollectorDir = 'folder'; AllowUntrustedCollector = 'switch'; AppDir = 'folder'; AllowUntrustedApp = 'switch'
     HWiNFOPath = 'folder'; InstallHWiNFO = 'switch'; ConfigureHWiNFO = 'switch'; InstallPawnIO = 'switch'
     PresentMon = 'switch'; WireView = 'switch'; DiskBuffer = 'switch'; FrameCapture = 'switch'
     Tray = 'switch'; TrayAllUsers = 'switch'; ResumeAfterRestart = 'switch'
@@ -281,9 +281,35 @@ function Get-SetupOutputDirectory([string]$Default, [string[]]$AdminRoots, [bool
     Join-Path $own 'wintelefluxana'
 }
 
+function Get-SetupPackage([string]$SetupFolder, [string]$InstallDir, $Manifest) {
+    # The 2.0 app and collector that came with these setup files, as the installer will judge them:
+    #  package: its folder; trust: pinned, signed or untrusted; problem: why the installer would stop at it;
+    #  consent: a development build this install does not have yet, which the installer takes only with -AllowUntrustedApp
+    #  or -AllowUntrustedCollector.
+    # Only looks. A package with a problem never asks for consent: no answer makes a damaged one acceptable.
+    $app = [ordered]@{ package = $null; trust = $null; problem = $null; consent = $false }
+    $found = Find-SetupPackage -SetupFolder $SetupFolder -Kind app
+    if ($found) {
+        $plan = Get-AppPlan -SetupFolder $SetupFolder -InstallRoot (Split-Path -Parent $InstallDir) -AllowUntrusted -Manifest $Manifest
+        $app.package = $found
+        if ($plan.Problem) { $app.problem = $plan.Problem }
+        elseif ($plan.Check) { $app.trust = $plan.Check.Trust; $app.consent = $plan.Action -eq 'install' -and $app.trust -eq 'untrusted' -and $plan.Check.ManifestSha256 -ine $plan.RecordedSha256 }
+    }
+    $recorded = Get-PackageRecord -Manifest $Manifest -Kind collector
+    $collector = [ordered]@{ package = $null; trust = $null; problem = $null; consent = $false; installed = [bool]"$(Get-SetupProperty (Get-SetupProperty $Manifest 'settings') 'sensorSource')" }
+    $found = Find-SetupPackage -SetupFolder $SetupFolder -Kind collector
+    if ($found) {
+        $collector.package = $found
+        $check = Confirm-CollectorPackage -Path $found -AllowUntrusted -Recorded $recorded
+        if ($check.Problem) { $collector.problem = "The collector package in '$found' was not accepted: $("$($check.Problem)".TrimEnd('.'))." }
+        else { $collector.trust = $check.Trust; $collector.consent = $check.Trust -eq 'untrusted' -and $check.ManifestSha256 -ine "$(Get-SetupProperty $recorded 'manifestSha256')" }
+    }
+    @{ App = $app; Collector = $collector }
+}
+
 function Get-SetupState([hashtable]$Parameters) {
     $scripts = $PSScriptRoot; $root = Split-Path -Parent $scripts
-    foreach ($m in 'Wtf.Common', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
+    foreach ($m in 'Wtf.Common', 'AppInstall', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
     $dataRoot = Join-Path $env:ProgramData 'wintelefluxana'
     $manifestPath = Get-WtfManifestPath -DataRoot $dataRoot
     $keptPath = Get-KeptRecordPath -DataRoot $dataRoot
@@ -313,14 +339,7 @@ function Get-SetupState([hashtable]$Parameters) {
     $installDir = if ("$(Get-SetupProperty $s 'installDir')") { "$($s.installDir)" } else { Join-Path $env:ProgramFiles 'wintelefluxana\telegraf' }
     $found = Find-PresentMonConsole -InstallRoot (Split-Path -Parent $installDir)
 
-    # The 2.0 collector: its package in the setup folder, and whether one is installed.
-    $collectorDir = Join-Path $root 'collector'
-    $collector = [ordered]@{ package = $null; trust = $null; problem = $null; installed = [bool]"$(Get-SetupProperty $s 'sensorSource')" }
-    if (Test-Path -LiteralPath (Join-Path $collectorDir 'collector-manifest.json') -PathType Leaf) {
-        $collector.package = $collectorDir
-        $check = Confirm-CollectorPackage -Path $collectorDir -AllowUntrusted -Recorded (Get-SetupProperty $s 'collector')
-        $collector.trust = $check.Trust; $collector.problem = $check.Problem
-    }
+    $packages = Get-SetupPackage -SetupFolder $root -InstallDir $installDir -Manifest $manifest
 
     $hwArgs = @{}; if ($Parameters.HWiNFOPath) { $hwArgs.Path = $Parameters.HWiNFOPath }
     $hw = Get-HwinfoStatus @hwArgs
@@ -337,7 +356,7 @@ function Get-SetupState([hashtable]$Parameters) {
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
         localStack = [bool](($manifest -and ($manifest.mode -eq 'local' -or "$(Get-SetupProperty $manifest.paths 'localInfluxDb')")) -or ($kept -and (Get-KeptStack $kept)))
         grafanaExists = Test-Path -LiteralPath $grafanaData -PathType Leaf
-        collector = $collector; hwinfo = $hwinfo
+        app = $packages.App; collector = $packages.Collector; hwinfo = $hwinfo
         pawnio = [ordered]@{ installed = [bool]@(Get-PawnIOUninstallEntry).Count; winget = [bool]$hw.Winget }
         sourceNote = @(Get-SensorSourceNote -Source lhm -NoOption)
         legacy = [bool]($old -and (Test-WintelefluxanaConfig (Get-ServiceConfigPath $old.PathName)))
@@ -378,6 +397,11 @@ function Write-SetupRecord($Record) {
     else { $setupChannel.Log('info', "$Record") }
 }
 
+function Test-SetupWindowRefusal([int]$ExitCode) {
+    # The installer stopped because another setup window runs from a folder it replaces (Get-OpenSetupProblem, AppInstall.psm1).
+    $ExitCode -eq 2 -and "$script:setupError" -match 'setup window is open'
+}
+
 function Get-SetupResultMessage([int]$ExitCode, [string]$Operation, [hashtable]$Parameters) {
     if ($ExitCode -eq 0) {
         if ($Operation -eq 'plan') { return 'Nothing was changed. The log lists what setup would do, and names the generated files you can look at.' }
@@ -385,6 +409,7 @@ function Get-SetupResultMessage([int]$ExitCode, [string]$Operation, [hashtable]$
         return 'wintelefluxana is set up, and new readings arrive in InfluxDB.'
     }
     if ($ExitCode -eq 10) { return 'wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.' }
+    if (Test-SetupWindowRefusal $ExitCode) { return 'Another wintelefluxana setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.' }
     if ($script:setupError) { return $script:setupError }
     "The installer stopped with exit code $ExitCode."
 }
@@ -435,6 +460,7 @@ try {
             $setupExit = Invoke-SetupInstaller $setupRequest.Operation $setupRequest.Parameters $setupRequest.Secrets
             $setupMessage = Get-SetupResultMessage $setupExit $setupRequest.Operation $setupRequest.Parameters
             if ($setupExit -in 0, 10) { $setupData = Get-SetupResultData $setupRequest.Parameters }
+            elseif (Test-SetupWindowRefusal $setupExit) { $setupData = [ordered]@{ reason = 'setup-window' } }
         }
     }
 } catch {

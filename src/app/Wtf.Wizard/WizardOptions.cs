@@ -49,6 +49,21 @@ internal static class SetupFolder
         return places.FirstOrDefault(p => p is not null && Path.IsPathFullyQualified(p) && IsOne(p));
     }
 
+    /// <summary>
+    /// The setup folder's own copy of this program, when another one was started (the installed <c>&lt;InstallRoot&gt;\app</c>):
+    /// it takes over. An install replaces the installed copy, which Windows does not allow while that runs; the setup
+    /// folder it runs from is never replaced by an install started there. Null when this one goes on.
+    /// </summary>
+    public static string? Successor(string setupFolder, string programFolder)
+    {
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFolder)));
+        var own = Path.TrimEndingDirectorySeparator(Path.GetFullPath(setupFolder));
+        var program = Path.Combine(own, "app", "wintelefluxana.exe");
+        // A program that is in some setup folder stays: only its own is where it belongs, and no two can send each other on.
+        if (parent is not null && (string.Equals(parent, own, StringComparison.OrdinalIgnoreCase) || IsOne(parent))) return null;
+        return File.Exists(program) ? program : null;
+    }
+
     /// <summary>Where the Windows Installer package is (Wtf.Common.psm1, Get-WtfPackageRegistration); the installer checks that record itself.</summary>
     public static string? RegisteredPackage()
     {
@@ -63,8 +78,18 @@ internal static class Elevation
 {
     public static ProcessStartInfo StartInfo(string program, string setupFolder, SetupAction action)
     {
-        var info = new ProcessStartInfo(program) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory };
-        foreach (var a in (string[])["setup", "--setup-dir", setupFolder, "--start", action.ToString().ToLowerInvariant()]) info.ArgumentList.Add(a);
+        var info = Handover(program, setupFolder, action);
+        info.UseShellExecute = true;
+        info.Verb = "runas";
+        return info;
+    }
+
+    /// <summary>The same setup in another copy of this program, with the rights this one has.</summary>
+    public static ProcessStartInfo Handover(string program, string setupFolder, SetupAction? action)
+    {
+        var info = new ProcessStartInfo(program) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+        foreach (var a in (string[])["setup", "--setup-dir", setupFolder]) info.ArgumentList.Add(a);
+        if (action is { } start) { info.ArgumentList.Add("--start"); info.ArgumentList.Add(start.ToString().ToLowerInvariant()); }
         return info;
     }
 

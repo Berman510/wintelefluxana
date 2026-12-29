@@ -7,6 +7,10 @@ internal enum SetupAction { Change, Upgrade, Repair, Manage, Local, Remote, Gene
 /// <summary>The questions, in the order they are asked. Which ones are asked depends on the answers (<see cref="SetupModel.Pages"/>).</summary>
 internal enum WizardPage { Action, Legacy, Influx, Account, Local, Source, Trust, Driver, Hwinfo, Options, CaseDisplay, Grafana, Summary }
 
+/// <summary>Programs in the setup folder that are neither a release nor signed.</summary>
+[Flags]
+internal enum Untrusted { None = 0, App = 1, Collector = 2 }
+
 internal enum HwinfoChoice { Install, Portable, Configure, Myself }
 
 /// <summary>An answer that is missing or wrong: what to say, and the answer it is about.</summary>
@@ -25,6 +29,7 @@ internal sealed class SetupModel
 
     private HwinfoChoice? _hwinfoChoice;
     private string _hwinfoFoundWith = "";
+    private Untrusted _agreedTo;
 
     public SetupModel(SetupState state, SetupAction? start = null)
     {
@@ -97,7 +102,16 @@ internal sealed class SetupModel
 
     public string RecordedSource { get; }
     public string Source { get; set; }
-    public bool TrustCollector { get; set; }
+
+    /// <summary>
+    /// The person agreed to install the development builds. It holds for the programs the page named then: when another
+    /// answer adds one, the question is open again.
+    /// </summary>
+    public bool TrustPackages
+    {
+        get => NeedsTrust && (UntrustedParts & ~_agreedTo) == 0;
+        set => _agreedTo = value ? UntrustedParts : Untrusted.None;
+    }
     public bool InstallPawnIO { get; set; }
     public HwinfoChoice HwinfoChoice
     {
@@ -154,8 +168,18 @@ internal sealed class SetupModel
 
     private bool UsesPackage => EffectiveSource.Length > 0 && State.Collector.Usable;
 
-    /// <summary>A collector that is neither a release nor signed is installed only when the person says so.</summary>
-    public bool NeedsTrust => UsesPackage && State.Collector.Trust == "untrusted";
+    /// <summary>This run moves an install of 1.x, whose plugin reads HWiNFO, to the 2.0 collector.</summary>
+    public bool SwitchesTo2 => State.Installed is not null && RecordedSource.Length == 0 && AsksSource;
+
+    /// <summary>
+    /// The programs this run would install that are neither a release nor signed. The app is installed with every
+    /// install, the collector when a sensor source is used.
+    /// </summary>
+    public Untrusted UntrustedParts =>
+        (Installs && State.App.NeedsConsent ? Untrusted.App : 0) | (UsesPackage && State.Collector.NeedsConsent ? Untrusted.Collector : 0);
+
+    /// <summary>They are installed only when the person says so.</summary>
+    public bool NeedsTrust => UntrustedParts != Untrusted.None;
 
     /// <summary>Not installed yet. An upgrade or repair does not ask again after a recorded no.</summary>
     public bool OffersPawnIO => EffectiveSource == Lhm && !State.PawnIOInstalled && !(Settled && State.SettingOn("pawnIODeclined"));
@@ -218,7 +242,7 @@ internal sealed class SetupModel
 
     private SetupAction[] Offered()
     {
-        if (State.Conflict is not null) return [SetupAction.Generate];
+        if (State.Conflict is not null || State.PackageProblem is not null) return [SetupAction.Generate];
         if (State.NeedsAdministrator) return [SetupAction.Manage, SetupAction.Generate];
         SetupAction[] fresh = [SetupAction.Local, SetupAction.Remote, SetupAction.Generate];
         return State.Installed is null ? fresh : [SetupAction.Change, SetupAction.Upgrade, SetupAction.Repair, .. fresh];
@@ -264,7 +288,7 @@ internal sealed class SetupModel
                 if (AdminPassword.Contains("\"\"\"") || AdminPassword.Contains("${") || AdminPassword.Contains("$__")) return new("The password cannot contain \"\"\", ${ or $__. Choose another one.", nameof(AdminPassword));
                 return AdminPassword == AdminPasswordAgain ? null : new("The two passwords are not the same.", nameof(AdminPasswordAgain));
             case WizardPage.Trust:
-                return TrustCollector ? null : new("Setup installs this collector only when you tick the box. Otherwise go back or cancel.", nameof(TrustCollector));
+                return !NeedsTrust || TrustPackages ? null : new("Setup installs development builds only when you tick the box. Otherwise cancel.", nameof(TrustPackages));
             case WizardPage.Hwinfo:
                 return HwinfoChoice == HwinfoChoice.Portable && !IsLocalFolder(HwinfoPath) ? new("Enter the full path of HWiNFO64.exe, or of its folder.", nameof(HwinfoPath)) : null;
             case WizardPage.Grafana:
@@ -359,8 +383,12 @@ internal sealed class SetupModel
         }
 
         if (AsksSource) p["SensorSource"] = Source;
-        if (UsesPackage) p["CollectorDir"] = State.Collector.Package!;
-        if (NeedsTrust && TrustCollector) p["AllowUntrustedCollector"] = true;
+        // Not where the packages are: the installer finds those of its own folder, and then knows the ones this PC has already.
+        if (TrustPackages)
+        {
+            if (UntrustedParts.HasFlag(Untrusted.App)) p["AllowUntrustedApp"] = true;
+            if (UntrustedParts.HasFlag(Untrusted.Collector)) p["AllowUntrustedCollector"] = true;
+        }
         if (OffersPawnIO && State.Winget) p["InstallPawnIO"] = InstallPawnIO;      // a no is sent too: the installer records it
         if (NeedsHwinfo)
         {
@@ -432,8 +460,9 @@ internal sealed class SetupModel
             Add("Grafana on the network", YesNo(GrafanaLan));
             Add("Grafana sign-in", GrafanaAnonymous ? "not needed (everyone can look, nobody can change anything)" : "required (user name: admin)");
         }
-        if (EffectiveSource.Length > 0) Add("Sensors from", EffectiveSource == Lhm ? "LibreHardwareMonitor (can show fewer sensors than HWiNFO)" : "HWiNFO");
-        if (UsesPackage) Add("Collector", State.Collector.Trust == "untrusted" ? "a development build, not signed" : $"from this setup folder ({State.Collector.Trust})");
+        if (EffectiveSource.Length > 0) Add("Sensors from", (EffectiveSource == Lhm ? "LibreHardwareMonitor (can show fewer sensors than HWiNFO)" : "HWiNFO") + (SwitchesTo2 ? ", through the 2.0 collector instead of the 1.x plugin" : ""));
+        else if (Installs && State.Installed is not null) Add("Sensors from", "HWiNFO, through the 1.x plugin, as before");
+        if (UntrustedParts != Untrusted.None) Add("Not signed", string.Join(" and ", Wording.UntrustedParts(UntrustedParts).Select(x => x.Name)) + (TrustPackages ? " (development builds you agreed to)" : " (not agreed to)"));
         if (OffersPawnIO) Add("PawnIO driver", InstallPawnIO ? "installed with WinGet" : "not installed: some sensors will be missing");
         if (NeedsHwinfo && !State.Hwinfo.Healthy && Installs)
             Add("HWiNFO", HwinfoChoice switch

@@ -10,7 +10,7 @@ internal sealed partial class WizardForm
         WizardPage.Account => "Account for InfluxDB",
         WizardPage.Local => "InfluxDB and Grafana on this PC",
         WizardPage.Source => "Where should the sensor readings come from?",
-        WizardPage.Trust => "This collector is a development build",
+        WizardPage.Trust => "Install unsigned development builds?",
         WizardPage.Driver => "Install the PawnIO driver?",
         WizardPage.Hwinfo => "HWiNFO is needed",
         WizardPage.Options => "Options",
@@ -47,7 +47,8 @@ internal sealed partial class WizardForm
     {
         p.Say($"Setup installs what is needed to watch and keep this PC's temperatures, clocks, power and game performance. This is version {m.State.Version}.");
         if (m.State.Conflict is { } conflict) p.Note($"{conflict}\n\nThis setup can only generate the files here.");
-        else if (m.State.Collector.Problem is { } broken) p.Note($"The sensor collector in this setup folder cannot be used: {broken}");
+        else if (m.State.PackageProblem is { } broken)
+            p.Note($"{broken}\n\nNothing can be installed from these setup files. Download them again, unpack them into a new folder, and start setup from there. Until then this setup can only generate the files.");
         p.Choices(nameof(m.Action), p.Title, m.Actions.Select(a => (a, Wording.Action(a, m.State).Title, Wording.Action(a, m.State).Description)), m.Action, a => m.Action = a);
         if (!m.State.Elevated && m.State.Conflict is null) p.Hint("Windows asks for administrator rights after this page. Generating files does not need them.");
     }
@@ -119,6 +120,9 @@ internal sealed partial class WizardForm
 
     private void SourcePage(PageLayout p, SetupModel m)
     {
+        if (m.SwitchesTo2)
+            p.Note("This changes how this PC is read. Version 1.x reads HWiNFO through a plugin; 2.0 has a collector of its own, with a choice of two sources. " +
+                "The PC gets a new 2.0 dashboard. The 1.x dashboard and its history stay, but get no new readings. Choose HWiNFO to keep the source you have.");
         p.Choices(nameof(m.Source), p.Title,
             [(SetupModel.Hwinfo, "HWiNFO", "recommended: the most sensors, and game FPS. HWiNFO must be installed and running"),
              (SetupModel.Lhm, "LibreHardwareMonitor", "works without HWiNFO, but can show fewer sensors, and no game FPS")],
@@ -128,8 +132,9 @@ internal sealed partial class WizardForm
 
     private static void TrustPage(PageLayout p, SetupModel m)
     {
-        p.Say("The sensor collector in this setup folder is neither a release of wintelefluxana nor signed. A Windows service with full rights will run it on this PC.");
-        p.Check(nameof(m.TrustCollector), "Install it anyway", "only if you built it yourself or trust where it came from", m.TrustCollector, on => m.TrustCollector = on);
+        p.Say("These programs in this setup folder are not a release of wintelefluxana, and nobody signed them. Windows and setup cannot tell who made them:");
+        p.Note(string.Join("\n", Wording.UntrustedParts(m.UntrustedParts).Select(x => $"- {char.ToUpperInvariant(x.Name[0])}{x.Name[1..]}: {x.What}.")));
+        p.Check(nameof(m.TrustPackages), "Install these development builds on this PC", "only if you built them yourself or trust where they came from", m.TrustPackages, on => m.TrustPackages = on);
     }
 
     private void DriverPage(PageLayout p, SetupModel m)

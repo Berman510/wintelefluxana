@@ -75,6 +75,18 @@ Describe 'Invoke-Setup: running the installer' {
         $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
         $r.ExitCode | Should -Be $Code; $r.Last.ok | Should -BeFalse; $r.Last.exitCode | Should -Be $Code; $r.Last.message | Should -Be 'this is why'
     }
+    It 'an open setup window in the way is said for somebody who looks at one, and named for the wizard' {
+        # The installer's own words, from the function that says them.
+        Import-Module (Join-Path $Repo 'src\scripts\AppInstall.psm1') -Force
+        Mock Get-AppProcess -ModuleName AppInstall { [pscustomobject]@{ Id = 1; Tray = $false } }
+        $said = Get-OpenSetupProblem -Folder 'C:\x'
+        $said | Should -Not -BeNullOrEmpty
+        Set-Installer "Write-Host 'ERROR: $said Nothing was changed.' -ForegroundColor Red; exit 2"
+        $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
+        $r.ExitCode | Should -Be 2; $r.Last.data.reason | Should -Be 'setup-window'; $r.Last.message | Should -BeLike 'Another wintelefluxana setup window is open*Close that window, then press Try again. Nothing was changed.'
+        Set-Installer "Write-Host 'ERROR: something else' -ForegroundColor Red; exit 2"
+        (Invoke-Engine (New-Request 'install' @{ Upgrade = $true })).Last.data.PSObject.Properties['reason'] | Should -BeNullOrEmpty
+    }
     It 'exit code 10 is an install that works, with what was not checked' {
         Set-Installer 'exit 10'
         $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
@@ -208,6 +220,8 @@ Describe 'Invoke-Setup: what it refuses' {
         @{ Name = 'a line break in text'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"a\nb"}}' }
         @{ Name = 'an address that is not http'; Text = '{"schema":1,"operation":"install","parameters":{"InfluxUrl":"file:///c:/x"}}' }
         @{ Name = 'a relative folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"..\\x"}}' }
+        @{ Name = 'a relative app folder'; Text = '{"schema":1,"operation":"install","parameters":{"AppDir":"app"}}' }
+        @{ Name = 'text for the consent'; Text = '{"schema":1,"operation":"install","parameters":{"AllowUntrustedApp":"yes"}}' }
         @{ Name = 'a network folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"\\\\server\\share"}}' }
         @{ Name = 'a Grafana user without a password'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"GrafanaCredential":"wtf"}}' }
         @{ Name = 'a plan of what writes its files either way'; Text = '{"schema":1,"operation":"plan","parameters":{"GenerateOnly":true,"InfluxUrl":"http://influx.example.lan"}}' }
@@ -232,9 +246,55 @@ Describe 'Invoke-Setup: state' {
         $r.ExitCode | Should -Be 0; $r.Log.Count | Should -Be 0
         $d = $r.Last.data
         $d.version | Should -Be (Get-Content -LiteralPath (Join-Path $Repo 'src\VERSION') -TotalCount 1).Trim()
-        $d.installed | Should -BeNullOrEmpty; $d.needsAdministrator | Should -BeFalse; $d.collector.package | Should -BeNullOrEmpty; $d.localStack | Should -BeFalse
+        $d.installed | Should -BeNullOrEmpty; $d.needsAdministrator | Should -BeFalse; $d.collector.package | Should -BeNullOrEmpty; $d.app.package | Should -BeNullOrEmpty; $d.app.consent | Should -BeFalse; $d.localStack | Should -BeFalse
         $d.hwinfo.state | Should -Not -BeNullOrEmpty; $d.sourceNote[0] | Should -Match 'fewer sensors'
         @(Compare-Object $before @(& $Hash) | ForEach-Object { $_.InputObject }) | Should -BeNullOrEmpty
+    }
+    Context 'with the 2.0 packages in the setup folder' {
+        BeforeAll {
+            Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+            Set-Installer 'exit 0'
+            $script:Root = Join-Path $TestDrive 'installed'
+            $script:File = Join-Path $ManifestDir 'install-manifest.json'
+            function Set-Record([string]$AppSha, [string]$CollectorSha, [string]$Source = 'hwinfo') {
+                $rec = { param($sha, $path) if ($sha) { @{ path = $path; version = '1.13.0'; commit = 'v1'; manifestSha256 = $sha; trust = 'untrusted' } } }
+                $null = New-Item -ItemType Directory -Path $ManifestDir -Force
+                @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'local'; installedAt = '2026-12-01T10:00:00Z'; paths = @{}
+                    settings = @{ installDir = (Join-Path $Root 'telegraf'); sensorSource = $Source; app = (& $rec $AppSha (Join-Path $Root 'app')); collector = (& $rec $CollectorSha (Join-Path $Root 'telegraf\collector')) } } |
+                    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $File -Encoding UTF8
+            }
+        }
+        BeforeEach {
+            $script:App = New-TestCollectorPackage -Dir (Join-Path $Folder 'app') -Kind app
+            $script:Collector = New-TestCollectorPackage -Dir (Join-Path $Folder 'collector')
+        }
+        AfterEach { Remove-Item -LiteralPath $App, $Collector, $ManifestDir, $Root -Recurse -Force -ErrorAction SilentlyContinue }
+        It 'development builds need consent, on a new PC and over another version' {
+            foreach ($recorded in $false, $true) {
+                if ($recorded) { $null = New-TestCollectorPackage -Dir (Join-Path $Root 'app') -Kind app -Tag 'old'; Set-Record (Get-TestManifestSha256 (Join-Path $Root 'app') app) ('a' * 64) }
+                $d = (Invoke-Engine (New-Request 'state')).Last.data
+                foreach ($p in @($d.app, $App), @($d.collector, $Collector)) { $p[0].package | Should -Be $p[1]; $p[0].trust | Should -Be 'untrusted'; $p[0].problem | Should -BeNullOrEmpty; $p[0].consent | Should -BeTrue }
+            }
+        }
+        It 'the ones this PC has already are not asked about again' {
+            $null = New-TestCollectorPackage -Dir (Join-Path $Root 'app') -Kind app
+            Set-Record (Get-TestManifestSha256 $App app) (Get-TestManifestSha256 $Collector)
+            $d = (Invoke-Engine (New-Request 'state')).Last.data
+            $d.app.consent | Should -BeFalse; $d.app.trust | Should -Be 'untrusted'; $d.collector.consent | Should -BeFalse; $d.collector.installed | Should -BeTrue
+        }
+        It 'a damaged one is a problem and never a question: <Name>' -ForEach @(@{ Name = 'app'; File = 'wintelefluxana.exe' }, @{ Name = 'collector'; File = 'Wtf.Collector.exe' }) {
+            [IO.File]::WriteAllText((Join-Path $Folder "$Name\$File"), 'exe v9')
+            $d = (Invoke-Engine (New-Request 'state')).Last.data
+            $d.$Name.problem | Should -BeLike "The $Name package in '*was not accepted*SHA-256*."; $d.$Name.consent | Should -BeFalse
+            $other = @{ app = 'collector'; collector = 'app' }[$Name]
+            $d.$other.problem | Should -BeNullOrEmpty
+        }
+        It 'the consent reaches the installer, and only when it is given' {
+            $null = Invoke-Engine (New-Request 'install' @{ Local = $true; AllowUntrustedApp = $true; AllowUntrustedCollector = $true })
+            (Get-Seen).AllowUntrustedApp | Should -BeTrue; (Get-Seen).AllowUntrustedCollector | Should -BeTrue
+            $null = Invoke-Engine (New-Request 'install' @{ Local = $true; AppDir = 'C:\some app'; CollectorDir = 'C:\some collector' })
+            (Get-Seen).PSObject.Properties['AllowUntrustedApp'] | Should -BeNullOrEmpty; (Get-Seen).AppDir | Should -Be 'C:\some app'; (Get-Seen).CollectorDir | Should -Be 'C:\some collector'
+        }
     }
     It 'an install: its version, mode and named settings only; an unusable record is a conflict' {
         $null = New-Item -ItemType Directory -Path $ManifestDir -Force

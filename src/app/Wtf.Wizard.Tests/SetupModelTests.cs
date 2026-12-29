@@ -94,16 +94,65 @@ public class SetupModelTests
         Assert.DoesNotContain(WizardPage.Source, Model(SetupAction.Repair, state: Snapshots.Sample(installed: "local", collector: "signed")).Pages());
     }
 
-    [Fact]
-    public void An_unsigned_collector_needs_its_own_yes()
+    private static string Allowed(SetupModel m) => string.Join(" ", m.Build(false).Parameters.Where(p => p.Key.StartsWith("Allow", StringComparison.Ordinal)).Select(p => $"{p.Key}={p.Value}"));
+
+    [Theory]
+    [InlineData("Local", "signed", "untrusted", "AllowUntrustedCollector=True")]
+    [InlineData("Local", "untrusted", "untrusted", "AllowUntrustedApp=True AllowUntrustedCollector=True")]
+    [InlineData("Remote", "untrusted", null, "AllowUntrustedApp=True")]
+    [InlineData("Upgrade", "untrusted", "signed", "AllowUntrustedApp=True")]
+    [InlineData("Repair", "untrusted", "untrusted", "AllowUntrustedApp=True")]      // of 1.x: no collector is used
+    public void Development_builds_need_one_yes(string action, string app, string? collector, string allowed)
     {
-        var m = Model(state: Snapshots.Sample(collector: "untrusted"));
-        Assert.Contains(WizardPage.Trust, m.Pages());
-        Assert.NotNull(m.Check(WizardPage.Trust));
-        Assert.False(m.Build(false).Parameters.ContainsKey("AllowUntrustedCollector"));
-        m.TrustCollector = true;
+        var m = Model(Enum.Parse<SetupAction>(action), state: Snapshots.Sample(installed: "local", app: app, collector: collector));
+        Assert.Single(m.Pages(), WizardPage.Trust);
+        Assert.Equal(nameof(m.TrustPackages), m.Check(WizardPage.Trust)?.Field);
+        Assert.Equal("", Allowed(m));
+        Assert.Contains(m.Summary(), r => r.Name == "Not signed" && r.Value.Contains("not agreed"));
+        m.TrustPackages = true;
         Assert.Null(m.Check(WizardPage.Trust));
-        Assert.Equal(true, m.Build(false).Parameters["AllowUntrustedCollector"]);
+        Assert.Equal(allowed, Allowed(m));
+    }
+
+    [Theory]
+    [InlineData("Local", "signed", "pinned")]
+    [InlineData("Upgrade", "installed", "installed")]      // the build this PC has already: asked about when it came
+    [InlineData("Generate", "untrusted", "untrusted")]     // installs neither
+    [InlineData("Local", null, null)]
+    public void Nothing_is_asked_or_allowed_without_a_new_development_build(string action, string? app, string? collector)
+    {
+        var m = Model(Enum.Parse<SetupAction>(action), x => { x.InfluxUrl = "https://influx.example.lan"; x.TrustPackages = true; }, Snapshots.Sample(installed: "local", source: "hwinfo", app: app, collector: collector));
+        Assert.DoesNotContain(WizardPage.Trust, m.Pages());
+        Assert.Equal("", Allowed(m));
+        Assert.DoesNotContain(m.Summary(), r => r.Name == "Not signed");
+    }
+
+    [Fact]
+    public void A_yes_does_not_cover_a_program_the_page_did_not_name()
+    {
+        var m = Model(SetupAction.Repair, state: Snapshots.Sample(installed: "local", app: "untrusted", collector: "untrusted"));
+        m.TrustPackages = true;
+        m.Action = SetupAction.Upgrade;      // brings the collector too
+        Assert.False(m.TrustPackages);
+        Assert.NotNull(m.Check(WizardPage.Trust));
+        Assert.Equal("", Allowed(m));
+        m.TrustPackages = true;
+        m.Action = SetupAction.Repair;
+        Assert.Equal("AllowUntrustedApp=True", Allowed(m));
+        m.TrustPackages = false;
+        Assert.Equal("", Allowed(m));
+    }
+
+    [Theory]
+    [InlineData("damaged", "untrusted")]
+    [InlineData("untrusted", "damaged")]
+    public void A_damaged_package_cannot_be_agreed_to(string app, string collector)
+    {
+        var m = Model(SetupAction.Upgrade, state: Snapshots.Sample(installed: "local", source: "hwinfo", app: app, collector: collector));
+        Assert.Equal([SetupAction.Generate], m.Actions);
+        Assert.Contains("SHA-256", m.State.PackageProblem);
+        m.TrustPackages = true;
+        Assert.DoesNotContain(WizardPage.Trust, m.Pages());
     }
 
     // ---- defaults and safeguards
@@ -244,8 +293,26 @@ public class SetupModelTests
     {
         var p = Model(state: Snapshots.Sample(installed: "local", collector: "signed")).Build(false).Parameters;
         Assert.Equal("hwinfo", p["SensorSource"]);
-        Assert.Equal(@"C:\wintelefluxana\collector", p["CollectorDir"]);
+        // Named, the installer would take it for another one than the setup folder's own, and install it again each time.
+        Assert.DoesNotContain(p.Keys, k => k is "CollectorDir" or "AppDir");
     }
+
+    [Theory]
+    [InlineData("Upgrade", "", "signed", true, "HWiNFO, through the 2.0 collector instead of the 1.x plugin")]
+    [InlineData("Change", "", "signed", true, "HWiNFO, through the 2.0 collector instead of the 1.x plugin")]
+    [InlineData("Repair", "", "signed", false, "HWiNFO, through the 1.x plugin, as before")]
+    [InlineData("Upgrade", "", null, false, "HWiNFO, through the 1.x plugin, as before")]
+    [InlineData("Upgrade", "lhm", "signed", false, "LibreHardwareMonitor (can show fewer sensors than HWiNFO)")]
+    public void Moving_from_1x_to_the_2_collector_is_said(string action, string recorded, string? collector, bool switches, string sensors)
+    {
+        var m = Model(Enum.Parse<SetupAction>(action), state: Snapshots.Sample(installed: "local", source: recorded, collector: collector));
+        Assert.Equal(switches, m.SwitchesTo2);
+        Assert.Equal(sensors, Assert.Single(m.Summary(), r => r.Name == "Sensors from").Value);
+        Assert.Equal(switches, m.Build(false).Parameters.ContainsKey("SensorSource"));
+    }
+
+    [Fact]
+    public void A_new_install_switches_nothing() => Assert.False(Model(state: Snapshots.Sample(collector: "signed")).SwitchesTo2);
 
     [Theory]
     [InlineData(1, "Password")]
@@ -400,7 +467,7 @@ public class SetupModelTests
         var script = File.ReadAllText(Path.Combine(Repository.Root, "src", "scripts", "Invoke-Setup.ps1"));
         SetupModel[] all =
         [
-            Model(state: Snapshots.Sample(collector: "untrusted", hwinfo: "missing", legacy: true), answers: m => { m.TrustCollector = true; m.HwinfoChoice = HwinfoChoice.Install; m.GrafanaAnonymous = false; m.AdminPassword = "x"; }),
+            Model(state: Snapshots.Sample(collector: "untrusted", hwinfo: "missing", legacy: true), answers: m => { m.TrustPackages = true; m.HwinfoChoice = HwinfoChoice.Install; m.GrafanaAnonymous = false; m.AdminPassword = "x"; }),
             Model(state: Snapshots.Sample(collector: "signed", legacy: true), answers: m => { m.Source = "lhm"; m.MigrateLegacy = false; }),
             Model(SetupAction.Remote, m => { m.InfluxMajor = 2; m.Token = "t"; m.SendDashboard = true; m.GrafanaToken = "t"; }, Snapshots.Sample(installed: "local")),
             Model(SetupAction.Remote, m => { m.InfluxMajor = 1; m.SendDashboard = true; m.GrafanaUsesToken = false; m.DashboardLink = "https://x"; }),

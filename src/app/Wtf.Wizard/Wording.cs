@@ -11,7 +11,7 @@ internal static class Wording
         SetupAction.Change => ("Change the settings of this install",
             $"options, tray, pausing, case display{(state?.Installed?.IsLocal == true ? ", history and Grafana access" : "")}; everything else stays as it is"),
         SetupAction.Upgrade => ("Upgrade the existing install",
-            state?.Installed is { } i ? $"same settings as last time ({i.Mode}, version {i.Version}, installed {i.InstalledAt}); this setup is version {state.Version}" : "same settings as last time"),
+            state?.Installed is { } i ? $"same settings as last time ({i.Mode}, version {i.Version}, installed {i.InstalledAt}); this setup is version {state.Version}{(state.Collector.Usable && state.Setting("sensorSource") is null or "" ? "; asks where the sensor readings come from" : "")}" : "same settings as last time"),
         SetupAction.Repair => ("Repair the existing install", "reinstall with the recorded settings and hardware profile"),
         SetupAction.Manage => ("Work with the wintelefluxana on this PC", "change, upgrade or repair it, or install it anew; Windows asks for administrator rights first"),
         SetupAction.Local => ("Install InfluxDB + Grafana on this PC", "recommended for a first install"),
@@ -36,6 +36,13 @@ internal static class Wording
             yield return new("RemoveLocalStack", "Remove the InfluxDB and Grafana on this PC", "they are no longer used once your server gets the data; what they collected is kept on disk", x => x.RemoveLocalStack, (x, on) => x.RemoveLocalStack = on);
     }
 
+    /// <summary>What each unsigned program is and what it may do, for the question whether to install it.</summary>
+    public static IEnumerable<(string Name, string What)> UntrustedParts(Untrusted parts)
+    {
+        if (parts.HasFlag(Untrusted.App)) yield return ("the app", "the tray icon and this setup window. Setup runs with administrator rights");
+        if (parts.HasFlag(Untrusted.Collector)) yield return ("the sensor collector", "a Windows service runs it all the time, with full rights on this PC");
+    }
+
     public static (string Title, string Description) CaseDisplay(string shape) => shape switch
     {
         "Wide" => ("Wide", "one row of large tiles: bar screens such as 1920x480"),
@@ -52,6 +59,7 @@ internal static class Wording
         (0, true) => "wintelefluxana is set up",
         (10, _) => "wintelefluxana is set up, but not fully checked",
         (SetupResult.StoppedByUser, _) => "Setup was stopped",
+        _ when r.Text("reason") == "setup-window" => "Close the other setup window first",
         (2, _) => "Setup did not get to the install",
         (3, _) => "InfluxDB could not be used",
         (4, _) => "Setup failed and put everything back",

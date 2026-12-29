@@ -55,6 +55,32 @@ public sealed class WizardOptionsTests : IDisposable
         Assert.Null(SetupFolder.Find(Path.Combine(_root, "nothing"), Path.Combine(Setup("package"), "app"), null));
 
     [Fact]
+    public void The_installed_program_hands_over_to_the_setup_folders_own()
+    {
+        var setup = Setup(@"install\setup");
+        var installed = Path.Combine(_root, "install", "app") + @"\";
+        Assert.Null(SetupFolder.Successor(setup, installed));      // it has none
+        var own = Path.Combine(setup, "app", "wintelefluxana.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
+        File.WriteAllText(own, "");
+        Assert.Equal(own, SetupFolder.Successor(setup, installed));
+        // The one that took over stays, and so does the program of any other setup folder: they never send each other on.
+        Assert.Null(SetupFolder.Successor(setup + @"\", Path.GetDirectoryName(own)!.ToUpperInvariant()));
+        Assert.Null(SetupFolder.Successor(setup, Path.Combine(Setup("package"), "app")));
+    }
+
+    [Theory]
+    [InlineData(SetupAction.Change, "setup --setup-dir C:\\a b --start change")]
+    [InlineData(null, "setup --setup-dir C:\\a b")]
+    public void Handing_over_keeps_the_rights_and_what_was_asked_for(object? action, string arguments)
+    {
+        var i = Elevation.Handover(@"C:\p\wintelefluxana.exe", @"C:\a b", (SetupAction?)action);
+        Assert.Equal(("", false, Environment.SystemDirectory), (i.Verb, i.UseShellExecute, i.WorkingDirectory));
+        Assert.Equal(arguments, string.Join(" ", i.ArgumentList));
+        Assert.Equal(new WizardOptions(@"C:\a b", (SetupAction?)action), WizardOptions.Parse([.. i.ArgumentList.Skip(1)]));
+    }
+
+    [Fact]
     public void Elevating_goes_on_where_it_was_and_carries_no_answer()
     {
         var i = Elevation.StartInfo(@"C:\p\wintelefluxana.exe", @"C:\a b", SetupAction.Remote);

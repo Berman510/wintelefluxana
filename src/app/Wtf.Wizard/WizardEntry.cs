@@ -14,6 +14,10 @@ public static class WizardEntry
                 "wintelefluxana setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 1;
         }
+        // A folder that is a program's current folder cannot be renamed, and an install renames some.
+        Environment.CurrentDirectory = Environment.SystemDirectory;
+        // When it does not start, this one goes on: the installer then says which window is in the way.
+        if (SetupFolder.Successor(folder, AppContext.BaseDirectory) is { } program && Elevation.Start(Elevation.Handover(program, folder, options.Start)) is null) return 0;
         using var wizard = new WizardForm(new PowerShellEngine(folder), folder, options.Start);
         Application.Run(wizard);
         return wizard.LastResult is { Ok: false } ? 1 : 0;
