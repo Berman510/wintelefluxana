@@ -190,13 +190,22 @@ public sealed class GameCaptureTests
     [Fact]
     public void Tries_less_and_less_often()
     {
-        var at = new ConcurrentQueue<TimeSpan>();
-        var watch = Stopwatch.StartNew();
-        using var games = new GameCapture(() => { at.Enqueue(watch.Elapsed); throw new IOException("no"); }, firstRetry: TimeSpan.FromMilliseconds(50));
-        Until(games, _ => at.Count >= 5);
-        var waits = at.Zip(at.Skip(1), (a, b) => (b - a).TotalMilliseconds).ToList();
-        // 50, 100, 200, 400: at least that long each, however slow this PC is.
-        Assert.All(waits.Take(4).Select((wait, i) => (wait, least: 50 * Math.Pow(2, i))), w => Assert.True(w.wait >= w.least * 0.9, $"{w.wait} ms, expected {w.least}"));
+        var pauses = new ConcurrentQueue<double>();
+        var ended = new ManualResetEventSlim();
+        using var games = new GameCapture(() => throw new IOException("no"), now: () => TimeSpan.Zero, pause: wait =>
+        {
+            pauses.Enqueue(wait.TotalSeconds);
+            if (pauses.Count < 7)
+            {
+                return false;
+            }
+
+            ended.Set();
+            return true;
+        });
+        games.Poll();
+        Assert.True(ended.Wait(Patience));
+        Assert.Equal([30, 60, 120, 240, 480, 600, 600], pauses);
     }
 
     [Theory]

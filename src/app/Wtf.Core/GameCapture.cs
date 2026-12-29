@@ -27,7 +27,8 @@ public interface ICaptureProcess : IDisposable
 /// <param name="start">Starts a capture; throws when it cannot.</param>
 /// <param name="now">A clock that is never set back.</param>
 /// <param name="firstRetry">Instead of <see cref="FirstRetry"/> (tests).</param>
-public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now = null, TimeSpan? firstRetry = null) : IDisposable
+/// <param name="pause">Instead of waiting before the next try; true ends the captures (tests).</param>
+public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now = null, TimeSpan? firstRetry = null, Func<TimeSpan, bool>? pause = null) : IDisposable
 {
     public static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaxRetry = TimeSpan.FromMinutes(10);
@@ -153,7 +154,7 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
                 retryAt = now() + delay;
             }
 
-            if (stopping.Wait(delay))
+            if (pause?.Invoke(delay) ?? stopping.Wait(delay))
             {
                 return;
             }
