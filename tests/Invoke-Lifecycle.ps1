@@ -1496,7 +1496,8 @@ try {
             'kept off by upgrades both ways; on when asked for'
         }
         Test-Step '2.0 app: without the tray the Start menu still has the installer to open the settings with' {
-            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-Tray', 'false'))
+            # From a setup folder as a release has it: a checkout has no app package to copy.
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AllowUntrustedApp', '-Tray', 'false')) -From (Join-Path $work 'src-app')
             Assert ($code -in 0, 10) "-Tray:`$false: exit $code"
             $link = Get-StartMenuEntry -Path $shortcut
             Assert ($link -and $link.Arguments -ceq 'open') 'no Start menu entry'
