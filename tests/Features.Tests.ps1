@@ -82,6 +82,75 @@ Describe 'Config watcher state across runs (as run by the service every 10 minut
     }
 }
 
+Describe 'Updates and programs in the configuration changes' {
+    BeforeAll {
+        function New-Entry([string]$Name, [string]$Version, [hashtable]$More = @{}) { $h = @{ DisplayName = $Name; DisplayVersion = $Version } + $More; [pscustomobject]$h }
+        $script:Watch = Join-Path $Repo 'src\scripts\Watch-ConfigChanges.ps1'
+    }
+    It 'lists programs as Windows'' installed apps does, with the version taken out of the name' {
+        $l = ConvertTo-ProgramList @((New-Entry 'Mozilla Firefox (x64 en-US)' '162.0.2'), (New-Entry 'Python 3.13.17 (64-bit)' '3.13.17150.0'),
+            (New-Entry 'Desktop Runtime - 10.0.16 (x64)' '80.64.63230'), (New-Entry 'Desktop Runtime - 10.0.15 (x64)' '80.60.61788'), (New-Entry 'Sea of Thieves' ''),
+            (New-Entry 'Hidden part' '1.0' @{ SystemComponent = 1 }), (New-Entry 'A patch' '1.0' @{ ParentKeyName = 'x' }), (New-Entry '' '1.0'), (New-Entry 'HWiNFO 64' '8.70'), (New-Entry 'NVIDIA Graphics Driver 621.47' '621.47'), $null)
+        @($l.Keys) | Should -Be @('Desktop Runtime (x64)', 'Mozilla Firefox (x64 en-US)', 'Python (64-bit)', 'Sea of Thieves')
+        $l['Desktop Runtime (x64)'] | Should -Be '10.0.15, 10.0.16'; $l['Python (64-bit)'] | Should -Be '3.13.17'; $l['Mozilla Firefox (x64 en-US)'] | Should -Be '162.0.2'
+    }
+    It 'reports installed, updated and removed programs, also against a state read from JSON' {
+        $old = [ordered]@{ machine = [ordered]@{ Firefox = '161.0'; Git = '2.5'; VLC = '3.0' } } | ConvertTo-Json | ConvertFrom-Json
+        $d = @(Compare-ProgramSnapshot -Old $old -New ([ordered]@{ machine = [ordered]@{ Firefox = '162.0'; Git = '2.5'; Game = '' } }))
+        @($d | ForEach-Object { "$($_.Title)|$($_.Text)" }) | Should -Be @('Firefox updated|161.0 -> 162.0', 'Game installed|Now: no version given', 'VLC removed|Was: 3.0')
+    }
+    It 'a user''s list seen for the first time is a baseline; many changes at once are one marker' {
+        @(Compare-ProgramSnapshot -Old @{ machine = @{ A = '1' } } -New @{ machine = @{ A = '1' }; 'user-1' = @{ B = '1'; C = '1' } }) | Should -HaveCount 0
+        @(Compare-ProgramSnapshot -Old $null -New @{ machine = @{ A = '1' } }) | Should -HaveCount 0
+        $new = [ordered]@{}; 1..11 | ForEach-Object { $new["P$_"] = '1' }
+        $d = @(Compare-ProgramSnapshot -Old @{ machine = @{} } -New @{ machine = $new })
+        $d | Should -HaveCount 1; $d[0].Title | Should -Be '11 programs changed'; $d[0].Text | Should -Match 'P1 installed.*P11 installed'
+    }
+    It 'names an update by what it is: <title>' -ForEach @(
+        @{ title = '2026-12 Cumulative Update for Windows 11 (KB5143899)'; category = 'windows'; is = 'Windows update installed' }
+        @{ title = 'Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.469.15.0) - Current Channel (Broad)'; category = 'defender'; is = 'Microsoft Defender definitions updated' }
+        @{ title = '9N0DX20HK701-Microsoft.WindowsTerminal'; category = 'software'; is = 'Microsoft Store app updated: Microsoft.WindowsTerminal' }
+    ) { $c = ConvertTo-WindowsUpdateChange -Title $title; $c.Category | Should -Be $category; $c.Title | Should -Be $is; $c.Text | Should -Be $title }
+    It 'reads only updates after the last check, oldest first; no events is not an error' {
+        InModuleScope ConfigSnapshot {
+            $script:T0 = [DateTime]::SpecifyKind('2026-12-28T10:00:00', 'Utc')
+            $script:Ev = { param($min, $t) [pscustomobject]@{ TimeCreated = $script:T0.AddMinutes($min).ToLocalTime(); Properties = @([pscustomobject]@{ Value = $t }) } }
+            Mock Get-WinEvent { (& $script:Ev 9 'second'), (& $script:Ev 5 'first'), (& $script:Ev 0 'at the last check') }
+            $u = @(Get-WindowsUpdateChange -After $script:T0)
+            @($u | ForEach-Object Text) | Should -Be @('first', 'second'); $u[0].Time | Should -Be $script:T0.AddMinutes(5)
+            Mock Get-WinEvent { throw 'No events were found that match the specified selection criteria.' }
+            @(Get-WindowsUpdateChange -After $script:T0) | Should -HaveCount 0
+        }
+    }
+    It 'the watcher reports a changed program once, and HWiNFO being closed not at all' {
+        $st = Join-Path (New-TestDirectory) 'config-state.json'
+        @(& $Watch -LineProtocol -StatePath $st) | Should -BeNullOrEmpty
+        $s = Get-Content -LiteralPath $st -Raw -Encoding UTF8 | ConvertFrom-Json
+        $name = @($s.programs.machine.PSObject.Properties | Where-Object Value)[0].Name
+        $s.programs.machine.$name = '0.0.0-old'
+        $s.snapshot | Add-Member -Force -NotePropertyName 'tools.hwinfo' -NotePropertyValue ([pscustomobject]@{ Category = 'software'; Label = 'HWiNFO version'; Value = $(if (Get-Process HWiNFO64 -ErrorAction SilentlyContinue) { $s.snapshot.'tools.hwinfo'.Value } else { '8.70' }) })
+        $s.programs | Add-Member -NotePropertyName 'user-signedout' -NotePropertyValue ([pscustomobject]@{ App = '1.0' })
+        [IO.File]::WriteAllText($st, ($s | ConvertTo-Json -Depth 5))
+        $s.programs.machine | Add-Member -NotePropertyName "Zero Company$([char]0x2122)" -NotePropertyValue '1.0'
+        [IO.File]::WriteAllText($st, ($s | ConvertTo-Json -Depth 5))
+        $raw = Join-Path (Split-Path -Parent $st) 'out.txt'      # the bytes Telegraf gets
+        Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Watch`"", '-LineProtocol', '-StatePath', "`"$st`"") -RedirectStandardOutput $raw -WindowStyle Hidden -Wait
+        $lines = @([IO.File]::ReadAllLines($raw, (New-Object Text.UTF8Encoding $false)))
+        $lines | Should -HaveCount 2
+        $lines[1] | Should -Be "wtf_annotation,category=software,kind=detected text=`"Was: 1.0`",title=`"Zero Company$([char]0x2122) removed`""
+        $out = $lines[0]
+        $out | Should -Match '^wtf_annotation,category=software,kind=detected text="0\.0\.0-old -> .+",title=".+ updated"$'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Watch -LineProtocol -StatePath $st | Should -BeNullOrEmpty
+        $after = Get-Content -LiteralPath $st -Raw -Encoding UTF8 | ConvertFrom-Json
+        $after.snapshot.'tools.hwinfo'.Value | Should -Not -BeNullOrEmpty; $after.programs.'user-signedout'.App | Should -Be '1.0'
+    }
+    It 'Defender''s definitions stay out of the markers and the incident report, and in the table' {
+        $q = @([regex]::Matches((Get-Content (Join-Path $Repo 'src\scripts\New-Dashboard.ps1') -Raw), 'FROM ""wtf_annotation"" WHERE \$TF([^\r\n]*)') | ForEach-Object { $_.Groups[1].Value })
+        @($q -match "!= 'defender'") | Should -HaveCount 1; $q | Should -HaveCount 2
+        Get-Content (Join-Path $Repo 'src\scripts\Get-IncidentReport.ps1') -Raw | Should -Match "wtf_annotation.*!= 'defender'"
+    }
+}
+
 Describe 'Configuration snapshots' {
     BeforeAll {
         $script:Old = [ordered]@{

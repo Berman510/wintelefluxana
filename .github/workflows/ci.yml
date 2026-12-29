@@ -240,24 +240,48 @@ jobs:
           name: integration-results
           path: integration-results.json
 
-  lifecycle:
-    name: Install lifecycle (install, rollback, upgrade, uninstall)
+  # Real installer runs, each about half a minute: two groups of steps on two machines at the same time. -Part in the script says what each covers.
+  lifecycle-parts:
+    name: Lifecycle part (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 40      # 8 real installer runs (about 27 minutes in 1.4.0 before downloads were reused)
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: install and tray, part: install }
+          - { name: frame capture and package, part: capture }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run
         shell: powershell
         run: |
-          .\tests\Invoke-Lifecycle.ps1 -ResultPath lifecycle-results.json
+          .\tests\Invoke-Lifecycle.ps1 -Part $env:PART -ResultPath lifecycle-results.json
           exit $LASTEXITCODE
+        env:
+          PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: lifecycle-results
+          name: lifecycle-results-${{ matrix.part }}
           path: lifecycle-results.json
+
+  # The check branch protection requires, under its old name: green only when every part's job is.
+  lifecycle:
+    name: Install lifecycle (install, rollback, upgrade, uninstall)
+    needs: [changes, lifecycle-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part's job passed
+        env:
+          RESULT: ${{ needs.lifecycle-parts.result }}
+        run: |
+          echo "Lifecycle parts: $RESULT"
+          [ "$RESULT" = success ]
 
   # The Windows Installer package, UNSIGNED and only as test versions (99.0.1, 99.0.2) built on the runner: install,
   # repair, upgrade, forced failures, take-over of the published 1.13.1, uninstall. The packages are not uploaded and

@@ -168,7 +168,7 @@ if ($app) { $metrics['sampled_fps_avg'] = [math]::Round([double]$app.Fps, 2); $a
 
 # ---- changes in the 7 days before
 $chWin = """host"" = $h AND time >= $(& $iso $Start.AddDays(-7)) AND time <= $(& $iso $End)"
-$changes = @(ConvertFrom-InfluxSeries (Q 'changes' "SELECT ""title"", ""text"", ""category"", ""kind"" FROM ""wtf_annotation"" WHERE $chWin ORDER BY time DESC LIMIT 101") | ForEach-Object {
+$changes = @(ConvertFrom-InfluxSeries (Q 'changes' "SELECT ""title"", ""text"", ""category"", ""kind"" FROM ""wtf_annotation"" WHERE $chWin AND ""category"" != 'defender' ORDER BY time DESC LIMIT 101") | ForEach-Object {
     [pscustomobject]@{ Time = ToLocal $_.time; Title = "$($_.title)"; Text = "$($_.text)"; Category = "$($_.category)"; Kind = "$($_.kind)" }
 })
 if ($changes.Count -gt 100) { $truncated['changes'] = 100; $changes = @($changes | Select-Object -First 100) }

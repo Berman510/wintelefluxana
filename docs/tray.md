@@ -47,12 +47,19 @@ The icon is a small bar chart with a status badge: the worst of three lines in i
 | Line | Green dot | Amber dot | Red dot | Blue arrow ("starting") |
 |---|---|---|---|---|
 | **Collector** (the Telegraf service) | running and reporting | | stopped, missing, or no report for 3 intervals (at least 45 s) | not reported yet |
-| **HWiNFO** | readings arriving | the count stopped increasing: HWiNFO closed, or the Free version's 12-hour limit | | not configured, or not enough samples yet |
+| **HWiNFO** | readings arriving | the count stopped increasing: HWiNFO closed, or the Free version's 12-hour limit; or a game's frames are recorded under another program's name (below) | | not configured, or not enough samples yet |
 | **InfluxDB** | data written | write errors, data dropped, or the buffer filling | | nothing to write yet, or Telegraf just restarted |
 
 A grey pause badge means collection is paused on purpose (below). The blue arrow means "not known
 yet", never "fine". A balloon appears when the state goes from green to amber or
 red, not while a game or presentation runs full screen (Windows' quiet mode).
+
+**A game under the wrong name.** HWiNFO can record a game's frames under another program's name (seen with 8.70: hours of
+a game under `powershell.exe`). The **Gaming** panels leave desktop programs out, so they are empty although everything
+seems to work. Once a minute the tray compares the program HWiNFO names with the one in front: when that one keeps the GPU
+busy and the named one does not use it, three times in a row, the HWiNFO line turns amber and a balloon says so once you
+leave the full-screen game. Restart HWiNFO: from then on the game has its own name. What was recorded before keeps the
+wrong one.
 
 The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
 **Resume collection**, **Start benchmark** / **Stop benchmark**, **Export diagnostics**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
@@ -102,7 +109,7 @@ and `-Action Resume`.
 | Field | What for |
 |---|---|
 | **Name** | use the same name before and after a change, to [compare](benchmarks.md#listing-and-comparing) the runs |
-| **Game** | its process name (listed from open windows, optional): sampled FPS comes from it |
+| **Game** | its process name (listed from open windows, optional): sampled FPS comes from it. Its program's name, not its title; a window title typed in full is recognised, and the tray asks before it starts for a program that is not running |
 | **Length** | seconds; 0 runs until you choose **Stop benchmark** |
 | **Delay** | seconds to switch to the game before the session starts |
 | **Notes** | what is being tested, for example a driver version |

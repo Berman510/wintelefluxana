@@ -32,7 +32,7 @@ Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to I
 param(
     [Parameter(Mandatory)][ValidateLength(1, 100)][string]$Name,
     [string]$Notes = '',
-    [string]$Game,                          # process name (with or without .exe)
+    [string]$Game,                          # process name (with or without .exe), or its window's title
     [string]$PresentMonPath,                # default: the copy installed with -FrameCapture, if any
     [switch]$NoCapture,                     # no frame capture even if one is installed
     [ValidateRange(1, 720)][int]$MaxCaptureMinutes = 120,   # frame capture of a session without -DurationSeconds stops after this
@@ -52,6 +52,7 @@ Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'ConfigSnapshot.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'FrameCapture.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Tray.psm1') -Force              # Resolve-TrayBenchmarkGame
 
 $running = @(Get-BenchmarkSession -Active)
 if ($running.Count) { throw "Session '$($running[0].id)' is still running. Stop it first: .\scripts\Stop-Benchmark.ps1" }
@@ -88,6 +89,11 @@ if (-not $NoInflux) {
     $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token
 }
 if ($DelaySeconds) { Write-Host "Starting in $DelaySeconds s: switch to the game now."; Start-Sleep -Seconds $DelaySeconds }
+if ($Game) {
+    $found = Resolve-TrayBenchmarkGame -Game $Game
+    if ($found) { if ($found -ne ($Game -replace '\.exe$', '')) { Write-Host "'$Game' is running as $found." }; $Game = $found }
+    else { Write-Warning "No program named '$Game' is running: this session has FPS only if it starts now. -Game is the program's name (Task Manager > Details), often not the game's title." }
+}
 
 # The polling interval decides how many samples a fully covered session has.
 $intervalSource = 'parameter'

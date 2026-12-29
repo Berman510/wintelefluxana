@@ -244,3 +244,33 @@ Describe 'Downloads and archives run without a progress bar' {
         @($out) | Should -Be @('SilentlyContinue', 'SilentlyContinue')
     }
 }
+
+Describe 'The lifecycle check branch protection requires' {
+    BeforeAll {
+        $script:lcRepo = Split-Path -Parent $PSScriptRoot
+        $script:lcText = [IO.File]::ReadAllText((Join-Path $lcRepo 'tests\Invoke-Lifecycle.ps1'))
+        $script:lcCi = [IO.File]::ReadAllText((Join-Path $lcRepo '.github\workflows\ci.yml')) -replace "`r`n", "`n"
+    }
+    It 'runs every part of the script, and passes only when each of its jobs did' {
+        $parts = @([regex]::Match($lcText, "\[ValidateSet\('all', ([^)]+)\)\]\[string\]\`$Part").Groups[1].Value -split ',\s*' | ForEach-Object { $_.Trim("'") } | Sort-Object)
+        $parts.Count | Should -BeGreaterThan 1
+        $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
+        @([regex]::Matches($jobs, 'part: ([a-z-]+) \}') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) | Should -Be $parts
+        $jobs | Should -Not -Match 'continue-on-error'
+        $check = [regex]::Match($lcCi, '(?ms)^  lifecycle:\n.*?(?=^  \S)').Value
+        $check | Should -Match '(?m)^    name: Install lifecycle \(install, rollback, upgrade, uninstall\)$'
+        $check | Should -Match 'needs: \[changes, lifecycle-parts\]'
+        $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
+        $check | Should -Match 'RESULT: \$\{\{ needs\.lifecycle-parts\.result \}\}'
+        $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+    }
+    It 'has no step outside a part: it would run in every job, or in none' {
+        $ast = [Management.Automation.Language.Parser]::ParseInput($lcText, [ref]$null, [ref]$null)
+        $steps = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-Step' }, $true))
+        $steps.Count | Should -BeGreaterThan 25
+        foreach ($s in $steps) {
+            $p = $s.Parent; while ($p -and -not ($p -is [Management.Automation.Language.IfStatementAst] -and $p.Clauses[0].Item1.Extent.Text -match "Test-Part '")) { $p = $p.Parent }
+            [bool]$p | Should -BeTrue -Because "line $($s.Extent.StartLineNumber) belongs to a part"
+        }
+    }
+}

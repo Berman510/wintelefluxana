@@ -302,7 +302,7 @@ if (-not $NoConfigWatch) {
     $cmd = @('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $InstallDir 'Watch-ConfigChanges.ps1'),
         '-LineProtocol', '-StatePath', (Join-Path $DataDir 'config-state.json'), '-TelegrafExe', (Join-Path $InstallDir 'telegraf.exe'))
     W ''
-    W '# Configuration change markers: GPU driver, BIOS, Windows build, GPU power limit, memory, power plan...'
+    W '# Configuration change markers: GPU driver, BIOS, Windows build, GPU power limit, memory, power plan, updates, programs...'
     W '# Prints a wtf_annotation point for every change since the previous run (first run = baseline only).'
     W '[[inputs.exec]]'
     W '  alias = "config-watch"'

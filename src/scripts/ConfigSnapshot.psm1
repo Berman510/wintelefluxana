@@ -102,4 +102,91 @@ function Compare-ConfigSnapshot {
     }
 }
 
-Export-ModuleMember -Function Get-ConfigSnapshot, Compare-ConfigSnapshot
+function ConvertTo-ProgramList {
+    <#
+    Installed programs as name -> version, from their uninstall entries, as Windows' installed apps lists them: no
+    system components, patches or parts of another program. A version inside a name is left out of the name, so an update
+    is a change and not one program removed and another added; versions installed side by side are listed together.
+    HWiNFO, Telegraf and the NVIDIA driver are left to the snapshot, which has them already.
+    #>
+    param([object[]]$Entry = @())
+    $value = { param($e, $n) if ($e.PSObject.Properties[$n]) { "$($e.$n)".Trim() } else { '' } }
+    $found = @{}
+    foreach ($e in $Entry) {
+        if (-not $e) { continue }
+        $name = & $value $e 'DisplayName'; $ver = & $value $e 'DisplayVersion'
+        if (-not $name -or (& $value $e 'SystemComponent') -eq '1' -or (& $value $e 'ParentKeyName') -or (& $value $e 'ParentDisplayName')) { continue }
+        if ($name -match '^HWiNFO|^Telegraf\b|^NVIDIA Graphics Driver') { continue }
+        if ($name -match '\d+(\.\d+)+') { $ver = $Matches[0]; $name = $name -replace '\s*(-\s*)?\bv?\d+(\.\d+)+', '' }
+        $name = ($name -replace '\s+', ' ').Trim(' ', '-'); if (-not $name) { continue }
+        if (-not $found.ContainsKey($name)) { $found[$name] = @() }
+        if ($ver -and $ver -notin $found[$name]) { $found[$name] += $ver }
+    }
+    $out = [ordered]@{}
+    foreach ($n in $found.Keys | Sort-Object) { $out[$n] = @($found[$n] | Sort-Object) -join ', ' }
+    $out
+}
+
+function Get-ProgramSnapshot {
+    <#
+    Installed programs per place they are registered in: "machine", and one for each signed-in user (a hash, not the
+    account). A user's list is only readable while they are signed in, hence the separate lists.
+    #>
+    $sub = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $out = [ordered]@{}
+    $machine = @(Get-ItemProperty "Registry::HKEY_LOCAL_MACHINE\$sub", 'Registry::HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue)
+    if ($machine.Count) { $out['machine'] = ConvertTo-ProgramList $machine }
+    foreach ($sid in @([Microsoft.Win32.Registry]::Users.GetSubKeyNames() | Where-Object { $_ -match '^S-1-(5-21|12-1)-[\d-]+$' })) {
+        $h = [Security.Cryptography.SHA256]::Create()
+        try { $id = -join ($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid))[0..5] | ForEach-Object { $_.ToString('x2') }) } finally { $h.Dispose() }
+        $out["user-$id"] = ConvertTo-ProgramList @(Get-ItemProperty "Registry::HKEY_USERS\$sid\$sub" -ErrorAction SilentlyContinue)
+    }
+    $out
+}
+
+function Compare-ProgramSnapshot {
+    <#
+    Programs installed, updated and removed, comparing only the places both snapshots have (a new one is a baseline).
+    Returns Title and Text. More than -Max at once (a big update, a new PC) become one summary.
+    #>
+    param($Old, $New, [int]$Max = 10)
+    $map = { param($s) $m = [ordered]@{}; if ($s -is [Collections.IDictionary]) { foreach ($k in $s.Keys) { $m[$k] = $s[$k] } } elseif ($s) { foreach ($p in $s.PSObject.Properties) { $m[$p.Name] = $p.Value } }; $m }
+    $o = & $map $Old; $n = & $map $New
+    $all = @(foreach ($place in $n.Keys) {
+        if (-not $o.Contains($place)) { continue }
+        $a = & $map $o[$place]; $b = & $map $n[$place]
+        foreach ($k in $b.Keys) {
+            if (-not $a.Contains($k)) { [pscustomobject]@{ Title = "$k installed"; Text = "Now: $(if ($b[$k]) { $b[$k] } else { 'no version given' })" } }
+            elseif ("$($a[$k])" -ne "$($b[$k])") { [pscustomobject]@{ Title = "$k updated"; Text = "$($a[$k]) -> $($b[$k])" } }
+        }
+        foreach ($k in $a.Keys) { if (-not $b.Contains($k)) { [pscustomobject]@{ Title = "$k removed"; Text = "Was: $($a[$k])" } } }
+    })
+    if ($all.Count -le $Max) { return $all }
+    $text = @($all | ForEach-Object Title) -join '; '
+    [pscustomobject]@{ Title = "$($all.Count) programs changed"; Text = $(if ($text.Length -gt 1000) { $text.Substring(0, 997) + '...' } else { $text }) }
+}
+
+function ConvertTo-WindowsUpdateChange {
+    <#
+    An installed update's title as Windows records it, as Category and Title. Defender's definitions arrive several times
+    a day: category "defender", which the table shows and the graphs' markers and the incident report leave out.
+    #>
+    param([Parameter(Mandatory)][string]$Title)
+    if ($Title -match 'KB2267602|Security Intelligence Update') { return [pscustomobject]@{ Category = 'defender'; Title = 'Microsoft Defender definitions updated'; Text = $Title } }
+    if ($Title -cmatch '^9[A-Z0-9]{11}-(.+)$') { return [pscustomobject]@{ Category = 'software'; Title = "Microsoft Store app updated: $($Matches[1])"; Text = $Title } }
+    [pscustomobject]@{ Category = 'windows'; Title = 'Windows update installed'; Text = $Title }
+}
+
+function Get-WindowsUpdateChange {
+    <# Updates Windows Update installed after -After (System log, WindowsUpdateClient event 19), oldest first, with their Time. #>
+    param([Parameter(Mandatory)][datetime]$After, [int]$Max = 200)
+    $ev = @(try { Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WindowsUpdateClient'; Id = 19; StartTime = $After.ToLocalTime() } -MaxEvents $Max -ErrorAction Stop }
+        catch { Write-Verbose "Windows Update events: $_" })      # none is an error for Get-WinEvent
+    foreach ($e in $ev | Sort-Object TimeCreated) {
+        if ($e.TimeCreated.ToUniversalTime() -le $After.ToUniversalTime() -or -not $e.Properties.Count) { continue }
+        $c = ConvertTo-WindowsUpdateChange -Title "$($e.Properties[0].Value)"
+        $c | Add-Member -NotePropertyName Time -NotePropertyValue $e.TimeCreated.ToUniversalTime() -PassThru
+    }
+}
+
+Export-ModuleMember -Function Get-ConfigSnapshot, Compare-ConfigSnapshot, ConvertTo-ProgramList, Get-ProgramSnapshot, Compare-ProgramSnapshot, ConvertTo-WindowsUpdateChange, Get-WindowsUpdateChange

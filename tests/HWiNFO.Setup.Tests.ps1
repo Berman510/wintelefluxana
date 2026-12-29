@@ -70,7 +70,7 @@ Describe 'Discovery' {
         { Find-HwinfoInstallation -Path $dir } | Should -Throw '*HWiNFO64.exe not found*'
     }
     It 'reports winget missing' {
-        Mock -ModuleName $M Get-Command { $null } -ParameterFilter { $Name -eq 'winget.exe' }
+        Mock -ModuleName $M Get-WingetPath { $null }
         Test-WingetAvailable | Should -BeFalse
     }
 }
@@ -430,5 +430,46 @@ Describe 'Installer and uninstaller boundaries' {
     It 'no HWiNFO binaries, installers or keys are tracked in the repository' {
         $files = @(git -C $script:Repo ls-files)
         @($files | Where-Object { $_ -match '(?i)hwinfo[^/]*\.(exe|msi|zip|7z)$|HWiNFO64_KEY|\.key$' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Which winget.exe runs elevated (Get-WingetPath)' {
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+        $script:Apps = Join-Path $TestDrive 'WindowsApps'
+        $script:Signed = Get-ChildItem $env:SystemRoot\System32\WindowsPowerShell\v1.0 -Filter 'powershell.exe'
+        function New-AppInstaller([string]$Name, [string]$Version = '1.30.0.0', [string]$Family = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe', [string]$Root = $script:Apps, [switch]$Planted) {
+            $dir = Join-Path $Root $Name; [void][IO.Directory]::CreateDirectory($dir); $exe = Join-Path $dir 'winget.exe'
+            if ($Planted) { [IO.File]::WriteAllText($exe, 'not signed') } else { Copy-Item -LiteralPath $script:Signed.FullName -Destination $exe -Force }
+            [pscustomobject]@{ PackageFamilyName = $Family; Version = $Version; InstallLocation = $dir }
+        }
+        Mock -ModuleName Wtf.Common Get-AuthenticodeSignature {
+            $bad = [IO.File]::ReadAllBytes($LiteralPath).Length -lt 100
+            [pscustomobject]@{ Status = $(if ($bad) { 'NotSigned' } else { 'Valid' }); SignerCertificate = [pscustomobject]@{ Subject = $script:Subject } }
+        }
+    }
+    BeforeEach { $script:Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond' }
+    It 'the newest App Installer''s own, in WindowsApps' {
+        $new = New-AppInstaller 'b' '1.30.0.0'
+        Get-WingetPath -Package (New-AppInstaller 'a' '1.9.0.0'), $new -AppsRoot $Apps | Should -Be (Join-Path $new.InstallLocation 'winget.exe')
+    }
+    It 'not one outside WindowsApps, of another publisher, unsigned, or signed by somebody else' {
+        Get-WingetPath -AppsRoot $Apps -Package (New-AppInstaller 'x' -Root (Join-Path $TestDrive 'user')) | Should -BeNullOrEmpty
+        Get-WingetPath -AppsRoot $Apps -Package (New-AppInstaller 'y' -Family 'Microsoft.DesktopAppInstaller_abcdefghjkmnp') | Should -BeNullOrEmpty
+        Get-WingetPath -AppsRoot $Apps -Package (New-AppInstaller 'z' -Planted) | Should -BeNullOrEmpty
+        $script:Subject = 'CN=Somebody, O=Not Microsoft Corporation'
+        Get-WingetPath -AppsRoot $Apps -Package (New-AppInstaller 'w') | Should -BeNullOrEmpty
+    }
+    It 'without App Installer: none, and running it fails instead of trying PATH' {
+        Get-WingetPath -Package @() -AppsRoot $Apps | Should -BeNullOrEmpty
+        Mock -ModuleName Wtf.Common Get-WingetPath { $null }
+        { Invoke-Winget -Arguments 'list' } | Should -Throw '*not available*'
+    }
+    It 'no script starts winget by its bare name, which PATH would resolve' {
+        $hits = foreach ($f in Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Include *.ps1, *.psm1) {
+            $ast = [Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+            $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and ("$($n.GetCommandName())" -match '^winget(\.exe)?$' -or $n.Extent.Text -match '^(Get-Command|gcm|Start-Process)\b.*\bwinget') }, $true) | ForEach-Object { "$($f.Name):$($_.Extent.StartLineNumber)" }
+        }
+        @($hits) | Should -HaveCount 0
     }
 }

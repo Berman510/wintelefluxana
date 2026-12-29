@@ -98,8 +98,8 @@ Frame capture is **off by default**: it adds a program. Turn it on with the setu
   installed yourself is never removed.
 
 With frame capture set up, every benchmark captures, from the tray or from an elevated PowerShell
-(capturing needs administrator rights; without them the run has sampled values only). Name the game
-process to capture only that game. Without a name, every process except desktop apps, browsers and
+(capturing needs administrator rights; without them the run has sampled values only). Name the game's
+program (or its window's title) to capture only that game; a warning says when no such program is running. Without a name, every process except desktop apps, browsers and
 launchers is captured, and the game is the application with the most frames. `-NoCapture` skips it
 for one run, and `-PresentMonPath` uses another copy:
 
