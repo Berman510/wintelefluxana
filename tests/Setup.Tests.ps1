@@ -116,6 +116,11 @@ exit 0
         $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
         $r.ExitCode | Should -Be 0; $r.Log.text | Should -Contain 'went on'
     }
+    It 'finds modules only where administrators alone can put them' -Skip:($PSVersionTable.PSEdition -eq 'Core') {
+        Set-Installer 'Write-Host $env:PSModulePath; exit 0'
+        $paths = (Invoke-Engine (New-Request 'install' @{ Upgrade = $true })).Log[0].text -split ';'
+        $paths | Should -Be @("$env:ProgramFiles\WindowsPowerShell\Modules", "$PSHOME\Modules")
+    }
     It 'nothing can be asked: a question fails at once instead of waiting' {
         Set-Installer "try { `$null = Read-Host 'Password'; Write-Host 'asked' } catch { Write-Host 'refused' }; Write-Host `"redirected `$([Console]::IsInputRedirected)`"; exit 0"
         $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
@@ -205,6 +210,7 @@ Describe 'Invoke-Setup: what it refuses' {
         @{ Name = 'a relative folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"..\\x"}}' }
         @{ Name = 'a network folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"\\\\server\\share"}}' }
         @{ Name = 'a Grafana user without a password'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"GrafanaCredential":"wtf"}}' }
+        @{ Name = 'a plan of what writes its files either way'; Text = '{"schema":1,"operation":"plan","parameters":{"GenerateOnly":true,"InfluxUrl":"http://influx.example.lan"}}' }
         @{ Name = 'a missing address'; Text = '{"schema":1,"operation":"test-influx"}' }
         @{ Name = 'a Grafana check without an account'; Text = '{"schema":1,"operation":"test-grafana","parameters":{"GrafanaUrl":"https://grafana.example.lan"}}' }) {
         Set-Installer 'exit 0'
@@ -244,6 +250,16 @@ Describe 'Invoke-Setup: state' {
         $c = (Invoke-Engine (New-Request 'state')).Last.data
         $c.conflict.code | Should -Be 6; $c.installed | Should -BeNullOrEmpty
         Remove-Item -LiteralPath $ManifestDir -Recurse
+    }
+    It 'files are suggested where this account can write them: <Name>' -ForEach @(
+        @{ Name = 'a download'; Default = 'D:\wtfa\output'; Elevated = $false; Own = $false }
+        @{ Name = 'an installed package'; Default = 'C:\ProgramData\wintelefluxana\output'; Elevated = $false; Own = $true }
+        @{ Name = 'the installed setup folder'; Default = 'C:\Program Files\wintelefluxana\setup\output'; Elevated = $false; Own = $true }
+        @{ Name = 'the same as an administrator'; Default = 'C:\ProgramData\wintelefluxana\output'; Elevated = $true; Own = $false }) {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($Engine, [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SetupOutputDirectory' }, $true).Extent.Text))
+        $dir = Get-SetupOutputDirectory -Default $Default -AdminRoots 'C:\ProgramData\wintelefluxana', 'C:\Program Files', '' -Elevated $Elevated
+        if ($Own) { $dir | Should -Match '^[A-Za-z]:\\.+\\wintelefluxana$'; $dir | Should -Not -Match '^C:\\Program' } else { $dir | Should -Be $Default }
     }
     It 'a record this account may not read is told from one that is not there' {
         $ast = [Management.Automation.Language.Parser]::ParseFile($Engine, [ref]$null, [ref]$null)
@@ -296,5 +312,29 @@ Describe 'Invoke-Setup: checking the servers' {
         $bad.Last.ok | Should -BeFalse; $bad.Last.data.problems[0] | Should -Match 'did not accept the token'; $bad.Out | Should -Not -Match 'S3ntinel'
         $other = Invoke-Engine (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'Other' } @{ GrafanaToken = 'good-token' })
         $other.Last.ok | Should -BeFalse; $other.Last.message | Should -Match "No InfluxDB datasource named 'Other'"
+    }
+}
+
+Describe 'install.ps1, what the wizard relies on' {
+    It '-WhatIf of a new -Local install works before there is an InfluxDB' {
+        # The real installer, which only plans: its records and files go to the test folder.
+        $out = Join-Path $TestDrive 'plan'
+        $psi = New-Object Diagnostics.ProcessStartInfo $Shell, ("-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Repo\src\install.ps1`" -Local -WhatIf -NonInteractive " +
+            "-ProfilePath `"$Repo\examples\hardware-profile.json`" -OutputDir `"$out`"")
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
+        $psi.EnvironmentVariables['ProgramData'] = $Data; $psi.EnvironmentVariables['TEMP'] = $Temp; $psi.EnvironmentVariables['TMP'] = $Temp
+        $p = [Diagnostics.Process]::Start($psi); $text = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+        $p.ExitCode | Should -Be 0 -Because $text
+        $text | Should -Match 'would: install/upgrade local InfluxDB'; $text | Should -Match 'WhatIf: nothing was changed'
+        Join-Path $Data 'wintelefluxana' | Should -Not -Exist
+    }
+    It '-InstallPawnIO:$false is recorded as a no; leaving it out is not' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo 'src\install.ps1'), [ref]$null, [ref]$null)
+        $line = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$saidNo' }, $true).Extent.Text
+        $said = [scriptblock]::Create("param([switch]`$InstallPawnIO, `$manifest) $line; `$saidNo")
+        & $said | Should -BeFalse
+        & $said -InstallPawnIO | Should -BeFalse
+        & $said -InstallPawnIO:$false | Should -BeTrue
+        & $said -manifest ([pscustomobject]@{ settings = [pscustomobject]@{ pawnIODeclined = $true } }) | Should -BeTrue
     }
 }

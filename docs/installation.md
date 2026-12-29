@@ -743,7 +743,7 @@ through the PawnIO driver. Without it the install works, with fewer readings, an
 which key readings have no value and whether the driver is there. The installer offers to
 install PawnIO when it is missing: it asks first, or `-InstallPawnIO` agrees in advance, and PawnIO's own
 setup opens through WinGet. It is separate software by namazso and optional: after a no, or a failed
-driver install, the install goes on, and a no is not asked about again. If you install PawnIO yourself,
+driver install, the install goes on, and a no (`-InstallPawnIO:$false` says it in advance) is not asked about again. If you install PawnIO yourself,
 run `.\rescan-hardware.ps1` for the new panels.
 
 **From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was

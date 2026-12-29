@@ -81,7 +81,7 @@ function Invoke-PawnIOOffer {
     $r = [pscustomobject]@{ Message = ''; Planned = ''; Installed = $null; Declined = [bool]$Declined }
     if (@(Get-PawnIOUninstallEntry).Count) { $r.Declined = $false; return $r }
     $how = "To add it later: .\install.ps1 -Upgrade -InstallPawnIO, or install it from $script:HomeUrl and run .\rescan-hardware.ps1."
-    if ($Plan) { $r.Planned = "install the PawnIO driver with WinGet ($script:WingetId, its setup opens), if you agree or pass -InstallPawnIO"; return $r }
+    if ($Plan) { if ($Declined -and -not $AllowInstall) { $r.Message = $how } else { $r.Planned = "install the PawnIO driver with WinGet ($script:WingetId, its setup opens), if you agree or pass -InstallPawnIO" }; return $r }
     if (-not $AllowInstall) {
         if ($Declined -or -not $CanPrompt) { $r.Message = $how; return $r }
         Write-Host "    PawnIO is a separate kernel driver by namazso ($script:HomeUrl), with its own license; it is not part of wintelefluxana." -ForegroundColor DarkGray

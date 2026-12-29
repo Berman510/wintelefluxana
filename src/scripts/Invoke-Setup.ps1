@@ -10,7 +10,7 @@ Request (UTF-8): { "schema": 1, "operation": "...", "parameters": { ... }, "secr
                 PawnIO. Changes nothing. Parameter: HWiNFOPath
   test-influx   reaches the InfluxDB server and reports its version. Parameter: InfluxUrl
   test-grafana  the installer's own check of the Grafana address, account and data source
-  plan          install.ps1 -WhatIf with these parameters
+  plan          install.ps1 -WhatIf with these parameters. Not with GenerateOnly: that writes the files either way
   install       install.ps1 -NonInteractive with these parameters
 
 Parameters are install.ps1 parameter names from the lists below; anything else is refused. Two are not passed as they are:
@@ -29,6 +29,9 @@ install.ps1 runs in this process, so secrets reach it as secure strings. What it
 param()
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Windows PowerShell looks for modules in the user's own documents first. This runs elevated: only the folders that
+# administrators alone can change.
+if ($PSVersionTable.PSEdition -ne 'Core') { $env:PSModulePath = "$([Environment]::GetFolderPath('ProgramFiles'))\WindowsPowerShell\Modules;$PSHOME\Modules" }
 
 # ------------------------------------------------------------------ the output channel
 # Everything goes through this writer: it also stands in for the console, so what a program or a module writes straight to
@@ -251,6 +254,7 @@ function Read-SetupRequest {
         }
     }
     foreach ($n in @($rules.Required | Where-Object { $_ })) { if (-not $parameters.ContainsKey($n)) { Stop-SetupRequest "'$operation' needs $n." } }
+    if ($operation -eq 'plan' -and $parameters.GenerateOnly) { Stop-SetupRequest "'plan' changes nothing, and GenerateOnly writes its files either way: use 'install'." }
     if ($parameters.ContainsKey('GrafanaCredential')) {
         if (-not $secrets.ContainsKey('GrafanaPassword')) { Stop-SetupRequest 'A Grafana user name needs its password (GrafanaPassword).' }
         $parameters.GrafanaCredential = New-Object Management.Automation.PSCredential ($parameters.GrafanaCredential, $secrets.GrafanaPassword)
@@ -266,6 +270,15 @@ function Test-SetupFileLocked([string]$Path) {
     # Whether a file is there that this account may not read. (Test-Path says "not there" for both.)
     try { [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete').Dispose(); $false }
     catch { $_.Exception.GetBaseException() -is [UnauthorizedAccessException] }
+}
+
+function Get-SetupOutputDirectory([string]$Default, [string[]]$AdminRoots, [bool]$Elevated) {
+    # Where generated files are suggested to go: the installer's own folder, unless this account may not write there.
+    $full = [IO.Path]::GetFullPath($Default).TrimEnd('\') + '\'
+    if ($Elevated -or -not @($AdminRoots | Where-Object { $_ -and $full.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) })) { return $Default }
+    $own = [Environment]::GetFolderPath('MyDocuments')
+    if ($own -notmatch '^[A-Za-z]:\\') { $own = [Environment]::GetFolderPath('UserProfile') }      # documents kept on a server
+    Join-Path $own 'wintelefluxana'
 }
 
 function Get-SetupState([hashtable]$Parameters) {
@@ -328,7 +341,7 @@ function Get-SetupState([hashtable]$Parameters) {
         pawnio = [ordered]@{ installed = [bool]@(Get-PawnIOUninstallEntry).Count; winget = [bool]$hw.Winget }
         sourceNote = @(Get-SensorSourceNote -Source lhm -NoOption)
         legacy = [bool]($old -and (Test-WintelefluxanaConfig (Get-ServiceConfigPath $old.PathName)))
-        outputDir = Get-DefaultOutputDirectory -Package $package -ScriptRoot $root -DataRoot $dataRoot
+        outputDir = Get-SetupOutputDirectory -Default (Get-DefaultOutputDirectory -Package $package -ScriptRoot $root -DataRoot $dataRoot) -AdminRoots $dataRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Elevated $elevated
     }
 }
 
@@ -367,7 +380,7 @@ function Write-SetupRecord($Record) {
 
 function Get-SetupResultMessage([int]$ExitCode, [string]$Operation, [hashtable]$Parameters) {
     if ($ExitCode -eq 0) {
-        if ($Operation -eq 'plan') { return 'Nothing was changed. The log lists what setup would do.' }
+        if ($Operation -eq 'plan') { return 'Nothing was changed. The log lists what setup would do, and names the generated files you can look at.' }
         if ($Parameters.GenerateOnly) { return 'The files are ready. Nothing was installed.' }
         return 'wintelefluxana is set up, and new readings arrive in InfluxDB.'
     }
