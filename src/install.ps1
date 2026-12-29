@@ -1008,6 +1008,8 @@ try {
             appPrevious = (Get-CollectorFolderPath -InstallDir $InstallRoot -Kind app).Previous; appStaging = $appStaged }))   # put back (or deleted) by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
+        # Nothing is replaced while a program is still in use: a stopped service can take a moment to end.
+        foreach ($f in $existingFiles | Where-Object { $_ -like '*.exe' }) { $why = Wait-FileFree -Path $f; if ($why) { Fail 4 "$why. Close it, then run setup again." } }
 
         # Created admin-only (parents too); an existing folder must already be admin-only, unless the
         # manifest records it as ours (then its ACL is repaired: older versions let it inherit).
@@ -1238,8 +1240,7 @@ try {
         $whyNot = { $e = @(Get-TelegrafLogError -Path (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt.AddSeconds(-2) | Select-Object -Last 3 | ForEach-Object { $_ -replace '^\S+\s+E!\s+', '' })
                     if ($e.Count) { " Telegraf reported: $($e -join ' | ')" } else { " See $(Join-Path $DataDir 'logs\telegraf.log') and the System event log (Service Control Manager)." } }
         try { Start-Service -Name $ServiceName -ErrorAction Stop } catch { Start-Sleep -Seconds 2; Fail 4 "The $ServiceName service did not start: $($_.Exception.Message).$(& $whyNot)" }
-        Start-Sleep -Seconds 10
-        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
+        if (-not (Wait-ServiceRunning -Name $ServiceName -LogPath (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt)) { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
         Ok "'$ServiceName' is running (delayed auto-start, restarts on failure)"
 
         # ========================================================== verify delivery
@@ -1252,6 +1253,7 @@ try {
             $log = Join-Path $DataDir 'logs\telegraf.log'
             while ([DateTime]::UtcNow -lt $deadline) {
                 Start-Sleep -Seconds 5
+                if ((Get-Service -Name $ServiceName).Status -eq 'Stopped') { Fail 4 "The $ServiceName service stopped after starting.$(& $whyNot)" }
                 $since = [int]([DateTime]::UtcNow - $startedAt).TotalSeconds + 1
                 if ($canRead) {
                     try {
@@ -1417,6 +1419,8 @@ try {
                 if ($transaction.Backup) {
                     foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {
                         $dest = if ($f.Name -like '*.exe' -or $f.Name -in $ServiceScripts) { Join-Path $InstallDir $f.Name } else { Join-Path $DataDir $f.Name }
+                        if ($f.Name -like '*.exe' -and (Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $f.FullName).Hash) { continue }      # not replaced yet: nothing to put back, and it may be in use
+                        if ($f.Name -like '*.exe') { $null = Wait-FileFree -Path $dest }
                         if ($f.Name -eq 'telegraf.conf') { Write-RestrictedFile -Path $dest -Content ([IO.File]::ReadAllText($f.FullName)) } else { Copy-Item -LiteralPath $f.FullName $dest -Force }
                     }
                     Info "Restored files from $($transaction.Backup)"

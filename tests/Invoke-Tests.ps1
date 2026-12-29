@@ -14,6 +14,7 @@ install, or C:\Program Files\Telegraf).
 param(
     [string]$PesterPath,                 # Pester.psd1 to load (default: Pester 5+ from PSModulePath)
     [string]$AnalyzerPath,               # PSScriptAnalyzer.psd1 to load
+    [ValidateSet('all', 'dashboards', 'rest')][string]$Part = 'all',      # CI runs the slow dashboard files and all others on two machines
     [switch]$Analyze,
     [switch]$CI,
     [string]$ResultPath                  # NUnit XML output (CI artifact)
@@ -23,7 +24,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 if ($PesterPath) { Import-Module $PesterPath -Force } else { Import-Module Pester -MinimumVersion 5.5 -Force }
 
 $c = New-PesterConfiguration
-$c.Run.Path = $PSScriptRoot
+$dashboards = 'SensorDashboard.Tests.ps1', 'SensorDashboardChoices.Tests.ps1', 'InstallChoices.Tests.ps1'
+$c.Run.Path = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File |
+        Where-Object { $Part -eq 'all' -or ($_.Name -in $dashboards) -eq ($Part -eq 'dashboards') } | ForEach-Object FullName)
 $c.Run.PassThru = $true
 $c.Output.Verbosity = 'Detailed'
 if ($ResultPath) { $c.TestResult.Enabled = $true; $c.TestResult.OutputPath = $ResultPath; $c.TestResult.OutputFormat = 'NUnitXml' }

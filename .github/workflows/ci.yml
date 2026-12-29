@@ -24,12 +24,29 @@ concurrency:
 jobs:
   # Changes that cannot affect what is tested or built (Markdown, docs screenshots, LICENSE, the wiki workflow) skip
   # the long jobs. They still report (as skipped), so required checks on master pass.
+  # Of the rest, a pull request skips the test groups that passed before with exactly the files they depend on
+  # (tools/CiGroups.psm1): in an earlier run of it, or on the branch it goes to. The cache holds only that fact, under a key
+  # made of those files. A merge, a manual run and a pull request that changes VERSION or comes from a fork run everything, and
+  # use no cached modules or NuGet packages: code of a pull request could have written them.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      full: ${{ steps.plan.outputs.full }}
+      dashboards: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.dashboards.outputs.cache-hit != 'true') }}
+      dashboards-key: ${{ steps.plan.outputs.dashboards }}
+      dotnet: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.dotnet.outputs.cache-hit != 'true') }}
+      dotnet-key: ${{ steps.plan.outputs.dotnet }}
+      integration: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.integration.outputs.cache-hit != 'true') }}
+      integration-key: ${{ steps.plan.outputs.integration }}
+      lifecycle: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.lifecycle.outputs.cache-hit != 'true') }}
+      lifecycle-key: ${{ steps.plan.outputs.lifecycle }}
+      msi: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.msi.outputs.cache-hit != 'true') }}
+      msi-key: ${{ steps.plan.outputs.msi }}
+      localstack: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.localstack.outputs.cache-hit != 'true') }}
+      localstack-key: ${{ steps.plan.outputs.localstack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +65,44 @@ jobs:
           echo "$files"
           code=$(echo "$files" | grep -Ev '\.md$|^docs/images/[^/]+\.png$|^website/[^/]+\.json$|^LICENSE$|^\.github/workflows/wiki\.yml$' | grep -c . || true)
           if [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; echo "Docs-only change: the long jobs are skipped"; fi
+      - id: plan
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ./tools/CiGroups.psm1
+          $base = if ($env:BASE) { "$(git show "$($env:BASE):src/VERSION")".Trim() } else { '' }
+          $full = Test-CiFullRun -EventName $env:EVENT -Version (Get-Content src/VERSION -Raw).Trim() -BaseVersion $base -OwnBranch:($env:HEAD_REPO -ceq $env:GITHUB_REPOSITORY)
+          "full=$("$full".ToLower())" >> $env:GITHUB_OUTPUT
+          $tree = @(git -c core.quotePath=false ls-tree -r HEAD); if ($LASTEXITCODE) { throw 'git ls-tree failed' }
+          foreach ($g in Get-CiGroup) { "$g=$(Get-CiGroupKey -Group $g -Tree $tree)" >> $env:GITHUB_OUTPUT }
+      - id: dashboards
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-dashboards-${{ steps.plan.outputs.dashboards }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: dotnet
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-dotnet-${{ steps.plan.outputs.dotnet }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: integration
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-integration-${{ steps.plan.outputs.integration }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: lifecycle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-lifecycle-${{ steps.plan.outputs.lifecycle }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: msi
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-msi-${{ steps.plan.outputs.msi }}', lookup-only: true, enableCrossOsArchive: true }
+      - id: localstack
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .ci-passed, key: 'passed-localstack-${{ steps.plan.outputs.localstack }}', lookup-only: true, enableCrossOsArchive: true }
+      - name: What runs
+        env:
+          FULL: ${{ steps.plan.outputs.full }}
+          PASSED: dashboards=${{ steps.dashboards.outputs.cache-hit }} dotnet=${{ steps.dotnet.outputs.cache-hit }} integration=${{ steps.integration.outputs.cache-hit }} lifecycle=${{ steps.lifecycle.outputs.cache-hit }} msi=${{ steps.msi.outputs.cache-hit }} localstack=${{ steps.localstack.outputs.cache-hit }}
+        run: |
+          echo "Everything runs: $FULL. Passed before with the same files: $PASSED"
 
   version:
     name: Version check
@@ -128,15 +183,31 @@ jobs:
       - name: Inventory
         run: python3 -W error tools/security/check_dependencies.py --inventory
 
-  test:
-    name: Unit tests and lint
+  # Two machines at the same time: building every kind of dashboard takes as long as all other tests. -Part in the script
+  # says which files that is; "rest" is every other file, so a new one always runs.
+  test-parts:
+    name: Unit test part (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 5.1 dashboards, part: dashboards }
+          - { name: 5.1 rest, part: rest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+      - id: modules
+        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/psmodules
+          key: psmodules-pester-5.7.1-analyzer-1.24.0-lint
       - name: Install Pester and PSScriptAnalyzer (pinned)
+        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -145,6 +216,7 @@ jobs:
           Save-Module Pester -RequiredVersion 5.7.1 -Path $m -Force
           Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $m -Force
       - name: Download the pinned Telegraf (verified like the installer does)
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -152,35 +224,68 @@ jobs:
           $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester and PSScriptAnalyzer
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
         shell: powershell
+        env:
+          PART: ${{ matrix.part }}
         run: |
           $m = Join-Path $env:RUNNER_TEMP 'psmodules'
-          .\tests\Invoke-Tests.ps1 -CI -Analyze -ResultPath test-results.xml `
+          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -Analyze:($env:PART -eq 'rest') -ResultPath test-results.xml `
             -PesterPath "$m\Pester\5.7.1\Pester.psd1" -AnalyzerPath "$m\PSScriptAnalyzer\1.24.0\PSScriptAnalyzer.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         with:
-          name: test-results
+          name: test-results-${{ matrix.part }}
           path: test-results.xml
 
-  test-pwsh:
+  # The check branch protection and the release require, under its old name: green only when every part is.
+  test:
+    name: Unit tests and lint
+    needs: [changes, test-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-parts.result }}
+        run: |
+          echo "Unit test parts: $RESULT"
+          [ "$RESULT" = success ]
+
+  test-pwsh-parts:
     # The installer targets Windows PowerShell 5.1 (every Windows has it), but people also run the
     # scripts from PowerShell 7: the same unit tests there. Lint runs once, in the 5.1 job.
-    name: Unit tests (PowerShell 7)
+    name: Unit test part (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: PowerShell 7 dashboards, part: dashboards }
+          - { name: PowerShell 7 rest, part: rest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+      - id: modules
+        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/psmodules
+          key: psmodules-pester-5.7.1-analyzer-1.24.0-tests
       - name: Install Pester (pinned)
+        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Save-Module Pester -RequiredVersion 5.7.1 -Path (Join-Path $env:RUNNER_TEMP 'psmodules') -Force
       - name: Download the pinned Telegraf (verified like the installer does)
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -188,28 +293,51 @@ jobs:
           $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester
+        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
         shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
         run: |
           $m = Join-Path $env:RUNNER_TEMP 'psmodules'
-          .\tests\Invoke-Tests.ps1 -CI -ResultPath test-results-pwsh.xml -PesterPath "$m\Pester\5.7.1\Pester.psd1"
+          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -ResultPath test-results-pwsh.xml -PesterPath "$m\Pester\5.7.1\Pester.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         with:
-          name: test-results-pwsh
+          name: test-results-pwsh-${{ matrix.part }}
           path: test-results-pwsh.xml
+
+  # The check branch protection and the release require, under its old name: green only when every part is.
+  test-pwsh:
+    name: Unit tests (PowerShell 7)
+    needs: [changes, test-parts, test-pwsh-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-pwsh-parts.result }}
+        run: |
+          echo "Unit test parts: $RESULT"
+          [ "$RESULT" = success ]
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/dashboards
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.dashboards == 'true' && needs.test-parts.result == 'success'
+        with: { path: .ci-passed, key: 'passed-dashboards-${{ needs.changes.outputs.dashboards-key }}', enableCrossOsArchive: true }
 
   app:
     # The 2.0 app (src/app, C# on .NET 10): restore exactly the packages in the lock files, build with
-    # warnings as errors, run its tests, and build the 2.0 collector and app packages install.ps1 verifies
-    # and installs (-SensorSource, -AppDir), unsigned. The line protocol tests parse the collector's lines with the pinned
+    # warnings as errors, and run its tests. The line protocol tests parse the collector's lines with the pinned
     # Telegraf (downloaded and verified as the installer does). No network beyond the SDK, NuGet and
     # that download; no credentials.
     name: App build and tests (.NET)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.dotnet == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30      # the collector package adds a self-contained publish and a smoke run
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -217,6 +345,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: src/app/global.json
+          cache: ${{ needs.changes.outputs.full == 'false' }}
+          cache-dependency-path: src/app/**/packages.lock.json
       - name: Download the pinned Telegraf (verified like the installer does)
         shell: powershell
         run: |
@@ -230,9 +360,36 @@ jobs:
         run: dotnet build src/app/Wtf.slnx -c Release --no-restore
       - name: Test
         run: dotnet test src/app/Wtf.slnx -c Release --no-build --logger "trx;LogFileName=app-tests.trx" --results-directory app-test-results
-      # The pre-release packages (zip + SHA-256): the lifecycle jobs download them and upgrade a real 1.x
-      # install to collector mode and to the app. Built here because this job has the .NET SDK; the build
-      # scripts smoke-run each package before the artifact is published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-test-results
+          path: app-test-results
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/dotnet
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.dotnet == 'true'
+        with: { path: .ci-passed, key: 'passed-dotnet-${{ needs.changes.outputs.dotnet-key }}', enableCrossOsArchive: true }
+
+  packages:
+    # The 2.0 collector and app packages install.ps1 verifies and installs (-SensorSource, -AppDir), unsigned: the lifecycle
+    # jobs upgrade a real 1.x install with them. Not in the job above, so that those need not wait for its tests. The build
+    # scripts restore exactly the packages in the lock files, and smoke-run each package before the artifact is published.
+    name: Program packages (.NET)
+    needs: changes
+    if: needs.changes.outputs.lifecycle == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/app/global.json
+          cache: ${{ needs.changes.outputs.full == 'false' }}
+          cache-dependency-path: src/app/**/packages.lock.json
       - name: Build the collector package (wtf-collector zip)
         shell: pwsh
         run: |
@@ -253,17 +410,12 @@ jobs:
           path: |
             output/app/*.zip
             output/app/*.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: app-test-results
-          path: app-test-results
 
   # One job per InfluxDB version: one after another they took up to 30 minutes with the 2.0 queries.
   integration-servers:
     name: Integration servers (${{ matrix.name }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.integration == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -333,17 +485,25 @@ jobs:
     steps:
       - name: Every server's job passed
         env:
+          DUE: ${{ needs.changes.outputs.integration }}
           RESULT: ${{ needs.integration-servers.result }}
         run: |
           echo "Integration servers: $RESULT"
+          if [ "$DUE" = false ] && [ "$RESULT" = skipped ]; then echo "Passed before with the same files"; exit 0; fi
           [ "$RESULT" = success ]
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/integration
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.integration == 'true'
+        with: { path: .ci-passed, key: 'passed-integration-${{ needs.changes.outputs.integration-key }}', enableCrossOsArchive: true }
 
-  # Real installer runs, each about half a minute: four groups of steps on four machines at the same time (one after
+  # Real installer runs, each about half a minute: five groups of steps on five machines at the same time (one after
   # another they took 25 minutes). -Part in the script says what each covers.
   lifecycle-parts:
     name: Lifecycle part (${{ matrix.name }})
-    needs: [changes, app]    # the 2.0 parts use the collector and app packages the app job built
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, packages]    # the 2.0 parts use the collector and app packages
+    if: needs.changes.outputs.lifecycle == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -354,6 +514,7 @@ jobs:
           - { name: frame capture and package, part: capture }
           - { name: 2.0 refused and first installs, part: collector-refused }
           - { name: 2.0 upgrade, part: collector }
+          - { name: 2.0 app and tray, part: collector-app }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -391,10 +552,18 @@ jobs:
     steps:
       - name: Every part's job passed
         env:
+          DUE: ${{ needs.changes.outputs.lifecycle }}
           RESULT: ${{ needs.lifecycle-parts.result }}
         run: |
           echo "Lifecycle parts: $RESULT"
+          if [ "$DUE" = false ] && [ "$RESULT" = skipped ]; then echo "Passed before with the same files"; exit 0; fi
           [ "$RESULT" = success ]
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/lifecycle
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.lifecycle == 'true'
+        with: { path: .ci-passed, key: 'passed-lifecycle-${{ needs.changes.outputs.lifecycle-key }}', enableCrossOsArchive: true }
 
   # The Windows Installer package, UNSIGNED and only as test versions (99.0.1, 99.0.2) built on the runner: install,
   # repair, upgrade, forced failures, take-over of the published 1.13.1, uninstall. The packages are not uploaded and
@@ -402,7 +571,7 @@ jobs:
   msi-lifecycle:
     name: MSI lifecycle (install, upgrade, take-over, uninstall)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.msi == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -422,11 +591,17 @@ jobs:
           path: |
             msi-lifecycle-results.json
             msi-lifecycle-logs
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/msi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.msi == 'true'
+        with: { path: .ci-passed, key: 'passed-msi-${{ needs.changes.outputs.msi-key }}', enableCrossOsArchive: true }
 
   localstack:
     name: Local stack (real InfluxDB + Grafana start, rollback)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.localstack == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -461,6 +636,12 @@ jobs:
         with:
           name: localstack-results
           path: localstack-results.json
+      - name: Remember that this passed
+        shell: bash
+        run: mkdir -p .ci-passed && echo passed > .ci-passed/localstack
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && needs.changes.outputs.localstack == 'true'
+        with: { path: .ci-passed, key: 'passed-localstack-${{ needs.changes.outputs.localstack-key }}', enableCrossOsArchive: true }
 
   package:
     name: Release package (build + smoke test)

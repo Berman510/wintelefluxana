@@ -1,5 +1,5 @@
 # Helpers shared by the Pester tests. Tests run on Windows PowerShell 5.1 (and PowerShell 7 where noted)
-# without gaming hardware: hardware comes from fixtures, Telegraf from WTF_TELEGRAF or a local install.
+# without gaming hardware: hardware comes from fixtures, Telegraf from WTF_TELEGRAF or a copy of a local install.
 
 $script:Repo = Split-Path -Parent $PSScriptRoot
 
@@ -9,7 +9,18 @@ function Get-TestTelegraf {
     <# Path to a telegraf.exe for tests that run the real binary, or $null (those tests are skipped). #>
     foreach ($c in @($env:WTF_TELEGRAF, (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf\telegraf.exe'), (Join-Path $env:ProgramFiles 'Telegraf\telegraf.exe'))) {
         # A protected install (the product's normal state) denies a non-elevated run's Test-Path: that is "not here", not a failure.
-        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { return $c }
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) {
+            if ($c -eq $env:WTF_TELEGRAF) { return $c }
+            # Never the installed one itself: while a test runs it, an upgrade on this PC cannot replace it.
+            $i = Get-Item -LiteralPath $c
+            $copy = Join-Path ([IO.Path]::GetTempPath()) "wtf-test-telegraf\$($i.Length)-$($i.LastWriteTimeUtc.Ticks)\telegraf.exe"
+            if (-not (Test-Path -LiteralPath $copy)) {
+                [void][IO.Directory]::CreateDirectory((Split-Path -Parent $copy))
+                $new = "$copy.$PID"; Copy-Item -LiteralPath $c $new
+                try { [IO.File]::Move($new, $copy) } catch { Remove-Item -LiteralPath $new -Force }      # another run made it meanwhile
+            }
+            return $copy
+        }
     }
     $null
 }

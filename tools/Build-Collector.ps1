@@ -6,7 +6,7 @@ and a ZIP with its .sha256. -SingleFile makes the form the signing workflow sign
 
 .DESCRIPTION
 The collector is built in-house (docs/roadmap.md, 2.0 phase 3), so it is not one of the pinned
-third-party downloads in src/dependencies.json. CI runs this script in the "App build and tests
+third-party downloads in src/dependencies.json. CI runs this script in the "Program packages
 (.NET)" job and uploads the ZIP as the wtf-collector artifact; a developer can run the same script.
 
 The package (a folder, or the ZIP's content) is what install.ps1 -CollectorDir expects:

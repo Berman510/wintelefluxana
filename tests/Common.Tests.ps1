@@ -1503,6 +1503,72 @@ Describe 'Deleting a folder with a file in use (Remove-SafePath)' {
     }
 }
 
+Describe 'Replacing a program that may still be in use (Wait-FileFree)' {
+    BeforeAll {
+        $script:exe = Join-Path $TestDrive 'waits.exe'
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') $script:exe
+        function Start-Waiting([int]$Seconds) { $p = Start-Process -FilePath $script:exe -ArgumentList '-n', ($Seconds + 1), '127.0.0.1' -WindowStyle Hidden -PassThru; Start-Sleep -Milliseconds 300; $p }
+    }
+    It 'waits for a program that is ending' {
+        $p = Start-Waiting 2
+        try { Wait-FileFree -Path $script:exe -TimeoutSec 20 | Should -BeNullOrEmpty; $p.HasExited | Should -BeTrue }
+        finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+        { Copy-Item -LiteralPath $script:exe "$($script:exe).2"; Copy-Item -LiteralPath "$($script:exe).2" $script:exe -Force } | Should -Not -Throw
+    }
+    It 'names the program that keeps it in use, and leaves that alone' {
+        $p = Start-Waiting 30
+        try { Wait-FileFree -Path $script:exe -TimeoutSec 1 | Should -BeLike "*waits.exe is in use by waits.exe (process $($p.Id))*"; $p.HasExited | Should -BeFalse }
+        finally { $p.Kill(); $p.WaitForExit() }
+    }
+    It 'says so when another program has the file open' {
+        $path = Join-Path $TestDrive 'open.bin'; [IO.File]::WriteAllText($path, 'x'); $open = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        try { Wait-FileFree -Path $path -TimeoutSec 1 | Should -BeLike '*open.bin is in use by another program*' } finally { $open.Dispose() }
+        Wait-FileFree -Path $path -TimeoutSec 1 | Should -BeNullOrEmpty
+    }
+    It 'has nothing to wait for without the file' { Wait-FileFree -Path (Join-Path $TestDrive 'no\such.exe') -TimeoutSec 1 | Should -BeNullOrEmpty }
+    It 'is asked by the installer before the first file is replaced' {
+        $text = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'src\install.ps1'))
+        $wait = $text.IndexOf('$why = Wait-FileFree -Path $f'); $wait | Should -BeGreaterThan $text.IndexOf('Stop-Service -Name $ServiceName')
+        $wait | Should -BeLessThan $text.IndexOf("Copy-Item -LiteralPath (Join-Path `$bin 'telegraf.exe')")
+    }
+    It 'is not held up by the tests: they never run the installed Telegraf' {
+        $t = Get-TestTelegraf
+        if ($t) { $t | Should -Not -BeLike "$env:ProgramFiles\*" }
+    }
+}
+
+Describe 'Whether a service that was just started stays up (Wait-ServiceRunning)' {
+    BeforeAll {
+        $script:log = Join-Path $TestDrive 'telegraf.log'
+        function Write-Log([DateTime]$At, [string]$Text = 'I! [agent] Config: Interval:10s, Quiet:false') { [IO.File]::WriteAllText($script:log, "$($At.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) $Text`n") }
+        function Measure-Wait([int]$TimeoutSec = 3) {
+            $c = [Diagnostics.Stopwatch]::StartNew()
+            [pscustomobject]@{ Up = (Wait-ServiceRunning -Name 'test-svc' -LogPath $script:log -Since ([DateTime]::UtcNow) -TimeoutSec $TimeoutSec -SettleSec 0.5); Seconds = $c.Elapsed.TotalSeconds }
+        }
+    }
+    It 'is done a moment after Telegraf has loaded its config' {
+        Mock -ModuleName Wtf.Common Get-Service { [pscustomobject]@{ Status = 'Running' } }
+        Write-Log ([DateTime]::UtcNow)
+        $w = Measure-Wait 10; $w.Up | Should -BeTrue; $w.Seconds | Should -BeGreaterOrEqual 0.5; $w.Seconds | Should -BeLessThan 5
+    }
+    It 'waits the whole time without that line: none, one of an earlier start, or no log' {
+        Mock -ModuleName Wtf.Common Get-Service { [pscustomobject]@{ Status = 'Running' } }
+        Write-Log ([DateTime]::UtcNow.AddMinutes(-5)); $w = Measure-Wait 1; $w.Up | Should -BeTrue; $w.Seconds | Should -BeGreaterOrEqual 1
+        Write-Log ([DateTime]::UtcNow) 'I! Starting Telegraf 1.40.4'; (Measure-Wait 1).Seconds | Should -BeGreaterOrEqual 1
+        Remove-Item -LiteralPath $script:log; (Measure-Wait 1).Seconds | Should -BeGreaterOrEqual 1
+    }
+    It 'says at once that it stopped, also after its config was loaded' {
+        $script:asked = 0
+        Mock -ModuleName Wtf.Common Get-Service { $script:asked++; [pscustomobject]@{ Status = $(if ($script:asked -gt 1) { 'Stopped' } else { 'Running' }) } }
+        Write-Log ([DateTime]::UtcNow)
+        $w = Measure-Wait 10; $w.Up | Should -BeFalse; $w.Seconds | Should -BeLessThan 5
+    }
+    It 'says that a service that is gone does not run' {
+        Mock -ModuleName Wtf.Common Get-Service { }
+        (Measure-Wait 10).Up | Should -BeFalse
+    }
+}
+
 Describe 'Setup folder for the tray' {
     BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     BeforeEach {
