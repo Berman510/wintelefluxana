@@ -12,9 +12,9 @@ $script:StateRank = @{ Healthy = 0; Paused = 0; Unsupported = 1; Unknown = 2; De
 
 function Read-TrayStatusFile {
     <#
-    The newest records of Telegraf's JSON status stream: at most -MaxBytes from the end of the file
-    (and of the newest rotated file when the current one is short), opened read-only without blocking
-    Telegraf's writes or rotation. A partial first or last line is skipped, not an error; records with
+    The newest records of Telegraf's JSON status stream: at most -MaxBytes from the end of the file, and
+    what is left of that from the newest rotated file while the current one is shorter, opened read-only
+    without blocking Telegraf's writes or rotation. A partial first or last line is skipped, not an error; records with
     a timestamp in the future are dropped. Returns @{ Records; Skipped; Exists }.
     #>
     param([Parameter(Mandatory)][string]$Path, [int]$MaxBytes = 65536, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
@@ -26,10 +26,10 @@ function Read-TrayStatusFile {
     $rotated = @(if ([IO.Directory]::Exists($dir)) { Get-ChildItem -LiteralPath $dir -Filter "$stem.*$ext" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 })
     if (-not $files.Count -and -not $rotated.Count) { return @{ Records = @(); Skipped = 0; Exists = $false } }
     $read = {
-        param([string]$f)
+        param([string]$f, [long]$most)
         $fs = [IO.File]::Open($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {
-            $start = [math]::Max(0, $fs.Length - $readLimit)
+            $start = [math]::Max(0, $fs.Length - $most)
             $fs.Position = $start
             $buf = New-Object byte[] ([int]($fs.Length - $start))
             $n = 0; while ($n -lt $buf.Length) { $r = $fs.Read($buf, $n, $buf.Length - $n); if ($r -le 0) { break }; $n += $r }
@@ -40,9 +40,10 @@ function Read-TrayStatusFile {
         } finally { $fs.Dispose() }
     }
     $lines = @()
-    $cur = @(if ($files.Count) { try { & $read $Path } catch { $skipped++ } })
-    # Too little in the current file (just rotated): the newest older file first.
-    if ($rotated.Count -and @($cur | Where-Object { $_.Trim() }).Count -lt 12) { try { $lines += & $read $rotated[0].FullName } catch { $skipped++ } }
+    $cur = @(if ($files.Count) { try { & $read $Path $readLimit } catch { $skipped++ } })
+    # A short current file (just rotated) does not go back far enough for the health rules: the newest older file first.
+    $rest = $readLimit - $(if ($files.Count) { try { (New-Object IO.FileInfo $Path).Length } catch { 0 } } else { 0 })
+    if ($rotated.Count -and $rest -gt 0) { try { $lines += & $read $rotated[0].FullName $rest } catch { $skipped++ } }
     $lines += $cur
     $limit = $Now.ToUnixTimeSeconds() + 60
     foreach ($l in $lines) {
@@ -76,8 +77,8 @@ function New-TrayState([string]$State, [string]$Detail) { [pscustomobject]@{ Sta
 function Get-TrayCollectorHealth {
     <#
     What the 2.0 collector says about its own reading (wtf_collector_health, one line per gather and source), as a state.
-    One gather without readings is not a failure (HWiNFO holds its table for a moment), two in a row are. A collector that
-    stopped reporting while Telegraf goes on is said after a while, not at once: LibreHardwareMonitor takes seconds to open.
+    One gather without readings is not a failure (HWiNFO holds its table for a moment), two in a row are, so a first one waits
+    for the second. A collector that stopped reporting while Telegraf goes on is said after a while, not at once: LibreHardwareMonitor takes seconds to open.
     #>
     param([object[]]$Records = @(), [ValidateSet('lhm', 'hwinfo')][string]$Source, [string]$FrameProblem = '')
     $name = if ($Source -eq 'lhm') { 'LibreHardwareMonitor' } else { 'HWiNFO' }
@@ -90,6 +91,7 @@ function Get-TrayCollectorHealth {
     $two = @($h | Select-Object -Last 2)
     $ok = @($two | Where-Object { "$($_.fields.state)" -in 'ok', 'repeated' })
     if (-not $ok.Count) {
+        if ($two.Count -lt 2) { return New-TrayState Unknown "waiting for the collector's second report" }
         $why = switch ("$($two[-1].fields.state)") {
             'failed' { if ($Source -eq 'lhm') { "no readings: LibreHardwareMonitor could not read this PC's sensors (Telegraf's log says why)" } else { 'no new readings: HWiNFO closed, or its shared memory stopped (HWiNFO Free: after 12 h)' } }
             'empty' { "no readings: $name found no sensors" }

@@ -118,6 +118,8 @@ Describe 'The 2.0 collector''s health in the tray (wtf_collector_health)' {
         $quiet = { param($n, $step) foreach ($i in 1..$n) { New-Interval2 ($T0 + $step * $i) '' } }
         (Get-Health2 @(& $quiet 2 10)).HWiNFO.State | Should -Be Unknown
         (Get-Health2 @(& $quiet 5 1)).HWiNFO.Detail | Should -Match 'first report'
+        $h = Get-Health2 @(New-Interval2 $T0 failed 0 0 1)
+        $h.HWiNFO.State | Should -Be Unknown -Because 'one bad gather is no failure, also when it is the first'; $h.HWiNFO.Detail | Should -Match 'second report'
         foreach ($r in @(& $quiet 6 10), @(& $quiet 10 1), @(@(New-Interval2 $T0) + @(& $quiet 6 10))) {
             $h = Get-Health2 $r
             $h.HWiNFO.State | Should -Be Degraded; $h.HWiNFO.Detail | Should -Match 'stopped reporting'
@@ -219,6 +221,12 @@ Describe 'Reading the status file (Read-TrayStatusFile)' {
         Write-Lines $f @(New-Interval ($T0 + 30))
         $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 31))
         @($s.Records | ForEach-Object timestamp | Select-Object -Unique).Count | Should -Be 4
+        # Also when the new one has a whole interval of a PC with many inputs: one sample says nothing about InfluxDB.
+        Write-Lines $f (@(New-Interval ($T0 + 30)) + @(foreach ($i in 1..20) { New-Rec 'internal_gather' ($T0 + 30) @{ input = "i$i" } @{ errors = 0 } }))
+        $s = Read-TrayStatusFile -Path $f -Now (Get-Now ($T0 + 31))
+        @($s.Records | ForEach-Object timestamp | Select-Object -Unique) | Should -Be @($T0, ($T0 + 10), ($T0 + 20), ($T0 + 30))
+        # Both together stay within the limit: a full current file leaves nothing for the older one.
+        @((Read-TrayStatusFile -Path $f -MaxBytes 1024 -Now (Get-Now ($T0 + 31))).Records | ForEach-Object timestamp | Select-Object -Unique) | Should -Be @($T0 + 30)
     }
     It 'reports a missing file, and reads while Telegraf holds the file open for writing' {
         (Read-TrayStatusFile -Path $f).Exists | Should -BeFalse

@@ -65,7 +65,10 @@ PC that uses LibreHardwareMonitor instead. It turns amber when:
 - two gathers in a row gave no readings: HWiNFO is closed (or the Free version's 12 hours are over), LibreHardwareMonitor
   could not read the sensors, or no sensors were found;
 - readings were read but could not be stored, or came with errors;
-- the collector stopped reporting while Telegraf goes on.
+- the collector stopped reporting while Telegraf goes on (said after 45 seconds, or ten intervals when they are shorter).
+
+When the status cannot be read at all, the compiled tray says so in the first line and in the tooltip, and calls the other two
+unknown: it never leaves the last known state there.
 
 **Not measured: ...** appears below the three lines when the last hardware scan found no value for some kinds of
 readings, such as CPU temperatures, with the reason: for example that the PawnIO driver is not installed. Choose it for the

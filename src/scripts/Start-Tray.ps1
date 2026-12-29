@@ -238,7 +238,9 @@ function Update-Health {
         }
         $svc = Get-Service -Name $script:settings.ServiceName -ErrorAction SilentlyContinue
         $svcState = if ($svc) { "$($svc.Status)" } else { 'Missing' }
-        $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes 20000 } else { @{ Records = @(); Exists = $false } }
+        # About 3.5 KB for each interval. The 2.0 rules look back over ten intervals or 45 s, the 1.x ones over two intervals.
+        $most = if ($script:settings.SensorSource) { 65536 } else { 20000 }
+        $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes $most } else { @{ Records = @(); Exists = $false } }
         $pause = if ($script:settings.StatusFile) { Read-TrayCollectionState -Path (Join-Path (Split-Path -Parent $script:settings.StatusFile) 'collection.json') } else { $null }
         $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' }) -SensorSource $script:settings.SensorSource
         $script:gap = if ($script:settings.MissingReadings.Count) { Get-TraySensorGap -Settings $script:settings }

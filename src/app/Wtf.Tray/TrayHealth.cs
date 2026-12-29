@@ -135,8 +135,8 @@ internal sealed record TrayHealth(HealthLine Collector, HealthLine Sensors, Heal
     const string HwinfoClosed = "no new readings: HWiNFO closed, or its shared memory stopped (HWiNFO Free: after 12 h)";
 
     /// <summary>2.0: what the collector says about its own reading (wtf_collector_health). One gather without readings is not a
-    /// failure (HWiNFO holds its table for a moment), two in a row are. A collector that stopped reporting while Telegraf
-    /// goes on is said after a while, not at once: LibreHardwareMonitor takes seconds to open.</summary>
+    /// failure (HWiNFO holds its table for a moment), two in a row are, so a first one waits for the second. A collector that
+    /// stopped reporting while Telegraf goes on is said after a while, not at once: LibreHardwareMonitor takes seconds to open.</summary>
     static HealthLine CollectorSensors(HealthInput i)
     {
         var lhm = i.SensorSource == "lhm";
@@ -155,6 +155,11 @@ internal sealed record TrayHealth(HealthLine Collector, HealthLine Sensors, Heal
         }
 
         var good = health.TakeLast(2).Where(r => r.Text("state") is "ok" or "repeated").ToList();
+        if (good.Count == 0 && health.Count < 2)
+        {
+            return new(HealthState.Unknown, "waiting for the collector's second report");
+        }
+
         if (good.Count == 0)
         {
             return new(HealthState.Degraded, health[^1].Text("state") switch

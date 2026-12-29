@@ -13,13 +13,14 @@ internal sealed record StatusRecord(string Name, long Timestamp, IReadOnlyDictio
     public string Tag(string name) => Tags.GetValueOrDefault(name, "");
 }
 
-/// <summary>The newest records of the status file: a bounded piece from its end, and from the newest rotated file when the
-/// current one was just started, read without blocking Telegraf's writes or rotation. A partial or malformed line is
+/// <summary>The newest records of the status file: a bounded piece from its end, and what is left of that from the newest
+/// rotated file while the current one is shorter, read without blocking Telegraf's writes or rotation. A partial or malformed line is
 /// skipped, and so is a record dated in the future.</summary>
 internal sealed record StatusFile(IReadOnlyList<StatusRecord> Records, int Skipped, bool Exists)
 {
-    /// <summary>About three minutes of records: what the health rules look at.</summary>
-    public const int DefaultMaxBytes = 20000;
+    /// <summary>What the health rules look back over, ten intervals or 45 seconds, with room to spare: one interval is about
+    /// 3.5 KB (a record for each of Telegraf's inputs).</summary>
+    public const int DefaultMaxBytes = 65536;
 
     public static readonly StatusFile Missing = new([], 0, false);
 
@@ -27,7 +28,8 @@ internal sealed record StatusFile(IReadOnlyList<StatusRecord> Records, int Skipp
     {
         var limit = Math.Max(1024, maxBytes);
         var folder = Path.GetDirectoryName(path)!;
-        var exists = File.Exists(path);
+        var current = new FileInfo(path);
+        var exists = current.Exists;
         var rotated = Directory.Exists(folder)
             ? new DirectoryInfo(folder).EnumerateFiles($"{Path.GetFileNameWithoutExtension(path)}.*{Path.GetExtension(path)}").MaxBy(f => f.LastWriteTimeUtc) : null;
         if (!exists && rotated is null)
@@ -37,9 +39,10 @@ internal sealed record StatusFile(IReadOnlyList<StatusRecord> Records, int Skipp
 
         var skipped = 0;
         var lines = exists ? Tail(path, limit, ref skipped) : [];
-        if (rotated is not null && lines.Count(l => !string.IsNullOrWhiteSpace(l)) < 12)
+        var rest = limit - (exists ? current.Length : 0);
+        if (rotated is not null && rest > 0)
         {
-            lines = [.. Tail(rotated.FullName, limit, ref skipped), .. lines];
+            lines = [.. Tail(rotated.FullName, (int)rest, ref skipped), .. lines];
         }
 
         var latest = now.ToUnixTimeSeconds() + 60;

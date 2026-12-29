@@ -147,6 +147,8 @@ public class CollectorHealthTests
         static StatusRecord[] Quiet(int n, int step) => [.. Enumerable.Range(1, n).SelectMany(i => Interval2(T0 + (step * i), null))];
         Assert.Equal(HealthState.Unknown, Evaluate(Quiet(2, 10)).Sensors.State);
         Assert.Contains("first report", Evaluate(Quiet(5, 1)).Sensors.Detail);
+        // The first report was a bad one: that alone is no failure either.
+        Assert.Equal((HealthState.Unknown, true), Evaluate(Interval2(T0, "failed", 0, 0, 1)).Sensors is var first ? (first.State, first.Detail.Contains("second report")) : default);
         foreach (var records in new[] { Quiet(6, 10), Quiet(10, 1), [.. Interval2(T0), .. Quiet(6, 10)] })
         {
             var h = Evaluate(records).Sensors;
@@ -192,6 +194,38 @@ public class CollectorHealthTests
             return new[] { h.Collector, h.Sensors, h.InfluxDb }.Select(l => $"{l.State}: {l.Detail}").Append($"{h.SensorName} {h.Overall}");
         }).ToList();
         Assert.Equal(scripts, program);
+    }
+
+    /// <summary>What a PC's Telegraf writes in an interval when the collector is silent: a record for each input.</summary>
+    static StatusRecord[] WholePc(long time)
+    {
+        (string, string)[] Tags(string kind, string name) => [("alias", ""), (kind, name), ("wtf_collector", "wintelefluxana")];
+        string[] inputs = ["internal", "cpu", "disk", "diskio", "mem", "swap", "system", "net", "win_perf_counters", "win_services", "win_eventlog", "exec", "nvidia_smi", "execd"];
+        return
+        [
+            New("internal_agent", time, [("wtf_collector", "wintelefluxana")], ("gather_errors", 0), ("metrics_dropped", 0), ("metrics_gathered", 123456), ("metrics_written", 123456)),
+            .. inputs.Select(n => New("internal_gather", time, Tags("input", n), ("errors", 0), ("metrics_gathered", 123456))),
+            .. new[] { "influxdb", "file" }.Select(n => New("internal_write", time, Tags("output", n), ("buffer_limit", 100000), ("buffer_size", 0), ("errors", 0), ("metrics_dropped", 0), ("metrics_written", 100 * (time - T0)), ("write_errors", 0))),
+        ];
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(10)]
+    public void Both_trays_read_enough_of_a_real_PCs_file_to_say_that_the_collector_is_silent(int interval)
+    {
+        using var d = new TemporaryFolder();
+        d.Write("collector.json", Lines(Enumerable.Range(1, 60).SelectMany(i => WholePc(T0 + (interval * i)))));
+        var now = At(T0 + (interval * 60) + 1);
+        var h = TrayHealth.Evaluate(new HealthInput(StatusFile.Read(d["collector.json"], now).Records, "Running", now) { SensorSource = "lhm", IntervalSeconds = interval });
+        Assert.Contains("the collector stopped reporting", h.Sensors.Detail);
+
+        // As much as the script reads with the 2.0 collector.
+        Assert.Contains($"if ($script:settings.SensorSource) {{ {StatusFile.DefaultMaxBytes} }}", Repository.Read(@"src\scripts\Start-Tray.ps1"));
+        var script = Repository.TrayModule($"$now = [DateTimeOffset]::FromUnixTimeSeconds({now.ToUnixTimeSeconds()}); (Get-TrayHealth -Records (Read-TrayStatusFile -Path (Join-Path $env:WTF_TEST_0 'collector.json') "
+            + $"-MaxBytes {StatusFile.DefaultMaxBytes} -Now $now).Records -ServiceState Running -Now $now -SensorSource lhm).HWiNFO.Detail", d.Path);
+        Assert.Equal(h.Sensors.Detail, script.GetString());
     }
 
     [Fact]
@@ -250,6 +284,14 @@ public class StatusFileTests : IDisposable
         folder.Write("collector.2026-12-09T06-00-00.json", Lines([.. Interval(T0), .. Interval(T0 + 10), .. Interval(T0 + 20)]));
         folder.Write("collector.json", Lines(Interval(T0 + 30)));
         Assert.Equal(4, Read(T0 + 31).Records.Select(r => r.Timestamp).Distinct().Count());
+
+        // Also when the new one has a whole interval of a PC with many inputs: one sample says nothing about InfluxDB.
+        folder.Write("collector.json", Lines([.. Interval(T0 + 30), .. Enumerable.Range(0, 20).Select(i => New("internal_gather", T0 + 30, [("input", $"i{i}")], ("errors", 0)))]));
+        var records = Read(T0 + 31).Records;
+        Assert.Equal(4, records.Select(r => r.Timestamp).Distinct().Count());
+        Assert.Equal(records.OrderBy(r => r.Timestamp).Select(r => r.Timestamp), records.Select(r => r.Timestamp));
+        // Both together stay within the limit: a full current file leaves nothing for the older one.
+        Assert.All(Read(T0 + 31, 1024).Records, r => Assert.Equal(T0 + 30, r.Timestamp));
     }
 
     [Fact]
