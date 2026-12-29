@@ -620,28 +620,44 @@ changed), `7` the installed version is newer than this one (nothing changed), `1
 same suggested answers. `install.ps1` still does the work, so the result is the same install, with the same checks and
 the same rollback. The flags and the console questions stay.
 
+Ways to open it:
+
+- `app\wintelefluxana.exe setup` in the setup folder;
+- the [one-liner](#1-get-the-files) without options, when the release has the app;
+- **wintelefluxana setup** in the Start menu, with the Windows Installer package;
+- **Settings...** in the tray.
+
+What it does:
+
 - **Administrator rights:** Windows asks for them after the first page, before you type a password. Only generating the
   files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
 - **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
   **Next**. A wrong answer is said on the page it belongs to.
 - **Sensor source:** asked when the setup folder has the 2.0 collector. HWiNFO is preselected; LibreHardwareMonitor says
-  what can be missing. With it, setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair
-  does not ask again; **Change the settings of this install** does.
+  what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([below](#20-pre-release-the-collector)).
+  **Repair** keeps the 1.x plugin, and so does `install.ps1 -Upgrade` without `-SensorSource`. With LibreHardwareMonitor,
+  setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair does not ask again;
+  **Change the settings of this install** does.
 - **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
   or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
   behind the wizard: answer them there.
 - **Moving from InfluxDB on this PC to a server:** an option keeps the InfluxDB and Grafana here (`-KeepLocalStack`).
   They are removed unless you untick it; their data is kept either way.
+- **Development builds:** when the app or the collector in the setup folder is not signed, one page names them and asks
+  whether to install them. The box is not ticked in advance. It does not ask again for a build this PC has already. When their
+  files are damaged, setup says so and installs nothing.
 - **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps
   and makes the files to look at. It is not there for generating files, which writes them either way, nor while HWiNFO
   still has to be installed or started: setup plans from its readings.
 - **While it works** you see the current step and the log. Closing the window asks first. If you stop an install, its
   programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
 - **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
-  tokens are blanked out.
+  tokens are blanked out. After most failures, **Try again** starts it once more with the same answers.
+- **Another setup window** that is open can be in the way of the files. Setup then asks you to close it, and has
+  changed nothing.
 
 Passwords and tokens you type go to the installer through a private channel (its standard input). They are not in a
-command line, an environment variable, a file or the log.
+command line, an environment variable, a file or the log ([details](security.md#the-20-app-package)).
 
 It works with the keyboard alone (Tab, arrow keys, Space, Enter for **Next**, Esc for **Cancel**), names its fields for
 screen readers, and follows Windows' display scaling and contrast themes.
@@ -772,9 +788,9 @@ collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
 - Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
   1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
 
-Two things change for the user: lines arrive about every ten seconds (the collection interval)
-instead of every second ([data model](data-model.md#the-collector)), and the tray's HWiNFO health
-item does not apply yet — it watches the 1.x plugin's alias ([details](data-model.md#the-collector)).
+One thing changes for the user: lines arrive about every ten seconds (the collection interval)
+instead of every second ([data model](data-model.md#the-collector)). The tray's sensor line reads the
+collector's own health.
 
 ## 2.0 pre-release: the app
 

@@ -69,6 +69,24 @@ Restore `clean`. In an elevated PowerShell:
 | Do the whole install with the keyboard, then once with Narrator, a contrast theme, and 200% scaling. | Every question can be read, reached and answered; nothing is cut off. |
 | At the end, **Copy the log** and paste it into Notepad. | The whole log, without a password or token. |
 
+**2.0 development build, over an install of 1.x** (`tools\New-TestPackage.ps1`, then `app\wintelefluxana.exe setup` in the
+folder it names). Note the version and the dashboard's address first:
+
+| Do | Expect |
+|---|---|
+| Choose **Upgrade the existing install**. | The next page says that 2.0 reads the sensors differently. HWiNFO is preselected. |
+| Press Next on **Install unsigned development builds?** without ticking the box. | Setup stays on the page. The app and the collector are both named. |
+| Tick it, then press **Only show what would be done**. | A list of steps. `Get-Service wintelefluxana-telegraf` still runs, and the tray is unchanged. |
+| Press **Upgrade**. | "wintelefluxana is set up". One tray icon, not two; its menu says HWiNFO: healthy. |
+| Open the 2.0 dashboard, then its **1.x history** menu. | New readings in the first; the earlier ones, up to the upgrade, in the other. With your own Grafana and no saved token, import the new dashboard first: the end of the log names the file. |
+| Tray: **Settings...** | One UAC prompt. The setup window opens at the settings. It does not ask about development builds again. |
+| Change an option and apply it. | It works, without "Close the other setup window first". |
+| Leave that window open, start `app\wintelefluxana.exe setup` of a newer test folder, and upgrade. | "Close the other setup window first", and nothing changed. Close it and press **Try again**: it works. |
+| Tray: **Pause collection**, **Resume collection**, **Start benchmark**, **Export diagnostics**, **Rescan hardware...** | As with 1.x. |
+| Sign out and in again. | The tray icon comes back. |
+| `.\install.ps1 -Repair -SensorSource ''`, elevated, in the setup folder. | The 1.x plugin collects again, on the 1.x dashboard. |
+| Uninstall, and look in `C:\Program Files\wintelefluxana`. | The app and the tray are gone, and no `wintelefluxana.exe` runs. |
+
 HWiNFO licensing: the free version stops sharing sensor data after 12 hours. Note whether the
 installer explains this, and confirm it never changes HWiNFO's license files.
 

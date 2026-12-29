@@ -35,7 +35,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`) and app (`Build-App.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
+| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`), app (`Build-App.ps1`) and a [folder to test both](#the-20-packages) (`New-TestPackage.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
@@ -413,6 +413,16 @@ every file's SHA-256, and a ZIP of it. `tools/CollectorPackage.psm1` holds what 
 Both restore from the lock files, publish with the .NET runtime inside and run the result once. The same commit
 and SDK give the same program; the manifest's build time differs. The app is one uncompressed file: compressing
 it saves disk space but not download size, and makes the tray start slower and use about 35 MB more memory.
+
+**To test 2.0 by hand,** `New-TestPackage.ps1` builds both and puts them with the setup files into one unpacked folder:
+
+```powershell
+.\tools\New-TestPackage.ps1      # output\test-<version>; start it with app\wintelefluxana.exe setup
+```
+
+`DEVELOPMENT-BUILD.txt` in it names the commit. Nothing in it is signed, so setup asks before it installs the programs. The
+script installs nothing and is not for releases. Then follow the
+[acceptance checklist](acceptance-checklist.md#2-first-install-with-the-wizard).
 
 **A release with them.** `Build-Release.ps1` puts the packages at `app\` and `collector\`, where `install.ps1` looks:
 

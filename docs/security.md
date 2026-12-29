@@ -8,7 +8,7 @@
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1`, `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, game) from the session id alone (validated: never a path) and trusts only that record, never the session file in the user's profile. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. The session file is still read, and links in its path are refused, but that check cannot rule out a change between the check and the read (the user's account owns that folder): so nothing from it decides what runs elevated or which file is read elevated. |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
@@ -152,6 +152,27 @@ staging folder that is checked again, and the move with `app.previous` and rollb
 - The app ignores .NET startup hooks (`DOTNET_STARTUP_HOOKS`). Any program of the user can set that variable, and it
   would load other code into the setup window, which runs as administrator. Each build is tested for it.
 
+**The setup window's passwords and tokens.** The window starts `scripts\Invoke-Setup.ps1` of its setup folder with Windows
+PowerShell, by its full path, and hands it what you typed as follows:
+
+- Only through the script's standard input, in one message. Never on a command line, in an environment variable or in a
+  file. The buffers of that message are cleared on both sides. The text in the window's fields and the program's memory cannot
+  be cleared reliably, so a program that can read the memory of an administrator's process could read it there.
+- Windows is asked for administrator rights after the first page, before anything secret is typed. The window that
+  takes over gets the setup folder and the chosen action, never an answer.
+- The script turns each into a secure string at once, takes only the names it knows, and refuses one among the ordinary
+  parameters or in an address. What it refuses is never repeated.
+- Every line the installer and its programs write passes the script, which replaces the passwords and tokens in it.
+  So they are not in the window's log or in **Copy the log**.
+- The summary says only whether one was given. The window forgets them after a successful install and when it closes. After
+  a failed one it keeps them until then, for another try.
+- A check of your InfluxDB sends no credential. A check of your Grafana sends its token or password to the address you
+  entered, as the install would.
+
+**Unsigned programs.** The setup window asks before it installs an app or collector that is neither pinned nor signed. It
+cannot vouch for itself: someone who can change the setup folder can change the window too. Start setup only from a folder you
+trust.
+
 The package's shortcut and button for setup start `app\wintelefluxana.exe` of the package's own folder, which
 Windows Installer writes and only administrators can change.
 
@@ -189,7 +210,8 @@ An earlier copy is replaced only if it is one of ours with no links in it; it is
 deleted, until the new one is in place, and put back if that fails. Nothing is downloaded when a
 newer version is installed. `install.ps1` runs in Windows
 PowerShell started by its full path in the Windows folder, not whatever `powershell.exe` comes
-first on PATH. With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
+first on PATH. Without options, a release that has the 2.0 app opens its setup window instead, from the same checked folder.
+With `-DownloadOnly` it only extracts (to any folder you can write), runs nothing and
 skips the administrator-only checks.
 
 What it does not add: the hash protects against a damaged or swapped download, but both files come

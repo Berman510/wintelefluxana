@@ -325,7 +325,8 @@ the case display and, for a local install, history and Grafana access, all pre-f
 installed now. Applying them upgrades the install in place with those settings. It opens only after
 checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
-can run the installer yourself from an elevated PowerShell.
+can run the installer yourself from an elevated PowerShell. In 2.0, the compiled tray opens the
+[setup window](installation.md#20-pre-release-the-setup-wizard) at the same questions instead.
 
 ## Without the tray
 
