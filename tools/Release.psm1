@@ -40,6 +40,7 @@ function Get-ReleaseRequiredJob {
     #>
     @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
         'Integration servers (InfluxDB 1 and Grafana)', 'Integration servers (InfluxDB 2)', 'Integration servers (InfluxDB 3)',
+        'Lifecycle part (install and tray)', 'Lifecycle part (frame capture and package)', 'Lifecycle part (2.0 refused and first installs)', 'Lifecycle part (2.0 upgrade)',
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
         'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
