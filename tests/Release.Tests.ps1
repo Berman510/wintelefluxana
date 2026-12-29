@@ -412,6 +412,34 @@ Describe 'Release notes: the package alone does not update the collector' {
     }
 }
 
+Describe 'Release notes: the written notes of a version' {
+    BeforeAll {
+        $script:notesRepo = Join-Path ([IO.Path]::GetTempPath()) ('notes-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path "$notesRepo\docs" -Force | Out-Null
+        [IO.File]::WriteAllText("$notesRepo\docs\release-notes-3.1.0.md", ("# Release notes: 3.1.0`r`n`r`n[Back](../README.md)`r`n`r`n### Highlights`r`n`r`n" +
+                "- [a](tray.md#x), [b](features.md), [c](../README.md#y), [d](https://example.org/z.md), [e](#here)`r`n"))
+        [IO.File]::WriteAllText("$notesRepo\docs\release-notes-3.2.0.md", "# Release notes: 3.2.0`nnothing")
+        $script:text = Get-ReleaseNoteText -Repo $notesRepo -Version '3.1.0'
+        $script:base = 'https://github.com/Berman510/wintelefluxana/blob/v3.1.0/'
+    }
+    AfterAll { [IO.Directory]::Delete($notesRepo, $true) }
+    It 'start at the first section' { $text | Should -Match '\A### Highlights\n' }
+    It 'link to the documentation of that version' {
+        $text.Contains("[a](${base}docs/tray.md#x), [b](${base}docs/features.md), [c](${base}README.md#y), [d](https://example.org/z.md), [e](#here)") | Should -BeTrue -Because $text
+    }
+    It 'are nothing for a version without them, and an error without a section' {
+        Get-ReleaseNoteText -Repo $notesRepo -Version '3.1.1' | Should -BeNullOrEmpty
+        { Get-ReleaseNoteText -Repo $notesRepo -Version '3.2.0' } | Should -Throw '*has no*section*'
+    }
+    It 'are in the notes Build-Release.ps1 writes, before the commits, for 2.0.0' {
+        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Version 2.0.0 -TestBuild -OutDir "$notesRepo\out" 6>$null 3>$null | Out-Null
+        $body = [IO.File]::ReadAllText("$notesRepo\out\wintelefluxana-2.0.0.notes.md")
+        $body | Should -Match '(?s)\n### User-facing changes\n.+\n### Upgrading from 1\.x\n.+\n### All commits'
+        $body.Length | Should -BeLessThan 100000 -Because 'GitHub takes at most 125,000 characters'
+        $body | Should -Not -Match '\]\((?!https://|#)' -Because 'a relative link does not work on the release page'
+    }
+}
+
 Describe 'VERSION bump check (pull requests)' {
     It 'accepts <case>' -TestCases @(
         @{ case = 'no change (merge releases nothing)'; v = '1.2.0'; b = '1.2.0'; tags = @('v1.2.0') }

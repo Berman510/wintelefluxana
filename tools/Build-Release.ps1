@@ -260,6 +260,9 @@ gh attestation verify .\$name.msi --repo Berman510/wintelefluxana   # built by t
 
 
 "@ }
+# Written notes of this version, if it has any: docs/release-notes-<version>.md.
+$written = Get-ReleaseNoteText -Repo $repo -Version $Version
+if ($written) { $written += "`n`n" }
 $notes = @"
 ## wintelefluxana $Version
 
@@ -276,7 +279,7 @@ Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, t
 gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # built by this repository's release workflow
 ``````
 
-### Changes$(if ($PreviousTag) { " since $PreviousTag" })
+${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
 
 $($log -join "`n")
 

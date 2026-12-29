@@ -197,6 +197,23 @@ function Test-ReleaseHasProgram {
     $v -ge [version]'2.0.0'
 }
 
+function Get-ReleaseNoteText {
+    <#
+    The written notes of a version, docs/release-notes-<version>.md in -Repo, for the body of its GitHub release: without
+    the page's title, back link and introduction (all before the first "### "), and with links that work outside docs/.
+    Nothing when the version has no such file: most releases have only the list of commits.
+    #>
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Version)
+    $file = Join-Path $Repo "docs\release-notes-$Version.md"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    $text = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
+    $at = $text.IndexOf("`n### ")
+    if ($at -lt 0) { throw "docs/release-notes-$Version.md has no '### ' section." }
+    $base = "https://github.com/Berman510/wintelefluxana/blob/v$Version/"
+    $text = [regex]::Replace($text.Substring($at).Trim(), '\]\(\.\./(?=[^)\s])', "]($base")
+    [regex]::Replace($text, '\]\((?=[A-Za-z0-9._-]+\.md[)#])', "](${base}docs/")
+}
+
 function Test-VersionChanged {
     <# Whether a merge changed VERSION, from the text of the file at its parent commit ('' = there was none). #>
     param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][AllowNull()][string]$Before)
@@ -301,4 +318,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh, Get-ReleaseNoteText

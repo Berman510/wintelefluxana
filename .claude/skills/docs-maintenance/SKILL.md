@@ -10,5 +10,5 @@ description: Use when a WTFA change is visible to users (feature, default, param
 - Document verified behavior only. Say what was checked and on what (for example "checked on InfluxDB 1/2/3 by the integration test"); mark pre-release (2.0) behavior as such.
 - Internal fixes need no docs change. Do not restate a fact in a second document; link to it.
 - Neutral wording: what the software does, not who asked for it.
-- Release notes (`gh release edit`) carry a "### User-facing changes" list.
+- Release notes carry a "### User-facing changes" list: in `docs/release-notes-<version>.md`, which the release build includes (needed for a major version), or added with `gh release edit`.
 - Screenshots need a review entry and hash in `website/content.json`; no host names, user names, paths, serials, URLs or tokens.

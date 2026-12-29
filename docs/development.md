@@ -275,7 +275,9 @@ package too, and [waits between the two for its signatures](#the-signed-package)
      `https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip`;
    - a `.sha256` file for each;
    - a CycloneDX SBOM of the pinned downloads and images (`.sbom.cdx.json`);
-   - release notes from the commits since the newest released ancestor.
+   - release notes: the written ones of the version, `docs/release-notes-<version>.md`, when there is such a file
+     (its sections go to the release as they are, with links to that version's documentation), then the commits since the
+     newest released ancestor. Without the file, add a **User-facing changes** list to the release by hand.
 4. **Provenance.** The rebuilt ZIP's hash must equal the one the CI package job built and tested
    (`release-checksum` artifact). Otherwise nothing is published. From 2.0.0 on both are the ZIP without the
    app and the collector; the published ZIP is that one plus [the signed programs](#the-signed-package).
