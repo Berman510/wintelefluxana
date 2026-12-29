@@ -55,11 +55,15 @@ The same sessions as purple regions on the Gaming row.
 
 | | Sampled (every run) | Exact (frame capture) |
 |---|---|---|
-| Source | HWiNFO's PresentMon sensor, one value per second | Intel PresentMon capture of every frame |
+| Source | HWiNFO's PresentMon sensor, one value per second (1.x) or per collection interval (2.0) | Intel PresentMon capture of every frame |
 | Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or Intel's signed copy with `-PresentMonPath` |
 | Values | `sampled_fps_avg`, `sampled_fps_1pct_low` | `fps_avg`, `fps_1pct_low`, `fps_01pct_low`, frame-time percentiles, stutters |
 | Good for | trends, big differences | small differences, stutter |
 | Dashboard | **FPS avg / 1% low (sampled)** columns | **FPS avg / 1% low (exact)**, **Frame time p99 ms** and **Stutters** columns, only on installs with frame capture |
+
+**LibreHardwareMonitor has no game FPS.** A 2.0 PC that reads its sensors with LibreHardwareMonitor records no
+sampled FPS. The result says so (`sampled_fps_note`), and so does the summary at stop. For FPS on such a PC, set up
+frame capture: it does not need HWiNFO.
 
 ### Setting up frame capture
 
@@ -165,7 +169,9 @@ Definitions, from per-frame times:
 
 ## Telemetry recorded with every session
 
-These come from InfluxDB for the session window:
+These come from InfluxDB for the session window. Both 1.x data (`hwinfo`) and 2.0 data (`wtf_sensor`) are read, so
+a session from before the upgrade compares with one after it, and a window that spans the upgrade counts each reading
+once.
 
 - GPU temperature (average and maximum), hot spot, power (average and maximum), clock and load;
 - CPU temperature and power;
@@ -182,9 +188,10 @@ application with the most samples after removing desktop apps, browsers and laun
 dashboard's exclusion list). `sampled_fps_app` names it, and `sampled_fps_apps` counts the
 applications that were presenting.
 
-**Coverage.** `coverage_pct` is the share of HWiNFO polling intervals in the window that hold at
-least one sample. It uses the interval recorded at start: `-HwinfoIntervalSec`, else the installed
-`-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. Counting by interval
+**Coverage.** `coverage_pct` is the share of polling intervals in the window that hold at
+least one sample. For 1.x data it is HWiNFO's interval recorded at start: `-HwinfoIntervalSec`, else the installed
+`-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. For 2.0 data it is the collection
+interval (`-Interval`, 10 s by default), one sample each. Counting by interval
 means duplicate samples cannot hide a gap. `largest_gap_s` shows the longest stretch without data,
 for example a collector restart. Below 90%, the session is flagged, because its averages may be
 misleading. CPU temperature is the reference reading, so integrated-GPU-only PCs and GPUs without
@@ -227,7 +234,7 @@ truth. It is written atomically, before anything is sent to InfluxDB.
 
 Ids can be shortened to any unique prefix. The comparison shows every metric with its change,
 and whether that is **better**, **worse** or **same (within noise)**. It also lists the
-configuration differences between the two runs.
+configuration differences between the two runs. A session recorded on 1.x compares with one recorded on 2.0.
 
 Run-to-run variation of game benchmarks is usually 1-3%, so the noise threshold is 2%
 (`-NoisePct`). Repeat each side two or three times before drawing conclusions from a small
@@ -239,7 +246,7 @@ the numbers, when:
 
 - the sessions measured **different applications** (first and in capitals: the FPS values are
   not comparable), or only one of them records which;
-- one session is exact and the other sampled;
+- one session is exact and the other sampled, or one has no FPS at all;
 - a session's application was ambiguous (another one had nearly as many frames);
 - a session's frame capture is incomplete;
 - the benchmarks have different names;

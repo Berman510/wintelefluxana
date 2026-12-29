@@ -274,6 +274,86 @@ Describe 'Benchmark telemetry when the PC lacks readings' {
     }
 }
 
+Describe 'Benchmark telemetry on 2.0 data (wtf_sensor)' {
+    BeforeAll {
+        # A fake InfluxDB: each rule is a query pattern (regex) and the series it returns. Anything else is empty.
+        function New-FakeSeries([object[]]$Columns, [object[]]$Rows, [hashtable]$Tags) {
+            $s = [ordered]@{ name = 'm'; columns = $Columns; values = $Rows }
+            if ($Tags) { $s.tags = [pscustomobject]$Tags }
+            [pscustomobject]$s
+        }
+        function Get-FakeResult([object[]]$Rules, [string]$Text) {
+            foreach ($rule in $Rules) { if ($Text -match $rule[0]) { return [pscustomobject]@{ statement_id = 0; series = @($rule[1]) } } }
+            [pscustomobject]@{ statement_id = 0 }
+        }
+        $script:t1 = [datetime]::new(2026, 12, 8, 12, 0, 0, [DateTimeKind]::Utc)
+        $script:t2 = $t1.AddSeconds(100)
+        $script:At = { param([int]$s) $t1.AddSeconds($s).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        # One value for one 2.0 reading (and the series of one gpuIndex when -Gpu is given).
+        $script:Value = { param([string]$agg, [string]$reading, $v) @(('^SELECT ' + $agg + '\("value"\) FROM "wtf_sensor".*"reading" =~ /\^\(' + [regex]::Escape($reading) + '\)\$/'), (New-FakeSeries @('time', $agg) @(, @((& $At 0), $v)))) }
+    }
+    It 'reads a 2.0 session: the busy GPU by its index, temperatures, power, memory, the game''s FPS and coverage' {
+        $times = @(0..9 | ForEach-Object { , @((& $At ($_ * 10)), 60) })
+        $script:rules = @(
+            , @('^SELECT mean\("value"\) FROM "wtf_sensor".*gpu_core_usage\|gpu_d3d_usage.*GROUP BY "gpuIndex"', @((New-FakeSeries @('time', 'mean') @(, @((& $At 0), 3)) @{ gpuIndex = '0' }), (New-FakeSeries @('time', 'mean') @(, @((& $At 0), 97)) @{ gpuIndex = '1' })))
+            , (& $Value 'max' 'gpu_temperature' 71.234)
+            , (& $Value 'mean' 'gpu_power|total_board_power_tbp_power|gpu_asic_power' 301)
+            , (& $Value 'max' 'system_memory_load' 41)
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', @((New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), 120, 50)) @{ process = 'Game.exe' }), (New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), 60, 5)) @{ process = 'chrome.exe' })))
+            , (& $Value 'mean' 'framerate_presented_1_low' 80)
+            , @('^SELECT "value" FROM "wtf_sensor".*cpu_package_temperature.*GROUP BY "source"', (New-FakeSeries @('time', 'value') $times @{ source = 'hwinfo' }))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -IntervalSec 1 -SensorIntervalSec 10 -ExcludePattern 'chrome'
+        $t['gpu_index'] | Should -Be 1; $t['gpu_selection'] | Should -Be 'busiest'
+        $t['gpu_temp_max_c'] | Should -Be 71.23
+        $t['gpu_power_avg_w'] | Should -Be 301
+        $t['ram_used_max_pct'] | Should -Be 41
+        $t['sampled_fps_app'] | Should -Be 'Game'
+        $t['sampled_fps_avg'] | Should -Be 120
+        $t['sampled_fps_1pct_low'] | Should -Be 80
+        $t['coverage_pct'] | Should -Be 100; $t['interval_s'] | Should -Be 10; $t['samples'] | Should -Be 10
+        $t.Contains('sampled_fps_note') | Should -BeFalse
+        # Each 2.0 query names its component and unit, and the second reading HWiNFO lists under a name is not counted again.
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"wtf_sensor"*' -and ($Query -notlike '*"component" = *' -or $Query -notlike '*"unit" = *' -or $Query -notlike '*"hwinfoReading" = ''''*') } -Times 0 -Exactly
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"component" = ''gpu''*gpu_temperature*"gpuIndex" = ''1''*' } -Times 2 -Exactly
+    }
+    It 'says plainly that a LibreHardwareMonitor PC has no game FPS' {
+        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'lhm' })))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 10
+        $t['sampled_fps_note'] | Should -Match 'LibreHardwareMonitor reports no game FPS'
+        $t.Contains('sampled_fps_avg') | Should -BeFalse
+    }
+    It 'has no such note when the sensors are HWiNFO''s or the data is 1.x' {
+        foreach ($rules in @(
+                @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'hwinfo' }))),
+                @(, @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(, @((& $At 5), 50))))))) {
+            $script:rules = $rules
+            Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+            (Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2).Contains('sampled_fps_note') | Should -BeFalse
+        }
+    }
+    It 'counts a window that spans the upgrade once: highest of the two, mean weighted by samples' {
+        $script:rules = @(
+            , @('^SELECT max\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'max') @(, @((& $At 0), 80))))
+            , (& $Value 'max' 'gpu_temperature' 70)
+            , @('^SELECT mean\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'mean') @(, @((& $At 0), 10))))
+            , (& $Value 'mean' 'gpu_temperature' 20)
+            , @('^SELECT count\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'count') @(, @((& $At 0), 1))))
+            , (& $Value 'count' 'gpu_temperature' 3)
+            , @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(0..49 | ForEach-Object { , @((& $At $_), 50) })))
+            , @('^SELECT "value" FROM "wtf_sensor"', (New-FakeSeries @('time', 'value') @(5..9 | ForEach-Object { , @((& $At ($_ * 10)), 50) }) @{ source = 'lhm' }))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -IntervalSec 1 -SensorIntervalSec 10
+        $t['gpu_temp_max_c'] | Should -Be 80
+        $t['gpu_temp_avg_c'] | Should -Be 17.5
+        $t['interval_s'] | Should -Be 10; $t['coverage_pct'] | Should -Be 100
+        $t.Contains('sampled_fps_note') | Should -BeFalse
+    }
+}
+
 Describe 'Benchmark GPU and application selection' {
     It 'picks <Want> (<Sel>) for loads <Name>' -ForEach @(
         @{ Name = 'one GPU'; L = @{ 0 = 97.0 }; R = -1; Want = 0; Sel = 'only' }
@@ -841,6 +921,13 @@ Describe 'Benchmark comparisons flag what makes them not comparable' {
         ($w -match 'Session c: the application was ambiguous').Count | Should -Be 1
         ($w -match 'Session c: the frame capture is incomplete').Count | Should -Be 1
         ($w -match 'Session b').Count | Should -Be 0
+    }
+    It 'says when one session has no FPS at all, and why' {
+        $b = [pscustomobject]@{ id = 'old'; name = 'Run'; results = [pscustomobject]@{ exact = $false; app = 'G'; sampled_fps_avg = 90 } }
+        $c = [pscustomobject]@{ id = 'new'; name = 'Run'; results = [pscustomobject]@{ exact = $false; sampled_fps_note = 'No sampled FPS: LibreHardwareMonitor reports no game FPS.' } }
+        $w = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
+        ($w -match '^Session new has no FPS values \(No sampled FPS: LibreHardwareMonitor').Count | Should -Be 1
+        ($w -match 'exact \(PresentMon\) FPS and the other only sampled').Count | Should -Be 0
     }
     It 'says nothing for two comparable sessions, and notes a session that records no application' {
         $r = { param($a) [pscustomobject]@{ id = 'x'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = $a; capture_complete = $true } } }
