@@ -70,7 +70,7 @@ Describe 'Discovery' {
         { Find-HwinfoInstallation -Path $dir } | Should -Throw '*HWiNFO64.exe not found*'
     }
     It 'reports winget missing' {
-        Mock -ModuleName $M Get-Command { $null } -ParameterFilter { $Name -eq 'winget.exe' }
+        Mock -ModuleName $M Get-WingetPath { $null }
         Test-WingetAvailable | Should -BeFalse
     }
 }

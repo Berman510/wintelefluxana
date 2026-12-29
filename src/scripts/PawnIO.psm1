@@ -7,6 +7,7 @@
 # own installer installed, when asked.
 Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')   # Get-WingetPath, Invoke-Winget
 
 $script:WingetId = 'namazso.PawnIO'
 $script:HomeUrl = 'https://pawnio.eu'
@@ -36,14 +37,12 @@ function Get-PawnIOSignatureProblem {
     ''
 }
 
-function Test-PawnIOWinget { [bool](Get-Command winget.exe -ErrorAction SilentlyContinue) }
+function Test-PawnIOWinget { [bool](Get-WingetPath) }
 
 function Invoke-PawnIOWinget {
     <# Runs winget with its output on screen; returns the exit code. #>
     param([Parameter(Mandatory)][string[]]$Arguments)
-    $ErrorActionPreference = 'Continue'
-    & winget.exe @Arguments | Out-Host
-    [int]$LASTEXITCODE
+    Invoke-Winget -Arguments $Arguments
 }
 
 function Install-PawnIOPackage {
