@@ -63,20 +63,26 @@ Describe 'A Grafana whose certificate this PC refuses' {
             New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.Export('Pfx'))
         }
         function Invoke-WithTlsServer($Certificate, [scriptblock]$Test) {
+            # On both addresses "localhost" has: Windows tries ::1 first, and takes two seconds to find that nothing listens there.
             $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $listener.Start()
-            $received = New-Object System.Collections.Generic.List[int]
-            $ps = [powershell]::Create().AddScript({
-                    param($listener, $certificate, $received)
-                    while ($true) {
-                        try { $c = $listener.AcceptTcpClient() } catch { return }
-                        try {
-                            $s = New-Object Net.Security.SslStream($c.GetStream(), $false); $s.AuthenticateAsServer($certificate)
-                            $received.Add($s.Read((New-Object byte[] 4096), 0, 4096))
-                        } catch { $null = $_ } finally { $c.Close() }
-                    }
-                }).AddArgument($listener).AddArgument($Certificate).AddArgument($received)
-            $run = $ps.BeginInvoke()
-            try { & $Test "https://localhost:$($listener.LocalEndpoint.Port)" } finally { $listener.Stop(); $null = $run.AsyncWaitHandle.WaitOne(5000); $ps.Dispose() }
+            $listeners = @($listener)
+            try { $six = New-Object Net.Sockets.TcpListener([Net.IPAddress]::IPv6Loopback, $listener.LocalEndpoint.Port); $six.Start(); $listeners += $six } catch { Write-Verbose "Without IPv6: $($_.Exception.Message)" }
+            $received = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+            $servers = @(foreach ($one in $listeners) {
+                $ps = [powershell]::Create().AddScript({
+                        param($listener, $certificate, $received)
+                        while ($true) {
+                            try { $c = $listener.AcceptTcpClient() } catch { return }
+                            try {
+                                $s = New-Object Net.Security.SslStream($c.GetStream(), $false); $s.AuthenticateAsServer($certificate)
+                                $null = $received.Add($s.Read((New-Object byte[] 4096), 0, 4096))
+                            } catch { $null = $_ } finally { $c.Close() }
+                        }
+                    }).AddArgument($one).AddArgument($Certificate).AddArgument($received)
+                @{ Shell = $ps; Run = $ps.BeginInvoke() }
+            })
+            try { & $Test "https://localhost:$($listener.LocalEndpoint.Port)" }
+            finally { foreach ($one in $listeners) { $one.Stop() }; foreach ($s in $servers) { $null = $s.Run.AsyncWaitHandle.WaitOne(5000); $s.Shell.Dispose() } }
             @($received | Where-Object { $_ -gt 0 }) | Should -HaveCount 0 -Because 'nothing may be sent over a connection that is not trusted'
         }
         $script:Secret = ConvertTo-SecureString 'tok' -AsPlainText -Force

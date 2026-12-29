@@ -59,6 +59,7 @@ namespace WTF
         private readonly SetupChannel _main;
         private bool _gone;
         private bool _return;
+        private string _held;      // lines that end like the beginning of a secret, until the next line is there
 
         public SetupChannel(Stream output) { _out = new StreamWriter(output, new UTF8Encoding(false)); _level = "info"; _main = this; }
 
@@ -79,7 +80,75 @@ namespace WTF
                 try { text = text.Replace(Marshal.PtrToStringBSTR(p), "********"); }
                 finally { Marshal.ZeroFreeBSTR(p); }
             }
+            // PowerShell breaks the lines of an error at the width of the console, in the middle of a secret as well: look
+            // again without the white space.
+            foreach (string s in Bare())
+            {
+                List<int> at;
+                string view = View(text, out at);
+                for (int i = view.LastIndexOf(s, StringComparison.Ordinal); i >= 0; i = i == 0 ? -1 : view.LastIndexOf(s, i - 1, StringComparison.Ordinal))
+                {
+                    int from = at[i], to = at[i + s.Length - 1] + 1;
+                    text = text.Substring(0, from) + "********" + text.Substring(to);
+                    view = View(text, out at);
+                    if (i > view.Length) i = view.Length;
+                }
+            }
             return text;
+        }
+
+        // The secrets without white space, those long enough to look for.
+        private List<string> Bare()
+        {
+            List<string> all = new List<string>();
+            foreach (SecureString s in _main._secrets)
+            {
+                IntPtr p = Marshal.SecureStringToBSTR(s);
+                try
+                {
+                    List<int> at;
+                    string one = View(Marshal.PtrToStringBSTR(p), out at);
+                    if (one.Length >= 4) all.Add(one);
+                }
+                finally { Marshal.ZeroFreeBSTR(p); }
+            }
+            return all;
+        }
+
+        // The text without what PowerShell can put into the middle of a secret where it breaks a line: white space, colors
+        // and PowerShell 7's "     | " in front of the next line. at: where each character was.
+        private static string View(string text, out List<int> at)
+        {
+            StringBuilder b = new StringBuilder();
+            at = new List<int>();
+            bool start = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\u001b' && i + 1 < text.Length && text[i + 1] == '[')
+                {
+                    i += 2;
+                    while (i < text.Length && !(text[i] >= '@' && text[i] <= '~')) i++;
+                    continue;
+                }
+                if (c == '\n') { start = true; continue; }
+                if (char.IsWhiteSpace(c)) continue;
+                if (start && c == '|' && i + 1 < text.Length && text[i + 1] == ' ') { start = false; continue; }
+                start = false;
+                b.Append(c); at.Add(i);
+            }
+            return b.ToString();
+        }
+
+        // Whether the text ends with the beginning of a secret, whose rest may be on the next line.
+        private bool MayGoOn(string text)
+        {
+            List<int> at;
+            string view = View(text, out at);
+            foreach (string s in Bare())
+                for (int n = Math.Min(s.Length - 1, view.Length); n > 0; n--)
+                    if (string.CompareOrdinal(view, view.Length - n, s, 0, n) == 0) return true;
+            return false;
         }
 
         public void Log(string level, string text)
@@ -100,17 +169,28 @@ namespace WTF
             lock (_gate)
             {
                 if (c == '\r') { _return = true; return; }
-                if (c == '\n') { done = _line.ToString(); _line.Length = 0; _return = false; }
+                if (c == '\n')
+                {
+                    done = _line.ToString(); _line.Length = 0; _return = false;
+                    if (_held != null) { done = _held + "\n" + done; _held = null; }
+                    if (done.Length < 65536 && MayGoOn(done)) { _held = done; done = null; }
+                }
                 else { if (_return) { _line.Length = 0; _return = false; } _line.Append(c); }
             }
-            if (done != null && done.Trim().Length > 0) Log(_level, done);
+            if (done != null) LogLines(done);
         }
 
         public void Finish()
         {
             string rest;
-            lock (_gate) { rest = _line.ToString(); _line.Length = 0; }
-            if (rest.Trim().Length > 0) Log(_level, rest);
+            lock (_gate) { rest = (_held == null ? "" : _held + "\n") + _line.ToString(); _line.Length = 0; _held = null; }
+            LogLines(rest);
+        }
+
+        private void LogLines(string text)
+        {
+            foreach (string one in Scrub(text).Split('\n'))
+                if (one.Trim().Length > 0) Log(_level, one);
         }
 
         private void Send(string line)

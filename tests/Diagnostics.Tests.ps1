@@ -169,11 +169,14 @@ Describe 'The final privacy check of the archive' {
         foreach ($k in $id.Known) { Test-DiagnosticsIdentifierValue $k.Value | Should -BeTrue -Because $k.Kind }
     }
     It 'does not treat a generic account name (telegraf, admin) as an identifier; its password stays a secret' {
+        # An InfluxDB that does not answer, without the two seconds of each query: the test above has a real one.
+        Mock -ModuleName Diagnostics Invoke-WtfQuery { throw 'Unable to connect to the remote server' }
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('telegraf:s3cret-pass-2'))
         $conn = [pscustomobject]@{ Url = 'http://127.0.0.1:9'; Major = 1; Database = 'x'; Organization = $null; Headers = @{ Authorization = "Basic $b64" }; Host = $null }
         $id = Get-DiagnosticsIdentity -HostName 'TESTHOST-9' -Connection $conn -DataRoot (Join-Path $TestDrive 'none')
         @($id.Known | ForEach-Object { $_.Value }) | Should -Not -Contain 'telegraf'
         @($id.Secrets | ForEach-Object { $_.Value }) | Should -Contain 's3cret-pass-2'
+        Should -Invoke -ModuleName Diagnostics Invoke-WtfQuery -Times 4 -Exactly
     }
     It 'knows the drive serial numbers in a 2.0 hardware profile, and in the 1.x one an upgrade kept' {
         $root = Join-Path $TestDrive 'data-2.0'; $data = Join-Path $root 'telegraf'; [void][IO.Directory]::CreateDirectory($data)
