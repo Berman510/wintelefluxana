@@ -12,6 +12,7 @@ internal enum TrayCommand
     PauseOrResume,
     Benchmark,
     CancelBenchmark,
+    ChangeGame,
     ExportLast30Minutes,
     ExportCustomRange,
     OpenExports,
@@ -26,7 +27,7 @@ internal sealed class TrayMenu : IDisposable
 {
     readonly TrayIcons icons;
     readonly Font bold;
-    readonly ToolStripMenuItem title, collector, sensors, influx, gap, finish, dashboard, caseDisplay, pause, benchmark, cancelBenchmark, export, crashes, update;
+    readonly ToolStripMenuItem title, collector, sensors, influx, gap, finish, dashboard, caseDisplay, pause, benchmark, cancelBenchmark, changeGame, export, crashes, update;
 
     public TrayMenu(TrayIcons icons)
     {
@@ -45,6 +46,7 @@ internal sealed class TrayMenu : IDisposable
         pause = Item("Pause collection...", TrayCommand.PauseOrResume);
         benchmark = Item("Start benchmark...", TrayCommand.Benchmark);
         cancelBenchmark = Item("Cancel benchmark (kept, marked aborted)...", TrayCommand.CancelBenchmark);
+        changeGame = Item("Change the game of the last benchmark...", TrayCommand.ChangeGame);
         export = new ToolStripMenuItem("Export diagnostics");
         Strip.Items.Add(export);
         Item("Last 30 minutes...", TrayCommand.ExportLast30Minutes, export);
@@ -61,7 +63,7 @@ internal sealed class TrayMenu : IDisposable
         Item("Rescan hardware...", TrayCommand.RescanHardware);
         Separator(Strip.Items);
         Item("Exit", TrayCommand.Exit);
-        gap.Visible = finish.Visible = caseDisplay.Visible = cancelBenchmark.Visible = false;
+        gap.Visible = finish.Visible = caseDisplay.Visible = cancelBenchmark.Visible = changeGame.Visible = false;
     }
 
     public ContextMenuStrip Strip { get; } = new() { Renderer = new ColourRenderer() };
@@ -85,6 +87,7 @@ internal sealed class TrayMenu : IDisposable
         Show(pause, v.Pause);
         Show(benchmark, v.Benchmark);
         Show(cancelBenchmark, v.CancelBenchmark);
+        Show(changeGame, v.ChangeGame);
         Show(export, v.Export);
         Show(update, v.Update);
     }

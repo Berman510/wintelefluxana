@@ -385,8 +385,8 @@ function Measure-BenchmarkCapture {
             $results['capture_complete'] = -not ($StopReason -or $EndedBy -or $cut)
             if ($EndedBy) { $notes.Add("frame capture ended before the session: $EndedBy") }
         } else {
-            # No times in the capture: frames for clearly less of the session than it lasted.
-            $results['capture_complete'] = -not ($StopReason -or $EndedBy -or ($seconds -gt 30 -and $covered -lt 0.9 * $seconds - 5))
+            # No times in the capture: complete unless its frames are clearly less than the session, however it ended.
+            $results['capture_complete'] = -not ($StopReason -or ($seconds -gt 30 -and $covered -lt 0.9 * $seconds - 5))
         }
         if (-not $results['capture_complete']) { $notes.Add("frames cover $([math]::Round($covered)) s of the $([math]::Round($seconds)) s session$limit") }
     } else { $notes.Add('the capture has no frames of a game') }

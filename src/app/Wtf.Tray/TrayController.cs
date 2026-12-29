@@ -22,6 +22,9 @@ internal interface ITrayUi
     /// <summary>The benchmark dialog; null when cancelled.</summary>
     BenchmarkRequest? AskBenchmark(BenchmarkDefaults defaults);
 
+    /// <summary>Which of the recorded programs was the benchmark; null when cancelled.</summary>
+    string? AskGame(BenchmarkChoice choice);
+
     /// <summary>The export dialog, filled in; null when cancelled.</summary>
     ExportRequest? AskExport(ExportQuestion question);
 
@@ -109,6 +112,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
     HealthState? lastOverall;
     FrameState frames = FrameState.None;
     string? pendingSaid;
+    string? askGameOf;
 
     readonly HashSet<string> starting = new(StringComparer.Ordinal);
     Running<CollectionAction>? collection;
@@ -171,6 +175,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         LoadSettings();
         await UpdateHealthAsync();
         await UpdateBenchmarkAsync();
+        await AskGameWhenQuietIsOverAsync();
         await UpdatePendingAsync();
 
         // First automatic check about 2 minutes after start, then daily (sooner to confirm a remembered update); never while a
@@ -663,8 +668,9 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             return;
         }
 
-        if (ui.AskBenchmark(memory.Benchmark) is { } request)
+        if (ui.AskBenchmark(memory.Benchmark with { CapturesFrames = paths.CapturesFrames }) is { } request)
         {
+            askGameOf = null;      // whatever was left to ask about the last one
             memory.SaveBenchmark(request);
             await RunBenchmarkAsync(request, null);
         }
@@ -672,10 +678,45 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     public Task CancelBenchmarkAsync() => RunBenchmarkAsync(null, "aborted");
 
-    Task RunBenchmarkAsync(BenchmarkRequest? start, string? status) => OnceAsync("benchmark", async () =>
+    /// <summary>The last benchmark's recorded programs, to have another one measured.</summary>
+    public Task ChangeGameAsync() => OnceAsync("game", async () =>
     {
-        if (benchmark is { } running && !running.Program.HasExited && running.What.Starting == start is not null)
+        await UpdateBenchmarkAsync();
+        if (Model.Benchmark is { Running: null, Choice: { } choice } && benchmark is null)
         {
+            askGameOf = null;
+            if (ui.AskGame(choice) is { } app && app != choice.Used)
+            {
+                await RunBenchmarkAsync(LaunchCommand.BenchmarkProgram(paths.TrayFolder, choice, app, platform.Sid), new(false, platform.Now, 0) { Choosing = true }, 0);
+            }
+        }
+    });
+
+    /// <summary>A benchmark ended while a game filled the screen: the question waits until it no longer does.</summary>
+    Task AskGameWhenQuietIsOverAsync()
+    {
+        if (askGameOf is not { } session || platform.IsQuiet)
+        {
+            return Task.CompletedTask;
+        }
+
+        askGameOf = null;
+        return Model.Benchmark.Choice?.Session == session ? ChangeGameAsync() : Task.CompletedTask;
+    }
+
+    Task RunBenchmarkAsync(BenchmarkRequest? start, string? status) => RunBenchmarkAsync(LaunchCommand.Benchmark(paths.TrayFolder, start, status, platform.Sid),
+        new(start is not null, platform.Now, start?.DelaySeconds ?? 0) { Aborting = status == "aborted" }, (start?.DurationSeconds ?? 0) + (start?.DelaySeconds ?? 0));
+
+    /// <param name="seconds">How long the action takes by itself: a timed session's process waits for its length.</param>
+    Task RunBenchmarkAsync(LaunchCommand command, BenchmarkAction action, int seconds) => OnceAsync("benchmark", async () =>
+    {
+        if (benchmark is { } running && !running.Program.HasExited && (running.What.Starting == action.Starting || action.Choosing))
+        {
+            if (action.Choosing)
+            {
+                ui.Message("A benchmark is starting or stopping: choose the other game again when it is done.");
+            }
+
             return;
         }
 
@@ -685,12 +726,10 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             return;
         }
 
-        if (await StartAsync(LaunchCommand.Benchmark(paths.TrayFolder, start, status, platform.Sid)) is { } program)
+        if (await StartAsync(command) is { } program)
         {
-            // A timed session's process waits for its length: allow for it before giving up on it.
-            var limit = TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds((start?.DurationSeconds ?? 0) + (start?.DelaySeconds ?? 0));
             benchmark?.Dispose();
-            benchmark = new(program, new BenchmarkAction(start is not null, platform.Now, start?.DelaySeconds ?? 0), platform.Now, limit);
+            benchmark = new(program, action with { Started = platform.Now }, platform.Now, TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(seconds));
             Model = model with { BenchmarkAction = benchmark.What };
             WaitingChanged?.Invoke();
             await UpdateBenchmarkAsync();
@@ -720,21 +759,41 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         Model = model with { BenchmarkAction = null };
         WaitingChanged?.Invoke();
         var files = Places.Outcomes.ToList();
-        var action = b.What.Starting ? "start" : "stop";
-        switch (await platform.Slow(() => BenchmarkOutcome.Read(files, b.Started)))
+        var failure = b.What.Choosing ? "The other game was not measured, and the result is as it was" : $"The benchmark did not {(b.What.Starting ? "start" : "stop")}";
+        var outcome = await platform.Slow(() => BenchmarkOutcome.Read(files, b.Started));
+        await UpdateBenchmarkAsync();
+        switch (outcome)
         {
             case { Ok: false } failed:
-                ui.Message($"The benchmark did not {action}: {failed.Message}", Severity.Warning);
+                ui.Message($"{failure}: {failed.Message}", Severity.Warning);
                 break;
             case null when exited && code is not (null or 0):
-                ui.Message($"The benchmark did not {action} (exit code {code}). See docs/tray.md.", Severity.Warning);
+                ui.Message($"{failure} (exit code {code}). See docs/tray.md.", Severity.Warning);
                 break;
-            case { Ok: true } done when !done.Message.StartsWith("Benchmark started", StringComparison.OrdinalIgnoreCase) && !platform.IsQuiet:
-                ui.Balloon(10000, "wintelefluxana benchmark", done.Message, Severity.Information);
+            case { Ok: true } done when !done.Message.StartsWith("Benchmark started", StringComparison.OrdinalIgnoreCase):
+                await ShowResultAsync(done, ask: !b.What.Choosing && !b.What.Aborting);
                 break;
         }
+    }
 
-        await UpdateBenchmarkAsync();
+    /// <summary>The result; with more than one recorded program, as the question which of them it should be about.</summary>
+    async Task ShowResultAsync(BenchmarkOutcome done, bool ask)
+    {
+        var choice = Model.Benchmark.Choice is { } c && c.Session == done.Session ? c : null;
+        if (choice is not null && memory.Benchmark.Game is { Length: > 0 } named && !named.Equals(choice.Used, StringComparison.OrdinalIgnoreCase))
+        {
+            memory.ForgetGame();
+        }
+
+        if (ask && choice is not null)
+        {
+            askGameOf = choice.Session;
+            await AskGameWhenQuietIsOverAsync();
+        }
+        else if (!platform.IsQuiet)
+        {
+            ui.Balloon(10000, "wintelefluxana benchmark", done.Message, Severity.Information);
+        }
     }
 
     // ---------------------------------------------------------------- diagnostics: Invoke-TrayExport.ps1

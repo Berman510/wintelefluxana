@@ -14,7 +14,14 @@ internal sealed record CollectionAction(bool Pause);
 
 /// <param name="Starting">Starting, not stopping.</param>
 /// <param name="DelaySeconds">Time to switch to the game before the session starts.</param>
-internal sealed record BenchmarkAction(bool Starting, DateTimeOffset Started, int DelaySeconds);
+internal sealed record BenchmarkAction(bool Starting, DateTimeOffset Started, int DelaySeconds)
+{
+    /// <summary>Measuring another program of a finished benchmark: neither starting nor stopping one.</summary>
+    public bool Choosing { get; init; }
+
+    /// <summary>Stopping one that was cancelled.</summary>
+    public bool Aborting { get; init; }
+}
 
 /// <summary>Everything the menu, the icon and the tooltip are made from.</summary>
 internal sealed record TrayModel
@@ -75,6 +82,8 @@ internal sealed record TrayView
 
     public required TrayItem CancelBenchmark { get; init; }
 
+    public required TrayItem ChangeGame { get; init; }
+
     public required TrayItem Export { get; init; }
 
     public required TrayItem Update { get; init; }
@@ -119,6 +128,7 @@ internal sealed record TrayView
             : new(m.Paused ? "Resume collection..." : "Pause collection...", Enabled: m.ServiceInstalled),
         Benchmark = BenchmarkItem(m, now),
         CancelBenchmark = new("Cancel benchmark (kept, marked aborted)...", Visible: m.Benchmark.Active && m.BenchmarkAction is not { Starting: false }),
+        ChangeGame = new("Change the game of the last benchmark...", Visible: m.Benchmark is { Running: null, Choice: not null } && m.BenchmarkAction is null),
         Export = new(m.Exporting ? "Exporting diagnostics..." : "Export diagnostics"),
         Update = new(m.NewVersion is null ? "Check for updates" : $"Update available: {m.NewVersion} (open the release page)"),
         Icon = m.SettingsError is null && m.HealthError is null && m.Health is { } health ? health.Overall : HealthState.Unknown,
@@ -129,6 +139,8 @@ internal sealed record TrayView
     {
         switch (m)
         {
+            case { BenchmarkAction.Choosing: true }:
+                return new("Measuring the other game...", Enabled: false);
             case { BenchmarkAction.Starting: false }:
                 return new("Stopping the benchmark...", Enabled: false);
             case { Benchmark: { Running: { } session, Interrupted: true } }:

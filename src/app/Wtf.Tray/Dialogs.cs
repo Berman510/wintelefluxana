@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace Wtf.Tray;
 
-/// <summary>What the two dialogs share: fixed size, on top, in the middle, as large as what is in them.</summary>
+/// <summary>What the dialogs share: fixed size, on top, in the middle, as large as what is in them.</summary>
 internal abstract class TrayDialog : Form
 {
     protected TrayDialog(string title, int columns)
@@ -56,18 +56,19 @@ internal abstract class TrayDialog : Form
         Table.SetColumnSpan(control, Table.ColumnCount);
     }
 
-    /// <summary>The buttons; the end of the layout.</summary>
-    protected void AddButtons(string ok)
+    /// <summary>The buttons; the end of the layout. Returns the OK button.</summary>
+    protected Button AddButtons(string ok)
     {
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var start = new Button { Text = ok, AutoSize = true, DialogResult = DialogResult.OK };
+        var start = new Button { Text = ok, AutoSize = true, DialogResult = DialogResult.OK, UseMnemonic = false };
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(start);
         AddWide(buttons);
         (AcceptButton, CancelButton) = (start, cancel);
         ResumeLayout(false);
         PerformLayout();
+        return start;
     }
 
     protected static Label NewLabel(string text = "", bool grey = false) => new()
@@ -79,6 +80,10 @@ internal abstract class TrayDialog : Form
 
 internal sealed class BenchmarkDialog : TrayDialog
 {
+    /// <summary>The first entry of the list of games, for no name at all.</summary>
+    internal const string Detect = "Detect automatically";
+
+    readonly bool capturesFrames;
     readonly TextBox name = new() { Width = 260, MaxLength = 100, AccessibleName = "Name" };
     readonly ComboBox game = new() { Width = 260, MaxLength = 64, DropDownStyle = ComboBoxStyle.DropDown, AccessibleName = "Game" };
     readonly NumericUpDown length = new() { Maximum = 7200, Width = 80, AccessibleName = "Length in seconds" };
@@ -89,12 +94,16 @@ internal sealed class BenchmarkDialog : TrayDialog
     public BenchmarkDialog(BenchmarkDefaults defaults, IReadOnlyList<string> games) : base("Start a benchmark", 3)
     {
         name.Text = defaults.Name;
-        game.Items.AddRange([.. games]);
-        game.Text = defaults.Game;
+        capturesFrames = defaults.CapturesFrames;
+
+        // The last game is chosen again only while it runs: else it may be a launcher that is closed, or another game. It stays in the list.
+        var runs = games.FirstOrDefault(g => g.Equals(defaults.Game, StringComparison.OrdinalIgnoreCase));
+        game.Items.AddRange([Detect, .. games, .. runs is null && defaults.Game.Length > 0 ? new[] { defaults.Game } : []]);
+        game.Text = runs ?? Detect;
         length.Value = defaults.DurationSeconds;
         delay.Value = defaults.DelaySeconds;
         Row("Name", name, "same name before and after a change, to compare");
-        Row("Game", game, "its program, from the list (optional): FPS comes from it");
+        Row("Game", game, "also finds games and tests that open later; or pick yours, or type its name");
         Row("Length (s)", length, "0 = until you stop it from this menu");
         Row("Delay (s)", delay, "time to switch to the game first");
         Row("Notes", notes, "optional, e.g. driver version or setting changed");
@@ -115,15 +124,16 @@ internal sealed class BenchmarkDialog : TrayDialog
 
     protected override bool Accept()
     {
-        var request = BenchmarkRequest.Create(name.Text, notes.Text, game.Text, (int)length.Value, (int)delay.Value);
+        var typed = game.Text.Trim().Equals(Detect, StringComparison.OrdinalIgnoreCase) ? "" : game.Text;
+        var request = BenchmarkRequest.Create(name.Text, notes.Text, typed, (int)length.Value, (int)delay.Value);
         if (request.Game.Length > 0)
         {
             if (GameNames.Resolve(request.Game, Running()) is { } found)
             {
                 request = request.WithGame(found);
             }
-            else if (!StartAnyway($"No program named '{request.Game}' is running. This is the program's name, which is often not the game's title: "
-                + "start the game and pick it from the list.\n\nStart the benchmark anyway? It has FPS only if that program starts during the delay."))
+            else if (!capturesFrames && !StartAnyway($"No program named '{request.Game}' is running. This is the program's name, which is often not the game's title: "
+                + $"start the game and pick it from the list, or choose '{Detect}'.\n\nStart the benchmark anyway? It has FPS only if that program starts during the delay."))
             {
                 return false;
             }
@@ -131,6 +141,52 @@ internal sealed class BenchmarkDialog : TrayDialog
 
         Request = request;
         return true;
+    }
+}
+
+/// <summary>After a benchmark that recorded more than one program: which one was it? The likely one is chosen already, and keeping it
+/// needs nothing more.</summary>
+internal sealed class ChooseGameDialog : TrayDialog
+{
+    readonly BenchmarkChoice choice;
+    readonly List<RadioButton> programs = [];
+
+    public ChooseGameDialog(BenchmarkChoice choice) : base("Which one was the game?", 4)
+    {
+        this.choice = choice;
+        AddWide(NewLabel($"More than one program drew frames during '{choice.Benchmark}'. Pick the one the result should be about: its FPS, and the temperatures, power and load while it was drawing."));
+        Table.Controls.AddRange([Cell("Program", grey: true), Cell("Frames", grey: true), Cell("Drew for", grey: true), Cell("Average", grey: true)]);
+        foreach (var p in choice.Programs)
+        {
+            var button = new RadioButton { Text = p.App, Tag = p.App, Checked = p.App == choice.Used, AutoSize = true, UseMnemonic = false, AutoEllipsis = true, MaximumSize = new Size(300, 0), Anchor = AnchorStyles.Left };
+            button.AccessibleName = $"{p.App}, {Frames(p)} frames, {Seconds(p)}, {Fps(p)}";
+            programs.Add(button);
+            Table.Controls.AddRange([button, Cell(Frames(p)), Cell(Seconds(p)), Cell(Fps(p))]);
+        }
+
+        AddWide(NewLabel("If you pick another one, its result is worked out from the recorded frames and replaces this one. You can also do that later, from the tray's menu.", grey: true));
+        var ok = AddButtons(Verb());
+        programs.ForEach(b => b.CheckedChanged += (_, _) => ok.Text = Verb());
+    }
+
+    /// <summary>The chosen program.</summary>
+    public string App => (string)programs.First(b => b.Checked).Tag!;
+
+    protected override bool Accept() => true;
+
+    string Verb() => App == choice.Used ? "Keep this result" : "Use the other one (administrator)";
+
+    static string Frames(RecordedProgram p) => p.Frames.ToString("N0", CultureInfo.CurrentCulture);
+
+    static string Seconds(RecordedProgram p) => p.Seconds >= 90 ? string.Create(CultureInfo.CurrentCulture, $"{p.Seconds / 60:0.0} min") : string.Create(CultureInfo.CurrentCulture, $"{p.Seconds:0} s");
+
+    static string Fps(RecordedProgram p) => string.Create(CultureInfo.CurrentCulture, $"{p.Fps:0} FPS");
+
+    static Label Cell(string text, bool grey = false)
+    {
+        var cell = NewLabel(text, grey);
+        cell.Margin = new Padding(3, 6, 20, 3);
+        return cell;
     }
 }
 

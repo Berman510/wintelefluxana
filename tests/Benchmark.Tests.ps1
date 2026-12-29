@@ -138,6 +138,9 @@ Describe 'When the measured program was drawing' {
         (& $Measure $ThreeDMark -StopReason 'the capture reached its size budget').Results['capture_complete'] | Should -BeFalse
         $m = & $Measure $ThreeDMark -EndedBy 'PresentMon stopped by itself'
         $m.Results['capture_complete'] | Should -BeFalse; $m.Notes -join '; ' | Should -Match 'ended before the session: PresentMon stopped by itself'
+        $plain = & $Capture 'no-times3' @(, @('Game', 20, 0, 95, 60)) none
+        (& $Measure $plain -EndedBy 'PresentMon stopped by itself' -Seconds 100).Results['capture_complete'] | Should -BeTrue -Because 'its frames cover the session'
+        (& $Measure $plain -Seconds 200).Results['capture_complete'] | Should -BeFalse
         $short = $Record.PSObject.Copy(); $short.maxSeconds = 160
         (& $Measure $ThreeDMark -Record $short -Seconds 600).Results['capture_complete'] | Should -BeFalse -Because 'it was still drawing at the limit'
         $short.maxSeconds = 300

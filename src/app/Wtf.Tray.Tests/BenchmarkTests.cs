@@ -44,6 +44,41 @@ public class BenchmarkTests : IDisposable
     void Session(string root, string id, string status, string start, object? results = null) => folder.Write($@"{root}\{id}\session.json",
         JsonSerializer.Serialize(new { id, name = $"run {id}", status, start, end = (string?)null, game = "Game", results }));
 
+    const string Two = """[{"app":"Test","frames":9000,"seconds":100.5,"fps":89.6},{"app":"Tom's Launcher & co","frames":100,"seconds":10,"fps":10}]""";
+
+    static BenchmarkChoice? Choice(string candidates, string id = "20261209-100000-a", string used = "Test") =>
+        BenchmarkChoice.Read(JsonDocument.Parse($$$"""{"id":"{{{id}}}","name":"Run","results":{"app":"{{{used}}}"},"candidates":{{{candidates}}}}""").RootElement);
+
+    [Fact]
+    public void Offers_the_recorded_programs_and_the_elevated_script_reads_the_choice()
+    {
+        var c = Choice(Two, used: "test")!;
+        Assert.Equal(("Test", new RecordedProgram("Test", 9000, 100.5, 89.6)), (c.Used, c.Programs[0]));
+        var got = Repository.TrayModule("ConvertFrom-TrayBenchmarkChoice -Encoded $env:WTF_TEST_0", c.Encode("Tom's Launcher & co"));
+        Assert.Equal(("20261209-100000-a", "Tom's Launcher & co"), (JsonText.Text(got, "session"), JsonText.Text(got, "app")));
+        Assert.Throws<InvalidRequestException>(() => c.Encode("other"));
+    }
+
+    [Fact]
+    public void Offers_nothing_that_the_script_would_refuse()
+    {
+        Assert.Null(Choice(Two, id: "../../Windows"));
+        Assert.Null(Choice(Two, used: "NotRecorded"));
+        Assert.Null(Choice("null"));
+        Assert.Null(Choice("""{"app":"Test"}"""));
+        Assert.Null(Choice("""[{"app":"Test","frames":9000,"seconds":100,"fps":90}]"""));
+        Assert.Null(Choice("""[{"app":"Test","frames":9000,"seconds":100,"fps":90},{"app":"C:\\x","frames":1,"seconds":1,"fps":1},{"app":"a\nb","frames":1,"seconds":1,"fps":1},{"app":"x","frames":"1","seconds":1,"fps":1}, 5]"""));
+        var many = string.Join(',', Enumerable.Range(0, 50).Select(i => $$"""{"app":"{{(i == 0 ? "Test" : $"P{i}")}}","frames":1,"seconds":1,"fps":1}"""));
+        Assert.Equal(8, Choice($"[{many}]")!.Programs.Count);
+    }
+
+    [Fact]
+    public void Names_the_measured_program()
+    {
+        Session("b", "20261209-100000-a", "completed", "2026-12-09T10:00:00Z", new { fps_avg = 90, app = "3DMarkTimeSpy" });
+        Assert.Equal("completed: run 20261209-100000-a - 90 fps average (exact, 3DMarkTimeSpy)", BenchmarkState.Read([folder["b"]], Morning).LastSummary);
+    }
+
     static readonly DateTimeOffset Morning = new(2026, 12, 9, 8, 0, 0, TimeSpan.Zero);
 
     [Fact]

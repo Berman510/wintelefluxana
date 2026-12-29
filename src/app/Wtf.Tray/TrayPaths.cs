@@ -11,6 +11,10 @@ internal sealed record TrayPaths(string Root, string UserFolder)
 
     public string StateFile => Path.Combine(UserFolder, "tray-state.json");
 
+    /// <summary>Whether benchmarks capture frames: the installer's own copy of PresentMon (Get-FrameCaptureDirectory) is there. Everybody can see
+    /// that it is, and only administrators can put it there.</summary>
+    public bool CapturesFrames => Directory.Exists(Path.Combine(Root, "presentmon"));
+
     public string ExportFolder => Path.Combine(UserFolder, "exports");
 
     /// <summary>The installed layout: this program is in <c>&lt;InstallRoot&gt;\app</c>.</summary>

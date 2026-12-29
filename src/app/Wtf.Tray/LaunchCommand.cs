@@ -26,9 +26,15 @@ internal sealed record LaunchCommand(string File, string Arguments)
     /// <summary>Invoke-TrayBenchmark.ps1. The request is base64: nothing in it to quote.</summary>
     /// <param name="status">With a stop: <c>aborted</c> or <c>interrupted</c>; null for a completed one.</param>
     /// <param name="sid">Whose tray asks: the tray for every user acts for this account.</param>
-    public static LaunchCommand Benchmark(string trayFolder, BenchmarkRequest? start, string? status, string sid) => new(PowerShell,
-        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(BenchmarkScript(trayFolder))} -Action {(start is null ? "Stop" : "Start")}"
-        + (start is null ? "" : $" -Request {start.Encode()}") + (status is null ? "" : $" -Status {status}") + $" -User {sid}")
+    public static LaunchCommand Benchmark(string trayFolder, BenchmarkRequest? start, string? status, string sid) =>
+        Benchmark(trayFolder, start is null ? "Stop" : "Start", (start is null ? "" : $" -Request {start.Encode()}") + (status is null ? "" : $" -Status {status}"), sid);
+
+    /// <summary>Invoke-TrayBenchmark.ps1, to measure another program a finished benchmark recorded.</summary>
+    public static LaunchCommand BenchmarkProgram(string trayFolder, BenchmarkChoice choice, string app, string sid) =>
+        Benchmark(trayFolder, "Choose", $" -Request {choice.Encode(app)}", sid);
+
+    static LaunchCommand Benchmark(string trayFolder, string action, string more, string sid) => new(PowerShell,
+        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(BenchmarkScript(trayFolder))} -Action {action}{more} -User {sid}")
     { AsAdministrator = true, Hidden = true };
 
     /// <summary>Invoke-TrayExport.ps1, in a window that shows the progress.</summary>
