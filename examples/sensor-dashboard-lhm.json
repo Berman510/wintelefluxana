@@ -47,13 +47,13 @@
                                          "hide":  false,
                                          "iconColor":  "blue",
                                          "name":  "Configuration changes",
-                                         "query":  "SELECT \"title\", \"text\", \"category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                         "query":  "SELECT \"title\", \"text\", \"category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"category\" != \u0027defender\u0027",
                                          "titleColumn":  "wtf_annotation.title",
                                          "textColumn":  "wtf_annotation.text",
                                          "tagsColumn":  "wtf_annotation.category",
                                          "target":  {
                                                         "refId":  "Anno",
-                                                        "query":  "SELECT \"title\", \"text\", \"category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/",
+                                                        "query":  "SELECT \"title\", \"text\", \"category\" FROM \"wtf_annotation\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"category\" != \u0027defender\u0027",
                                                         "rawQuery":  true,
                                                         "queryType":  "tags",
                                                         "fromAnnotations":  true,
@@ -192,7 +192,7 @@
                                           "title":  "Markers on the graphs",
                                           "options":  {
                                                           "mode":  "markdown",
-                                                          "content":  "Markers and shaded regions come from the toggles at the top of the dashboard; hover one for details.\r\n\r\n| Marker | Meaning |\r\n|---|---|\r\n| 🔴 **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |\r\n| 🔵 **Configuration changes** | Driver, BIOS, Windows and hardware changes found automatically, and notes you add with `Add-Annotation.ps1` |\r\n| 🟣 **Benchmark sessions** | A purple region from the start to the end of each benchmark run (to a Windows restart, if one cut it short) |\r\n| 🟣 **Benchmark start and stop** | Off by default: the older start and end lines of each run, with its results (runs before 1.7.0 have only these) |\r\n| ⬛ **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |\r\n| ⬜ **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |\r\n\r\nGaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, the sensors gave no values, the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector \u0026 pipeline health** row helps distinguish these possibilities."
+                                                          "content":  "Markers and shaded regions come from the toggles at the top of the dashboard; hover one for details.\r\n\r\n| Marker | Meaning |\r\n|---|---|\r\n| 🔴 **Windows crash events** | GPU driver faults and timeouts, WHEA hardware errors, app crashes and hangs, unexpected shutdowns |\r\n| 🔵 **Configuration changes** | Driver, BIOS, Windows and hardware changes, updates and installed programs found automatically, and notes you add with `Add-Annotation.ps1` |\r\n| 🟣 **Benchmark sessions** | A purple region from the start to the end of each benchmark run (to a Windows restart, if one cut it short) |\r\n| 🟣 **Benchmark start and stop** | Off by default: the older start and end lines of each run, with its results (runs before 1.7.0 have only these) |\r\n| ⬛ **PC off or asleep** | A region from shutdown, crash or sleep to the next start; after a crash it starts when the collector last ran |\r\n| ⬜ **Collection paused** | A grey region: collection was paused on purpose (tray icon), so the gap is not an outage |\r\n\r\nGaps with no marker mean nothing was collected or nothing reached InfluxDB: the PC was off or asleep, the collector was stopped, the sensors gave no values, the network or InfluxDB was down, or the outage outlasted the buffer. The **Collector \u0026 pipeline health** row helps distinguish these possibilities."
                                                       },
                                           "gridPos":  {
                                                           "h":  10,
@@ -222,7 +222,7 @@
                                           "title":  "Links",
                                           "options":  {
                                                           "mode":  "markdown",
-                                                          "content":  "- [Dashboard guide](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/dashboard.md): every row explained\r\n- [Full feature list](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/features.md)\r\n- [Benchmarks](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/benchmarks.md), [change tracking](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/annotations.md), [incident reports](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/incidents.md)\r\n- [Tray icon](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/tray.md), [alerting](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/alerting.md)\r\n- [Troubleshooting](https://github.com/Berman510/wintelefluxana/blob/v1.14.0/docs/troubleshooting.md)\r\n- [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues"
+                                                          "content":  "- [Dashboard guide](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/dashboard.md): every row explained\r\n- [Full feature list](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/features.md)\r\n- [Benchmarks](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/benchmarks.md), [change tracking](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/annotations.md), [incident reports](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/incidents.md)\r\n- [Tray icon](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/tray.md), [alerting](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/alerting.md)\r\n- [Troubleshooting](https://github.com/Berman510/wintelefluxana/blob/v1.15.0/docs/troubleshooting.md)\r\n- [wintelefluxana on GitHub](https://github.com/Berman510/wintelefluxana): releases, issues"
                                                       },
                                           "gridPos":  {
                                                           "h":  10,
@@ -7143,7 +7143,7 @@
                        "id":  802,
                        "type":  "table",
                        "title":  "Configuration changes \u0026 notes",
-                       "description":  "Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver/BIOS/Windows/hardware/power-limit changes), newest first. Also drawn as blue markers on every graph.",
+                       "description":  "Changes recorded by Add-Annotation.ps1 (manual notes) and Watch-ConfigChanges.ps1 (detected driver, BIOS, Windows, hardware and power-limit changes, Windows and Store updates, and programs installed, updated or removed), newest first. Also drawn as blue markers on every graph, except Microsoft Defender\u0027s definitions, which arrive several times a day.",
                        "datasource":  {
                                           "type":  "influxdb",
                                           "uid":  "${ds}"
