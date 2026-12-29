@@ -776,6 +776,28 @@ Describe 'Incident report on 2.0 data' {
     }
 }
 
+Describe 'Profiles from InfluxDB are 1.x only' {
+    BeforeAll {
+        $script:FromInflux = Join-Path $script:Repo 'src\scripts\Get-ProfileFromInflux.ps1'
+        function New-HostList([string[]]$n) { [pscustomobject]@{ series = @([pscustomobject]@{ values = @($n | ForEach-Object { , @('host', $_) }) }) } }
+    }
+    It 'says a 2.0 PC makes its own profile, instead of "no data"' {
+        Mock Invoke-InfluxQL { if ($Query -like '*FROM "wtf_sensor"*') { [pscustomobject]@{ series = @([pscustomobject]@{ values = @(, @('t', 1)) }) } } else { [pscustomobject]@{ statement_id = 0 } } }
+        { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -HostName 'pc2' -OutFile (Join-Path $TestDrive 'p.json') } |
+            Should -Throw "*'pc2' sends 2.0 sensor data*hardware-profile.json*"
+    }
+    It 'still says "no HWiNFO data" for a PC that sends neither' {
+        Mock Invoke-InfluxQL { [pscustomobject]@{ statement_id = 0 } }
+        { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -HostName 'pc3' -OutFile (Join-Path $TestDrive 'p.json') } | Should -Throw "*No HWiNFO data for host 'pc3'*"
+    }
+    It 'names every 2.0 PC it skips with -AllHosts' {
+        Mock Invoke-InfluxQL { if ($Query -like 'SHOW TAG VALUES FROM "wtf_sensor"*') { New-HostList 'pc2', 'pc4' } else { [pscustomobject]@{ statement_id = 0 } } }
+        $w = & { try { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -AllHosts -OutDir (Join-Path $TestDrive 'all') } catch { "$_" } } 3>&1
+        @($w | Where-Object { "$_" -like '*No host sent HWiNFO data*' }).Count | Should -Be 1
+        @($w | Where-Object { "$_" -like 'Skipped pc*sends 2.0 sensor data*' }).Count | Should -Be 2
+    }
+}
+
 Describe 'Incident coverage from InfluxDB time buckets' {
     BeforeAll {
         $script:s = [datetime]::new(2026, 12, 8, 12, 0, 3, [DateTimeKind]::Utc)      # not on a bucket boundary
