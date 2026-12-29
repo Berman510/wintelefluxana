@@ -128,12 +128,20 @@ jobs:
       - name: Inventory
         run: python3 -W error tools/security/check_dependencies.py --inventory
 
-  test:
-    name: Unit tests and lint
+  # Two machines at the same time: building every kind of dashboard takes as long as all other tests. -Part in the script
+  # says which files that is; "rest" is every other file, so a new one always runs.
+  test-parts:
+    name: Unit test part (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 5.1 dashboards, part: dashboards }
+          - { name: 5.1 rest, part: rest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Pester and PSScriptAnalyzer (pinned)
@@ -153,25 +161,48 @@ jobs:
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester and PSScriptAnalyzer
         shell: powershell
+        env:
+          PART: ${{ matrix.part }}
         run: |
           $m = Join-Path $env:RUNNER_TEMP 'psmodules'
-          .\tests\Invoke-Tests.ps1 -CI -Analyze -ResultPath test-results.xml `
+          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -Analyze:($env:PART -eq 'rest') -ResultPath test-results.xml `
             -PesterPath "$m\Pester\5.7.1\Pester.psd1" -AnalyzerPath "$m\PSScriptAnalyzer\1.24.0\PSScriptAnalyzer.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: test-results
+          name: test-results-${{ matrix.part }}
           path: test-results.xml
 
-  test-pwsh:
+  # The check branch protection and the release require, under its old name: green only when every part is.
+  test:
+    name: Unit tests and lint
+    needs: [changes, test-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-parts.result }}
+        run: |
+          echo "Unit test parts: $RESULT"
+          [ "$RESULT" = success ]
+
+  test-pwsh-parts:
     # The installer targets Windows PowerShell 5.1 (every Windows has it), but people also run the
     # scripts from PowerShell 7: the same unit tests there. Lint runs once, in the 5.1 job.
-    name: Unit tests (PowerShell 7)
+    name: Unit test part (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: PowerShell 7 dashboards, part: dashboards }
+          - { name: PowerShell 7 rest, part: rest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Pester (pinned)
@@ -189,15 +220,32 @@ jobs:
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester
         shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
         run: |
           $m = Join-Path $env:RUNNER_TEMP 'psmodules'
-          .\tests\Invoke-Tests.ps1 -CI -ResultPath test-results-pwsh.xml -PesterPath "$m\Pester\5.7.1\Pester.psd1"
+          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -ResultPath test-results-pwsh.xml -PesterPath "$m\Pester\5.7.1\Pester.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: test-results-pwsh
+          name: test-results-pwsh-${{ matrix.part }}
           path: test-results-pwsh.xml
+
+  # The check branch protection and the release require, under its old name: green only when every part is.
+  test-pwsh:
+    name: Unit tests (PowerShell 7)
+    needs: [changes, test-pwsh-parts]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-pwsh-parts.result }}
+        run: |
+          echo "Unit test parts: $RESULT"
+          [ "$RESULT" = success ]
 
   app:
     # The 2.0 app (src/app, C# on .NET 10): restore exactly the packages in the lock files, build with
