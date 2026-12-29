@@ -596,6 +596,7 @@ Other useful parameters:
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send this PC's dashboard and the All PCs overview to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). A token is kept (administrators only) for later upgrades and the tray's refresh; a password never. `-ForgetGrafanaToken` deletes the kept token. |
 | `-Tray` [`-TrayUser <account>`] | The [tray icon](tray.md) for the account signed in at the console (or the one given). On by default for a new install when someone is signed in; `-Tray:$false` leaves it out or removes it. Upgrades keep the choice. |
 | `-TrayAllUsers` | Turns the tray on for [every account that signs in](tray.md#for-every-user) to this PC, with pausing, benchmarks and exports for each (administrator approval each time). Works with nobody signed in; `-TrayAllUsers:$false` goes back to one account. Upgrades keep the choice. |
+| `-TrayStartup` | (2.0 pre-release) Whether the tray starts [with Windows](tray.md#starting-with-windows): on for a new install; `-TrayStartup:$false` leaves it to the Start menu. Upgrades keep the choice; `-TrayStartup` also turns on again what was turned off in Task Manager. |
 | `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
@@ -607,6 +608,7 @@ Other useful parameters:
 | `-AllowUntrustedCollector` | (2.0 pre-release) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 | `-AppDir` | (2.0 pre-release) The unzipped [app](#20-pre-release-the-app) package to install: the compiled tray and setup window. Default: `app\` next to `install.ps1`, when it is there. Checked and trusted like `-CollectorDir`. |
 | `-AllowUntrustedApp` | (2.0 pre-release) `-AllowUntrustedCollector`, for the app package. |
+| `-ExcludeSensor`, `-HideSensor`, `-HidePanel` | (2.0 pre-release) Sensors that are not collected; sensors and panels that are collected but not on the dashboard ([details](#20-pre-release-choosing-sensors-and-panels)). |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
@@ -818,6 +820,29 @@ One thing changes for the user: lines arrive about every ten seconds (the collec
 instead of every second ([data model](data-model.md#the-collector)). The tray's sensor line reads the
 collector's own health.
 
+## 2.0 pre-release: choosing sensors and panels
+
+With the 2.0 collector, everything found is collected and shown. The **Sensors** and **Dashboard** tabs of the
+[settings window](#20-pre-release-the-settings-window) turn off what you do not want; `install.ps1` does the same:
+
+```powershell
+.\install.ps1 -Upgrade -ExcludeSensor 'Network|nic[ethernet]|nic_rate|BytesPerSecond|nicName=Ethernet|op=upload'   # not collected
+.\install.ps1 -Upgrade -HidePanel p301, p404                 # collected, but not on the dashboard
+.\install.ps1 -Upgrade -ExcludeSensor @() -HidePanel @()     # everything on again
+```
+
+- **Not collected** (`-ExcludeSensor`): the sensor is not written to InfluxDB and not shown. What was already
+  written stays. Turned on again, it is recorded from then on.
+- **Not shown** (`-HideSensor`, `-HidePanel`): still collected, so it can be shown later with its history.
+- **Names.** The ids of the sensors and the keys of the panels of this PC are in `dashboard-catalog.json`, in the
+  output folder of an install. One this PC does not have is kept, with a warning: the device may come back.
+- **Each switch replaces its whole list**; one that is not given stays as it is. Upgrades, repairs and
+  `rescan-hardware.ps1` keep the choices, and a failed install puts the previous ones back.
+- **What is refused** (exit `2`, nothing changed): choices that leave nothing to collect, and a collector package from
+  before the choices existed. Without the 2.0 collector the three switches are refused too.
+- With `-GenerateOnly` only the lists given count, not those of the installed version.
+- Run these at a PowerShell prompt. `powershell.exe -File install.ps1` passes a list as one text.
+
 ## 2.0 pre-release: the app
 
 The app is one Windows program, `wintelefluxana.exe`: the tray icon (`tray`) and the setup window
@@ -843,9 +868,16 @@ Install it with any install or upgrade (elevated, in the setup folder):
   `-AllowUntrustedApp` ([security](security.md#the-20-app-package)). Nothing signed exists yet, so today
   every package needs the switch. A refused package stops the install before anything is touched (exit `2`).
 - **What changes.** The app goes to `C:\Program Files\wintelefluxana\app`, which only administrators can
-  change, and the tray's scheduled task starts `app\wintelefluxana.exe tray`. The manifest records it.
-- **If the install fails,** the previous app comes back with its tray task, or the new one is removed.
-- **While it runs.** A running tray is ended for the change and started again. A setup window that runs from
+  change. The tray starts [with Windows](tray.md#starting-with-windows) from the PC's startup items, in place of the
+  scheduled task an earlier version made, and **wintelefluxana** is in the Start menu of every user: it opens the
+  tray and the settings. The manifest records all of it.
+- **Names in use.** A startup item called `wintelefluxana` that starts another program stops the install before
+  anything is touched (exit `6`), unless `-TrayStartup:$false` leaves the name alone. Another program's Start menu entry
+  of that name stays, with a warning, and none is made.
+- **If the install fails,** the previous app, startup item, Start menu entry and tray task come back, and what was new
+  is removed.
+- **While it runs.** A running tray is ended for the change and started again, for each signed-in person who had one. The
+  installer then looks whether it runs, and says so if it does not. A setup window that runs from
   a folder the install replaces is yours to close: the installer says so and changes nothing (exit `2`).
 - **Later runs.** An upgrade or repair without a package keeps the installed app. If its files are missing or
   changed, the installer warns and the PowerShell tray is used.
@@ -1016,6 +1048,7 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
   folder, and they are not reached through a junction or link. Otherwise the uninstaller stops
   with exit code 1 before changing anything (`-WhatIf` warns and only shows what they list);
 - a service is removed only if it runs exactly the recorded program;
+- the startup item and the Start menu entry of 2.0 only if they start this install's own program;
 - a scheduled task only if every action runs a program (or a PowerShell script) inside that
   part's own folders; a firewall rule only if it allows the local Grafana program and nothing else;
 - every folder is checked before it is deleted (no junctions or links, nothing outside the install

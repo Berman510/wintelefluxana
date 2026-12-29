@@ -33,11 +33,31 @@ an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
 
+### Starting with Windows
+
+In 2.0, the compiled tray is one of the PC's startup items, `wintelefluxana` (Settings > Apps > Startup, or Task Manager >
+**Startup apps**), and needs no scheduled task. **wintelefluxana** in the Start menu opens it too, with its settings.
+
+```powershell
+.\install.ps1 -Upgrade -TrayStartup:$false        # do not start it with Windows
+.\install.ps1 -Upgrade -TrayStartup               # start it with Windows
+```
+
+- The settings window has the same as **Start with Windows**. Upgrades keep the choice.
+- Turned off in Windows' own list, it stays off through upgrades, until `-TrayStartup` or the settings window turns it on.
+- Windows starts the item for everyone who signs in. For an account the tray is not for, it ends at once, without a
+  window or an icon. One you start from the Start menu runs for any account.
+- An upgrade from a version with a scheduled task removes that task. If the task was turned off, the tray stays off.
+- After an install the installer starts the tray for whoever had one running and whoever it is for, waits a few seconds
+  and looks whether it still runs. If it does not, it tries once more and then says so.
+
+The PowerShell tray (an install without the app) keeps its scheduled task; `-TrayStartup:$false` needs the app.
+
 ### For every user
 
 With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray starts at each person's
 own sign-in, in their own session, not elevated: one scheduled task for the **Users** group
-instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
+(in 2.0, the [startup item](#starting-with-windows)) instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
 and diagnostics exports. Each action that needs administrator rights still asks Windows for them,
 and acts for the account whose tray asked: an export can be read by that person only, and a
 benchmark is kept for that person. A standard (non-administrator) account gets the same actions:
@@ -350,9 +370,9 @@ instead: tabs with every setting at once, after the same check and with one UAC 
 ## Security
 
 - Runs as the signed-in user, not elevated (it refuses to run as administrator), one copy per
-  Windows session. With `-TrayAllUsers`, the sign-in task is for the Users group: still one copy
+  Windows session. With `-TrayAllUsers`, it starts for every member of the Users group: still one copy
   per session, each as that session's user, never elevated. There is no privileged helper in this phase.
-- No console window: the sign-in task starts Windows PowerShell through Windows' own
+- No console window: the PowerShell tray's sign-in task starts Windows PowerShell through Windows' own
   `conhost.exe --headless` (Windows 10 2004 and later), because `-WindowStyle Hidden` is ignored
   when Windows Terminal is the default terminal.
 - Its program files (`C:\Program Files\wintelefluxana\tray`) and the status folder can be read by
