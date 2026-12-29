@@ -109,8 +109,8 @@ lifecycle, the MSI lifecycle and the local stack. `tools/CiGroups.psm1` says whi
 run and for a pull request that changes `src/VERSION` or comes from a fork, everything runs, without cached modules or NuGet packages. So neither a file
 missing from that list nor something a pull request left in the cache can reach a release.
 
-- **test-parts**, **test-pwsh-parts**: unit tests, in two parts for each PowerShell version (`-Part`). **test** and **test-pwsh** are the
-  checks branch protection requires: they pass only when both parts do. The Windows PowerShell part also lints: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
+- **test-parts**, **test-pwsh-parts**: unit tests, in three parts for each PowerShell version (`-Part`), and lint as a part of its own. **test** and **test-pwsh** are the
+  checks branch protection requires: they pass only when every part does. **test-parts** has the unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
   Telegraf downloaded and verified like the installer does. Every PSScriptAnalyzer finding fails
   the job, warnings included; suppress a false positive where it occurs, with the reason
   (`[Diagnostics.CodeAnalysis.SuppressMessageAttribute]`).

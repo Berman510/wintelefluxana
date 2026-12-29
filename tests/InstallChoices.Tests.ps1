@@ -76,6 +76,8 @@ Describe 'Choices with -GenerateOnly' -ForEach @(@{ Refused = $refused }) {
         $calls = [ordered]@{
             lists   = @{ Call = "$Generate -OutputDir '$TestDrive\out lists' -ExcludeSensor `$ids[3], `$ids[1], `$ids[3] -HideSensor `$ids[2] -HidePanel p301" }
             nothing = @{ Call = "$Generate -OutputDir '$TestDrive\out nothing' -ExcludeSensor @() -HidePanel ''"; Choices = (Get-ChoiceText (New-SensorChoice -NotCollected 'x')) }
+            games   = @{ Call = "$Generate -OutputDir '$TestDrive\out games'" }
+            noGames = @{ Call = "$Generate -OutputDir '$TestDrive\out noGames' -PresentMon:`$false" }
             unknown = @{ Call = "$Generate -OutputDir '$TestDrive\out unknown' -ExcludeSensor 'gone|sensor' -HidePanel p99999" }
         }
         foreach ($c in $Refused) { $calls[$c.Name] = @{ Call = "$Generate -OutputDir '$TestDrive\out $($c.Name)' $($c.Call)" } }
@@ -98,11 +100,11 @@ Describe 'Choices with -GenerateOnly' -ForEach @(@{ Refused = $refused }) {
         $c = Read-SensorChoice -Path "$Out\sensor-choices.json"; $c.NotCollected.Count + $c.HiddenSensors.Count + $c.HiddenPanels.Count | Should -Be 0
     }
     It 'game readings are on with LibreHardwareMonitor, also in the dashboard, and -PresentMon:$false leaves both out' {
-        $r = Invoke-Installer "$Generate -OutputDir '$Out'"
+        $r = $Runs.games; $out = "$TestDrive\out games"
         $r.ExitCode | Should -Be 0 -Because $r.Text
         [IO.File]::ReadAllText("$Out\telegraf.conf") | Should -Match '"--presentmon", ".*presentmon\\+PresentMon\.exe"\]'
         [IO.File]::ReadAllText("$Out\dashboard.json") | Should -Match 'framerate_presented_avg'
-        $r = Invoke-Installer "$Generate -OutputDir '$Out' -PresentMon:`$false"
+        $r = $Runs.noGames; $out = "$TestDrive\out noGames"
         $r.ExitCode | Should -Be 0 -Because $r.Text
         [IO.File]::ReadAllText("$Out\telegraf.conf") | Should -Not -Match 'presentmon'
         [IO.File]::ReadAllText("$Out\dashboard.json") | Should -Not -Match 'framerate_presented_avg'
@@ -132,6 +134,9 @@ Describe 'The plan of a 2.0 install with the app (-WhatIf)' {
         $script:Before = @(Get-ScheduledTask -TaskName 'wintelefluxana*' -ErrorAction SilentlyContinue | ForEach-Object TaskName)
         $tray = "-Local -WhatIf -InstallDir '$TestDrive\pf\telegraf' -ProfilePath '$Repo\examples\hardware-profile.json'"
         $script:Runs = Invoke-InstallerList ([ordered]@{
+            fps        = @{ Call = "$Plan -OutputDir '$TestDrive\plan7' -Tray:`$false -FrameCapture:`$false" }
+            fpsCapture = @{ Call = "$Plan -OutputDir '$TestDrive\plan8' -Tray:`$false -FrameCapture" }
+            noFps      = @{ Call = "$Plan -OutputDir '$TestDrive\plan9' -Tray:`$false -FrameCapture:`$false -PresentMon:`$false" }
                 startup    = @{ Call = "$Plan -OutputDir '$TestDrive\plan1' -TrayAllUsers -ExcludeSensor `$ids[0]" }
                 menu       = @{ Call = "$Plan -OutputDir '$TestDrive\plan2' -TrayAllUsers -TrayStartup:`$false" }
                 noApp      = @{ Call = "$tray -OutputDir '$TestDrive\plan3' -TrayAllUsers -TrayStartup:`$false" }
@@ -152,12 +157,12 @@ Describe 'The plan of a 2.0 install with the app (-WhatIf)' {
         @(Get-ScheduledTask -TaskName 'wintelefluxana*' -ErrorAction SilentlyContinue | ForEach-Object TaskName) | Should -Be $Before
     }
     It 'gets PresentMon for the games'' readings, unless they are turned off' {
-        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture:`$false"
+        $r = $Runs.fps
         $r.ExitCode | Should -Be 0 -Because $r.Text
         $r.Text | Should -Match 'would: PresentMon for game FPS and frame times, in '; $r.Text | Should -Not -Match 'exact benchmark frame capture'
-        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture"
+        $r = $Runs.fpsCapture
         $r.Text | Should -Match 'would: PresentMon for game FPS and frame times and exact benchmark frame capture, in '
-        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture:`$false -PresentMon:`$false"
+        $r = $Runs.noFps
         $r.ExitCode | Should -Be 0 -Because $r.Text; $r.Text | Should -Not -Match 'would: PresentMon'
     }
     It '-TrayStartup:$false: installed, and started from the Start menu only' {

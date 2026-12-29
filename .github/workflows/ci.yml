@@ -196,18 +196,20 @@ jobs:
       matrix:
         include:
           - { name: 5.1 dashboards, part: dashboards }
+          - { name: 5.1 setup, part: setup }
           - { name: 5.1 rest, part: rest }
+          - { name: lint, part: lint }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true'
       - id: modules
-        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: needs.changes.outputs.full == 'false' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/psmodules
           key: psmodules-pester-5.7.1-analyzer-1.24.0-lint
       - name: Install Pester and PSScriptAnalyzer (pinned)
-        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -216,7 +218,7 @@ jobs:
           Save-Module Pester -RequiredVersion 5.7.1 -Path $m -Force
           Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $m -Force
       - name: Download the pinned Telegraf (verified like the installer does)
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'lint' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -224,17 +226,17 @@ jobs:
           $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester and PSScriptAnalyzer
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true'
         shell: powershell
         env:
           PART: ${{ matrix.part }}
         run: |
           $m = Join-Path $env:RUNNER_TEMP 'psmodules'
-          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -Analyze:($env:PART -eq 'rest') -ResultPath test-results.xml `
+          .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -ResultPath test-results.xml `
             -PesterPath "$m\Pester\5.7.1\Pester.psd1" -AnalyzerPath "$m\PSScriptAnalyzer\1.24.0\PSScriptAnalyzer.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: always() && matrix.part != 'lint' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         with:
           name: test-results-${{ matrix.part }}
           path: test-results.xml
@@ -267,25 +269,26 @@ jobs:
       matrix:
         include:
           - { name: PowerShell 7 dashboards, part: dashboards }
+          - { name: PowerShell 7 setup, part: setup }
           - { name: PowerShell 7 rest, part: rest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true'
       - id: modules
-        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: needs.changes.outputs.full == 'false' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/psmodules
           key: psmodules-pester-5.7.1-analyzer-1.24.0-tests
       - name: Install Pester (pinned)
-        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: steps.modules.outputs.cache-hit != 'true' && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Save-Module Pester -RequiredVersion 5.7.1 -Path (Join-Path $env:RUNNER_TEMP 'psmodules') -Force
       - name: Download the pinned Telegraf (verified like the installer does)
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -293,7 +296,7 @@ jobs:
           $t = Save-WtfDependency -Name telegraf -Directory (Join-Path $env:RUNNER_TEMP 'telegraf')
           "WTF_TELEGRAF=$($t.Executable)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Pester
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true'
         shell: pwsh
         env:
           PART: ${{ matrix.part }}
@@ -302,7 +305,7 @@ jobs:
           .\tests\Invoke-Tests.ps1 -CI -Part $env:PART -ResultPath test-results-pwsh.xml -PesterPath "$m\Pester\5.7.1\Pester.psd1"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
+        if: always() && (matrix.part != 'dashboards' || needs.changes.outputs.dashboards == 'true')
         with:
           name: test-results-pwsh-${{ matrix.part }}
           path: test-results-pwsh.xml
