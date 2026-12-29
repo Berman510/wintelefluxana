@@ -70,6 +70,19 @@ The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 509
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
 
+### Choosing what it shows (2.0)
+
+With the 2.0 collector, panels and single sensors can be left out, in the settings window or with `install.ps1`
+([sensor choices](sensor-choices.md)):
+
+- **A hidden panel** is gone, and so is a row without panels; the others in its line get wider. Its sensors stay in the
+  other panels they are in. A sensor that was only in that panel does not move to **All other sensors**.
+- **A hidden sensor**, or one that is not collected, is in no panel, legend or list. The other lines of its panels stay as
+  they are, with the same names. A panel goes when nothing is left in it, or only a limit line from the GPU driver.
+- Where a panel shows the best of several readings (CPU power in **Peak power**), it takes the next one for a hidden one.
+- **Hidden is not off:** a hidden sensor is still collected, and has its history when it is shown again.
+- The case display ignores what is hidden here, and has no tile for what is not collected.
+
 ## Case display
 
 A second, small dashboard for a screen inside the PC case, a bar monitor, a wall tablet or a kiosk:

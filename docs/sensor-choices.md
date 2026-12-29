@@ -44,6 +44,13 @@ dashboard, also where a query would otherwise match it with others; a panel left
 A hidden sensor does not turn up under "All other sensors" either, and neither do the sensors of a hidden panel. Without
 choices the dashboard is exactly what it was. The case display leaves out what is not collected.
 
+- Everything else keeps its panel, its place in a query and its name. Exception: a value that has several possible readings (CPU power in "Peak
+  power", a tile of the case display) takes the next one for a hidden one. The catalog lists the first.
+- A panel also goes when only limit lines of nvidia-smi are left in it.
+- A sensor without a value is listed in "Sensors without a value yet" (`p3900`) when the sensors it shared its panels with are hidden.
+- InfluxDB 3 matches nothing for a tag it never stored. So a sensor that is told apart from its namesake only by *not* having a tag
+  (`hwinfoReading`) stays empty there if no sensor with that tag was ever collected.
+
 `-CatalogPath` writes what there is to choose from, always complete, whatever is off (`<OutputDir>\dashboard-catalog.json`, copied to `<DataDir>`):
 
 ```json
@@ -52,8 +59,9 @@ choices the dashboard is exactly what it was. The case display leaves out what i
   "sections": [ { "title": "GPU", "panels": [ { "key": "p301", "title": "GPU temperatures", "sensors": ["<sensor id>"] } ] } ] }
 ```
 
-Sections and panels are in dashboard order. `group` is the device a person would look for, `name` the source's own name. A panel of the
-Telegraf inputs (Windows, network, events) has no `sensors`. Panels that are not a choice (the legend) are not listed.
+Sections and panels are in dashboard order. `group` is the device a person would look for, `name` the source's own name, with what tells it
+apart added when a device has it twice. `unit` is as shown to people, and can be empty. A panel of the
+Telegraf inputs (Windows, network, events) has no `sensors` member. Panels that are not a choice (the legend) are not listed.
 
 ## Installer
 

@@ -244,7 +244,7 @@ function Read-SensorQuery {
     #>
     param([Parameter(Mandatory)][string]$Query)
     $value = '''(?:[^''\\]|\\.)*''|/(?:[^/\\]|\\.)*/'
-    foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND| GROUP BY|$))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)|$)")) {
+    foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND| GROUP BY|$))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)(?! AND| GROUP BY|$)|$)")) {
         $filters = @(foreach ($f in [regex]::Matches($m.Groups['where'].Value, "(?:^| )""(?<key>\w+)"" (?<op>=~|!~|=|!=) (?<value>$value)")) {
             $text = $f.Groups['value'].Value.Substring(1, $f.Groups['value'].Length - 2)
             if ($f.Groups['op'].Value -notin '=~', '!~') { $text = $text -replace '\\(.)', '$1' }

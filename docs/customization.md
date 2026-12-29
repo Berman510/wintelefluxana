@@ -100,6 +100,18 @@ in [`scripts/DashboardKit.psm1`](../src/scripts/DashboardKit.psm1):
 Add the panel's id to the `$layout` table at the end of the script and regenerate. Editing the
 dashboard in Grafana works too, but regenerating with the same UID overwrites those edits.
 
+With the 2.0 collector the dashboard comes from `scripts/New-SensorDashboard.ps1`, and queries on sensors from
+`SR`, `SQ`, `SVal` and `SetQ` in `scripts/SensorQuery.psm1`. Use those for a query on `wtf_sensor`: they leave out
+[hidden sensors](dashboard.md#choosing-what-it-shows-20), and they put the panel's sensors on the list to choose from.
+Give a panel whose number depends on the hardware a `-key` that says what it shows. To only leave out panels or
+sensors, no script needs a change:
+
+```powershell
+.\scripts\New-SensorDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <dashboard.json> -ChoicesPath <sensor-choices.json> -CatalogPath <dashboard-catalog.json>
+```
+
+The catalog lists the ids and keys that go into [the choices file](sensor-choices.md#the-choices-file).
+
 ## Telegraf
 
 The installed config is `C:\ProgramData\wintelefluxana\telegraf\telegraf.conf` (SYSTEM and

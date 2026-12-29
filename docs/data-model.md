@@ -245,6 +245,8 @@ machine's with LHM.
 .\scripts\New-CaseDisplayDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <case-display.json>
 ```
 
+Both take `-ChoicesPath`, the sensors and panels to leave out ([sensor choices](sensor-choices.md#dashboard)).
+
 Its default uid is `wintelefluxana-gaming2`, and `wintelefluxana-pc2-<host>` with `-HostName`, so it
 never replaces a 1.x dashboard. Its queries (`src/scripts/SensorQuery.psm1`) follow these rules:
 
