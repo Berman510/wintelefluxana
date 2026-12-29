@@ -1,5 +1,59 @@
 # Invoke-Setup.ps1, the engine side of the setup wizard: requests, secrets and output, run as the wizard runs it (a child
 # PowerShell, the request on standard input) in a copy of the setup folder whose install.ps1 is a stand-in.
+# Most of the time goes into waiting for that child, so requests that have nothing to do with each other run side by side
+# (Invoke-EngineList), each with a setup folder or a data folder of its own.
+BeforeDiscovery {
+    $exitCodes = @(@{ Code = 2 }, @{ Code = 3 }, @{ Code = 4 }, @{ Code = 5 }, @{ Code = 6 }, @{ Code = 7 })
+    $leaks = @(
+        @{ Name = 'broken JSON'; Text = '{ "schema": 1, "secrets": { "Token": "S3ntinel-1" }, oops' }
+        @{ Name = 'an unknown operation'; Text = '{"schema":1,"operation":"S3ntinel-1","secrets":{"Token":"S3ntinel-1"}}' }
+        @{ Name = 'a secret among the parameters'; Text = '{"schema":1,"operation":"install","parameters":{"Token":"S3ntinel-1"}}' }
+        @{ Name = 'a secret as a parameter''s name'; Text = '{"schema":1,"operation":"install","parameters":{"S3ntinel-1":true}}' }
+        @{ Name = 'a secret with another name'; Text = '{"schema":1,"operation":"install","secrets":{"S3ntinel-1":"S3ntinel-1"}}' }
+        @{ Name = 'a secret that is not text'; Text = '{"schema":1,"operation":"install","secrets":{"Token":{"value":"S3ntinel-1"}}}' }
+        @{ Name = 'a user name and password in an address'; Text = '{"schema":1,"operation":"install","parameters":{"InfluxUrl":"http://me:S3ntinel-1@influx.example.lan"}}' }
+        @{ Name = 'an unknown member'; Text = '{"schema":1,"operation":"install","S3ntinel-1":"S3ntinel-1"}' })
+    $refused = @(
+        @{ Name = 'an empty request'; Text = '' }
+        @{ Name = 'something other than an object'; Text = '[1]' }
+        @{ Name = 'a list that is a text'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":"a"}}' }
+        @{ Name = 'a list with a number'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":["a",1]}}' }
+        @{ Name = 'a list in a list'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":[["a"]]}}' }
+        @{ Name = 'a list with an empty entry'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":[""]}}' }
+        @{ Name = 'a list with a control character'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":["a\u0085b"]}}' }
+        @{ Name = 'a list with an entry that is too long'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["' + 'p' * 513 + '"]}}' }
+        @{ Name = 'a list with too many entries'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["p"' + ',"p"' * 5000 + ']}}' }
+        @{ Name = 'a request that is too large'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"' + 'p' * 17MB + '"}}' }
+        @{ Name = 'another schema'; Text = '{"schema":2,"operation":"state"}' }
+        @{ Name = 'no schema'; Text = '{"operation":"state"}' }
+        @{ Name = 'an operation in other letters'; Text = '{"schema":1,"operation":"Install","parameters":{"Upgrade":true}}' }
+        @{ Name = 'an install.ps1 parameter that is not on the list'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"AllowUnpinnedTelegraf":true}}' }
+        @{ Name = 'a parameter another operation has'; Text = '{"schema":1,"operation":"state","parameters":{"Upgrade":true}}' }
+        @{ Name = 'a secret the operation does not take'; Text = '{"schema":1,"operation":"state","secrets":{"Token":"abcdef"}}' }
+        @{ Name = 'the same parameter twice'; Text = '{"schema":1,"operation":"install","parameters":{"Local":false,"Local":true}}' }
+        @{ Name = 'text for a switch'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":"true"}}' }
+        @{ Name = 'a fraction for a number'; Text = '{"schema":1,"operation":"install","parameters":{"RetentionDays":1.5}}' }
+        @{ Name = 'a list for text'; Text = '{"schema":1,"operation":"install","parameters":{"Database":["a"]}}' }
+        @{ Name = 'a value that is not a choice'; Text = '{"schema":1,"operation":"install","parameters":{"CaseDisplay":"Huge"}}' }
+        @{ Name = 'a line break in text'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"a\nb"}}' }
+        @{ Name = 'an address that is not http'; Text = '{"schema":1,"operation":"install","parameters":{"InfluxUrl":"file:///c:/x"}}' }
+        @{ Name = 'a relative folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"..\\x"}}' }
+        @{ Name = 'a relative app folder'; Text = '{"schema":1,"operation":"install","parameters":{"AppDir":"app"}}' }
+        @{ Name = 'text for the consent'; Text = '{"schema":1,"operation":"install","parameters":{"AllowUntrustedApp":"yes"}}' }
+        @{ Name = 'a network folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"\\\\server\\share"}}' }
+        @{ Name = 'a Grafana user without a password'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"GrafanaCredential":"wtf"}}' }
+        @{ Name = 'a plan of what writes its files either way'; Text = '{"schema":1,"operation":"plan","parameters":{"GenerateOnly":true,"InfluxUrl":"http://influx.example.lan"}}' }
+        @{ Name = 'a missing address'; Text = '{"schema":1,"operation":"test-influx"}' }
+        @{ Name = 'a Grafana check without an account'; Text = '{"schema":1,"operation":"test-grafana","parameters":{"GrafanaUrl":"https://grafana.example.lan"}}' })
+    $unusable = @(
+        @{ Name = 'no catalog yet'; Source = 'lhm' }
+        @{ Name = 'a 1.x install'; Source = ''; Catalog = $true }
+        @{ Name = 'a damaged catalog'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [' ; Warns = $true }
+        @{ Name = 'a catalog of another version'; Source = 'lhm'; Catalog = '{ "schemaVersion": 2, "sensors": [], "sections": [] }'; Warns = $true }
+        @{ Name = 'text that would break the answer'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [], "sections": [] } , "ok": 1'; Warns = $true }
+        @{ Name = 'choices that cannot be read'; Source = 'lhm'; Catalog = $true; Choices = 'x'; Warns = $true }
+    )
+}
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
     $script:Shell = (Get-Process -Id $PID).Path
@@ -14,9 +68,10 @@ BeforeAll {
 
     # The stand-in: install.ps1's own parameters, what it was given written to seen.json (never a secret: only its type and
     # whether it is the sentinel), then whatever the test's $Body does.
-    function Set-Installer([string]$Body) {
-        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo 'src\install.ps1'), [ref]$null, [ref]$null)
-        $text = "[CmdletBinding(SupportsShouldProcess)]`r`n" + $ast.ParamBlock.Extent.Text.Substring($ast.ParamBlock.Extent.Text.IndexOf('param(')) + @'
+    $param = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo 'src\install.ps1'), [ref]$null, [ref]$null).ParamBlock.Extent.Text
+    $script:InstallerParam = "[CmdletBinding(SupportsShouldProcess)]`r`n" + $param.Substring($param.IndexOf('param('))
+    function Set-Installer([string]$Body, [string]$In = $Folder) {
+        $text = $InstallerParam + @'
 
 $ErrorActionPreference = 'Stop'
 $seen = [ordered]@{ WhatIf = [bool]$WhatIfPreference }; $WhatIfPreference = $false
@@ -27,33 +82,66 @@ foreach ($k in $PSBoundParameters.Keys) {
 }
 $seen | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'seen.json') -Encoding UTF8
 '@ + "`r`n$Body"
-        [IO.File]::WriteAllText((Join-Path $Folder 'install.ps1'), $text)
-        Remove-Item -LiteralPath (Join-Path $Folder 'seen.json') -ErrorAction SilentlyContinue
+        [IO.File]::WriteAllText((Join-Path $In 'install.ps1'), $text)
+        Remove-Item -LiteralPath (Join-Path $In 'seen.json') -ErrorAction SilentlyContinue
     }
-    function Get-Seen { $f = Join-Path $Folder 'seen.json'; if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } }
+    function Get-Seen([string]$In = $Folder) { $f = Join-Path $In 'seen.json'; if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } }
 
-    function Invoke-Engine($Request) {
-        # Request: a hashtable, or the raw text to send. Returns the exit code, the raw output, and the parsed lines.
-        $psi = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Engine`""
+    function Start-Engine($Request, [string]$In = $Folder, [string]$ProgramData = $Data) {
+        # Request: a hashtable, or the raw text to send.
+        $psi = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$In\scripts\Invoke-Setup.ps1`""
         $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
         $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
         $psi.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
-        $psi.EnvironmentVariables['ProgramData'] = $Data; $psi.EnvironmentVariables['TEMP'] = $Temp; $psi.EnvironmentVariables['TMP'] = $Temp
+        $psi.EnvironmentVariables['ProgramData'] = $ProgramData; $psi.EnvironmentVariables['TEMP'] = $Temp; $psi.EnvironmentVariables['TMP'] = $Temp
         $p = [Diagnostics.Process]::Start($psi)
         $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
         $json = if ($Request -is [string]) { $Request } else { $Request | ConvertTo-Json -Depth 5 }
         $bytes = [Text.Encoding]::UTF8.GetBytes($json)
         $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $p.StandardInput.BaseStream.Dispose()
+        @{ Process = $p; Out = $out; Err = $err }
+    }
+    function Wait-Engine($Run) {
+        # The exit code, the raw output, and the parsed lines.
+        $p = $Run.Process; $out = $Run.Out; $err = $Run.Err
         if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'the engine did not end' }
         $p.WaitForExit()
         $lines = @($out.Result -split '\r?\n' | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
         [pscustomobject]@{ ExitCode = $p.ExitCode; Out = $out.Result; Err = $err.Result
             Log = @($lines | Where-Object { $_.type -eq 'log' }); Result = @($lines | Where-Object { $_.type -eq 'result' }); Last = $lines[-1] }
     }
+    function Invoke-Engine($Request) { Wait-Engine (Start-Engine $Request) }
+    function Invoke-EngineList([hashtable[]]$Runs) {
+        # Several requests, three at a time; the results in the same order. Of a run: Request; ProgramData, if it has its own;
+        # Body of the installer, if it may start one. That one gets a setup folder no other run uses meanwhile, and the
+        # result says what the installer was given (Seen).
+        $lanes = @{}; $started = @()
+        for ($i = 0; $i -lt $Runs.Count + 3; $i++) {
+            if ($i -ge 3 -and $i -lt $started.Count + 3) {
+                $done = $started[$i - 3]
+                $result = Wait-Engine $done.Run
+                $result | Add-Member -NotePropertyName Seen -NotePropertyValue $(if ($done.In -ne $Folder) { Get-Seen $done.In })
+                $result
+            }
+            if ($i -ge $Runs.Count) { continue }
+            $run = $Runs[$i]; $in = $Folder
+            if ($run.ContainsKey('Body')) {
+                $in = Join-Path $TestDrive "lane$($i % 3)"
+                if (-not $lanes[$in]) { Remove-Item -LiteralPath $in -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item -LiteralPath $Folder -Destination $in -Recurse; $lanes[$in] = $true }
+                Set-Installer $run.Body $in
+            }
+            $started += @{ In = $in; Run = (Start-Engine $run.Request $in $(if ($run.ProgramData) { $run.ProgramData } else { $Data })) }
+        }
+    }
     function New-Request([string]$Operation, $Parameters = @{}, $Secrets = @{}) { @{ schema = 1; operation = $Operation; parameters = $Parameters; secrets = $Secrets } }
 }
 
-Describe 'Invoke-Setup: running the installer' {
+Describe 'Invoke-Setup: running the installer' -ForEach @(@{ Cases = $exitCodes }) {
+    BeforeAll {
+        $script:Stopped = @{}
+        $results = @(Invoke-EngineList @($Cases | ForEach-Object { @{ Request = (New-Request 'install' @{ Upgrade = $true }); Body = "Write-Host ''; Write-Host 'ERROR: this is why' -ForegroundColor Red; exit $($_.Code)" } }))
+        for ($i = 0; $i -lt $Cases.Count; $i++) { $Stopped[$Cases[$i].Code] = $results[$i] }
+    }
     It 'install: passes the parameters with their types, never asks, and reports success' {
         Set-Installer 'exit 0'
         $r = Invoke-Engine (New-Request 'install' @{ InfluxUrl = 'https://influx.example.lan:8086'; Database = "p'c `$metrics"; RetentionDays = 90; Tray = $false; DashboardLink = ''; CaseDisplay = 'Tall' })
@@ -84,9 +172,9 @@ $ExcludeSensor.GetType().FullName | Set-Content (Join-Path $PSScriptRoot 'type.t
         (Invoke-Engine (New-Request 'plan' @{ Local = $true })).Last.message | Should -Match 'Nothing was changed'
         (Get-Seen).WhatIf | Should -BeTrue; (Get-Seen).NonInteractive | Should -BeTrue; (Get-Seen).Local | Should -BeTrue
     }
-    It 'reports exit code <Code> with the installer''s own reason' -ForEach @(@{ Code = 2 }, @{ Code = 3 }, @{ Code = 4 }, @{ Code = 5 }, @{ Code = 6 }, @{ Code = 7 }) {
-        Set-Installer "Write-Host ''; Write-Host 'ERROR: this is why' -ForegroundColor Red; exit $Code"
-        $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
+    It 'reports exit code <Code> with the installer''s own reason' -ForEach $exitCodes {
+        $r = $Stopped[$Code]
+        $r.Seen.Upgrade | Should -BeTrue
         $r.ExitCode | Should -Be $Code; $r.Last.ok | Should -BeFalse; $r.Last.exitCode | Should -Be $Code; $r.Last.message | Should -Be 'this is why'
     }
     It 'an open setup window in the way is said for somebody who looks at one, and named for the wizard' {
@@ -170,7 +258,12 @@ exit 0
     }
 }
 
-Describe 'Invoke-Setup: secrets' {
+Describe 'Invoke-Setup: secrets' -ForEach @(@{ Cases = $leaks }) {
+    BeforeAll {
+        $script:Refused = @{}
+        $results = @(Invoke-EngineList @($Cases | ForEach-Object { @{ Request = $_.Text; Body = 'exit 0' } }))
+        for ($i = 0; $i -lt $Cases.Count; $i++) { $Refused[$Cases[$i].Name] = $results[$i] }
+    }
     It 'arrive as secure strings, exact, and the Grafana ones where they belong' {
         Set-Installer "if (`$Password) { Write-Host `"same: `$((Get-Text `$Password) -ceq 'p `$1`"\u')`" }; exit 0"
         $r = Invoke-Engine (New-Request 'install' @{ InfluxUrl = 'https://influx.example.lan'; GrafanaUrl = 'https://grafana.example.lan'; GrafanaCredential = 'wtf' } @{ Password = 'p $1"\u'; GrafanaPassword = 'abcdefgh' })
@@ -204,60 +297,24 @@ throw "failed with $t"
         $files.Count | Should -BeGreaterThan 10
         foreach ($f in $files) { $b = [IO.File]::ReadAllBytes($f.FullName); foreach ($e in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) { $e.GetString($b).Contains('S3ntinel') | Should -BeFalse -Because $f.FullName } }
     }
-    It 'are not repeated by a refusal: <Name>' -ForEach @(
-        @{ Name = 'broken JSON'; Text = '{ "schema": 1, "secrets": { "Token": "S3ntinel-1" }, oops' }
-        @{ Name = 'an unknown operation'; Text = '{"schema":1,"operation":"S3ntinel-1","secrets":{"Token":"S3ntinel-1"}}' }
-        @{ Name = 'a secret among the parameters'; Text = '{"schema":1,"operation":"install","parameters":{"Token":"S3ntinel-1"}}' }
-        @{ Name = 'a secret as a parameter''s name'; Text = '{"schema":1,"operation":"install","parameters":{"S3ntinel-1":true}}' }
-        @{ Name = 'a secret with another name'; Text = '{"schema":1,"operation":"install","secrets":{"S3ntinel-1":"S3ntinel-1"}}' }
-        @{ Name = 'a secret that is not text'; Text = '{"schema":1,"operation":"install","secrets":{"Token":{"value":"S3ntinel-1"}}}' }
-        @{ Name = 'a user name and password in an address'; Text = '{"schema":1,"operation":"install","parameters":{"InfluxUrl":"http://me:S3ntinel-1@influx.example.lan"}}' }
-        @{ Name = 'an unknown member'; Text = '{"schema":1,"operation":"install","S3ntinel-1":"S3ntinel-1"}' }) {
-        Set-Installer 'exit 0'
-        $r = Invoke-Engine $Text
+    It 'are not repeated by a refusal: <Name>' -ForEach $leaks {
+        $r = $Refused[$Name]
         ($r.Out + $r.Err) | Should -Not -Match 'S3ntinel'
         $r.ExitCode | Should -Be 2; $r.Last.ok | Should -BeFalse; $r.Last.message | Should -Not -BeNullOrEmpty
-        Get-Seen | Should -BeNullOrEmpty -Because 'a refused request starts nothing'
+        $r.Seen | Should -BeNullOrEmpty -Because 'a refused request starts nothing'
     }
 }
 
-Describe 'Invoke-Setup: what it refuses' {
-    It '<Name>' -ForEach @(
-        @{ Name = 'an empty request'; Text = '' }
-        @{ Name = 'something other than an object'; Text = '[1]' }
-        @{ Name = 'a list that is a text'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":"a"}}' }
-        @{ Name = 'a list with a number'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":["a",1]}}' }
-        @{ Name = 'a list in a list'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":[["a"]]}}' }
-        @{ Name = 'a list with an empty entry'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":[""]}}' }
-        @{ Name = 'a list with a control character'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":["a\u0085b"]}}' }
-        @{ Name = 'a list with an entry that is too long'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["' + 'p' * 513 + '"]}}' }
-        @{ Name = 'a list with too many entries'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["p"' + ',"p"' * 5000 + ']}}' }
-        @{ Name = 'a request that is too large'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"' + 'p' * 17MB + '"}}' }
-        @{ Name = 'another schema'; Text = '{"schema":2,"operation":"state"}' }
-        @{ Name = 'no schema'; Text = '{"operation":"state"}' }
-        @{ Name = 'an operation in other letters'; Text = '{"schema":1,"operation":"Install","parameters":{"Upgrade":true}}' }
-        @{ Name = 'an install.ps1 parameter that is not on the list'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"AllowUnpinnedTelegraf":true}}' }
-        @{ Name = 'a parameter another operation has'; Text = '{"schema":1,"operation":"state","parameters":{"Upgrade":true}}' }
-        @{ Name = 'a secret the operation does not take'; Text = '{"schema":1,"operation":"state","secrets":{"Token":"abcdef"}}' }
-        @{ Name = 'the same parameter twice'; Text = '{"schema":1,"operation":"install","parameters":{"Local":false,"Local":true}}' }
-        @{ Name = 'text for a switch'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":"true"}}' }
-        @{ Name = 'a fraction for a number'; Text = '{"schema":1,"operation":"install","parameters":{"RetentionDays":1.5}}' }
-        @{ Name = 'a list for text'; Text = '{"schema":1,"operation":"install","parameters":{"Database":["a"]}}' }
-        @{ Name = 'a value that is not a choice'; Text = '{"schema":1,"operation":"install","parameters":{"CaseDisplay":"Huge"}}' }
-        @{ Name = 'a line break in text'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"a\nb"}}' }
-        @{ Name = 'an address that is not http'; Text = '{"schema":1,"operation":"install","parameters":{"InfluxUrl":"file:///c:/x"}}' }
-        @{ Name = 'a relative folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"..\\x"}}' }
-        @{ Name = 'a relative app folder'; Text = '{"schema":1,"operation":"install","parameters":{"AppDir":"app"}}' }
-        @{ Name = 'text for the consent'; Text = '{"schema":1,"operation":"install","parameters":{"AllowUntrustedApp":"yes"}}' }
-        @{ Name = 'a network folder'; Text = '{"schema":1,"operation":"install","parameters":{"CollectorDir":"\\\\server\\share"}}' }
-        @{ Name = 'a Grafana user without a password'; Text = '{"schema":1,"operation":"install","parameters":{"Upgrade":true,"GrafanaCredential":"wtf"}}' }
-        @{ Name = 'a plan of what writes its files either way'; Text = '{"schema":1,"operation":"plan","parameters":{"GenerateOnly":true,"InfluxUrl":"http://influx.example.lan"}}' }
-        @{ Name = 'a missing address'; Text = '{"schema":1,"operation":"test-influx"}' }
-        @{ Name = 'a Grafana check without an account'; Text = '{"schema":1,"operation":"test-grafana","parameters":{"GrafanaUrl":"https://grafana.example.lan"}}' }) {
-        Set-Installer 'exit 0'
-        $r = Invoke-Engine $Text
+Describe 'Invoke-Setup: what it refuses' -ForEach @(@{ Cases = $refused }) {
+    BeforeAll {
+        $script:Refused = @{}
+        $results = @(Invoke-EngineList @($Cases | ForEach-Object { @{ Request = $_.Text; Body = 'exit 0' } }))
+        for ($i = 0; $i -lt $Cases.Count; $i++) { $Refused[$Cases[$i].Name] = $results[$i] }
+    }
+    It '<Name>' -ForEach $refused {
+        $r = $Refused[$Name]
         $r.ExitCode | Should -Be 2; $r.Result.Count | Should -Be 1; $r.Last.ok | Should -BeFalse; $r.Last.message | Should -Not -BeNullOrEmpty
-        Get-Seen | Should -BeNullOrEmpty
+        $r.Seen | Should -BeNullOrEmpty
     }
 }
 
@@ -294,13 +351,12 @@ Describe 'Invoke-Setup: state' {
             Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
             Set-Installer 'exit 0'
             $script:Root = Join-Path $TestDrive 'installed'
-            $script:File = Join-Path $ManifestDir 'install-manifest.json'
-            function Set-Record([string]$AppSha, [string]$CollectorSha, [string]$Source = 'hwinfo') {
+            function Set-Record([string]$AppSha, [string]$CollectorSha, [string]$Source = 'hwinfo', [string]$In = $ManifestDir) {
                 $rec = { param($sha, $path) if ($sha) { @{ path = $path; version = '1.13.0'; commit = 'v1'; manifestSha256 = $sha; trust = 'untrusted' } } }
-                $null = New-Item -ItemType Directory -Path $ManifestDir -Force
+                $null = New-Item -ItemType Directory -Path $In -Force
                 @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'local'; installedAt = '2026-12-01T10:00:00Z'; paths = @{}
                     settings = @{ installDir = (Join-Path $Root 'telegraf'); sensorSource = $Source; app = (& $rec $AppSha (Join-Path $Root 'app')); collector = (& $rec $CollectorSha (Join-Path $Root 'telegraf\collector')) } } |
-                    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $File -Encoding UTF8
+                    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $In 'install-manifest.json') -Encoding UTF8
             }
         }
         BeforeEach {
@@ -309,9 +365,12 @@ Describe 'Invoke-Setup: state' {
         }
         AfterEach { Remove-Item -LiteralPath $App, $Collector, $ManifestDir, $Root -Recurse -Force -ErrorAction SilentlyContinue }
         It 'development builds need consent, on a new PC and over another version' {
-            foreach ($recorded in $false, $true) {
-                if ($recorded) { $null = New-TestCollectorPackage -Dir (Join-Path $Root 'app') -Kind app -Tag 'old'; Set-Record (Get-TestManifestSha256 (Join-Path $Root 'app') app) ('a' * 64) }
-                $d = (Invoke-Engine (New-Request 'state')).Last.data
+            $null = New-TestCollectorPackage -Dir (Join-Path $Root 'app') -Kind app -Tag 'old'
+            Set-Record (Get-TestManifestSha256 (Join-Path $Root 'app') app) ('a' * 64)
+            $results = @(Invoke-EngineList @(@{ Request = (New-Request 'state'); ProgramData = (Join-Path $TestDrive 'new-pc') }, @{ Request = (New-Request 'state') }))
+            $results[0].Last.data.installed | Should -BeNullOrEmpty; $results[1].Last.data.installed.version | Should -Be '1.0.0'
+            foreach ($r in $results) {
+                $d = $r.Last.data
                 foreach ($p in @($d.app, $App), @($d.collector, $Collector)) { $p[0].package | Should -Be $p[1]; $p[0].trust | Should -Be 'untrusted'; $p[0].problem | Should -BeNullOrEmpty; $p[0].consent | Should -BeTrue }
             }
         }
@@ -340,23 +399,25 @@ Describe 'Invoke-Setup: state' {
         $file = Join-Path $ManifestDir 'install-manifest.json'
         @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'local'; installedAt = '2026-12-01T10:00:00Z'; paths = @{}
             settings = @{ grafanaAnonymous = $false; retentionDays = 60; caseDisplay = 'Tall'; sensorSource = 'lhm'; frameCaptureChoice = 'off'; trayUser = 'S-1-5-21-1'; something = 'else' } } | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding UTF8
-        $d = (Invoke-Engine (New-Request 'state')).Last.data
+        $bad = Join-Path $TestDrive 'unusable'; $null = New-Item -ItemType Directory -Path (Join-Path $bad 'wintelefluxana')
+        '{"schemaVersion":99,"product":"wintelefluxana","version":"9.0.0"}' | Set-Content -LiteralPath (Join-Path $bad 'wintelefluxana\install-manifest.json') -Encoding UTF8
+        $good, $newer = Invoke-EngineList @(@{ Request = (New-Request 'state') }, @{ Request = (New-Request 'state'); ProgramData = $bad })
+        $d = $good.Last.data
         $d.installed.version | Should -Be '1.0.0'; $d.installed.mode | Should -Be 'local'; $d.installed.installedAt | Should -Be '2026-12-01'
         $d.settings.grafanaAnonymous | Should -BeFalse; $d.settings.PSObject.Properties['grafanaAnonymous'] | Should -Not -BeNullOrEmpty
         $d.settings.retentionDays | Should -Be 60; $d.settings.PSObject.Properties['trayUser'] | Should -BeNullOrEmpty; $d.settings.PSObject.Properties['something'] | Should -BeNullOrEmpty
         $d.frameCapture | Should -BeFalse; $d.localStack | Should -BeTrue; $d.collector.installed | Should -BeTrue
-        '{"schemaVersion":99,"product":"wintelefluxana","version":"9.0.0"}' | Set-Content -LiteralPath $file -Encoding UTF8
-        $c = (Invoke-Engine (New-Request 'state')).Last.data
+        $c = $newer.Last.data
         $c.conflict.code | Should -Be 6; $c.installed | Should -BeNullOrEmpty
         Remove-Item -LiteralPath $ManifestDir -Recurse
     }
-    Context 'with the 2.0 collector' {
+    Context 'with the 2.0 collector' -ForEach @(@{ Cases = $unusable }) {
         BeforeAll {
             $script:DataDir2 = Join-Path $ManifestDir 'telegraf'
-            function Set-Install([hashtable]$Settings) {
-                $null = New-Item -ItemType Directory -Path $DataDir2 -Force
+            function Set-Install([hashtable]$Settings, [string]$In = $ManifestDir) {
+                $null = New-Item -ItemType Directory -Path (Join-Path $In 'telegraf') -Force
                 @{ schemaVersion = 1; product = 'wintelefluxana'; version = '2.0.0'; mode = 'remote'; installedAt = '2026-12-01T10:00:00Z'; paths = @{}; scheduledTasks = @(); settings = $Settings } |
-                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ManifestDir 'install-manifest.json') -Encoding UTF8
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $In 'install-manifest.json') -Encoding UTF8
             }
             # As large as a PC with 446 sensors has, with panels that list hundreds of them, and with what could upset a reader.
             $ids = @("gpu0|temp|GPU `"Hot`" Spot \ $([char]0xB0)C") + @(1..445 | ForEach-Object { "other|HWiNFO sensor with a long name number $_|celsius" })
@@ -364,6 +425,15 @@ Describe 'Invoke-Setup: state' {
             $script:CatalogText = "{`r`n  `"schemaVersion`": 1,`r`n  `"sensors`": [" + (@($ids | ForEach-Object { "`r`n    { `"id`": $(& $q $_), `"group`": `"GPU 0`", `"name`": $(& $q $_), `"unit`": `"$([char]0xB0)C`", `"hasValue`": true }" }) -join ',') +
                 "`r`n  ],`r`n  `"sections`": [" + (@(1..12 | ForEach-Object { $s = $_; "{ `"title`": `"Section $s`", `"panels`": [" + (@(1..8 | ForEach-Object { "{ `"key`": `"p$s$_`", `"title`": `"Panel`", `"sensors`": [$(@($ids | ForEach-Object { & $q $_ }) -join ',')] }" }) -join ',') + '] }' }) -join ",`r`n") + "]`r`n}`r`n"
             $script:CatalogIds = $ids
+            $runs = foreach ($c in $Cases) {
+                $own = Join-Path $TestDrive "catalog $($c.Name)"; $dir = Join-Path $own 'wintelefluxana'
+                Set-Install @{ sensorSource = $c.Source; tray = $true } $dir
+                if ($c.Catalog) { [IO.File]::WriteAllText("$dir\telegraf\dashboard-catalog.json", $(if ($c.Catalog -is [string]) { $c.Catalog } else { $CatalogText })) }
+                if ($c.Choices) { [IO.File]::WriteAllText("$dir\telegraf\sensor-choices.json", $c.Choices) }
+                @{ Request = (New-Request 'state'); ProgramData = $own }
+            }
+            $script:Unusable = @{}; $results = @(Invoke-EngineList $runs)
+            for ($i = 0; $i -lt $Cases.Count; $i++) { $Unusable[$Cases[$i].Name] = $results[$i] }
         }
         AfterEach { Remove-Item -LiteralPath $ManifestDir -Recurse -ErrorAction SilentlyContinue }
         It 'has the whole list to choose from and what is off, fast and undamaged' {
@@ -381,38 +451,30 @@ Describe 'Invoke-Setup: state' {
             $time.Restart(); $null = Invoke-Engine (New-Request 'state')
             ($with - $time.Elapsed).TotalSeconds | Should -BeLessThan 8 -Because 'the settings window waits for it'
         }
-        It 'both are null: <Name>' -ForEach @(
-            @{ Name = 'no catalog yet'; Source = 'lhm' }
-            @{ Name = 'a 1.x install'; Source = ''; Catalog = $true }
-            @{ Name = 'a damaged catalog'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [' ; Warns = $true }
-            @{ Name = 'a catalog of another version'; Source = 'lhm'; Catalog = '{ "schemaVersion": 2, "sensors": [], "sections": [] }'; Warns = $true }
-            @{ Name = 'text that would break the answer'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [], "sections": [] } , "ok": 1'; Warns = $true }
-            @{ Name = 'choices that cannot be read'; Source = 'lhm'; Catalog = $true; Choices = 'x'; Warns = $true }
-        ) {
-            Set-Install @{ sensorSource = $Source; tray = $true }
-            if ($Catalog) { [IO.File]::WriteAllText("$DataDir2\dashboard-catalog.json", $(if ($Catalog -is [string]) { $Catalog } else { $CatalogText })) }
-            if ($Choices) { [IO.File]::WriteAllText("$DataDir2\sensor-choices.json", $Choices) }
-            $r = Invoke-Engine (New-Request 'state')
+        It 'both are null: <Name>' -ForEach $unusable {
+            $r = $Unusable[$Name]
             $r.ExitCode | Should -Be 0 -Because $r.Out
+            $r.Last.data.installed.version | Should -Be '2.0.0'; $r.Last.data.folders.data | Should -Be (Join-Path $TestDrive "catalog $Name\wintelefluxana")
             $r.Last.data.PSObject.Properties['catalog'] | Should -Not -BeNullOrEmpty; $r.Last.data.catalog | Should -BeNullOrEmpty
             $r.Last.data.PSObject.Properties['choices'] | Should -Not -BeNullOrEmpty; $r.Last.data.choices | Should -BeNullOrEmpty
             @($r.Log | Where-Object { $_.level -eq 'warn' -and $_.text -match 'cannot be used' }).Count | Should -Be $(if ($Warns) { 1 } else { 0 })
         }
     }
     It 'a saved Grafana token is said to be there, for its own address only, and never shown' {
-        $null = New-Item -ItemType Directory -Path $ManifestDir -Force
-        $record = Join-Path $ManifestDir 'install-manifest.json'; $token = Join-Path $ManifestDir 'grafana-token.json'
-        @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'remote'; paths = @{}; settings = @{ grafanaUrl = 'https://grafana.example.lan/' } } | ConvertTo-Json | Set-Content -LiteralPath $record -Encoding UTF8
-        try {
-            (Invoke-Engine (New-Request 'state')).Last.data.grafanaTokenSaved | Should -BeFalse
-            foreach ($case in @('{"url":"https://GRAFANA.example.lan","token":"S3ntinel-token"}', $true), @('{"url":"https://other.example.lan","token":"S3ntinel-token"}', $false), @('{"url":"https://grafana.example.lan","token":""}', $false), @('S3ntinel, not JSON', $false)) {
-                Set-Content -LiteralPath $token -Value $case[0] -Encoding UTF8
-                $r = Invoke-Engine (New-Request 'state')
-                $r.Last.data.grafanaTokenSaved | Should -Be $case[1] -Because $case[0]
-                $r.Out | Should -Not -Match 'S3ntinel'
-            }
-            $r.Last.data.folders.data | Should -Be $ManifestDir; $r.Last.data.folders.program | Should -Be (Join-Path $env:ProgramFiles 'wintelefluxana')
-        } finally { Remove-Item -LiteralPath $ManifestDir -Recurse -Force }
+        $tokens = @(, @('', $false)) + @(@('{"url":"https://GRAFANA.example.lan","token":"S3ntinel-token"}', $true), @('{"url":"https://other.example.lan","token":"S3ntinel-token"}', $false), @('{"url":"https://grafana.example.lan","token":""}', $false), @('S3ntinel, not JSON', $false))
+        $runs = foreach ($n in 0..4) {
+            $own = Join-Path $TestDrive "token$n"; $dir = Join-Path $own 'wintelefluxana'; $null = New-Item -ItemType Directory -Path $dir -Force
+            @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'remote'; paths = @{}; settings = @{ grafanaUrl = 'https://grafana.example.lan/' } } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'install-manifest.json') -Encoding UTF8
+            if ($tokens[$n][0]) { Set-Content -LiteralPath (Join-Path $dir 'grafana-token.json') -Value $tokens[$n][0] -Encoding UTF8 }
+            @{ Request = (New-Request 'state'); ProgramData = $own }
+        }
+        $results = @(Invoke-EngineList $runs); $results.Count | Should -Be 5
+        foreach ($n in 0..4) {
+            $r = $results[$n]
+            $r.Last.data.grafanaTokenSaved | Should -Be $tokens[$n][1] -Because $tokens[$n][0]
+            $r.Out | Should -Not -Match 'S3ntinel'
+            $r.Last.data.folders.data | Should -Be (Join-Path $TestDrive "token$n\wintelefluxana"); $r.Last.data.folders.program | Should -Be (Join-Path $env:ProgramFiles 'wintelefluxana')
+        }
     }
     It 'files are suggested where this account can write them: <Name>' -ForEach @(
         @{ Name = 'a download'; Default = 'D:\wtfa\output'; Elevated = $false; Own = $false }
@@ -463,17 +525,17 @@ Describe 'Invoke-Setup: checking the servers' {
     }
     AfterAll { $Listener.Stop(); $Listener.Close(); $Server.Dispose() }
     It 'InfluxDB: reports its version; a server that does not answer is a readable failure' {
-        $r = Invoke-Engine (New-Request 'test-influx' @{ InfluxUrl = "http://localhost:$Port" })
+        $r, $bad = Invoke-EngineList @(@{ Request = (New-Request 'test-influx' @{ InfluxUrl = "http://localhost:$Port" }) }, @{ Request = (New-Request 'test-influx' @{ InfluxUrl = 'http://localhost:1' }) })
         $r.Last.ok | Should -BeTrue; $r.Last.data.major | Should -Be 2; $r.Last.data.version | Should -Be '2.7.1'
-        $bad = Invoke-Engine (New-Request 'test-influx' @{ InfluxUrl = 'http://localhost:1' })
         $bad.ExitCode | Should -Be 3; $bad.Last.ok | Should -BeFalse; $bad.Last.message | Should -Match 'Cannot reach InfluxDB'
     }
     It 'Grafana: the installer''s own check, with its advice; a refused token is named, not repeated' {
-        $r = Invoke-Engine (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'PC Metrics' } @{ GrafanaToken = 'good-token' })
+        $r, $bad, $other = Invoke-EngineList @(
+            @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'PC Metrics' } @{ GrafanaToken = 'good-token' }) }
+            @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port" } @{ GrafanaToken = 'S3ntinel-token' }) }
+            @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'Other' } @{ GrafanaToken = 'good-token' }) })
         $r.Last.ok | Should -BeTrue; $r.Last.data.identity | Should -Be 'sa-wtf'; $r.Last.data.version | Should -Be '13.3.4'; $r.Last.data.advice | Should -Match 'Main Org'; $r.Last.data.firstOrganization | Should -BeTrue
-        $bad = Invoke-Engine (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port" } @{ GrafanaToken = 'S3ntinel-token' })
         $bad.Last.ok | Should -BeFalse; $bad.Last.data.problems[0] | Should -Match 'did not accept the token'; $bad.Out | Should -Not -Match 'S3ntinel'
-        $other = Invoke-Engine (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'Other' } @{ GrafanaToken = 'good-token' })
         $other.Last.ok | Should -BeFalse; $other.Last.message | Should -Match "No InfluxDB datasource named 'Other'"
     }
     It 'Grafana: with the saved token, which goes to its own address only and is not repeated' {
