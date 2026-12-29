@@ -176,7 +176,8 @@ Describe 'The 2.0 collector''s health in the tray (wtf_collector_health)' {
     }
     It 'is told by the installer, and again after a hardware scan, which changes nothing else' {
         $install = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1'))
-        $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile \}\)'
+        $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile -NotCollected \$choices\.NotCollected \}\)'
+        $install | Should -Match 'startFor = \$\(if \(\$usersGroup\) \{ ''\*'' \} else \{ \$trayUserSid \}\)' -Because 'the startup entry is the same for every account: the app looks here whose tray it is'
         [IO.File]::ReadAllText((Join-Path $script:Repo 'src\rescan-hardware.ps1')) | Should -Match 'Update-TrayMissingReading -TrayDir'
         Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force
         $dir = Join-Path $TestDrive 'tray-rescan'; [void][IO.Directory]::CreateDirectory($dir)

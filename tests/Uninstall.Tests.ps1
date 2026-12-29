@@ -319,6 +319,41 @@ Describe 'Uninstalling without questions (-NonInteractive)' {
     }
 }
 
+Describe 'What starts the 2.0 app, when it is uninstalled' {
+    BeforeAll {
+        # That part of uninstall.ps1, with stand-ins for what it calls.
+        $code = [regex]::Match([IO.File]::ReadAllText($script:Uninstall), '(?s)# What starts the app, by the program.*?(?=\s+if \(\(\$m\.paths\.trayDir)').Value
+        $code | Should -Match 'Get-StartupOwnership'
+        $script:Part = [scriptblock]::Create("[CmdletBinding(SupportsShouldProcess)] param(`$hasApp, `$appDir, `$m, `$Is)
+            function Info(`$t) { `"info: `$t`" }
+            function Get-StartupOwnership(`$Own) { `$script:AskedFor = `$Own; `$Is }
+            function Remove-StartupEntry { 'removed entry' }
+            function Clear-StartupDisabled(`$UserSid) { `"cleared for `$(`$UserSid -join ',')`" }
+            function Get-DesktopUser { [pscustomobject]@{ Sid = 'S-1-5-21-9' } }
+            function Get-StartMenuPath { 'C:\menu\wintelefluxana.lnk' }
+            function Restore-StartMenuEntry(`$Entry) { `"removed shortcut `$(`$null -eq `$Entry)`" }
+            function Remove-TrayStartTask(`$Executable) { `"looked for leftovers of `$Executable`" }
+            $code")
+        $script:Install = @{ hasApp = $true; appDir = 'C:\pf\app'; m = [pscustomobject]@{ settings = [pscustomobject]@{ trayUser = 'S-1-5-21-1' } } }
+    }
+    It 'removes the startup entry and the Start menu entry that are its own, asked for by the app''s program' {
+        $out = @(& $script:Part @script:Install -Is ([pscustomobject]@{ Entry = $true; Shortcut = $true; Foreign = @() }) 6>$null) -join '|'
+        $out | Should -Match 'removed entry\|cleared for S-1-5-21-1,S-1-5-21-9'; $out | Should -Match 'removed shortcut True'; $out | Should -Match 'leftovers of C:\\pf\\app\\wintelefluxana\.exe'
+        $script:AskedFor | Should -Be 'C:\pf\app\wintelefluxana.exe'
+    }
+    It 'leaves what is another program''s, and says so; without the app nothing is its own' {
+        $out = @(& $script:Part @script:Install -Is ([pscustomobject]@{ Entry = $false; Shortcut = $false; Foreign = @('the startup entry: it starts X', 'the Start menu entry: it starts Y') }) 3>&1 6>$null) -join '|'
+        $out | Should -Not -Match 'removed'; $out | Should -Match 'Left the startup entry: it starts X\.\|Left the Start menu entry: it starts Y\.'
+        $none = $script:Install.Clone(); $none.hasApp = $false
+        $null = & $script:Part @none -Is ([pscustomobject]@{ Entry = $false; Shortcut = $false; Foreign = @() }) 6>$null
+        $script:AskedFor | Should -BeNullOrEmpty
+    }
+    It '-WhatIf removes nothing' {
+        $out = @(& $script:Part @script:Install -WhatIf -Is ([pscustomobject]@{ Entry = $true; Shortcut = $true; Foreign = @() }) 6>$null) -join '|'
+        $out | Should -Not -Match 'removed|cleared|leftovers'
+    }
+}
+
 Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
     # These start the real uninstaller (against a fake install under TestDrive). On a PC with wintelefluxana installed,
     # leave them to CI: Pester's ExcludeTag.

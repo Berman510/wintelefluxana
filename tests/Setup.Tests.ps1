@@ -65,6 +65,20 @@ Describe 'Invoke-Setup: running the installer' {
         $s.Tray | Should -BeFalse -Because 'a switch that is off is passed as off: it turns the recorded setting off'
         $s.PSObject.Properties['DashboardLink'] | Should -Not -BeNullOrEmpty; $s.DashboardLink | Should -Be '' -Because 'given as empty it removes the recorded link'
     }
+    It 'the lists of what is off arrive as lists of text, exact, also empty or with one entry' {
+        Set-Installer @'
+$ExcludeSensor.GetType().FullName | Set-Content (Join-Path $PSScriptRoot 'type.txt'); [IO.File]::WriteAllLines((Join-Path $PSScriptRoot 'ids.txt'), $ExcludeSensor); "$($HideSensor.Count) $($HidePanel.Count) $($PSBoundParameters.ContainsKey('HideSensor'))" | Set-Content (Join-Path $PSScriptRoot 'counts.txt'); exit 0
+'@
+        # As the settings window sends them: written out here, because ConvertTo-Json of the test's shell is not what is tested.
+        $ids = @("gpu0|$([char]0xB0)C 'x' \ ""q"" , `$(1)") + @(1..445 | ForEach-Object { "other|HWiNFO sensor with a long name number $_|celsius" })
+        $quoted = @($ids | ForEach-Object { '"' + $_.Replace('\', '\\').Replace('"', '\"') + '"' }) -join ','
+        $r = Invoke-Engine ('{"schema":1,"operation":"install","parameters":{"Upgrade":true,"TrayStartup":false,"ExcludeSensor":[' + $quoted + '],"HideSensor":[],"HidePanel":["p301"]}}')
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        (Get-Content (Join-Path $Folder 'type.txt')) | Should -Be 'System.String[]'
+        $got = [IO.File]::ReadAllLines((Join-Path $Folder 'ids.txt')); $got.Count | Should -Be 446; ($got -join "`n") | Should -BeExactly ($ids -join "`n")
+        (Get-Content (Join-Path $Folder 'counts.txt')) | Should -Be '0 1 True' -Because 'an empty list turns everything on, which is not the same as no list'
+        (Get-Seen).TrayStartup | Should -BeFalse
+    }
     It 'plan: the same with -WhatIf' {
         Set-Installer 'exit 0'
         (Invoke-Engine (New-Request 'plan' @{ Local = $true })).Last.message | Should -Match 'Nothing was changed'
@@ -211,6 +225,14 @@ Describe 'Invoke-Setup: what it refuses' {
     It '<Name>' -ForEach @(
         @{ Name = 'an empty request'; Text = '' }
         @{ Name = 'something other than an object'; Text = '[1]' }
+        @{ Name = 'a list that is a text'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":"a"}}' }
+        @{ Name = 'a list with a number'; Text = '{"schema":1,"operation":"install","parameters":{"ExcludeSensor":["a",1]}}' }
+        @{ Name = 'a list in a list'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":[["a"]]}}' }
+        @{ Name = 'a list with an empty entry'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":[""]}}' }
+        @{ Name = 'a list with a control character'; Text = '{"schema":1,"operation":"install","parameters":{"HideSensor":["a\u0085b"]}}' }
+        @{ Name = 'a list with an entry that is too long'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["' + 'p' * 513 + '"]}}' }
+        @{ Name = 'a list with too many entries'; Text = '{"schema":1,"operation":"install","parameters":{"HidePanel":["p"' + ',"p"' * 5000 + ']}}' }
+        @{ Name = 'a request that is too large'; Text = '{"schema":1,"operation":"install","parameters":{"Database":"' + 'p' * 17MB + '"}}' }
         @{ Name = 'another schema'; Text = '{"schema":2,"operation":"state"}' }
         @{ Name = 'no schema'; Text = '{"operation":"state"}' }
         @{ Name = 'an operation in other letters'; Text = '{"schema":1,"operation":"Install","parameters":{"Upgrade":true}}' }
@@ -327,6 +349,55 @@ Describe 'Invoke-Setup: state' {
         $c = (Invoke-Engine (New-Request 'state')).Last.data
         $c.conflict.code | Should -Be 6; $c.installed | Should -BeNullOrEmpty
         Remove-Item -LiteralPath $ManifestDir -Recurse
+    }
+    Context 'with the 2.0 collector' {
+        BeforeAll {
+            $script:DataDir2 = Join-Path $ManifestDir 'telegraf'
+            function Set-Install([hashtable]$Settings) {
+                $null = New-Item -ItemType Directory -Path $DataDir2 -Force
+                @{ schemaVersion = 1; product = 'wintelefluxana'; version = '2.0.0'; mode = 'remote'; installedAt = '2026-12-01T10:00:00Z'; paths = @{}; scheduledTasks = @(); settings = $Settings } |
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ManifestDir 'install-manifest.json') -Encoding UTF8
+            }
+            # As large as a PC with 446 sensors has, with panels that list hundreds of them, and with what could upset a reader.
+            $ids = @("gpu0|temp|GPU `"Hot`" Spot \ $([char]0xB0)C") + @(1..445 | ForEach-Object { "other|HWiNFO sensor with a long name number $_|celsius" })
+            $q = { param([string]$s) '"' + $s.Replace('\', '\\').Replace('"', '\"') + '"' }
+            $script:CatalogText = "{`r`n  `"schemaVersion`": 1,`r`n  `"sensors`": [" + (@($ids | ForEach-Object { "`r`n    { `"id`": $(& $q $_), `"group`": `"GPU 0`", `"name`": $(& $q $_), `"unit`": `"$([char]0xB0)C`", `"hasValue`": true }" }) -join ',') +
+                "`r`n  ],`r`n  `"sections`": [" + (@(1..12 | ForEach-Object { $s = $_; "{ `"title`": `"Section $s`", `"panels`": [" + (@(1..8 | ForEach-Object { "{ `"key`": `"p$s$_`", `"title`": `"Panel`", `"sensors`": [$(@($ids | ForEach-Object { & $q $_ }) -join ',')] }" }) -join ',') + '] }' }) -join ",`r`n") + "]`r`n}`r`n"
+            $script:CatalogIds = $ids
+        }
+        AfterEach { Remove-Item -LiteralPath $ManifestDir -Recurse -ErrorAction SilentlyContinue }
+        It 'has the whole list to choose from and what is off, fast and undamaged' {
+            Set-Install @{ sensorSource = 'hwinfo'; tray = $true; trayStartup = $false }
+            [IO.File]::WriteAllText("$DataDir2\dashboard-catalog.json", $CatalogText)
+            [IO.File]::WriteAllText("$DataDir2\sensor-choices.json", '{"schemaVersion":1,"notCollected":["other|a|b"],"hiddenSensors":[],"hiddenPanels":["p11","p12"]}')
+            $time = [Diagnostics.Stopwatch]::StartNew(); $r = Invoke-Engine (New-Request 'state'); $with = $time.Elapsed
+            $r.ExitCode | Should -Be 0 -Because $r.Out; $d = $r.Last.data
+            $d.catalog.schemaVersion | Should -Be 1; @($d.catalog.sensors).Count | Should -Be 446; (@($d.catalog.sensors | ForEach-Object id) -join "`n") | Should -BeExactly ($CatalogIds -join "`n")
+            @($d.catalog.sections).Count | Should -Be 12; (@($d.catalog.sections[11].panels[7].sensors) -join "`n") | Should -BeExactly ($CatalogIds -join "`n") -Because 'the deepest list is there too'
+            @($d.choices.notCollected) | Should -Be @('other|a|b'); $d.choices.hiddenPanels | Should -Be @('p11', 'p12')
+            $r.Out | Should -Match '"hiddenSensors":\[\]'; $r.Out | Should -Match '"notCollected":\["other\|a\|b"\]' -Because 'one entry is still a list'
+            $d.trayStartup | Should -Be 'off'; $d.settings.trayStartup | Should -BeFalse; $d.settings.PSObject.Properties['trayStartup'] | Should -Not -BeNullOrEmpty
+            Remove-Item -LiteralPath "$DataDir2\dashboard-catalog.json"
+            $time.Restart(); $null = Invoke-Engine (New-Request 'state')
+            ($with - $time.Elapsed).TotalSeconds | Should -BeLessThan 8 -Because 'the settings window waits for it'
+        }
+        It 'both are null: <Name>' -ForEach @(
+            @{ Name = 'no catalog yet'; Source = 'lhm' }
+            @{ Name = 'a 1.x install'; Source = ''; Catalog = $true }
+            @{ Name = 'a damaged catalog'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [' ; Warns = $true }
+            @{ Name = 'a catalog of another version'; Source = 'lhm'; Catalog = '{ "schemaVersion": 2, "sensors": [], "sections": [] }'; Warns = $true }
+            @{ Name = 'text that would break the answer'; Source = 'lhm'; Catalog = '{ "schemaVersion": 1, "sensors": [], "sections": [] } , "ok": 1'; Warns = $true }
+            @{ Name = 'choices that cannot be read'; Source = 'lhm'; Catalog = $true; Choices = 'x'; Warns = $true }
+        ) {
+            Set-Install @{ sensorSource = $Source; tray = $true }
+            if ($Catalog) { [IO.File]::WriteAllText("$DataDir2\dashboard-catalog.json", $(if ($Catalog -is [string]) { $Catalog } else { $CatalogText })) }
+            if ($Choices) { [IO.File]::WriteAllText("$DataDir2\sensor-choices.json", $Choices) }
+            $r = Invoke-Engine (New-Request 'state')
+            $r.ExitCode | Should -Be 0 -Because $r.Out
+            $r.Last.data.PSObject.Properties['catalog'] | Should -Not -BeNullOrEmpty; $r.Last.data.catalog | Should -BeNullOrEmpty
+            $r.Last.data.PSObject.Properties['choices'] | Should -Not -BeNullOrEmpty; $r.Last.data.choices | Should -BeNullOrEmpty
+            @($r.Log | Where-Object { $_.level -eq 'warn' -and $_.text -match 'cannot be used' }).Count | Should -Be $(if ($Warns) { 1 } else { 0 })
+        }
     }
     It 'a saved Grafana token is said to be there, for its own address only, and never shown' {
         $null = New-Item -ItemType Directory -Path $ManifestDir -Force

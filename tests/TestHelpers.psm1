@@ -148,7 +148,7 @@ function New-CollectorDouble {
     comes with Windows: it can run, and does what -Behaviour says (listed there). It is unsigned, so only
     -AllowUntrustedCollector (install.ps1) installs it. Returns the package folder.
     #>
-    param([Parameter(Mandatory)][string]$Dir, [ValidateSet('ok', 'none', 'crash', 'hang', 'garbage', 'nofile', 'old', 'silent')][string]$Behaviour = 'ok')
+    param([Parameter(Mandatory)][string]$Dir, [ValidateSet('ok', 'none', 'crash', 'hang', 'garbage', 'nofile', 'old', 'silent', 'nochoices')][string]$Behaviour = 'ok')
     $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $scan = [IO.File]::ReadAllText((Join-Path $script:Repo 'tests\fixtures\scans\lhm-reference-scan.json'))
     $null = New-TestCollectorPackage -Dir $Dir -Tag "double-$Behaviour" -ExtraFile @{ 'behaviour.txt' = $Behaviour; 'scan.json' = $scan }

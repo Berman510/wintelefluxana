@@ -64,6 +64,7 @@ Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force      # 
 Import-Module CimCmdlets -ErrorAction SilentlyContinue
 Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\Uninstall.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\AppStartup.psm1') -Force       # the 2.0 app's startup entry and Start menu entry
 Import-Module (Join-Path $PSScriptRoot 'scripts\HWiNFO.Setup.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\PawnIO.psm1') -Force
 $WhatIfPreference = $wi
@@ -288,6 +289,17 @@ try {
         # The app (2.0), where install.ps1 puts it. Its programs are ended first, a setup window too: Windows does not delete a program in use.
         $appDir = (Get-CollectorFolderPath -InstallDir $installRoot -Kind app).Directory
         $hasApp = [bool]($m.paths.PSObject.Properties['appDir'] -and "$($m.paths.appDir)" -ieq $appDir)
+        # What starts the app, by the program it starts: a value or a shortcut of that name can be somebody else's.
+        $appExe = if ($hasApp) { Join-Path $appDir 'wintelefluxana.exe' }
+        $starts = Get-StartupOwnership -Own $appExe
+        if ($starts.Entry -and $PSCmdlet.ShouldProcess("startup entry 'wintelefluxana'", 'Remove')) {
+            Remove-StartupEntry
+            Clear-StartupDisabled -UserSid (@("$($m.settings.trayUser)") + @(Get-DesktopUser | ForEach-Object Sid))
+            Info "Removed the startup entry 'wintelefluxana'"
+        }
+        if ($starts.Shortcut -and $PSCmdlet.ShouldProcess((Get-StartMenuPath), 'Delete the Start menu entry')) { Restore-StartMenuEntry -Entry $null; Info "Deleted $(Get-StartMenuPath)" }
+        foreach ($f in $starts.Foreign) { Write-Warning "Left $f." }
+        if ($hasApp -and -not $WhatIfPreference) { Remove-TrayStartTask -Executable $appExe }      # left by an install that was killed
         if (($m.paths.trayDir -or $hasApp) -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { $null = Stop-TrayProcess -TrayDir "$($m.paths.trayDir)" -AppDir $(if ($hasApp) { $appDir, (Join-Path $installRoot 'setup\app') }) -SetupToo }
         Remove-OptionalPart $installRoot $dataRoot
         if (-not $KeepFiles) {

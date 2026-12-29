@@ -5,6 +5,7 @@ Scans this PC's hardware again and rebuilds its dashboards, for a device added, 
 .DESCRIPTION
 An install with the 2.0 collector (-SensorSource) is scanned with that collector instead of HWiNFO: the installed
 one, checked against the install manifest before it runs. A scan that fails or finds nothing changes nothing.
+What you turned off (sensors that are not collected, or not shown, and panels) stays off; a new device is on.
 
 For after you add or change hardware (a GPU, a Thermal Grizzly WireView, a fan controller, a drive):
   1. HWiNFO's sensors are read again into a new hardware profile, and the devices that came or went
@@ -45,6 +46,7 @@ Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force      # 2.0: the scan
+Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force         # 2.0: what is turned off
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
@@ -58,6 +60,9 @@ $get = { param([string]$n, $default) $p = $s.PSObject.Properties[$n]; if ($p -an
 $sensorSource = "$(& $get 'sensorSource' '')"
 if ($sensorSource -and [int](& $get 'hardwareProfileSchema' 0) -lt 2) { throw 'This install runs the 2.0 collector, but still has a 1.x hardware profile and dashboard. Run .\install.ps1 -Upgrade once: it scans the sensors and makes the 2.0 ones.' }
 if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $sensorSource; if ($why) { throw "$why Nothing was changed." } }
+# What is turned off. One that cannot be read stops this here: the dashboards would show what someone turned off.
+$choicesFile = if ($sensorSource) { Join-Path "$(& $get 'dataDir' (Join-Path $DataRoot 'telegraf'))" 'sensor-choices.json' }
+$choices = if ($choicesFile) { try { Read-SensorChoice -Path $choicesFile } catch { throw "$("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed. Put the file right, or delete it: then everything is collected and shown." } }
 $readProfile = { param([string]$p) if ($sensorSource) { Read-SensorProfile -Path $p } else { Read-HardwareProfile -Path $p } }
 $local = "$($manifest.mode)" -eq 'local'
 $outputDir = Get-DefaultOutputDirectory -Package (Get-WtfPackage) -ScriptRoot $PSScriptRoot -DataRoot $DataRoot
@@ -91,12 +96,13 @@ try {
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
     $new = & $readProfile $profileFile
+    if ($sensorSource) { $why = Get-SensorChoiceProblem -SensorProfile $new -NotCollected $choices.NotCollected; if ($why) { throw "$why Change it with .\install.ps1 -Upgrade or in the settings window. The dashboards and the recorded hardware profile were not changed." } }
     $diff = Compare-HardwareProfileDevice -Old $old -New $new
     if (-not $old) { Info 'No earlier scan to compare with.' }
     elseif (-not $diff.Added.Count -and -not $diff.Removed.Count) { Info 'The same devices as the last scan.' }
     foreach ($d in $diff.Added) { Ok "New: $d" }
     foreach ($d in $diff.Removed) { Info "Gone: $d" }
-    if ($sensorSource) { foreach ($line in Get-SensorSummary -SensorProfile $new) { Info $line } }
+    if ($sensorSource) { foreach ($line in Get-SensorSummary -SensorProfile $new -NotCollected $choices.NotCollected) { Info $line } }
     if ($old -and [bool]$old.Gpu.NvidiaSmi -ne [bool]$new.Gpu.NvidiaSmi) {
         Write-Warning "nvidia-smi is $(if ($new.Gpu.NvidiaSmi) { 'here now' } else { 'gone' }): the collector's nvidia-smi input changes only with an upgrade (.\install.ps1 -Upgrade, or tray > Settings...)."
     }
@@ -104,7 +110,7 @@ try {
     # The install's copy (an upgrade or -Repair without a new scan uses it) follows the new scan.
     if ($installed -and (Test-Path -LiteralPath $dataDir)) { Copy-Item -LiteralPath $profileFile $installed -Force }
     if ($sensorSource -and $manifest.paths -and $manifest.paths.PSObject.Properties['trayDir'] -and $manifest.paths.trayDir) {
-        try { Update-TrayMissingReading -TrayDir "$($manifest.paths.trayDir)" -SensorProfile $new } catch { Write-Warning "The tray's list of missing readings was not updated: $($_.Exception.Message)" }
+        try { Update-TrayMissingReading -TrayDir "$($manifest.paths.trayDir)" -SensorProfile $new -NotCollected $choices.NotCollected } catch { Write-Warning "The tray's list of missing readings was not updated: $($_.Exception.Message)" }
     }
 
     Step 'Building the dashboards'
@@ -120,8 +126,15 @@ try {
         $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
             -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
         $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
+        $dashArgs.ChoicesPath = $choicesFile; $dashArgs.CatalogPath = Join-Path $outputDir 'dashboard-catalog.json'
     }
     $files = New-WtfDashboardSet @dashArgs
+    if ($sensorSource) {
+        # What there is to choose from now, for the settings window.
+        $catalog = Join-Path (Split-Path -Parent $choicesFile) 'dashboard-catalog.json'
+        Copy-Item -LiteralPath $dashArgs.CatalogPath $catalog -Force
+        Protect-ServiceFile -Path $catalog
+    }
     $update = if ($DashboardUpdate -eq 'Ask' -and -not (Test-TuiAvailable)) { 'Copy' } else { $DashboardUpdate }
 
     if ($local) {

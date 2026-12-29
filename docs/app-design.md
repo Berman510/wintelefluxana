@@ -20,7 +20,7 @@ The logic of each is kept out of the forms, in classes the test projects (`Wtf.T
 ## Where it lives
 
 - Installed: `<InstallRoot>\app\` (`C:\Program Files\wintelefluxana\app`), changeable only by administrators. The
-  tray's scheduled task starts `app\wintelefluxana.exe tray`.
+  PC's startup items start `app\wintelefluxana.exe tray --startup`, the Start menu `app\wintelefluxana.exe open`.
 - In a setup folder (the package, the ZIP, `<InstallRoot>\setup`): `app\` next to `install.ps1`. `setup` finds its
   setup folder there, or takes `--setup-dir <folder>`.
 - The app package is built like the collector's: `tools/Build-App.ps1` writes a self-contained single file with a

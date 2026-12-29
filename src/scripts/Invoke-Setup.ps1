@@ -7,7 +7,8 @@ object per line on standard output. Not meant to be run by hand; use install.ps1
 Request (UTF-8): { "schema": 1, "operation": "...", "parameters": { ... }, "secrets": { ... } }
 
   state         what is on this PC: the recorded install and its settings (no secrets), the collector package, HWiNFO,
-                PawnIO. Changes nothing. Parameter: HWiNFOPath
+                PawnIO; with the 2.0 collector also what there is to choose from (catalog) and what is off (choices).
+                Changes nothing. Parameter: HWiNFOPath
   test-influx   reaches the InfluxDB server and reports its version. Parameter: InfluxUrl
   test-grafana  the installer's own check of the Grafana address, account and data source. SavedGrafanaToken: with the
                 token an earlier install saved, which is used only for the address it was given for
@@ -148,7 +149,8 @@ $setupInstallParameters = @{
     SensorSource = '^(lhm|hwinfo)$'; CollectorDir = 'folder'; AllowUntrustedCollector = 'switch'; AppDir = 'folder'; AllowUntrustedApp = 'switch'
     HWiNFOPath = 'folder'; InstallHWiNFO = 'switch'; ConfigureHWiNFO = 'switch'; InstallPawnIO = 'switch'
     PresentMon = 'switch'; WireView = 'switch'; DiskBuffer = 'switch'; FrameCapture = 'switch'
-    Tray = 'switch'; TrayAllUsers = 'switch'; ResumeAfterRestart = 'switch'
+    Tray = 'switch'; TrayAllUsers = 'switch'; TrayStartup = 'switch'; ResumeAfterRestart = 'switch'
+    ExcludeSensor = 'list'; HideSensor = 'list'; HidePanel = 'list'
     CaseDisplay = '^(Wide|Tall|Small|None)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
     GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; DashboardLink = 'url?'; OutputDir = 'folder'
 }
@@ -191,6 +193,18 @@ function ConvertFrom-SetupValue([string]$Name, [string]$Kind, $Member) {
         if ($Member.Type -ne 'number' -or $text -notmatch '^\d{1,6}$') { Stop-SetupRequest "$Name must be a whole number from 0 to 999999." }
         return [int]$text
     }
+    if ($Kind -eq 'list') {
+        # The limits of the choices file (SensorChoices.psm1), which install.ps1 checks again.
+        if ($Member.Type -ne 'array') { Stop-SetupRequest "$Name must be a list." }
+        if ($Member.Element.ChildNodes.Count -gt 5000) { Stop-SetupRequest "$Name has more than 5000 entries." }
+        $list = New-Object Collections.Generic.List[string]
+        foreach ($n in $Member.Element.ChildNodes) {
+            $one = $n.InnerText
+            if ($n.GetAttribute('type') -ne 'string' -or $one.Length -eq 0 -or $one.Length -gt 512 -or $one -match '\p{Cc}') { Stop-SetupRequest "$Name has an entry that is not a text of 1 to 512 characters, or holds control characters." }
+            $list.Add($one)
+        }
+        return , $list.ToArray()      # the comma keeps none or one an array
+    }
     if ($Member.Type -ne 'string') { Stop-SetupRequest "$Name must be text." }
     if ($text.Length -gt 2048 -or $text -match '[\x00-\x1f\x7f]') { Stop-SetupRequest "$Name is too long or holds control characters." }
     if ($Kind.EndsWith('?')) { if ($text -eq '') { return '' }; $Kind = $Kind.TrimEnd('?') }
@@ -209,9 +223,12 @@ function ConvertFrom-SetupValue([string]$Name, [string]$Kind, $Member) {
 
 function Read-SetupRequest {
     # Standard input to its end. Its bytes are cleared once read, and nothing of a request that is refused is repeated.
-    $in = [Console]::OpenStandardInput(); $buffer = New-Object IO.MemoryStream
-    $in.CopyTo($buffer)
-    if ($buffer.Length -eq 0 -or $buffer.Length -gt 1MB) { Stop-SetupRequest 'No request arrived on standard input, or it is too large.' }
+    # 16 MB: the three lists, full (5000 entries of 512 characters each), fit. The rest of a larger one is read and dropped:
+    # who sent it is still writing, and would not see the refusal otherwise.
+    $in = [Console]::OpenStandardInput(); $buffer = New-Object IO.MemoryStream; $part = New-Object byte[] 65536
+    while (($n = $in.Read($part, 0, $part.Length)) -gt 0) { if ($buffer.Length -le 16MB) { $buffer.Write($part, 0, $n) } }
+    [Array]::Clear($part, 0, $part.Length)
+    if ($buffer.Length -eq 0 -or $buffer.Length -gt 16MB) { [Array]::Clear($buffer.GetBuffer(), 0, [int]$buffer.Length); Stop-SetupRequest 'No request arrived on standard input, or it is too large.' }
     $bytes = $buffer.ToArray()
     $at = if ($bytes.Length -gt 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
     try {
@@ -320,9 +337,30 @@ function Get-SetupPackage([string]$SetupFolder, [string]$InstallDir, $Manifest) 
     @{ App = $app; Collector = $collector }
 }
 
+function Read-SetupCatalog([string]$Path) {
+    # What there is to choose from, as the text of the file on one line ('null': no file, or one that cannot be used). Passed on as it is:
+    # turning hundreds of sensors into objects and back takes Windows PowerShell seconds, and it stops at a nesting depth.
+    # Checked by a real JSON reader, so that a damaged file cannot break the answer it is put in.
+    if (-not [IO.File]::Exists($Path)) { return 'null' }
+    $reader = $null
+    try {
+        if ((New-Object IO.FileInfo $Path).Length -gt 32MB) { throw 'it is too large' }
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        $at = if ($bytes.Length -gt 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+        if ($PSVersionTable.PSEdition -ne 'Core') { Add-Type -AssemblyName System.Runtime.Serialization }
+        $doc = New-Object Xml.XmlDocument
+        $reader = [Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader($bytes, $at, $bytes.Length - $at, [Xml.XmlDictionaryReaderQuotas]::Max)
+        $doc.Load($reader)
+        $top = @{}; foreach ($n in $doc.DocumentElement.ChildNodes) { $top[$n.LocalName] = $n }
+        if ("$($top.schemaVersion.InnerText)" -ne '1' -or -not $top.sensors -or -not $top.sections -or $top.sensors.GetAttribute('type') -ne 'array' -or $top.sections.GetAttribute('type') -ne 'array') { throw 'it is not a catalog this version knows' }
+        # Line breaks in JSON are only between its parts, never inside a text.
+        return ([Text.Encoding]::UTF8.GetString($bytes, $at, $bytes.Length - $at) -replace '[\r\n]+', ' ').Trim()
+    } catch { $setupChannel.Log('warn', "$Path cannot be used: $($_.Exception.Message)"); return 'null' } finally { if ($reader) { $reader.Dispose() } }
+}
+
 function Get-SetupState([hashtable]$Parameters) {
     $scripts = $PSScriptRoot; $root = Split-Path -Parent $scripts
-    foreach ($m in 'Wtf.Common', 'AppInstall', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
+    foreach ($m in 'Wtf.Common', 'AppInstall', 'CollectorInstall', 'HWiNFO.Setup', 'PawnIO', 'FrameCapture', 'Uninstall', 'AppStartup', 'SensorChoices') { Import-Module (Join-Path $scripts "$m.psm1") -Force }
     $dataRoot = Join-Path $env:ProgramData 'wintelefluxana'
     $manifestPath = Get-WtfManifestPath -DataRoot $dataRoot
     $keptPath = Get-KeptRecordPath -DataRoot $dataRoot
@@ -344,7 +382,7 @@ function Get-SetupState([hashtable]$Parameters) {
         $installed = [ordered]@{ version = "$($manifest.version)"; mode = "$($manifest.mode)"; installedAt = "$(if ($manifest.installedAt -is [datetime]) { $manifest.installedAt.ToString('yyyy-MM-dd') } else { "$($manifest.installedAt)" -replace 'T.*$', '' })" }
         # Named one by one: what is recorded for other uses (paths, accounts) is not the wizard's business.
         foreach ($k in 'influxUrl', 'influxVersion', 'database', 'username', 'organization', 'retentionDays', 'grafanaLan', 'grafanaAnonymous', 'grafanaUrl', 'grafanaDatasource', 'dashboardLink', 'sensorSource',
-            'presentMon', 'wireView', 'diskBuffer', 'tray', 'trayAllUsers', 'resumeAfterRestart', 'caseDisplay', 'pawnIODeclined', 'keepLocalStack') {
+            'presentMon', 'wireView', 'diskBuffer', 'tray', 'trayAllUsers', 'trayStartup', 'resumeAfterRestart', 'caseDisplay', 'pawnIODeclined', 'keepLocalStack') {
             $v = Get-SetupProperty $s $k
             if ($null -ne $v -and "$v" -ne '') { $settings[$k] = $v }
         }
@@ -353,6 +391,24 @@ function Get-SetupState([hashtable]$Parameters) {
     $found = Find-PresentMonConsole -InstallRoot (Split-Path -Parent $installDir)
 
     $packages = Get-SetupPackage -SetupFolder $root -InstallDir $installDir -Manifest $manifest
+
+    # What is off and what there is to choose from; neither without the 2.0 collector, or before an install made a catalog.
+    $choices = $null
+    if ("$(Get-SetupProperty $s 'sensorSource')") {
+        $dataDir = if ("$(Get-SetupProperty $s 'dataDir')") { "$($s.dataDir)" } else { Join-Path $dataRoot 'telegraf' }
+        $script:setupCatalog = Read-SetupCatalog (Join-Path $dataDir 'dashboard-catalog.json')
+        if ($script:setupCatalog -ne 'null') {
+            try {
+                # Lists made anew: Windows PowerShell writes one that came out of another object as { "value": [...], "Count": n }.
+                $c = Read-SensorChoice -Path (Join-Path $dataDir 'sensor-choices.json')
+                $choices = [ordered]@{ notCollected = @(foreach ($i in $c.NotCollected) { $i }); hiddenSensors = @(foreach ($i in $c.HiddenSensors) { $i }); hiddenPanels = @(foreach ($i in $c.HiddenPanels) { $i }) }
+            }
+            catch { $setupChannel.Log('warn', "$($_.Exception.Message)"); $script:setupCatalog = 'null' }      # nothing to choose from rather than a wrong picture of what is off
+        }
+    }
+    # Turned off in Task Manager: by the tray's user, or by the person at this desktop when it is everyone's.
+    $trayUsers = @(if ("$(Get-SetupProperty $s 'trayUser')") { "$($s.trayUser)" } elseif ((Get-SetupProperty $s 'trayAllUsers')) { $here = (Get-Process -Id $PID).SessionId; Get-DesktopUser | Where-Object { $_.SessionId -eq $here } | ForEach-Object Sid })
+    $startup = Get-TrayStartupChoice -Manifest $manifest -UserSid $trayUsers
 
     $hwArgs = @{}; if ($Parameters.HWiNFOPath) { $hwArgs.Path = $Parameters.HWiNFOPath }
     $hw = Get-HwinfoStatus @hwArgs
@@ -366,6 +422,7 @@ function Get-SetupState([hashtable]$Parameters) {
     [ordered]@{
         version = Get-WtfVersion; elevated = $elevated; needsAdministrator = $locked
         installed = $installed; settings = $settings; conflict = $conflict
+        trayStartup = $startup; choices = $choices      # and catalog, added as it is to the answer (Read-SetupCatalog)
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
         localStack = [bool](($manifest -and ($manifest.mode -eq 'local' -or "$(Get-SetupProperty $manifest.paths 'localInfluxDb')")) -or ($kept -and (Get-KeptStack $kept)))
         grafanaExists = [IO.File]::Exists($grafanaData)      # Test-Path throws where this account may not look
@@ -454,7 +511,7 @@ function Invoke-SetupInstaller([string]$SetupOperation, [hashtable]$SetupParamet
 }
 
 # ------------------------------------------------------------------ run
-$setupExit = 1; $setupData = [ordered]@{}; $setupMessage = ''; $script:setupError = ''
+$setupExit = 1; $setupData = [ordered]@{}; $setupMessage = ''; $script:setupError = ''; $script:setupCatalog = 'null'
 [Console]::SetOut($setupChannel); [Console]::SetError($setupErrors)
 try {
     $setupRequest = Read-SetupRequest
@@ -487,5 +544,7 @@ try {
     $setupMessage = "$($_.Exception.Message)"
 }
 $setupChannel.Finish(); $setupErrors.Finish()
-$setupChannel.Result(($setupExit -in 0, 10), $setupExit, $setupMessage, ($setupData | ConvertTo-Json -Depth 6 -Compress))
+$setupJson = $setupData | ConvertTo-Json -Depth 6 -Compress
+if ($setupData -is [Collections.IDictionary] -and $setupData.Contains('trayStartup')) { $setupJson = "$($setupJson.Substring(0, $setupJson.Length - 1)),`"catalog`":$($script:setupCatalog)}" }      # the state
+$setupChannel.Result(($setupExit -in 0, 10), $setupExit, $setupMessage, $setupJson)
 exit $setupExit

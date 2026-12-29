@@ -145,8 +145,15 @@ staging folder that is checked again, and the move with `app.previous` and rollb
   administrator rights themselves.
 - The installer ends the tray it replaces, found by the full path of its program file. It never ends a setup
   or settings window; only the uninstaller does.
+- It starts with Windows from the `Run` key of the PC (`HKEY_LOCAL_MACHINE`, changeable only by administrators), so with each
+  user's own rights, and ends at once for an account the tray is not for. The installer never replaces or removes a
+  startup item or a Start menu entry of that name that starts another program.
+- After an install, the installer runs as administrator and the tray must not. It starts the tray through a scheduled task
+  that runs as the signed-in person, not elevated, whichever account runs the installer. The task's name is
+  `wintelefluxana-tray-start-` and eight random characters. It is removed at once; it cannot run by itself (its time is in the past),
+  and if the installer is killed in between, Windows deletes it within minutes.
 - An upgrade or repair checks the installed app again. If it no longer matches the SHA-256 the install manifest
-  recorded, and no package replaces it, the task starts the PowerShell tray instead, with a warning.
+  recorded, and no package replaces it, the PowerShell tray is installed instead, with its scheduled task and a warning.
 - The tray's **Settings** can start the settings window from `app\` of the installed setup folder. That copy is made from the installed app
   that was checked, never from the folder the installer ran in.
 - The app ignores .NET startup hooks (`DOTNET_STARTUP_HOOKS`). Any program of the user can set that variable, and it
@@ -235,11 +242,11 @@ the signature.
 | `C:\Program Files\wintelefluxana` | the folders below | Users read; SYSTEM + Administrators change |
 | `C:\Program Files\wintelefluxana\setup` | the installer and its scripts, which the tray runs elevated (only files of a release, no secrets) | Users read; SYSTEM + Administrators change (checked). A file someone added to it stays unreadable to users when an upgrade repairs the folder's permissions |
 | `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin, the PowerShell helpers the service runs | SYSTEM + Administrators only (checked before use) |
-| `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer | SYSTEM + Administrators only |
+| `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer; in 2.0 also which sensors and panels are off (`sensor-choices.json`) and the list to choose from (`dashboard-catalog.json`) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\grafana-token.json` | the Grafana token given with `-GrafanaToken`, and its Grafana address (remote installs) | SYSTEM + Administrators only |
-| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, sensor source and the kinds of readings missing; no secrets) | Users read; SYSTEM + Administrators change (checked) |
+| `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, sensor source, the kinds of readings missing, and in 2.0 whose tray it is, as an account's SID; no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
 | `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |

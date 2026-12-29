@@ -10,6 +10,7 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'src\scripts\Dashboards.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\SensorProfile.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force
+    Import-Module (Join-Path $script:Repo 'src\scripts\SensorChoices.psm1') -Force
     $script:Tmp = New-TestDirectory 'collector-install'
     $script:Facts = [pscustomobject]@{ ComputerName = 'TEST-PC'; SystemDrive = 'C:'; LogicalProcessors = 16; NvidiaSmiAvailable = $false }
     $script:Doubles = @{}
@@ -179,6 +180,67 @@ Describe 'What the summary says about missing sensors' {
     It 'finds the driver by its uninstall entry' {
         Test-PawnIOInstalled -Key 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' | Should -BeTrue
         Test-PawnIOInstalled -Key 'HKLM:\SOFTWARE\wintelefluxana-no-such-key' | Should -BeFalse
+    }
+}
+
+Describe 'Sensors that are turned off' {
+    BeforeAll {
+        $script:P2 = Read-SensorProfile -Path $script:Profile2
+        function Get-Id([string]$Kind, $From = $script:P2) { @($From.Readings | Where-Object { -not $Kind -or "$($_.component) $($_.unit)" -eq $Kind } | ForEach-Object { Get-SensorChoiceId -Reading $_ }) }
+    }
+    It 'are not called missing: they are there, and somebody turned them off' {
+        $off = Get-Id 'gpu celsius'; $off.Count | Should -BeGreaterThan 0
+        (@(Get-SensorGap -SensorProfile $P2 -NotCollected $off) -join ',') | Should -Be (@(Get-SensorGap -SensorProfile $P2) -join ',')
+        $lines = @(Get-SensorSummary -SensorProfile $P2 -PawnIO $true -NotCollected $off)
+        $lines[1] | Should -Match "^$($off.Count) of them (is|are) turned off"
+        $lines -join ' ' | Should -Not -Match 'GPU temperature'
+        @(Get-SensorSummary -SensorProfile $P2 -PawnIO $true) -join ' ' | Should -Not -Match 'turned off:'
+    }
+    It 'a kind without a value is no gap when all of it is turned off, and is one when a part is' {
+        $p = New-ProfileWithout 'gpu celsius'; $off = Get-Id 'gpu celsius' $p
+        Get-SensorGap -SensorProfile $p | Should -Contain 'GPU temperature'
+        Get-SensorGap -SensorProfile $p -NotCollected $off | Should -Not -Contain 'GPU temperature'
+        if ($off.Count -gt 1) { Get-SensorGap -SensorProfile $p -NotCollected $off[0] | Should -Contain 'GPU temperature' }
+        Get-SensorGap -SensorProfile $p -NotCollected 'something|else' | Should -Contain 'GPU temperature'
+    }
+    It 'the tray is told the same after a scan' {
+        Mock Write-PublicReadFile -ModuleName CollectorInstall { [IO.File]::WriteAllText($Path, $Content) }
+        $dir = New-WorkFolder; [IO.File]::WriteAllText("$dir\tray.json", '{ "startFor": "*", "missingReadings": [] }')
+        $p = New-ProfileWithout 'gpu celsius'
+        Update-TrayMissingReading -TrayDir $dir -SensorProfile $p -NotCollected (Get-Id 'gpu celsius' $p)
+        $j = [IO.File]::ReadAllText("$dir\tray.json") | ConvertFrom-Json; $j.missingReadings | Should -Not -Contain 'GPU temperature'; $j.startFor | Should -Be '*'
+        Update-TrayMissingReading -TrayDir $dir -SensorProfile $p
+        ([IO.File]::ReadAllText("$dir\tray.json") | ConvertFrom-Json).missingReadings | Should -Contain 'GPU temperature'
+    }
+    It 'cannot be all of them, nor all that have a value' {
+        Get-SensorChoiceProblem -SensorProfile $P2 -NotCollected @() | Should -BeNullOrEmpty
+        Get-SensorChoiceProblem -SensorProfile $P2 -NotCollected (Get-Id) | Should -Match 'nothing would be collected'
+        Get-SensorChoiceProblem -SensorProfile $P2 -NotCollected (Get-Id | Select-Object -Skip 1) | Should -BeNullOrEmpty -Because 'one with a value is left'
+        $p = New-ProfileWithout 'gpu celsius'
+        $rest = @($p.Readings | Where-Object { $_.hasValue } | ForEach-Object { Get-SensorChoiceId -Reading $_ })
+        Get-SensorChoiceProblem -SensorProfile $p -NotCollected $rest | Should -Match 'nothing would be collected'
+    }
+    It 'ids are compared exactly, and one this PC does not have is named; a game''s only exists while it runs' {
+        $id = (Get-Id)[0]
+        @(Get-UnknownChoice -SensorProfile $P2 -Id $id, 'gone|x', $id.ToUpperInvariant(), 'presentmon|fps|fps') | Should -Be @('gone|x', $id.ToUpperInvariant())
+        @(Get-UnknownChoice -SensorProfile $P2 -Id @()).Count | Should -Be 0
+    }
+    It 'a collector from before the choices is refused; one that knows them, or does not answer clearly, is not' {
+        $dir = Get-Double 'nochoices'
+        Get-CollectorChoiceProblem -Directory $dir -ManifestSha256 (Get-TestManifestSha256 $dir) | Should -Match 'older than this installer.*-CollectorDir'
+        $dir = Get-Double 'ok'
+        Get-CollectorChoiceProblem -Directory $dir -ManifestSha256 (Get-TestManifestSha256 $dir) | Should -BeNullOrEmpty
+        { Get-CollectorChoiceProblem -Directory $dir -ManifestSha256 ('0' * 64) } | Should -Throw '*not the one that was checked*'
+        # What the real one answers to the same question (src/app/Wtf.Collector/Program.cs).
+        [IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.Collector\Program.cs')) | Should -Match '"usage: Wtf\.Collector run [^"]*--choices'
+    }
+    It 'a rescan uses the recorded choices, and refreshes the list to choose from' {
+        $t = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\rescan-hardware.ps1'))
+        $t | Should -Match '\$dashArgs\.ChoicesPath = \$choicesFile; \$dashArgs\.CatalogPath'
+        $t.IndexOf('Read-SensorChoice -Path $choicesFile') | Should -BeGreaterThan 0
+        $t.IndexOf('Read-SensorChoice -Path $choicesFile') | Should -BeLessThan $t.IndexOf('Initialize-OutputDirectory -Path $outputDir') -Because 'an unreadable file stops it before anything is written'
+        $t.IndexOf('Get-SensorChoiceProblem') | Should -BeLessThan $t.IndexOf('Copy-Item -LiteralPath $profileFile $installed')
+        $t | Should -Match 'Protect-ServiceFile -Path \$catalog'
     }
 }
 
