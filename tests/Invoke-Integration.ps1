@@ -46,6 +46,7 @@ Import-Module (Join-Path $repo 'src\scripts\HardwareProfile.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Diagnostics.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force      # Get-PcDashboardUid, Get-PcCaseDisplayUid
 Import-Module (Join-Path $repo 'src\scripts\Dashboards.psm1') -Force        # New-WtfDashboardSet
+Import-Module (Join-Path $repo 'src\scripts\SensorChoices.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\CollectorInstall.psm1') -Force  # ConvertFrom-CollectorHealth
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-it-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
@@ -248,7 +249,8 @@ function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [ma
 # ------------------------------------------------------------------ 2.0 dashboards (a database that never held 1.x data)
 # Three PCs with the 2.0 collector and a database of their own: the reference machine with LibreHardwareMonitor, one with
 # HWiNFO as its source (games, WireView, limits), and one whose device names hold quotes, slashes, regex characters and
-# Grafana variables. Every reading has its own constant value, so an answer says which readings a query really read.
+# Grafana variables. Every reading has its own constant value, so an answer says which readings a query really read. Each
+# also has the dashboard it gets with every third sensor hidden, whose queries leave those out (docs/sensor-choices.md).
 $sensorDb = 'pcmetrics20'
 $sensorPcs = @(
     [pscustomobject]@{ Host = 'IT-LHM-PC'; Base = 1000.0; Path = Join-Path $repo 'examples\sensor-profile-lhm.json'; Readings = @() }
@@ -259,14 +261,19 @@ foreach ($pc in $sensorPcs) {
     if ($pc.Readings.Count) { New-SensorFixtureProfile -Path $pc.Path -Readings $pc.Readings -NvidiaSmi $true | Out-Null }
     else { $pc.Readings = @((Get-Content -LiteralPath $pc.Path -Raw -Encoding UTF8 | ConvertFrom-Json).Readings) }
     $targets20 = @()
-    foreach ($kind in 'Sensor', 'CaseDisplay') {
+    $choices = Join-Path $WorkDir "$($pc.Host)-choices.json"
+    $hide = @(for ($i = 0; $i -lt $pc.Readings.Count; $i += 3) { Get-SensorChoiceId -Reading $pc.Readings[$i] })
+    Write-SensorChoice -Path $choices -Choice (New-SensorChoice -HiddenSensors $hide)
+    $idFrom = [ordered]@{ Sensor = 0; CaseDisplay = 5000; Choices = 10000 }      # panel ids of the three kept apart
+    foreach ($kind in $idFrom.Keys) {
         $file = Join-Path $WorkDir "$($pc.Host)-$kind.json"
-        & (Join-Path $repo "src\scripts\New-${kind}Dashboard.ps1") -ProfilePath $pc.Path -OutFile $file | Out-Null
+        $more = if ($kind -eq 'Choices') { @{ ChoicesPath = $choices } } else { @{} }
+        & (Join-Path $repo "src\scripts\New-$(if ($kind -eq 'CaseDisplay') { $kind } else { 'Sensor' })Dashboard.ps1") -ProfilePath $pc.Path -OutFile $file @more | Out-Null
         $made = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($kind -eq 'Sensor') { $pc | Add-Member -NotePropertyName Dashboard -NotePropertyValue $made }
         foreach ($p in @($made.panels) + @($made.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
             if (-not $p.PSObject.Properties['targets']) { continue }
-            foreach ($t in $p.targets) { $targets20 += [pscustomobject]@{ Panel = "$kind $($p.id) '$($p.title)' $($t.refId)"; Id = $(if ($kind -eq 'Sensor') { $p.id } else { 5000 + $p.id }); Query = $t.query; Format = $t.resultFormat; Alias = $t.alias; Overrides = $p.fieldConfig.overrides } }
+            foreach ($t in $p.targets) { $targets20 += [pscustomobject]@{ Panel = "$kind $($p.id) '$($p.title)' $($t.refId)"; Id = $idFrom[$kind] + $p.id; Query = $t.query; Format = $t.resultFormat; Alias = $t.alias; Overrides = $p.fieldConfig.overrides } }
         }
     }
     $pc | Add-Member -NotePropertyName Targets -NotePropertyValue $targets20

@@ -17,22 +17,28 @@ function New-WtfDashboardSet {
     dashboard.json. Returns the paths written (Dashboard, Overview, Case; $null for one not written).
     From a 2.0 hardware profile: -Uid must be the 2.0 dashboard's own; -CaseUid and -CaseHostName are the case
     display's (Get-CollectorDashboardPlan); -LinkHistory links the 1.x dashboards; -WireView and -HwinfoInterval do not apply.
+    -ChoicesPath (sensor-choices.json) and -CatalogPath (the list of sensors and panels to choose from, written there and
+    returned as Catalog) are for a 2.0 profile only (docs/sensor-choices.md): from a 1.x one, a catalog that is there is removed.
     #>
     param([Parameter(Mandatory)][string[]]$ProfilePath, [Parameter(Mandatory)][string]$OutputDir, [string]$Title = 'Gaming PC Health & Performance',
         [string]$Uid = 'wintelefluxana-gaming', [string]$HostName, [switch]$WireView, [switch]$PresentMon, [switch]$FrameCapture,
         [string]$Datasource = 'PC Metrics', [string]$Interval = '10s', [string]$HwinfoInterval = '1s', [string]$CaseDisplay = 'Wide', [switch]$DashboardOnly,
-        [string]$CaseUid, [string]$CaseHostName, [switch]$LinkHistory)
+        [string]$CaseUid, [string]$CaseHostName, [switch]$LinkHistory, [string]$ChoicesPath, [string]$CatalogPath)
     $scripts = $PSScriptRoot
     # Telegraf's interval: telemetry coverage, and where graph lines break (off, asleep, paused, outages).
     $collect = ConvertFrom-IntervalText $Interval
-    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null }
+    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Catalog = $null }
     $pcArg = if ($HostName) { @{ HostName = $HostName } } else { @{} }
     $caseArg = @{}
     if ((Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
+        if ($ChoicesPath) { $pcArg.ChoicesPath = $caseArg.ChoicesPath = $ChoicesPath }
+        if ($CatalogPath) { $pcArg.CatalogPath = $out.Catalog = $CatalogPath }
         if ($CaseUid) { $caseArg.Uid = $CaseUid }; if ($CaseHostName) { $caseArg.HostName = $CaseHostName }
         & (Join-Path $scripts 'New-SensorDashboard.ps1') -ProfilePath $ProfilePath -OutFile $out.Dashboard -Title $Title -Uid $Uid `
             -FrameCapture:$FrameCapture -LinkHistory:$LinkHistory -Datasource $Datasource -CollectionIntervalSeconds $collect @pcArg
-    } else { & (Join-Path $scripts 'New-Dashboard.ps1') -ProfilePath $ProfilePath -OutFile $out.Dashboard -Title $Title -Uid $Uid `
+    } else {
+        if ($CatalogPath -and (Test-Path -LiteralPath $CatalogPath)) { Remove-Item -LiteralPath $CatalogPath -Force }
+        & (Join-Path $scripts 'New-Dashboard.ps1') -ProfilePath $ProfilePath -OutFile $out.Dashboard -Title $Title -Uid $Uid `
         -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$FrameCapture -Datasource $Datasource -CollectionIntervalSeconds $collect -HwinfoInterval $HwinfoInterval @pcArg }
     if ($DashboardOnly) { return [pscustomobject]$out }
     $overview = Join-Path $OutputDir 'overview.json'

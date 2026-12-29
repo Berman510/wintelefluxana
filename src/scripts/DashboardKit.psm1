@@ -5,17 +5,21 @@
 $script:Ctx = @{ Readings = @(); NoPrune = $false; DsRef = [ordered]@{ type = 'influxdb'; uid = '${ds}' }; TF = '$timeFilter'; GB = 'GROUP BY time($__interval), "readingName" fill(null)'
     GapMs = 120000; Transition = $null }
 $script:Panels = [ordered]@{}
+$script:Records = [ordered]@{}
+$script:HiddenPanels = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 . (Join-Path $PSScriptRoot 'ReadingSchema.ps1')      # $ReadingComponents, $ReadingUnits, Get-ReadingTagProblem
 
 function Initialize-DashboardKit {
     <# -IntervalSeconds: the collection intervals of the data drawn (Telegraf's, HWiNFO's); they set where graph lines break. #>
     <# -Transition: the entries of a PC's transition map (docs/data-model.md): HQ and HV then read 1.x history and 2.0 data together. #>
+    <# -HiddenPanel: keys (Get-PanelRecord) of panels to leave out, although there are readings for them. #>
     param([object[]]$Readings = @(), [switch]$NoPrune, [string]$TimeFilter = '$timeFilter AND "host" =~ /^$host$/', [double[]]$IntervalSeconds = @(),
-          [object[]]$Transition)
+          [object[]]$Transition, [string[]]$HiddenPanel = @())
     $script:Ctx.Readings = @($Readings); $script:Ctx.NoPrune = [bool]$NoPrune; $script:Ctx.TF = $TimeFilter
     $script:Ctx.Transition = if ($PSBoundParameters.ContainsKey('Transition')) { @($Transition) } else { $null }
     $script:Ctx.GapMs = Get-GraphGapMs -IntervalSeconds $IntervalSeconds
-    $script:Panels = [ordered]@{}
+    $script:Panels = [ordered]@{}; $script:Records = [ordered]@{}
+    $script:HiddenPanels.Clear(); foreach ($key in $HiddenPanel) { $null = $script:HiddenPanels.Add($key) }
 }
 function ConvertTo-IntervalSecond([string]$Interval) {
     <# A Telegraf-style interval ('500ms', '10s', '2m') in seconds. #>
@@ -37,6 +41,22 @@ function Get-GraphGapMs {
     [long]([math]::Max(120, 3 * $slowest) * 1000)
 }
 function Get-DashboardPanels { $script:Panels }
+function Get-PanelRecord {
+    <#
+    Every panel these PCs have readings for, by its place in the layout ("p<id>"), also the ones left out: Key (what a
+    choice names it by, docs/sensor-choices.md), Title, Sensors (ids, empty for a panel of the Telegraf inputs) and
+    State: 'shown', 'hidden' (by -HiddenPanel) or 'gone' (every sensor it is about is hidden).
+    #>
+    param()
+    $script:Records
+}
+function Add-PanelRecord([int]$id, [string]$key, [string]$title, [string[]]$sensors, [bool]$any) {
+    <# Notes the panel; its state. #>
+    if (-not $key) { $key = "p$id" }
+    $state = if ($script:HiddenPanels.Contains($key)) { 'hidden' } elseif ($any) { 'shown' } else { 'gone' }
+    $script:Records["p$id"] = [pscustomobject]@{ Key = $key; Title = $title; Sensors = $sensors; State = $state }
+    $state
+}
 function Get-DsRef { $script:Ctx.DsRef }
 
 # ------------------------------------------------------------------ sensor selectors and pruning
@@ -55,11 +75,15 @@ function Test-HasReading($sel, [string]$readingRx, [string]$field) {
 
 # ------------------------------------------------------------------ queries
 function Q([string]$query, [string]$alias = '', [bool]$need = $true, [string]$fmt = 'time_series') {
-    <# A query object; .Need = $false drops it (and the panel when no query is left). #>
+    <#
+    A query object; .Need = $false drops it (and the panel when no query is left). The rest is for choices
+    (SensorQuery.psm1 sets it): .Sensors = the ids of the readings it is about, also hidden ones; .Cut = some of those
+    are hidden; .Weak = not a reason to keep a panel that lost others: no value yet, or only a limit to compare with.
+    #>
     $t = [ordered]@{ datasource = $script:Ctx.DsRef; refId = 'A' }
     if ($alias) { $t.alias = $alias }
     $t.query = $query; $t.rawQuery = $true; $t.resultFormat = $fmt
-    [pscustomobject]@{ Target = $t; Need = $need }
+    [pscustomobject]@{ Target = $t; Need = $need; Sensors = @(); Cut = $false; Weak = $false }
 }
 function HQ([string]$agg, [string]$field, $sel, [string]$rnRegex, [string]$alias = '$tag_readingName') {
     <# Time series of agg(field) for a sensor selector + reading regex, one series per reading. #>
@@ -220,10 +244,14 @@ function NullMap([string]$text, [string]$color, [int]$index = 0) {
 }
 
 # ------------------------------------------------------------------ panels
-function Add-Panel([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$type, $options, $defaults, [object[]]$overrides = @()) {
+function Add-Panel([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$type, $options, $defaults, [object[]]$overrides = @(), [string]$key) {
+    <# -key: what a choice names the panel by, for one whose number depends on the hardware (default "p<id>"). #>
     $kept = @($queries | Where-Object { $_.Need })
-    if ($kept.Count -eq 0) { Write-Verbose "skip panel $id '$title' (no matching readings)"; return }
-    if ($script:Panels.Contains("p$id")) { throw "Duplicate panel id $id" }
+    $cut = @($queries | Where-Object { $_.Cut })
+    if ($kept.Count + $cut.Count -eq 0) { Write-Verbose "skip panel $id '$title' (no matching readings)"; return }
+    if ($script:Records.Contains("p$id")) { throw "Duplicate panel id $id" }
+    $any = -not $cut.Count -or @($kept | Where-Object { -not $_.Weak }).Count
+    if ((Add-PanelRecord $id $key $title @($queries | ForEach-Object { $_.Sensors } | Where-Object { $_ }) $any) -ne 'shown') { Write-Verbose "skip panel $id '$title' (hidden)"; return }
     $i = 0; $targets = @(); $transformations = @()
     foreach ($q in $kept) {
         $q.Target.refId = Get-RefId $i; $i++; $targets += $q.Target
@@ -237,14 +265,14 @@ function Add-Panel([int]$id, [string]$title, [string]$desc, [object[]]$queries, 
         targets = $targets; fieldConfig = [ordered]@{ defaults = $defaults; overrides = $overrides }; options = $options }
     if ($transformations.Count) { $script:Panels["p$id"].transformations = $transformations }
 }
-function TS([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$unit, $min = $null, $max = $null, [string]$th = 'green:0', [object[]]$overrides = @(), $custom = $null) {
+function TS([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$unit, $min = $null, $max = $null, [string]$th = 'green:0', [object[]]$overrides = @(), $custom = $null, [string]$key) {
     if (-not $custom) { $custom = TSCustom }
     $d = [ordered]@{ unit = $unit }
     if ($null -ne $min) { $d.min = $min }; if ($null -ne $max) { $d.max = $max }
     $d.thresholds = Th $th; $d.color = [ordered]@{ mode = 'palette-classic' }; $d.custom = $custom
     $opt = [ordered]@{ legend = [ordered]@{ calcs = @('lastNotNull', 'min', 'mean', 'max'); displayMode = 'table'; placement = 'bottom'; showLegend = $true }
         tooltip = [ordered]@{ mode = 'multi'; sort = 'desc' } }
-    Add-Panel $id $title $desc $queries 'timeseries' $opt $d $overrides
+    Add-Panel $id $title $desc $queries 'timeseries' $opt $d $overrides $key
 }
 function StatP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$unit, [string]$th, [string]$calc = 'lastNotNull', [string]$noValue = '0', [object[]]$overrides = @(), [string]$textMode = 'auto', [object[]]$mappings = @(), [string]$fields = '') {
     $d = [ordered]@{ unit = $unit; noValue = $noValue; thresholds = Th $th; color = [ordered]@{ mode = 'thresholds' }; mappings = @($mappings) }
@@ -283,7 +311,9 @@ function TableP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [ob
         ([ordered]@{ custom = [ordered]@{ align = 'auto'; cellOptions = [ordered]@{ type = 'auto' }; inspect = $true } }) $overrides
     if ($transformations.Count -and $script:Panels.Contains("p$id")) { $script:Panels["p$id"].transformations = @(@($script:Panels["p$id"].transformations) + $transformations | Where-Object { $_ }) }
 }
-function TextP([int]$id, [string]$title, [string]$markdown) {
+function TextP([int]$id, [string]$title, [string]$markdown, [string[]]$sensors = @()) {
+    <# -sensors: the ids of the readings the text is about; it is then a panel to choose, and without a text there is none. #>
+    if ($sensors.Count -and (Add-PanelRecord $id '' $title $sensors ([bool]$markdown)) -ne 'shown') { return }
     $script:Panels["p$id"] = [ordered]@{ id = $id; type = 'text'; title = $title; options = [ordered]@{ mode = 'markdown'; content = $markdown } }
 }
 
@@ -321,6 +351,26 @@ function New-DashboardLayout {
         if ($row.Collapsed) { $out[-1].panels = $rowPanels; $y = $rowEnd } else { $out += $rowPanels }
     }
     $out
+}
+
+function Get-PanelSection {
+    <#
+    What there is to choose from on a dashboard with this layout: its rows, also the ones that vanished, and their panels
+    (Get-PanelRecord). A row with Fixed is not a choice. A panel of the Telegraf inputs has no list of sensors.
+    #>
+    param([Parameter(Mandatory)][object[]]$Layout)
+    foreach ($row in $Layout | Where-Object { -not $_.Fixed }) {
+        $panels = @(foreach ($line in $row.Lines) {
+            foreach ($cell in $line) {
+                $r = $script:Records["p$($cell[0])"]
+                if (-not $r) { continue }
+                $p = [ordered]@{ key = $r.Key; title = $r.Title }
+                if ($r.Sensors.Count) { $p.sensors = [string[]]@($r.Sensors | Select-Object -Unique) }
+                $p
+            }
+        })
+        if ($panels.Count) { [ordered]@{ title = $row.Title; panels = $panels } }
+    }
 }
 
 function New-DashboardModel {
@@ -390,5 +440,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
-    ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+    ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

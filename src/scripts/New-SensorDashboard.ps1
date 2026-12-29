@@ -22,6 +22,10 @@ overview and the other PCs' dashboards. It never has the uid of the PC's 1.x das
 
 With the profiles of several PCs (-ProfilePath a.json, b.json), a panel is kept when any of them has a reading for it.
 
+-ChoicesPath (sensor-choices.json, docs/sensor-choices.md) leaves out the sensors that are not collected or hidden, and the
+hidden panels. The rest stays as it is without choices: no other sensor moves to another panel or gets another name.
+-CatalogPath writes what there is to choose from: every sensor and every panel, whatever is off.
+
 Variables:
   $ds   - the InfluxDB (InfluxQL) datasource
   $host - the Telegraf host tag
@@ -40,7 +44,9 @@ param(
     [switch]$LinkHistory,    # this PC was upgraded from 1.x: link the 1.x dashboards, which keep its history
     [switch]$FrameCapture,   # benchmarks capture every frame (install.ps1 -FrameCapture): add the exact FPS and frame-time columns
     [string]$Datasource = 'PC Metrics',   # Grafana datasource selected by default in the InfluxDB dropdown
-    [ValidateRange(0.001, 3600)][double]$CollectionIntervalSeconds = 10   # Telegraf [agent] interval, which is also how often the 2.0 collector reads the sensors
+    [ValidateRange(0.001, 3600)][double]$CollectionIntervalSeconds = 10,  # Telegraf [agent] interval, which is also how often the 2.0 collector reads the sensors
+    [string]$ChoicesPath,    # sensor-choices.json; no such file: nothing is off. One that cannot be used is an error
+    [string]$CatalogPath     # where to write the list of sensors and panels to choose from
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force -Global      # also for the caller, as in New-Dashboard.ps1
@@ -48,12 +54,15 @@ Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1') -Force -Global
 Import-Module (Join-Path $PSScriptRoot 'SharedPanels.psm1') -Force      # panels that do not depend on the sensor source; after DashboardKit
 Import-Module (Join-Path $PSScriptRoot 'SensorQuery.psm1') -Force       # queries on wtf_sensor; after DashboardKit
 Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'SensorChoices.psm1')       # without -Force, which would take it from an installer that uses it
 . (Join-Path $PSScriptRoot 'ReadingSchema.ps1')       # $ReadingComponents
 $Profiles = @($ProfilePath | ForEach-Object { Read-SensorProfile -Path $_ })
 $HOSTF = '"host" =~ /^$host$/'
 $TF = '$timeFilter AND ' + $HOSTF
-Initialize-DashboardKit -TimeFilter $TF -IntervalSeconds $CollectionIntervalSeconds
-Initialize-SensorQuery -SensorProfile $Profiles -TimeFilter $TF
+$choices = if ($ChoicesPath) { Read-SensorChoice -Path $ChoicesPath } else { New-SensorChoice }
+$hide = @($choices.NotCollected) + @($choices.HiddenSensors)
+Initialize-DashboardKit -TimeFilter $TF -IntervalSeconds $CollectionIntervalSeconds -HiddenPanel $choices.HiddenPanels
+Initialize-SensorQuery -SensorProfile $Profiles -TimeFilter $TF -Hide $hide
 
 $NV     = [bool]@($Profiles | Where-Object { $_.Gpu.NvidiaSmi }).Count
 $CPUHOT = if (@($Profiles | Where-Object { $_.Cpu.Vendor -ne 'Intel' }).Count -eq 0) { 100 } else { 95 }
@@ -67,6 +76,8 @@ function WV([string]$Unit, [string]$Reading) {
     foreach ($component in 'addon', 'other') { $s = SR $component $Unit $Reading -Sensor $WIREVIEW; if ($s.HasValue) { return $s } }
     SR 'addon' $Unit $Reading -Sensor $WIREVIEW
 }
+# A limit drawn next to sensors it is compared with: on its own, once those are hidden, it is no reason for a panel.
+function Limit($Query) { $Query.Weak = $true; $Query }
 
 # ======================================================================== 0. COLLECTOR / PIPELINE HEALTH
 StatP 1001 'Pipeline status (last 3 min)' 'Fresh = data from this PC arrived in the last 3 minutes, regardless of the time picker. NO RECENT DATA / "No data" = stale or missing. Telegraf fresh and sensors stale = the sensor source gave no values; both stale = Telegraf, the PC or the network is down. "Last seen" says how long ago.' @(
@@ -87,22 +98,32 @@ TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values the coll
 # ======================================================================== 1. OVERVIEW
 # PresentMon (HWiNFO only): a stored series' sensor carries the process name, so queries select by component, reading,
 # unit and process. The profile lists the kinds of readings only.
-$gameKinds = @($Profiles | ForEach-Object { $_.ProcessReadings } | ForEach-Object { "$($_.component)|$($_.unit)|$($_.reading)" })
+$gameIds = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)      # kind of reading -> its id for choices
+foreach ($r in $Profiles | ForEach-Object { $_.ProcessReadings }) { $gameIds["$($r.component)|$($r.unit)|$($r.reading)"] = Get-SensorChoiceId -Reading $r }
+$gameKinds = @($gameIds.Keys)
 $GAMES = Get-GameFilter $Profiles
 $gamesPlaced = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-function GameWhere([string]$Component, [string]$Unit, [string[]]$Reading) {
-    foreach ($r in $Reading) { $null = $gamesPlaced.Add("$Component|$Unit|$r") }
-    "$TF AND ""component"" = $(ConvertTo-InfluxText $Component) AND $(Get-SensorMatch 'reading' $Reading) AND ""unit"" = $(ConvertTo-InfluxText $Unit) AND $GAMES"
-}
 function GameHas([string]$Unit, [string]$Reading) { $gameKinds -ccontains "other|$Unit|$Reading" }
+function GameShown([string]$Kind) { $hide -cnotcontains $gameIds[$Kind] }
+function GameQ([string]$Component, [string]$Unit, [string[]]$Reading, [string]$Query, [string]$Alias = '', [string]$Format = 'time_series') {
+    <# A query on readings of the games, with {where} where its filter goes. Dropped when all of them are hidden. #>
+    $kinds = @($Reading | ForEach-Object { "$Component|$Unit|$_" })
+    foreach ($k in $kinds) { $null = $gamesPlaced.Add($k) }
+    $shown = @($Reading | Where-Object { GameShown "$Component|$Unit|$_" })
+    $where = if ($shown.Count) { "$TF AND ""component"" = $(ConvertTo-InfluxText $Component) AND $(Get-SensorMatch 'reading' $shown) AND ""unit"" = $(ConvertTo-InfluxText $Unit) AND $GAMES" }
+    $q = Q $Query.Replace('{where}', $where) $Alias ([bool]$shown.Count) $Format
+    $q.Sensors = @($kinds | ForEach-Object { $gameIds[$_] }); $q.Cut = $shown.Count -lt $Reading.Count
+    $q
+}
 function GameGraph([string]$Agg, [string]$Unit, [Collections.IDictionary]$Labels) {
     foreach ($r in $Labels.Keys) {
-        if (GameHas $Unit $r) { Q "SELECT $Agg(""value"") FROM ""wtf_sensor"" WHERE $(GameWhere 'other' $Unit $r) GROUP BY time(`$__interval), ""process"" fill(null)" "`$tag_process $($Labels[$r])" }
+        if (GameHas $Unit $r) { GameQ 'other' $Unit $r "SELECT $Agg(""value"") FROM ""wtf_sensor"" WHERE {where} GROUP BY time(`$__interval), ""process"" fill(null)" "`$tag_process $($Labels[$r])" }
     }
 }
-$hasFps = GameHas 'fps' 'framerate_presented_avg'; $hasLow = $hasFps -and (GameHas 'fps' 'framerate_presented_1_low')
-$fpsWhere = if ($hasFps) { GameWhere 'other' 'fps' 'framerate_presented_avg' }
-$lowWhere = if ($hasLow) { GameWhere 'other' 'fps' 'framerate_presented_1_low' }
+$FPS = 'framerate_presented_avg'; $LOW = 'framerate_presented_1_low'
+$hasFps = GameHas 'fps' $FPS; $hasLow = $hasFps -and (GameHas 'fps' $LOW)
+# How long a game was played is the number of its samples: of the FPS, or of the 1% low when the FPS are hidden.
+$countLow = $hasLow -and -not (GameShown "other|fps|$FPS")
 # One game per stat, however many were played in the range: the one with the most samples (played longest), named under
 # the value. Every game is in "Games in this range" (204) and the FPS graph.
 $GAMENAME = '^(.+)\.exe$'
@@ -119,12 +140,14 @@ function Set-TopGameStat([int]$Id) {
     $p.options.textMode = 'value_and_name'
 }
 StatP 101 'Game FPS (avg, sampled)' 'Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
-    Q "SELECT mean(""value"") AS ""fps"", count(""value"") AS ""samples"" FROM ""wtf_sensor"" WHERE $fpsWhere GROUP BY ""process""" '' $hasFps 'table'
+    if ($hasFps) { GameQ 'other' 'fps' $FPS 'SELECT mean("value") AS "fps", count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table' }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
 StatP 102 '1% low FPS (sampled)' 'Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture gives exact session values). A big gap to the average FPS means stutter.' @(
-    Q "SELECT count(""value"") AS ""samples"" FROM ""wtf_sensor"" WHERE $fpsWhere GROUP BY ""process""" '' $hasLow 'table'
-    Q "SELECT mean(""value"") AS ""fps"" FROM ""wtf_sensor"" WHERE $lowWhere GROUP BY ""process""" '' $hasLow 'table'
+    if ($hasLow) {
+        foreach ($r in @($FPS) + @(if ($countLow) { $LOW })) { Limit (GameQ 'other' 'fps' $r 'SELECT count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table') }
+        GameQ 'other' 'fps' $LOW 'SELECT mean("value") AS "fps" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table'
+    }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 102
 Add-CrashStatPanel -TimeFilter $TF
@@ -133,7 +156,7 @@ StatP 108 'Peak power' 'Highest GPU and CPU package power in the range, and the 
     SVal 'max' (SR 'gpu' 'watt' 'gpu_power') 'GPU'
     Get-FirstSensorSet 'gpu' 'watt' 'gpu_power', 'gpu_core_power' | Where-Object { $_.Names -ccontains 'gpu_core_power' } | ForEach-Object { SVal 'max' $_ 'GPU core' }
     Get-FirstSensorSet 'cpu' 'watt' 'cpu_ppt_power', 'cpu_package_power' | ForEach-Object { SVal 'max' $_ 'CPU' }
-    Q "SELECT last(""power_limit"") FROM ""nvidia_smi"" WHERE $TF" 'GPU power limit' $NV
+    Limit (Q "SELECT last(""power_limit"") FROM ""nvidia_smi"" WHERE $TF" 'GPU power limit' $NV)
 ) 'watt' 'text:0'
 $RX_DRIVE_TEMP = 'drive_temperature|drive_temperature_\d+_temperature|temperature_\d+_temperature'
 $RX_WV_TEMP = '(?!.*(limit|threshold)).+'
@@ -171,7 +194,7 @@ $q = @(
     Flag 'cpu' 'thermal_throttling_prochot_ext' | ForEach-Object { SVal 'mean' $_ 'PROCHOT external (VRM)' '*100' }
     # Intel reports core throttling per core: share of intervals in which any core throttled.
     Flag 'cpu' $RX_CORE_THROTTLE | ForEach-Object {
-        Q "SELECT mean(""m"")*100 FROM (SELECT max(""value"") AS ""m"" FROM ""wtf_sensor"" WHERE $(Get-SensorWhere $_) GROUP BY time(`$__interval)) WHERE `$timeFilter" 'CPU core thermal throttling (any core)' }
+        SetQ $_ 'SELECT mean("m")*100 FROM (SELECT max("value") AS "m" FROM "wtf_sensor" WHERE {where} GROUP BY time($__interval)) WHERE $timeFilter' 'CPU core thermal throttling (any core)' }
     Flag 'cpu' 'package_ring_thermal_throttling' | ForEach-Object { SVal 'mean' $_ 'CPU package thermal throttling' '*100' }
 )
 BarP 110 'Time spent limited / throttling (range)' 'Percent of the received samples in the range in which each limiter was active. Power limiting and hitting the top of the voltage curve are normal behaviour under heavy load, not faults. Thermal throttling or PROCHOT before a crash points to cooling or VRM problems. (GPU "Reliability Voltage" is reported as always on by modern NVIDIA cards and is not shown.)' $q 'percent' 0 100 'green:0,orange:1,red:10' @(
@@ -196,8 +219,9 @@ StatP 115 'Peak pin current' 'Highest current on any single 12V-2x6 pin in the r
 # ======================================================================== 2. GAMING
 $fpsCol = { param($n) Ov 'byName' $n ([ordered]@{ 'unit' = 'suffix: FPS'; 'decimals' = 0; 'custom.cellOptions' = [ordered]@{ type = 'color-text' }; 'thresholds' = (Th 'red:0,orange:30,green:60'); 'color' = [ordered]@{ mode = 'thresholds' } }) }
 TableP 204 'Games in this range' "Every game PresentMon saw in the selected range, played longest first: time played (an estimate: the number of samples times the collection interval, $CollectionIntervalSeconds s; gaps in the data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out." @(
-    Q "SELECT count(""value"") * $CollectionIntervalSeconds / 60 AS ""Played (est. min)"", mean(""value"") AS ""FPS avg"" FROM ""wtf_sensor"" WHERE $fpsWhere GROUP BY ""process""" '' $hasFps 'table'
-    Q "SELECT mean(""value"") AS ""1% low FPS"" FROM ""wtf_sensor"" WHERE $lowWhere GROUP BY ""process""" '' $hasLow 'table'
+    $played = "count(""value"") * $CollectionIntervalSeconds / 60 AS ""Played (est. min)"", "
+    if ($hasFps) { GameQ 'other' 'fps' $FPS "SELECT ${played}mean(""value"") AS ""FPS avg"" FROM ""wtf_sensor"" WHERE {where} GROUP BY ""process""" '' 'table' }
+    if ($hasLow) { GameQ 'other' 'fps' $LOW "SELECT $(if ($countLow) { $played })mean(""value"") AS ""1% low FPS"" FROM ""wtf_sensor"" WHERE {where} GROUP BY ""process""" '' 'table' }
 ) @(
     (Ov 'byName' 'process' ([ordered]@{ 'displayName' = 'Game'; 'mappings' = @([ordered]@{ type = 'regex'; options = [ordered]@{ pattern = $GAMENAME; result = [ordered]@{ text = '$1'; index = 0 } } }) }))
     (Ov 'byName' 'Played (est. min)' ([ordered]@{ 'unit' = 'suffix: min'; 'decimals' = 0 }))
@@ -225,7 +249,7 @@ TS 301 'GPU temperatures' 'Core, hot spot and memory-junction temperature (peak 
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_hot_spot_temperature') 'Hot spot'
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_memory_junction_temperature') 'Memory junction'
     SQ 'max' (SR 'gpu' 'celsius' 'gpu_vr_soc_temperature') 'SoC voltage regulator'
-    Q "SELECT last(""temperature_slow_threshold"") FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Slowdown threshold (GPU $tag_index)' ($NV -and (SR 'gpu' 'celsius' '.*').HasValue)
+    Limit (Q "SELECT last(""temperature_slow_threshold"") FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Slowdown threshold (GPU $tag_index)' ($NV -and (SR 'gpu' 'celsius' '.*').HasValue))
 ) 'celsius' 0 $null 'green:0' @( (Ov 'byRegexp' '/Slowdown/' $REDLINE) )
 TS 302 'GPU power' 'Board power and its rails (peak per interval), with the power limit the driver currently enforces (dashed, nvidia-smi). Sitting at the limit is normal under heavy load. "% of TDP" (right axis). Sharp transients just before a black screen/reboot point to PSU or 12V connector issues.' @(
     SQ 'max' (SR 'gpu' 'watt' 'gpu_power') 'GPU power'
@@ -235,7 +259,7 @@ TS 302 'GPU power' 'Board power and its rails (peak per interval), with the powe
     SQ 'max' (SR 'gpu' 'watt' 'gpu_pcie_12v_input_power') 'PCIe slot 12 V'
     SQ 'max' (SR 'gpu' 'watt' 'gpu_core_nvvdd_input_power_sum_power') 'Core (NVVDD) input'
     SQ 'max' (SR 'gpu' 'percent' 'gpu_power_percent_of_tdp') '% of TDP'
-    Q "SELECT last(""power_limit"") FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Power limit (GPU $tag_index)' ($NV -and (SR 'gpu' 'watt' '.*').HasValue)
+    Limit (Q "SELECT last(""power_limit"") FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Power limit (GPU $tag_index)' ($NV -and (SR 'gpu' 'watt' '.*').HasValue))
 ) 'watt' 0 $null 'green:0' @(
     (Ov 'byRegexp' '/% of TDP/' ([ordered]@{ 'unit' = 'percent'; 'custom.axisPlacement' = 'right'; 'custom.lineStyle' = $DASHED }))
     (Ov 'byRegexp' '/Power limit/' $REDLINE)
@@ -265,7 +289,7 @@ TS 305 'VRAM in use' 'GPU memory in use (peak per interval), with the total (das
     if ($vram.HasValue) {
         SQ 'last' $vramTotal 'Total VRAM'
         # nvidia-smi gives MiB.
-        Q "SELECT last(""memory_total"") * 1048576 FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Total VRAM (GPU $tag_index)' ($NV -and -not $vramTotal.HasValue)
+        Limit (Q "SELECT last(""memory_total"") * 1048576 FROM ""nvidia_smi"" WHERE $TF GROUP BY time(`$__interval), ""index"" fill(null)" 'Total VRAM (GPU $tag_index)' ($NV -and -not $vramTotal.HasValue))
     }
 ) 'bytes' 0 $null 'green:0' @( (Ov 'byRegexp' '/Total VRAM/' $REDLINE) )
 BarP 306 'VRAM module temps (peak in range)' 'Peak temperature of each memory module. One module much hotter than the rest = thermal pad/contact problem.' @(
@@ -291,10 +315,10 @@ $q = @(SQ 'max' $pins)
 TS 361 'Pin currents (12V-2x6)' ('Current on each of the six 12V pins (peak per interval). Under load they should sit close together. Dashed lines: ~8.5 A (orange) and the ~9.2 A per-pin rating (red). One pin running far above the rest is how melted connectors start.' + $WVNOTE) $q 'amp' 0 $null 'green:0,orange:8.5,red:9.2' @(Get-NameOverride $q) $wvCustom
 $q = @(SQ 'max' (WV 'watt' 'pin_\d+_power'))
 TS 368 'Pin power' 'Power through each of the six 12V pins (peak per interval): current times that pin''s voltage, as the WireView reports it. Under load they should sit close together, like the currents.' $q 'watt' 0 $null 'green:0' @(Get-NameOverride $q) $wvCustom
-$spread = if ($pins.HasValue) { "SELECT max(""spread"") FROM (SELECT max(""value"") - min(""value"") AS ""spread"" FROM ""wtf_sensor"" WHERE $(Get-SensorWhere $pins) GROUP BY time(10s)) WHERE `$timeFilter GROUP BY time(`$__interval) fill(null)" }
-TS 362 'Pin current imbalance' ('Highest minus lowest pin current at the same moment (worst per interval, compared within 10 s buckets). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' + $WVNOTE) @(
-    Q $spread 'Max - min pin current' ($pins.Names.Count -gt 1 -and $pins.HasValue)
-) 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
+$spread = SetQ $pins 'SELECT max("spread") FROM (SELECT max("value") - min("value") AS "spread" FROM "wtf_sensor" WHERE {where} GROUP BY time(10s)) WHERE $timeFilter GROUP BY time($__interval) fill(null)' 'Max - min pin current'
+# One pin alone has nothing to compare: neither one the PC has, nor the last one that is not hidden.
+$spread.Need = $spread.Need -and @($pins.Shown.Reading | Select-Object -Unique).Count -gt 1; $spread.Cut = $spread.Cut -and $pins.Names.Count -gt 1
+TS 362 'Pin current imbalance' ('Highest minus lowest pin current at the same moment (worst per interval, compared within 10 s buckets). A few amps of spread under heavy load is common; a large or growing spread points to a worn or badly seated cable/connector.' + $WVNOTE) $spread 'amp' 0 $null 'green:0,orange:3,red:5' @() $wvCustom
 TS 363 'Connector power & current' 'Total power (left) and current (right) through the GPU power connector as measured by the WireView (peak per interval). It should roughly match the GPU''s own board power reading.' @(
     SQ 'max' (WV 'watt' 'total_power') 'Total power'
     SQ 'max' (WV 'ampere' 'total_current') 'Total current'
@@ -351,7 +375,7 @@ $throttle = [ordered]@{ thermal_throttling_htc = 'Thermal throttling (HTC)'; the
     package_ring_thermal_throttling = 'Package/ring thermal throttling'; core_critical_temperature = 'Core critical temperature'; package_ring_critical_temperature = 'Package/ring critical temperature' }
 $q = @(
     foreach ($r in $throttle.Keys) { Flag 'cpu' $r | ForEach-Object { SQ 'max' $_ $throttle[$r] } }
-    Flag 'cpu' $RX_CORE_THROTTLE | ForEach-Object { Q "SELECT max(""value"") FROM ""wtf_sensor"" WHERE $(Get-SensorWhere $_) GROUP BY time(`$__interval) fill(null)" 'Any core thermal throttling' }
+    Flag 'cpu' $RX_CORE_THROTTLE | ForEach-Object { SetQ $_ 'SELECT max("value") FROM "wtf_sensor" WHERE {where} GROUP BY time($__interval) fill(null)' 'Any core thermal throttling' }
 )
 StateP 406 'CPU throttling' 'Red = active, empty = no data. AMD: HTC = thermal throttling; PROCHOT CPU = CPU hit its own hot limit; PROCHOT external = the motherboard (usually VRM) told the CPU to throttle. Intel: core/package thermal throttling and critical-temperature flags.' $q 'THROTTLING'
 
@@ -454,7 +478,7 @@ foreach ($d in Get-SensorDevice -Component 'psu', 'addon', 'battery', 'other') {
         if (-not $set.HasValue -or $nextId -gt 2040) { continue }
         $what, $gUnit, $agg = $KINDS[$unit]
         $q = @(SQ $agg $set)
-        TS $nextId "$($d.Name): $what" "Every reading of $($d.Name) in this unit that has no other panel ($agg per interval). Found by the sensor scan." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q)
+        TS $nextId "$($d.Name): $what" "Every reading of $($d.Name) in this unit that has no other panel ($agg per interval). Found by the sensor scan." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q) -key "device|$($d.Component)|$($d.Sensor)|$unit"
         if ($d.Component -ceq 'psu') { $psuIds += $nextId } else { $deviceIds += $nextId }
         $nextId++
     }
@@ -471,7 +495,7 @@ foreach ($component in $ReadingComponents) {
         $what, $gUnit, $agg = $KINDS[$unit]
         $several = @($sets | ForEach-Object { $_.Items.Sensor } | Select-Object -Unique).Count -gt 1 -and $component -cne 'gpu'
         $q = @(foreach ($set in $sets) { SQ $agg $set $(if ($several) { '$tag_sensor $tag_reading' }) })
-        TS $nextId "$($PARTS[$component]): $what" "Readings without a panel of their own ($agg per interval), under the source's names where it has one for them (in the database: measurement wtf_sensor, component $component, unit $unit). They are drawn as the sensor source reports them: whether a value is good or bad depends on the reading, and some are fixed limits or ratings." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q)
+        TS $nextId "$($PARTS[$component]): $what" "Readings without a panel of their own ($agg per interval), under the source's names where it has one for them (in the database: measurement wtf_sensor, component $component, unit $unit). They are drawn as the sensor source reports them: whether a value is good or bad depends on the reading, and some are fixed limits or ratings." $q $gUnit $null $null 'green:0' @(Get-NameOverride $q) -key "rest|$component|$unit"
         $restIds += $nextId; $nextId++
     }
 }
@@ -481,25 +505,27 @@ foreach ($unit in $KINDS.Keys) {
     TS $nextId "Games: other $($KINDS[$unit][0])" "PresentMon readings without a panel of their own ($($KINDS[$unit][2]) per interval), per game." @(
         foreach ($g in $rest) {
             $names = @($g.Group | ForEach-Object { $_.Split('|')[2] })
-            Q "SELECT $($KINDS[$unit][2])(""value"") FROM ""wtf_sensor"" WHERE $(GameWhere $g.Name $unit $names) GROUP BY time(`$__interval), ""process"", ""reading"" fill(null)" '$tag_process $tag_reading'
-        }) $KINDS[$unit][1] $null $null 'green:0' @() $gameTs
+            GameQ $g.Name $unit $names "SELECT $($KINDS[$unit][2])(""value"") FROM ""wtf_sensor"" WHERE {where} GROUP BY time(`$__interval), ""process"", ""reading"" fill(null)" '$tag_process $tag_reading'
+        }) $KINDS[$unit][1] $null $null 'green:0' @() $gameTs -key "games|$unit"
     $restIds += $nextId; $nextId++
 }
-# Readings no panel covers: none of the ones they would share a panel with had a value.
+# Readings no panel covers: none of the ones they would share a panel with had a value. The panel is about these, also
+# when some are hidden or others are listed because the ones that had a value are hidden.
 $silent = @(Get-UnplacedSensor)
-if ($silent.Count) {
-    $names = @($silent | ForEach-Object {
+$list = @(Get-SilentSensor -Record (Get-PanelRecord))
+if ($silent.Count -or $list.Count) {
+    $names = @($list | ForEach-Object {
             $device = Get-SensorDisplayName $_.SensorName
             $text = $(if ($_.ReadingName) { ConvertTo-PanelText $_.ReadingName } else { $_.Reading })
             [regex]::Replace("- $(if ($device) { $device } else { $_.Component }): $text ($($_.Unit))", '(?<!^)[\\`*_\[\]<>|#~&]', { param($m) '\' + $m.Value })
         } | Select-Object -Unique)
-    TextP 3900 'Sensors without a value yet' ("These sensors are there, but gave no value when this PC was scanned (a probe that is not connected, for example), so they have no graph. " +
-        "Once they report, scan the hardware again to add them.`n`n" + ($names -join "`n"))
+    TextP 3900 'Sensors without a value yet' $(if ($names.Count) { "These sensors are there, but gave no value when this PC was scanned (a probe that is not connected, for example), so they have no graph. " +
+        "Once they report, scan the hardware again to add them.`n`n" + ($names -join "`n") }) @($silent | ForEach-Object { $_.Id })
 }
 
 # ------------------------------------------------------------------ layout (flow packing, stretches each line to 24 columns)
 $layout = @(
-    @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
+    @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Fixed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
             @(@(101, 3, 4), @(102, 3, 4), @(103, 3, 4), @(104, 3, 4), @(105, 3, 4), @(107, 3, 4), @(108, 3, 4)),
             @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
@@ -539,5 +565,11 @@ $dash = New-DashboardModel -Title $Title -Uid $Uid -Panels $panels -Variables $v
 Set-StableOrder $dash
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null
 [IO.File]::WriteAllText($OutFile, ($dash | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
+if ($CatalogPath) {
+    $kinds = @{}; foreach ($r in $Profiles | ForEach-Object { $_.ProcessReadings }) { $kinds[(Get-SensorChoiceId -Reading $r)] = $r }
+    $catalog = [ordered]@{ schemaVersion = 1; sensors = [object[]]@(Get-SensorCatalog -GameKind $kinds); sections = [object[]]@(Get-PanelSection -Layout $layout) }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($CatalogPath))) | Out-Null
+    [IO.File]::WriteAllText($CatalogPath, ($catalog | ConvertTo-Json -Depth 8 -Compress), (New-Object Text.UTF8Encoding $false))
+}
 $np = @($panels | ForEach-Object { $_; $_.panels } | Where-Object { $_ -and $_.type -ne 'row' }).Count
 Write-Host "Dashboard written to $OutFile ($np panels)"
