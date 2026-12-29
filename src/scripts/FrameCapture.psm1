@@ -122,7 +122,11 @@ function Find-PresentMonConsole {
     param([Parameter(Mandatory)][string]$InstallRoot, [string[]]$Candidate, [switch]$ExistingOnly)
     $ownDir = [IO.Path]::GetFullPath((Get-FrameCaptureDirectory -InstallRoot $InstallRoot)).TrimEnd('\')
     $own = Join-Path $ownDir 'PresentMon.exe'
-    if (-not $ExistingOnly -and (Test-PresentMonConsole -Path $own)) { return [pscustomobject]@{ Path = $own; Source = 'installed' } }
+    if (-not $ExistingOnly) {
+        # The folder is for administrators: for anybody else a file in it is out of reach, and Test-Path throws.
+        $ok = try { Test-PresentMonConsole -Path $own } catch [UnauthorizedAccessException] { $false }
+        if ($ok) { return [pscustomobject]@{ Path = $own; Source = 'installed' } }
+    }
     $paths = if ($PSBoundParameters.ContainsKey('Candidate')) { $Candidate } else {
         $pkgRoots = @((Join-Path $env:ProgramFiles 'WinGet\Packages'), (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'))
         @(foreach ($r in $pkgRoots) {

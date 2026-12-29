@@ -250,6 +250,18 @@ Describe 'Invoke-Setup: state' {
         $d.hwinfo.state | Should -Not -BeNullOrEmpty; $d.sourceNote[0] | Should -Match 'fewer sensors'
         @(Compare-Object $before @(& $Hash) | ForEach-Object { $_.InputObject }) | Should -BeNullOrEmpty
     }
+    It 'an installed PresentMon this account may not read is no error: the window has to open to ask for administrator rights' {
+        Set-Installer 'exit 0'
+        $root = Join-Path $TestDrive 'pm-install'; $null = New-Item -ItemType Directory -Path (Join-Path $root 'presentmon'), $ManifestDir -Force
+        Set-Content -LiteralPath (Join-Path $root 'presentmon\PresentMon.exe') -Value 'x'
+        $record = Join-Path $ManifestDir 'install-manifest.json'
+        @{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.0.0'; mode = 'remote'; paths = @{}; settings = @{ installDir = (Join-Path $root 'telegraf') } } | ConvertTo-Json | Set-Content -LiteralPath $record
+        $null = & icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /deny "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)(RX)"
+        try {
+            $r = Invoke-Engine (New-Request 'state')
+            $r.Last.message | Should -Not -Match 'denied'; $r.ExitCode | Should -Be 0; $r.Last.data.installed.version | Should -Be '1.0.0'
+        } finally { $null = & icacls.exe $root /reset; Remove-Item -LiteralPath $record -Force }
+    }
     Context 'with the 2.0 packages in the setup folder' {
         BeforeAll {
             Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force

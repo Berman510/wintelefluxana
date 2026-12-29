@@ -355,7 +355,7 @@ function Get-SetupState([hashtable]$Parameters) {
         installed = $installed; settings = $settings; conflict = $conflict
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
         localStack = [bool](($manifest -and ($manifest.mode -eq 'local' -or "$(Get-SetupProperty $manifest.paths 'localInfluxDb')")) -or ($kept -and (Get-KeptStack $kept)))
-        grafanaExists = Test-Path -LiteralPath $grafanaData -PathType Leaf
+        grafanaExists = [IO.File]::Exists($grafanaData)      # Test-Path throws where this account may not look
         app = $packages.App; collector = $packages.Collector; hwinfo = $hwinfo
         pawnio = [ordered]@{ installed = [bool]@(Get-PawnIOUninstallEntry).Count; winget = [bool]$hw.Winget }
         sourceNote = @(Get-SensorSourceNote -Source lhm -NoOption)

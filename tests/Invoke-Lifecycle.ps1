@@ -748,6 +748,28 @@ try {
         }
         'planted program not run, unrelated process untouched, planted CSV not read, junction refused'
     }
+    Test-Step '2.0 setup window: its first look at this PC works without administrator rights, over an install with frame capture' {
+        # Everything else here runs elevated, where no file is out of reach. runas's basic user has no administrator rights.
+        Assert (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon\PresentMon.exe')) 'this step needs an install with frame capture'
+        # A -Local install has Grafana's database in the data folder, just as much out of reach.
+        $db = Join-Path $env:ProgramData 'wintelefluxana\grafana\data\grafana.db'; $mine = -not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\grafana'))
+        if ($mine) { $null = New-Item -ItemType File -Path $db -Force }
+        $dir = (New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "wtf-look-$([guid]::NewGuid().ToString('N'))")).FullName
+        try {
+            [IO.File]::WriteAllText("$dir\request.json", '{"schema":1,"operation":"state"}')
+            [IO.File]::WriteAllText("$dir\look.cmd", "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'src\scripts\Invoke-Setup.ps1')`" < `"$dir\request.json`" > `"$dir\answer.txt`" 2>&1`r`n@echo done> `"$dir\done.txt`"`r`n")
+            & runas.exe /trustlevel:0x20000 "cmd.exe /c $dir\look.cmd" | Out-Null
+            $until = (Get-Date).AddSeconds(90); while (-not (Test-Path "$dir\done.txt") -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+            Assert (Test-Path "$dir\done.txt") "no answer (runas exit $LASTEXITCODE)"
+            $text = Get-Content "$dir\answer.txt" -Raw; $a = @($text -split '\r?\n' | Where-Object { $_ -match '"type":"result"' })[-1] | ConvertFrom-Json
+            Assert ($a.ok) "the window would say: $($a.message) $text"
+            Assert (-not $a.data.elevated -and $a.data.needsAdministrator) "elevated $($a.data.elevated), needsAdministrator $($a.data.needsAdministrator)"
+            'ran without administrator rights and says it needs them for this install'
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            if ($mine) { Remove-Item (Join-Path $env:ProgramData 'wintelefluxana\grafana') -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
     Test-Step 'frame capture and failed upgrades: turning it off, or on, is rolled back with the rest' {
         $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'; $pmExe = Join-Path $pmDir 'PresentMon.exe'
         $fail = @('-Upgrade', '-NonInteractive', '-VerifyTimeoutSec', $noDataSec, '-Interval', '15s', '-ProfilePath', $profilePath)

@@ -500,6 +500,14 @@ Describe 'Frame capture (PresentMon console app)' {
         { New-BenchmarkCapture -Id '20261208-200000-run' -SourcePath $script:Fake -DataRoot (Join-Path $script:Dir 'data') } | Should -Throw '*not Intel*'
         Test-Path (Join-Path $script:Dir 'data\captures') | Should -BeFalse
     }
+    It 'an installed copy this account may not look at is not found, and no error' {
+        # The installed folder is for administrators; setup looks before it has asked for their rights.
+        $root = Join-Path $TestDrive 'pm-denied'; $own = Join-Path $root 'presentmon'; $null = New-Item -ItemType Directory -Path $own -Force
+        Set-Content -LiteralPath (Join-Path $own 'PresentMon.exe') -Value 'x'
+        $null = & icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /deny "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)(RX)"
+        try { & { $ErrorActionPreference = 'Stop'; Find-PresentMonConsole -InstallRoot $root -Candidate @() } | Should -BeNullOrEmpty }
+        finally { $null = & icacls.exe $root /reset }
+    }
     It 'reads the version and checks every option the benchmarks pass' {
         $i = ConvertFrom-PresentMonHelp -Text $script:Help
         $i.Version | Should -Be '2.6.1'; $i.Supported | Should -BeTrue
