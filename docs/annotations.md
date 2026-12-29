@@ -25,11 +25,17 @@ an incident.
 | `memory` | number of modules, total size, configured speed (for example after enabling EXPO/XMP) |
 | `power-limit` | NVIDIA power limit (W) |
 | `windows` | Windows build (updates), hardware-accelerated GPU scheduling, power plan |
-| `software` | HWiNFO and Telegraf versions |
+| `windows` | updates Windows Update installed (System log), at the time they were installed |
+| `software` | HWiNFO and Telegraf versions; Microsoft Store app updates; programs installed, updated or removed |
+| `defender` | Microsoft Defender's definitions: several a day, so only in the table, not on the graphs or in incident reports |
+
+Programs come from the list Windows shows under installed apps: for the whole PC, and for people who are signed in. More
+than ten changes at once become one marker. An update made by a program itself is seen when it updates that list; portable
+programs are not in it, and games usually give no version there: installing or removing one is seen, a game patch is not.
 
 The first run records a baseline without markers; after that each difference becomes one marker.
 The state is kept in `C:\ProgramData\wintelefluxana\telegraf\config-state.json`. The watcher
-collects no serial numbers or user names. Like all wintelefluxana data, its markers carry the
+collects no serial numbers or user names; it does record the names and versions of installed programs. Like all wintelefluxana data, its markers carry the
 computer name (the `host` tag).
 
 The check runs inside the Telegraf service as an `[[inputs.exec]]` input (PowerShell,

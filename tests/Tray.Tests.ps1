@@ -753,3 +753,73 @@ Describe 'The window of a tray action' {
         (& $script:run 'throw "Grafana unreachable"').Out | Should -Match 'Grafana unreachable'
     }
 }
+
+Describe 'A game recorded under another program''s name' {
+    BeforeAll {
+        # 2026-12-28: SWZeroCompany's frames were recorded as powershell.exe for four hours, and the tray said all was well.
+        function New-Fact([string]$Label = 'powershell', [string]$Name = 'SWZeroCompany', $Gpu = 95, $LabelGpu = 0, [int]$GamePid = 22232) {
+            [pscustomobject]@{ Label = $Label; Pid = $GamePid; Name = $Name; Gpu = $Gpu; LabelGpu = $LabelGpu } }
+        function Invoke-Check([object[]]$Facts) { $st = $null; foreach ($f in $Facts) { $st = Update-TrayFrameState -State $st -Fact $f }; $st }
+    }
+    It 'is said after three checks in a row, not earlier, and makes HWiNFO''s state degraded though readings arrive' {
+        (Invoke-Check @((New-Fact), (New-Fact))).Problem | Should -Be ''
+        $st = Invoke-Check @((New-Fact), (New-Fact), (New-Fact))
+        $st.Problem | Should -Be "restart HWiNFO: it records SWZeroCompany's frames as powershell"
+        $now = [DateTimeOffset]::UtcNow; $t = $now.ToUnixTimeSeconds()
+        $rec = foreach ($i in 1, 0) { [pscustomobject]@{ name = 'internal_gather'; timestamp = $t - 10 * $i; tags = [pscustomobject]@{ alias = 'hwinfo' }; fields = [pscustomobject]@{ metrics_gathered = 1000 - 400 * $i; errors = 0 } } }
+        (Get-TrayHealth -Records $rec -ServiceState Running -Now $now).HWiNFO.State | Should -Be 'Healthy'
+        $h = Get-TrayHealth -Records $rec -ServiceState Running -Now $now -FrameProblem $st.Problem
+        $h.HWiNFO.State | Should -Be 'Degraded'; $h.HWiNFO.Detail | Should -Match 'restart HWiNFO'
+    }
+    It 'stays while the game runs, also with another window in front or HWiNFO unreadable; ends when HWiNFO names the game or the game ends' {
+        $st = Invoke-Check @((New-Fact), (New-Fact), (New-Fact))
+        (Update-TrayFrameState -State $st -Fact (New-Fact -Label 'firefox' -Name 'firefox' -Gpu $null -GamePid 7)).Problem | Should -Not -BeNullOrEmpty
+        (Update-TrayFrameState -State $st -Fact $null).Problem | Should -Not -BeNullOrEmpty
+        (Update-TrayFrameState -State $st -Fact (New-Fact -Label 'SWZeroCompany' -Gpu $null)).Problem | Should -Be ''
+        (Update-TrayFrameState -State $st -Fact $null -Running $false).Problem | Should -Be ''
+    }
+    It 'no alarm: <why>' -ForEach @(
+        @{ why = 'HWiNFO names the game'; f = @{ Label = 'SWZeroCompany'; Gpu = $null } }
+        @{ why = 'the named program draws too (a video next to the game)'; f = @{ Label = 'firefox'; LabelGpu = 12 } }
+        @{ why = 'the program in front hardly uses the GPU (an editor while a video plays)'; f = @{ Label = 'firefox'; Name = 'notepad'; Gpu = 2 } }
+        @{ why = 'Windows'' compositor, named when nothing else draws'; f = @{ Label = 'dwm' } }
+        @{ why = 'a desktop app in front: its GPU use is not even measured'; f = @{ Label = 'Discord'; Name = 'firefox'; Gpu = $null } }
+    ) { (Invoke-Check @((New-Fact @f), (New-Fact @f), (New-Fact @f), (New-Fact @f))).Problem | Should -Be '' }
+    It 'counts only checks in a row, of the same game and the same name' {
+        (Invoke-Check @((New-Fact), (New-Fact), $null, (New-Fact))).Problem | Should -Be ''
+        (Invoke-Check @((New-Fact), (New-Fact), (New-Fact -GamePid 5))).Problem | Should -Be ''
+        (Invoke-Check @((New-Fact), (New-Fact -Label 'pwsh'), (New-Fact))).Problem | Should -Be ''
+    }
+    It 'reads the facts: the name HWiNFO gives, and the GPU only when the names differ and a game may be in front' {
+        InModuleScope Tray {
+            function Get-HwinfoSnapshot { }
+            Mock Get-HwinfoSnapshot { [pscustomobject]@{ Readings = @([pscustomobject]@{ SensorName = 'CPU'; SensorNameOrig = 'CPU' }, [pscustomobject]@{ SensorName = 'PresentMon [powershell.exe]'; SensorNameOrig = 'PresentMon' }) } }
+            Mock Get-TrayGpuShare { @{ 22232 = 91.5; 50 = 0.4; 51 = 0.2 } }
+            Mock Get-Process { [pscustomobject]@{ ProcessName = $script:front; Id = 22232 } } -ParameterFilter { $Id }
+            Mock Get-Process { [pscustomobject]@{ Id = 50 }, [pscustomobject]@{ Id = 51 } } -ParameterFilter { $Name }
+            $script:front = 'SWZeroCompany'
+            $f = Get-TrayFrameFact -ForegroundPid 22232
+            $f.Label | Should -Be 'powershell'; $f.Gpu | Should -Be 91.5; $f.LabelGpu | Should -BeGreaterThan 0.5; $f.LabelGpu | Should -BeLessThan 0.7
+            foreach ($n in 'powershell', 'firefox') { $script:front = $n; (Get-TrayFrameFact -ForegroundPid 22232).Gpu | Should -BeNullOrEmpty }
+            Should -Invoke Get-TrayGpuShare -Times 1 -Exactly
+            Mock Get-HwinfoSnapshot { [pscustomobject]@{ Readings = @([pscustomobject]@{ SensorName = 'PresentMon'; SensorNameOrig = 'PresentMon' }) } }
+            Get-TrayFrameFact -ForegroundPid 22232 | Should -BeNullOrEmpty
+        }
+    }
+    It 'leaves out the same desktop apps as the dashboards' {
+        Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\HardwareProfile.psm1') -Force
+        InModuleScope Tray { $script:NotGames } | Should -Be (Get-DefaultPresentMonExclude)
+    }
+}
+
+Describe 'The game a benchmark names' {
+    BeforeAll {
+        $script:Procs = @([pscustomobject]@{ ProcessName = 'SWZeroCompany'; MainWindowTitle = "STAR WARS Zero Company$([char]0x2122)  " }, [pscustomobject]@{ ProcessName = 'SWZeroCompany'; MainWindowTitle = '' }
+            [pscustomobject]@{ ProcessName = 'firefox'; MainWindowTitle = 'News' }, [pscustomobject]@{ ProcessName = 'chrome'; MainWindowTitle = 'News' }, [pscustomobject]@{ ProcessName = 'svc'; MainWindowTitle = '' })
+    }
+    It "'<g>' is <is>" -ForEach @(
+        @{ g = 'SWZeroCompany'; is = 'SWZeroCompany' }, @{ g = 'swzerocompany.exe'; is = 'SWZeroCompany' }
+        @{ g = 'Star Wars - Zero Company'; is = 'SWZeroCompany' }      # what was typed on 2026-12-28: no FPS at all
+        @{ g = 'News'; is = $null }, @{ g = 'Zero Company'; is = $null }, @{ g = '- -'; is = $null }, @{ g = 'Cyberpunk2077'; is = $null }
+    ) { Resolve-TrayBenchmarkGame -Game $g -Process $Procs | Should -Be $is }
+}

@@ -94,7 +94,7 @@ function Test-TrayInstalled([switch]$AllUsers) {
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
         Assert ($users.Count -ge 1) "Users cannot read $d"
     }
-    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
+    foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'HWiNFO.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     # As the tray runs, without administrator rights: it reads these folders before it starts anything elevated from them

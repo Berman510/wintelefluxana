@@ -41,6 +41,8 @@ Import-Module (Join-Path $PSScriptRoot 'Tray.psm1') -Force
 if (-not ('Wtf.TrayNative' -as [type])) {
     Add-Type -Namespace Wtf -Name TrayNative -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
 '@
 }
@@ -194,6 +196,25 @@ function Test-Quiet {
 }
 
 # ---------------------------------------------------------------- health
+# Once a minute, in the background: does HWiNFO record the game in front under its own name (Update-TrayFrameState)?
+$script:frame = $null; $script:frameShell = $null; $script:frameJob = $null; $script:frameSaid = $null
+function Start-FrameCheck {
+    if ($script:frameJob) { return }
+    $id = [uint32]0; [void][Wtf.TrayNative]::GetWindowThreadProcessId([Wtf.TrayNative]::GetForegroundWindow(), [ref]$id)
+    if (-not $script:frameShell) { $script:frameShell = [powershell]::Create() }      # one for all checks: the reader is compiled once
+    $script:frameShell.Commands.Clear(); $script:frameShell.Streams.Error.Clear()
+    [void]$script:frameShell.AddScript({ param($dir, $id)
+        if (-not (Get-Module Tray)) { Import-Module (Join-Path $dir 'HWiNFO.psm1'), (Join-Path $dir 'Tray.psm1') }
+        Get-TrayFrameFact -ForegroundPid $id }).AddArgument($PSScriptRoot).AddArgument([int]$id)
+    $script:frameJob = $script:frameShell.BeginInvoke()
+}
+function Complete-FrameCheck {
+    if (-not $script:frameJob -or -not $script:frameJob.IsCompleted) { return }
+    $fact = try { @($script:frameShell.EndInvoke($script:frameJob)) | Select-Object -Last 1 } catch { Write-Verbose "$_"; $null }      # HWiNFO not running, no counters: nothing known
+    $script:frameJob = $null
+    $running = -not ($script:frame -and $script:frame.Pid) -or [bool](Get-Process -Id $script:frame.Pid -ErrorAction SilentlyContinue | Where-Object ProcessName -eq $script:frame.Game)
+    $script:frame = Update-TrayFrameState -State $script:frame -Fact $fact -Running $running
+}
 $script:busy = $false; $script:lastOverall = $null
 function Update-Health {
     if ($script:busy) { return }                     # never overlapping
@@ -207,7 +228,7 @@ function Update-Health {
         $svcState = if ($svc) { "$($svc.Status)" } else { 'Missing' }
         $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes 20000 } else { @{ Records = @(); Exists = $false } }
         $pause = if ($script:settings.StatusFile) { Read-TrayCollectionState -Path (Join-Path (Split-Path -Parent $script:settings.StatusFile) 'collection.json') } else { $null }
-        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause
+        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' })
         $script:paused = $h.Overall -eq 'Paused'
         if (-not $script:collectionProc) {
             $miPause.Text = if ($script:paused) { 'Resume collection...' } else { 'Pause collection...' }
@@ -226,7 +247,14 @@ function Update-Health {
             Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
         }
         $bad = 'Degraded', 'Stale', 'Unavailable'
-        if ($script:lastOverall -eq 'Healthy' -and $h.Overall -in $bad -and -not (Test-Quiet)) {
+        $frame = if ($script:frame -and $script:frame.Problem) { $script:frame } else { $null }
+        if ($frame) {
+            # Found while a game fills the screen, so said when it no longer does; once for each start of the game.
+            if ($script:frameSaid -ne $frame.Pid -and -not (Test-Quiet)) {
+                $script:frameSaid = $frame.Pid
+                $notify.ShowBalloonTip(10000, 'wintelefluxana', "HWiNFO records the frames of $($frame.Game) as $($frame.Label), so the Gaming panels do not show them. Restart HWiNFO to fix it.", 'Warning')
+            }
+        } elseif ($script:lastOverall -eq 'Healthy' -and $h.Overall -in $bad -and -not (Test-Quiet)) {
             $worst = @($h.Collector, $h.HWiNFO, $h.InfluxDB) | Where-Object { $_.State -eq $h.Overall } | Select-Object -First 1
             $notify.ShowBalloonTip(8000, 'wintelefluxana', "Collection needs attention: $($worst.Detail)", 'Warning')
         }
@@ -431,7 +459,7 @@ function Show-BenchmarkDialog {
     $delay.Value = if ($st -and $null -ne $st.benchDelay) { [math]::Min(600, [int]$st.benchDelay) } else { 10 }
     $notes = New-Object Windows.Forms.TextBox; $notes.Width = 260; $notes.MaxLength = 500
     & $row 'Name' $name 'same name before and after a change, to compare'
-    & $row 'Game' $game 'its process (optional): sampled FPS comes from it'
+    & $row 'Game' $game 'its program, from the list (optional): FPS comes from it'
     & $row 'Length (s)' $len '0 = until you stop it from this menu'
     & $row 'Delay (s)' $delay 'time to switch to the game first'
     & $row 'Notes' $notes 'optional, e.g. driver version or setting changed'
@@ -445,7 +473,13 @@ function Show-BenchmarkDialog {
     $f.add_FormClosing({ param($src, $e)
         if ($src.DialogResult -ne 'OK') { return }
         try { $script:benchReq = Test-TrayBenchmarkRequest -Request @{ name = $name.Text; notes = $notes.Text; game = $game.Text; durationSeconds = [int]$len.Value; delaySeconds = [int]$delay.Value } }
-        catch { Show-Message $_.Exception.Message 'Warning'; $e.Cancel = $true }
+        catch { Show-Message $_.Exception.Message 'Warning'; $e.Cancel = $true; return }
+        if (-not $script:benchReq.game) { return }
+        $found = Resolve-TrayBenchmarkGame -Game $script:benchReq.game
+        if ($found) { $script:benchReq.game = $found; return }
+        $go = [Windows.Forms.MessageBox]::Show(("No program named '$($script:benchReq.game)' is running. This is the program's name, which is often not the game's title: " +
+            "start the game and pick it from the list.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
+        if ($go -ne 'Yes') { $e.Cancel = $true }
     })
     try { $res = $f.ShowDialog() } finally { $f.Dispose() }
     if ($res -ne 'OK' -or -not $script:benchReq) { return $null }
@@ -655,6 +689,8 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 15000
 $timer.add_Tick({
     try {
+        Complete-FrameCheck
+        if (($script:ticks % 4) -eq 0 -and -not $script:paused) { Start-FrameCheck }
         Update-Health; Update-Benchmark
         Update-PendingSetup
         Complete-UpdateCheck
@@ -666,6 +702,7 @@ $timer.add_Tick({
 function Stop-Tray {
     $timer.Stop(); $timer.Dispose(); if ($fast) { $fast.Stop(); $fast.Dispose() }
     if ($script:update) { try { $script:update.PS.Stop(); $script:update.PS.Dispose() } catch { Write-Verbose "$_" } }
+    if ($script:frameShell) { try { $script:frameShell.Stop(); $script:frameShell.Dispose() } catch { Write-Verbose "$_" } }
     $notify.Visible = $false; $notify.Dispose(); $menu.Dispose()
     foreach ($i in $icons.Values) { $i.Dispose() }; foreach ($b in $dots.Values) { $b.Dispose() }
     foreach ($h in $script:handles) { [void][Wtf.TrayNative]::DestroyIcon($h) }
