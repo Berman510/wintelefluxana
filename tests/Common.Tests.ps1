@@ -1485,7 +1485,7 @@ Describe 'Deleting a folder with a file in use (Remove-SafePath)' {
     AfterEach { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
     It 'waits for one that is let go of, as a program that was just ended is' {
         $ready = Join-Path $base 'ready'
-        $holder = Start-Job { param($f, $r) $h = [IO.File]::Open($f, 'Open', 'Read', 'Read'); [IO.File]::WriteAllText($r, ''); while (-not (Test-Path "$r.tried")) { Start-Sleep -Milliseconds 50 }; $h.Dispose() } -ArgumentList $file, $ready
+        $holder = Start-Job { $h = [IO.File]::Open($using:file, 'Open', 'Read', 'Read'); [IO.File]::WriteAllText($using:ready, ''); while (-not (Test-Path "$using:ready.tried")) { Start-Sleep -Milliseconds 50 }; $h.Dispose() }
         try {
             $until = [DateTime]::UtcNow.AddSeconds(60); while (-not (Test-Path $ready) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
             { Remove-SafePath -Path $dir -Under @($base) -Tries 1 } | Should -Throw '*being used by another process*'
