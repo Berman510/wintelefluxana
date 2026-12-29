@@ -90,6 +90,7 @@ StatP 1002 'Last seen' 'Time of the newest point from each source for this PC (s
     Q "SELECT last(""metrics_gathered"") FROM ""internal_agent"" WHERE $HOSTF AND time > now() - 30d" 'Telegraf' $true 'table'
     Q "SELECT last(""Message"") FROM ""win_eventlog"" WHERE $HOSTF AND time > now() - 30d" 'Windows event' $true 'table'
 ) 'dateTimeFromNow' 'text:0' 'lastNotNull' 'never (30 d)' @() 'value_and_name' @() '/^Time$/'
+Set-TimeFieldName 1002 'Sensors', 'Telegraf', 'Windows event'
 Add-CollectorPanel -TimeFilter $TF -CollectionIntervalSeconds $CollectionIntervalSeconds
 TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values the collector wrote per interval. Zero or a missing stretch = a gap: the sensor source gave no values, or the PC or collector was off.' @(
     Q "SELECT sum(""written"") FROM ""wtf_collector_health"" WHERE $TF GROUP BY time(`$__interval) fill(0)" 'Sensor values'
@@ -139,7 +140,7 @@ function Set-TopGameStat([int]$Id) {
         [ordered]@{ id = 'renameByRegex'; options = [ordered]@{ regex = $GAMENAME; renamePattern = '$1' } })
     $p.options.textMode = 'value_and_name'
 }
-StatP 101 'Game FPS (avg, sampled)' 'Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
+StatP 101 'Game FPS (sampled)' 'Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in "Games in this range"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.' @(
     if ($hasFps) { GameQ 'other' 'fps' $FPS 'SELECT mean("value") AS "fps", count("value") AS "samples" FROM "wtf_sensor" WHERE {where} GROUP BY "process"' '' 'table' }
 ) 'suffix: FPS' 'red:0,orange:30,green:60' 'lastNotNull' 'no game'
 Set-TopGameStat 101
@@ -532,10 +533,11 @@ if ($silent.Count -or ($list.Count -and -not (Test-PanelHidden 'p3900'))) {
 $layout = @(
     @{ Title = 'Legend & help: markers, how to use this dashboard, links'; Collapsed = $true; Fixed = $true; Lines = @(, @(@(1201, 10, 10), @(1202, 9, 10), @(1203, 5, 10))) }
     @{ Title = 'Overview - what happened in this time range'; Lines = @(
-            @(@(101, 3, 4), @(102, 3, 4), @(103, 3, 4), @(104, 3, 4), @(105, 3, 4), @(107, 3, 4), @(108, 3, 4)),
-            @(@(109, 6, 9), @(110, 6, 9), @(111, 3, 9), @(112, 3, 9), @(113, 3, 9), @(114, 3, 9), @(115, 3, 9))) }
+            @(@(101, 4, 4), @(102, 4, 4), @(103, 4, 4), @(104, 4, 4), @(105, 4, 4), @(107, 4, 4)),
+            @(@(109, 9, 9), @(110, 9, 9), @(108, 6, 9)),
+            @(@(111, 4, 6), @(112, 4, 6), @(113, 4, 6), @(114, 4, 6), @(115, 4, 6))) }
     @{ Title = 'Collector & pipeline health - is this PC''s telemetry complete?'; Lines = @(
-            @(@(1001, 8, 5), @(1002, 7, 5), @(1003, 3, 5), @(1004, 4, 5), @(1005, 2, 5)),
+            @(@(1001, 7, 5), @(1002, 6, 5), @(1003, 4, 5), @(1004, 4, 5), @(1005, 3, 5)),
             @(@(1006, 8, 7), @(1007, 8, 7), @(1008, 8, 7))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(, @(204, 24, 6)), @(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = 'GPU'; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(309, 12, 8)), @(@(306, 12, 7), @(307, 12, 7))) }

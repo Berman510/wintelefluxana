@@ -191,6 +191,15 @@ Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
         $Lhm.templating.list[1].query | Should -Be 'SHOW TAG VALUES FROM "wtf_sensor" WITH KEY = "host"'
         $Lhm.templating.list[2].query | Should -Match '^GPU 0 - [^:,]+ : 0(,|$)'
     }
+    It 'says in Last seen which source each time is of' {
+        $p = @($Repo | ForEach-Object { [IO.File]::ReadAllText((Join-Path $_ 'examples\sensor-dashboard-lhm.json')) | ConvertFrom-Json } | ForEach-Object { $_.panels; $_.panels.panels } | Where-Object { $_ -and $_.id -eq 1002 })[0]
+        # Grafana shows the Time field here, which an alias does not name.
+        foreach ($q in $p.targets) {
+            $t = @($p.transformations | Where-Object { $_.filter.options -ceq $q.refId })
+            $t.Count | Should -Be 1; $t[0].options.renameByName.Time | Should -Be $q.alias
+            $q.alias -match $p.options.reduceOptions.fields.Trim('/') | Should -BeTrue -Because 'only the fields that match are shown'
+        }
+    }
     It 'is kept in step with examples/sensor-dashboard-lhm.json' {
         # Numbers are written as 1 or 1.0 depending on the PowerShell version, so the content is compared, not the bytes.
         $want = [IO.File]::ReadAllText((Join-Path $Repo 'examples\sensor-dashboard-lhm.json')) | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress
