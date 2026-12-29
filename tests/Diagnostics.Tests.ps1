@@ -266,6 +266,23 @@ Describe '2.0 sensor data in the export' {
         $full = & $text 'Full'
         $full | Should -Match 'Contoso VPN'; $full | Should -Match 'nic\[home_lan_of_a\]'
     }
+    It 'finds this PC''s identifiers in the form 2.0 sensor names have: lower case, other characters as one underscore' {
+        # As HwinfoMapper.NormalizeName writes them: other[presentmon_...], addon[...].
+        $known = 'DESK-TOP.42', 'Ann  O''Neil', 'SER-12--34', '10.0.0.1'
+        $re = [Wtf.DiagCsv]::KnownRegex($known)
+        foreach ($c in @(@('other[presentmon_desk_top_42_exe]', 'desk_top_42'), @('addon[ann_o_neil_s_hub]', 'ann_o_neil'), @('drive[disk_ser_12_34]', 'ser_12_34'), @('other[link_10_0_0_1]', '10_0_0_1'))) {
+            [Wtf.DiagCsv]::Sanitize($c[0], $re) | Should -Be $c[0].Replace($c[1], '<removed>')
+            $kinds = [string[]]@('k') * $known.Count
+            [Wtf.DiagCsv]::FindLeak((New-Object IO.StringReader $c[0]), $null, $null, $known, $kinds, $null, $null) | Should -Be 'k on line 1' -Because 'the last check before the ZIP knows this form too'
+        }
+        [Wtf.DiagCsv]::Sanitize('DESK-TOP.42 and Ann  O''Neil', $re) | Should -Be '<removed> and <removed>'      # as written, as before
+        foreach ($same in 'other[link_10_0_0_15]', 'other[link_210_0_0_1]', 'cpu', 'gpu[0]', 'other[desk_top_4]') { [Wtf.DiagCsv]::Sanitize($same, $re) | Should -Be $same }
+        [Wtf.DiagCsv]::Sanitize('a_b c', [Wtf.DiagCsv]::KnownRegex(@('-a-', 'x--'))) | Should -Be 'a_b c' -Because 'a form too short to mean anything is not looked for'
+    }
+    It 'gives the incident report in a shareable export both forms' {
+        Get-Content (Join-Path $PSScriptRoot '..\src\scripts\Export-Diagnostics.ps1') -Raw | Should -Match 'RedactWords = \[Wtf\.DiagCsv\]::WithNormalForms\(\$knownValues\)'
+        [Wtf.DiagCsv]::WithNormalForms(@('DESK-TOP', 'Ann')) | Should -Be @('DESK-TOP', 'Ann', 'desk_top')
+    }
     It 'takes a tag or field called "name" from its own column, not from InfluxDB''s measurement column' {
         $t = Invoke-Transform -Csv "name,tags,time,name,v`nnvidia_smi,,1,NVIDIA GeForce RTX 5090,3`n" -Columns time, name, v -Rules time, text, num
         $t.Text | Should -Match 'NVIDIA GeForce RTX 5090,3'

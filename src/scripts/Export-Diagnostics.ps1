@@ -69,7 +69,7 @@ try {
     $rep = Join-Path $work 'report'
     $repArgs = @{ Start = $plan.Start.ToLocalTime(); End = $plan.End.ToLocalTime(); HostName = $HostName; OutDir = $rep; Bundle = $true } + $connArgs
     $repArgs.Remove('DataRoot')
-    if ($Privacy -eq 'Shareable') { $repArgs.Redact = $true; $repArgs.OmitFreeText = $true; $repArgs.RedactWords = $knownValues }
+    if ($Privacy -eq 'Shareable') { $repArgs.Redact = $true; $repArgs.OmitFreeText = $true; $repArgs.RedactWords = [Wtf.DiagCsv]::WithNormalForms($knownValues) }
     $reportFailed = $null
     try { & (Join-Path $PSScriptRoot 'Get-IncidentReport.ps1') @repArgs 6>$null | Out-Null }
     catch {
