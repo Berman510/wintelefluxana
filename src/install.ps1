@@ -678,7 +678,7 @@ try {
     }
     if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
         Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
-        $problems = @()
+        $problems = @(); $gCheck = $null
         try {
             $grafanaConn = if ($GrafanaToken) { New-GrafanaConnection -Url $GrafanaUrl -Token $GrafanaToken } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $GrafanaCredential }
             $gCheck = Test-GrafanaConnection $grafanaConn -Datasource $GrafanaDatasource
@@ -687,7 +687,9 @@ try {
         if ($problems.Count) {
             $grafanaConn = $null
             foreach ($p in $problems) { Write-Warning $p }
-            if ($savedGrafanaToken) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
+            # Grafana did not get to see the token when there was no connection: then it is not the token's fault.
+            if ($savedGrafanaToken -and $gCheck) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
+            elseif ($savedGrafanaToken) { Info 'The saved Grafana token is kept: run .\install.ps1 -Upgrade again once Grafana can be reached, and the dashboard is sent.' }
             Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
         } else {
             if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }

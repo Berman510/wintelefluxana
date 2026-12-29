@@ -51,6 +51,59 @@ Describe 'New-GrafanaConnection' {
     }
 }
 
+Describe 'A Grafana whose certificate this PC refuses' {
+    BeforeAll {
+        # A real TLS server on this PC with a throwaway certificate (never put in a certificate store).
+        function New-TestCertificate([string]$Name, [int]$FromDays, [int]$ToDays) {
+            $rsa = [Security.Cryptography.RSA]::Create(2048)
+            $req = New-Object Security.Cryptography.X509Certificates.CertificateRequest("CN=$Name", $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $san = New-Object Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder; $san.AddDnsName($Name); $req.CertificateExtensions.Add($san.Build())
+            $now = [DateTimeOffset]::Now
+            $cert = $req.CreateSelfSigned($now.AddDays($FromDays), $now.AddDays($ToDays))
+            New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.Export('Pfx'))
+        }
+        function Invoke-WithTlsServer($Certificate, [scriptblock]$Test) {
+            $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $listener.Start()
+            $received = New-Object System.Collections.Generic.List[int]
+            $ps = [powershell]::Create().AddScript({
+                    param($listener, $certificate, $received)
+                    while ($true) {
+                        try { $c = $listener.AcceptTcpClient() } catch { return }
+                        try {
+                            $s = New-Object Net.Security.SslStream($c.GetStream(), $false); $s.AuthenticateAsServer($certificate)
+                            $received.Add($s.Read((New-Object byte[] 4096), 0, 4096))
+                        } catch { $null = $_ } finally { $c.Close() }
+                    }
+                }).AddArgument($listener).AddArgument($Certificate).AddArgument($received)
+            $run = $ps.BeginInvoke()
+            try { & $Test "https://localhost:$($listener.LocalEndpoint.Port)" } finally { $listener.Stop(); $null = $run.AsyncWaitHandle.WaitOne(5000); $ps.Dispose() }
+            @($received | Where-Object { $_ -gt 0 }) | Should -HaveCount 0 -Because 'nothing may be sent over a connection that is not trusted'
+        }
+        $script:Secret = ConvertTo-SecureString 'tok' -AsPlainText -Force
+    }
+    It 'says <Expected> (<Case>)' -ForEach @(
+        @{ Case = 'expired'; Name = 'localhost'; From = -90; To = -2; Expected = 'its certificate expired on' }
+        @{ Case = 'not valid yet'; Name = 'localhost'; From = 2; To = 90; Expected = 'its certificate is only valid from' }
+        @{ Case = 'another name'; Name = 'graf.lan'; From = -1; To = 90; Expected = 'its certificate is for another name than localhost' }
+        @{ Case = 'self-signed'; Name = 'localhost'; From = -1; To = 90; Expected = 'does not trust its certificate' }
+    ) {
+        Invoke-WithTlsServer (New-TestCertificate $Name $From $To) { $script:At = $args[0]; { New-GrafanaConnection -Url $script:At -Token $script:Secret } | Should -Throw "*$Expected*" }
+    }
+    It 'names the day it expired' {
+        $day = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        Invoke-WithTlsServer (New-TestCertificate 'localhost' -90 -2) { $script:At = $args[0]; { New-GrafanaConnection -Url $script:At -Token $script:Secret } | Should -Throw "*expired on $day*restart what serves it*" }
+    }
+    It 'still says that no Grafana answered when nothing listens there, for https and http' {
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $port = $l.LocalEndpoint.Port; $l.Stop()
+        foreach ($scheme in 'https', 'http') { { New-GrafanaConnection -Url "${scheme}://localhost:$port" -Token $script:Secret } | Should -Throw '*No Grafana answered*' }
+    }
+    It 'the installer blames the saved token only when Grafana saw it' {
+        $t = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1'))
+        $t | Should -Match 'if \(\$savedGrafanaToken -and \$gCheck\) \{ Info "That was the Grafana token saved'
+        $t | Should -Match '\$problems = @\(\); \$gCheck = \$null'
+    }
+}
+
 Describe 'Test-GrafanaConnection' {
     It 'passes with an account that may write dashboards and use the datasource' {
         New-FakeGrafana $script:Healthy
