@@ -692,6 +692,90 @@ Describe 'Incident analysis' {
     }
 }
 
+Describe 'Incident report on 2.0 data' {
+    BeforeAll {
+        function New-FakeSeries([object[]]$Columns, [object[]]$Rows, [hashtable]$Tags) {
+            $s = [ordered]@{ name = 'm'; columns = $Columns; values = $Rows }
+            if ($Tags) { $s.tags = [pscustomobject]$Tags }
+            [pscustomobject]$s
+        }
+        function Get-FakeResult([object[]]$Rules, [string]$Text) {
+            foreach ($rule in $Rules) { if ($Text -match $rule[0]) { return [pscustomobject]@{ statement_id = 0; series = @($rule[1]) } } }
+            [pscustomobject]@{ statement_id = 0 }
+        }
+        $script:End = [datetime]::new(2026, 12, 8, 12, 10, 0, [DateTimeKind]::Utc)
+        $script:Start = $End.AddMinutes(-10)
+        $script:T = { param([int]$s) $script:Start.AddSeconds($s).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        # An extreme value of one 2.0 reading; per GPU when the query groups by GPU.
+        $script:One = { param($v, [hashtable]$tags) New-FakeSeries @('time', 'v') @(, @((& $T 0), $v)) $tags }
+        $script:Run = {
+            param([object[]]$Rules, [string]$Dir)
+            $fakeRules = $Rules      # not $script:, which inside the report script is its own scope
+            Mock Connect-WtfInflux { @{ Url = 'http://fake' } }
+            Mock Invoke-WtfQuery { Get-FakeResult $fakeRules $Query }
+            Mock Read-WtfManifest { $null }
+            & (Join-Path $script:Repo 'src\scripts\Get-IncidentReport.ps1') -Start $script:Start -End $script:End -HostName 'pc' -OutDir $Dir -IntervalSeconds 10 6>$null | Out-Null
+            Get-Content -LiteralPath (Get-ChildItem -LiteralPath $Dir -Filter '*.json' | Select-Object -First 1).FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        $script:Health = { param($source) New-FakeSeries @('time', 'count') @(0..59 | ForEach-Object { , @((& $T ($_ * 10)), 1) }) @{ source = $source } }
+        $script:Win = @('^SELECT count\("System_Up_Time"\)', (New-FakeSeries @('time', 'count') @(0..59 | ForEach-Object { , @((& $T ($_ * 10)), 1) })))
+    }
+    It 'fills the measurements from wtf_sensor, per GPU, with coverage from the collector' {
+        $w = 'FROM "wtf_sensor".*"reading" =~ /\^\('
+        $rules = @(
+            , $script:Win
+            , @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health 'hwinfo'))
+            , @(('^SELECT max\("value"\) ' + $w + 'gpu_temperature\)\$/.*GROUP BY "gpuIndex", "gpuKind"'), @((& $One 71 @{ gpuIndex = '0'; gpuKind = 'discrete' }), (& $One 45 @{ gpuIndex = '1'; gpuKind = 'integrated' })))
+            , @(('^SELECT max\("value"\) ' + $w + 'gpu_power\|total_board_power_tbp_power\|gpu_asic_power\)\$/.*GROUP BY'), (& $One 450 @{ gpuIndex = '0'; gpuKind = 'discrete' }))
+            , @(('^SELECT max\("value"\) ' + $w + 'cpu_package_temperature\)'), (& $One 66.4 $null))
+            , @(('^SELECT min\("value"\) ' + $w + 'board_voltage\).*"rail" = ''12v'''), (& $One 11.2 $null))
+            , @(('^SELECT max\("value"\) ' + $w + 'system_virtual_memory_load\)'), (& $One 61 $null))
+            , @(('^SELECT mean\("value"\) ' + $w + 'thermal_throttling_htc'), (& $One 0.5 $null))
+            , @('^SELECT max\("value"\) FROM "wtf_sensor".*"component" =~ /\^\(other\|addon\)\$/ AND "sensor" =~ /\(\?i\)wireview/', (& $One 7.5 $null))
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', (New-FakeSeries @('time', 'mean', 'count') @(, @((& $T 0), 99, 40)) @{ process = 'Game.exe' }))
+            , @('^SELECT last\("power_limit"\)', (New-FakeSeries @('time', 'last', 'last_1') @(, @((& $T 0), 400, 93)) @{ name = 'NVIDIA GeForce RTX 5090' }))
+        )
+        $j = & $Run $rules (New-TestDirectory)
+        $j.metrics.gpu_temp_max_c | Should -Be 71
+        $j.attribution.gpu_temp_max_c | Should -Be 'GPU 0 (discrete)'
+        $j.metrics.gpu_power_max_w | Should -Be 450
+        $j.metrics.gpu_power_limit_w | Should -Be 400 -Because 'one NVIDIA GPU and one discrete GPU: they are the same'
+        $j.metrics.cpu_temp_max_c | Should -Be 66.4
+        $j.metrics.board_12v_min_v | Should -Be 11.2
+        $j.metrics.commit_max_pct | Should -Be 61
+        $j.metrics.cpu_throttle_pct | Should -Be 50
+        $j.metrics.wireview_pin_max_a | Should -Be 7.5
+        $j.metrics.sampled_fps_avg | Should -Be 99
+        $j.attribution.sampled_fps_avg | Should -Be 'Game.exe'
+        @($j.findings | Where-Object title -eq '12 V rail below the ATX limit').Count | Should -Be 1
+        @($j.coverage)[1] | Should -Match '^Sensors \(2\.0\): 100% of 10 s intervals'
+        @($j.coverage).Count | Should -Be 2
+        $j.coveragePct | Should -Be 100
+        @($j.notes).Count | Should -Be 0
+    }
+    It 'says a LibreHardwareMonitor PC has no game FPS' {
+        $j = & $Run @($script:Win, @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health 'lhm'))) (New-TestDirectory)
+        @($j.notes) | Should -Match 'LibreHardwareMonitor, which reports none'
+        $j.metrics.PSObject.Properties['sampled_fps_avg'] | Should -BeNullOrEmpty
+    }
+    It 'names the coverage after the 2.0 collector when a 2.0 PC sent nothing in the window' {
+        $j = & $Run @($script:Win, @('^SELECT last\("written"\) FROM "wtf_collector_health"', (& $One 400 $null))) (New-TestDirectory)
+        @($j.coverage)[1] | Should -Match '^Sensors \(2\.0\): 0% of 10 s intervals'
+    }
+    It 'reads 1.x data as before' {
+        $rules = @(
+            , $script:Win
+            , @('^SELECT count\("temp"\) FROM "hwinfo"', (New-FakeSeries @('time', 'count') @(0..599 | ForEach-Object { , @((& $T $_), 1) })))
+            , @('^SELECT max\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'max') @(, @((& $T 0), 70)) @{ sensorName = 'dGPU [#0]: NVIDIA GeForce RTX 5090: ' }))
+        )
+        $j = & $Run $rules (New-TestDirectory)
+        @($j.coverage)[1] | Should -Match '^HWiNFO: 100% of 1 s intervals'
+        $j.metrics.gpu_temp_max_c | Should -Be 70
+        $j.attribution.gpu_temp_max_c | Should -Be 'dGPU [#0]: NVIDIA GeForce RTX 5090'
+        @($j.notes).Count | Should -Be 0
+    }
+}
+
 Describe 'Incident coverage from InfluxDB time buckets' {
     BeforeAll {
         $script:s = [datetime]::new(2026, 12, 8, 12, 0, 3, [DateTimeKind]::Utc)      # not on a bucket boundary
