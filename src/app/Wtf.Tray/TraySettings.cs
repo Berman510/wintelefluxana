@@ -33,6 +33,9 @@ internal sealed record TraySettings
     /// <summary>Whose tray it is: a SID, or <c>*</c> for every account. Null in a tray.json from before there was a startup entry.</summary>
     public string? StartFor { get; init; }
 
+    /// <summary>Whether benchmarks capture frames. Null in a tray.json from before it said so.</summary>
+    public bool? CapturesFrames { get; init; }
+
     /// <summary>The kinds of readings the last hardware scan found no value for.</summary>
     public IReadOnlyList<string> MissingReadings { get; init; } = [];
 
@@ -68,6 +71,7 @@ internal sealed record TraySettings
             ServiceName = Regex.IsMatch(service, @"^[A-Za-z0-9_.-]{1,80}\z") ? service : new TraySettings().ServiceName,
             IntervalSeconds = int.TryParse(JsonText.Text(j, "intervalSeconds"), NumberStyles.None, CultureInfo.InvariantCulture, out var s) && s is >= 1 and <= 3600 ? s : 10,
             StartFor = JsonText.Get(j, "startFor") is { } who ? JsonText.Text(who) : null,
+            CapturesFrames = JsonText.Get(j, "frameCapture") is { ValueKind: JsonValueKind.True or JsonValueKind.False } f ? f.GetBoolean() : null,
             SensorSource = source is "lhm" or "hwinfo" ? source : "",
             MissingReadings = missing,
         };

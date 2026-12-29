@@ -521,6 +521,19 @@ public sealed class ControllerTests : IDisposable
         Assert.True(ui.Defaults!.CapturesFrames);
     }
 
+    /// <summary>The collector may use the same copy for the games' readings, without frame capture.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Knows_from_the_settings_whether_frames_are_captured(bool captured)
+    {
+        folder.Write(@"presentmon\PresentMon.exe", "");
+        folder.Write(@"tray\tray.json", JsonSerializer.Serialize(new { version = "2.0.0", sensorSource = "lhm", frameCapture = captured }));
+        await tray.StartAsync();
+        await tray.BenchmarkItemAsync();
+        Assert.Equal(captured, ui.Defaults!.CapturesFrames);
+    }
+
     [Fact]
     public async Task Cancels_a_benchmark_and_says_why_one_failed()
     {

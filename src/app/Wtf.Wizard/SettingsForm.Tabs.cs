@@ -100,7 +100,7 @@ internal sealed partial class SettingsForm
         CollectedSensors(t, m);
 
         var panels = Group(t, "Panels and benchmarks");
-        Option(panels, nameof(m.PresentMon));
+        Option(panels, nameof(m.PresentMon), () => Sentence(Wording.Option(nameof(m.PresentMon), m).Description));      // each source has its own
         Option(panels, nameof(m.WireView));
         Option(panels, nameof(m.FrameCapture));
     }

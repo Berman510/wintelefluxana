@@ -213,12 +213,31 @@ public class SetupModelTests
     }
 
     [Fact]
-    public void Lhm_offers_no_game_fps()
+    public void With_lhm_the_collector_gets_the_game_readings_unless_they_are_turned_off()
     {
-        var m = Model(SetupAction.Change, state: Snapshots.Sample(installed: "local", collector: "signed", source: "lhm"));
-        Assert.True(m.PresentMon);
-        Assert.DoesNotContain(Wording.Options(m), o => o.Key == "PresentMon");
+        var pc = Snapshots.Sample(installed: "local", collector: "signed", source: "lhm");
+        var m = Model(SetupAction.Change, state: pc);
+        Assert.Contains("Intel PresentMon", Wording.Options(m).Single(o => o.Key == "PresentMon").Description);
+        Assert.Equal(true, m.Build(false).Parameters["PresentMon"]);
+        m.PresentMon = false;
         Assert.Equal(false, m.Build(false).Parameters["PresentMon"]);
+    }
+
+    /// <summary>What the option means depends on the source, so the answer for one is not one for the other.</summary>
+    [Fact]
+    public void Each_source_has_its_own_answer_about_the_game_readings()
+    {
+        var pc = Snapshots.Sample(installed: "remote", collector: "signed", source: "hwinfo", change: d => { d["settings"]!["presentMon"] = false; });
+        var m = Model(SetupAction.Change, state: pc);
+        Assert.False(m.PresentMon);
+        m.Source = SetupModel.Lhm;
+        Assert.True(m.PresentMon);
+        m.PresentMon = false;
+        m.Source = SetupModel.Hwinfo;
+        m.PresentMon = true;
+        m.Source = SetupModel.Lhm;
+        Assert.False(m.PresentMon);
+        Assert.False(Model(SetupAction.Change, state: Snapshots.Sample(installed: "remote", collector: "signed", source: "lhm", change: d => { d["gameReadings"] = false; })).PresentMon);
     }
 
     // ---- answers that cannot be right

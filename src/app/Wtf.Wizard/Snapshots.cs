@@ -126,7 +126,7 @@ internal static class Snapshots
             ["collector"] = Package("collector", collector),
             ["pawnio"] = new JsonObject { ["installed"] = pawnio, ["winget"] = true },
             ["sourceNote"] = new JsonArray("Sensor source: LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.",
-                "Not available without HWiNFO: game FPS on the dashboards. Often missing: some CPU, GPU and memory temperatures, voltages and power readings."),
+                "Often missing: some CPU, GPU and memory temperatures, voltages and power readings. Game FPS and frame times come from Intel PresentMon, which is installed with it."),
             ["hwinfo"] = new JsonObject
             {
                 ["state"] = hwinfo,
