@@ -22,6 +22,7 @@ public sealed class ControllerTests : IDisposable
 
         folder.Write(@"setup\install.ps1", "x");
         folder.Write(@"setup\rescan-hardware.ps1", "x");
+        folder.Write(@"app\wintelefluxana.exe", "x");
         folder.Write(@"package\msi\Open-Setup.ps1", "x");
         WriteSettings("1.14.0");
         WriteStatus();
@@ -162,6 +163,10 @@ public sealed class ControllerTests : IDisposable
         await tray.FinishUpdateAsync();
         var c = Assert.Single(pc.Started);
         Assert.Equal((false, true, $"-NoProfile -ExecutionPolicy Bypass -File \"{folder[@"package\msi\Open-Setup.ps1"]}\""), (c.AsAdministrator, c.Hidden, c.Arguments));
+        // A package with the app has a setup window.
+        var window = folder.Write(@"package\app\wintelefluxana.exe", "x");
+        await tray.FinishUpdateAsync();
+        Assert.Equal(new LaunchCommand(window, $"setup --setup-dir \"{folder["package"]}\" --start upgrade") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory }, pc.Started[1]);
 
         WriteSettings("1.15.0");
         await Later();
@@ -331,19 +336,46 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task Opens_settings_and_the_hardware_scan_as_administrator()
+    public async Task Opens_the_setup_window_from_the_setup_folder_or_else_the_installed_one()
     {
         await tray.StartAsync();
         await tray.OpenSettingsAsync();
-        Assert.Equal($"-NoProfile -ExecutionPolicy Bypass -NoExit -File \"{folder[@"setup\install.ps1"]}\" -ChangeSettings", pc.Started[0].Arguments);
-        folder.Write(@"setup\scripts\Invoke-TrayAction.ps1", "x");
+        var own = folder.Write(@"setup\app\wintelefluxana.exe", "x");
         await tray.OpenSettingsAsync();
+        LaunchCommand Window(string program) => new(program, $"setup --setup-dir \"{folder["setup"]}\" --start change") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
+        Assert.Equal([Window(folder[@"app\wintelefluxana.exe"]), Window(own)], pc.Started);
+
+        Assert.Empty(ui.Messages);
+        File.Delete(own);
+        File.Delete(folder[@"app\wintelefluxana.exe"]);
+        await tray.OpenSettingsAsync();
+        Assert.Contains("wintelefluxana.exe is missing", Assert.Single(ui.Messages));
+        Assert.Equal(2, pc.Started.Count);
+    }
+
+    [Fact]
+    public async Task Checks_the_installed_app_too_before_it_opens_that_as_administrator()
+    {
+        await tray.StartAsync();
+        pc.Untrusted = folder["app"];
+        await tray.OpenSettingsAsync();
+        Assert.Contains(folder["app"], Assert.Single(ui.Messages));
+        Assert.Empty(pc.Started);
+    }
+
+    [Fact]
+    public async Task Opens_the_hardware_scan_as_administrator()
+    {
+        await tray.StartAsync();
+        await tray.RescanHardwareAsync();
+        Assert.Equal($"-NoProfile -ExecutionPolicy Bypass -NoExit -File \"{folder[@"setup\rescan-hardware.ps1"]}\"", pc.Started[0].Arguments);
+        folder.Write(@"setup\scripts\Invoke-TrayAction.ps1", "x");
         ui.Yes = false;
         await tray.RescanHardwareAsync();
         ui.Yes = true;
         await tray.RescanHardwareAsync();
         var action = $"-NoProfile -ExecutionPolicy Bypass -File \"{folder[@"setup\scripts\Invoke-TrayAction.ps1"]}\" -Script ";
-        Assert.Equal([action + "install.ps1 -ChangeSettings", action + "rescan-hardware.ps1"], pc.Started.Skip(1).Select(c => c.Arguments));
+        Assert.Equal([action + "rescan-hardware.ps1"], pc.Started.Skip(1).Select(c => c.Arguments));
         Assert.All(pc.Started, c => Assert.Equal((LaunchCommand.PowerShell, true, false, folder["setup"]), (c.File, c.AsAdministrator, c.Hidden, c.WorkingFolder)));
     }
 
@@ -559,6 +591,9 @@ internal sealed class Pc : ITrayPlatform
     /// <summary>Slow work that has its result, but takes until the test ends this.</summary>
     public TaskCompletionSource? Hold { get; set; }
     public string? PathProblem { get; set; }
+
+    /// <summary>One folder others can change.</summary>
+    public string? Untrusted { get; set; }
     public IReadOnlyList<CrashEvent> Crashes { get; set; } = [];
     public bool Cancel { get; set; }
     public List<LaunchCommand> Started { get; } = [];
@@ -581,7 +616,7 @@ internal sealed class Pc : ITrayPlatform
         return Fails is null ? Service : throw Fails;
     }
 
-    public string? FindPathProblem(string folder) => PathProblem;
+    public string? FindPathProblem(string folder) => folder == Untrusted ? $"{folder} can be changed by someone" : PathProblem;
 
     public IReadOnlyList<CrashEvent> ReadCrashes() => Crashes;
 

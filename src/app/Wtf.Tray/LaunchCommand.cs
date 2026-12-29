@@ -1,8 +1,8 @@
 namespace Wtf.Tray;
 
-/// <summary>A program the tray starts. The tray itself is never elevated: what needs administrator rights is one of the
-/// installed PowerShell scripts, started with Windows' own powershell.exe through the UAC prompt. No secret is ever part of
-/// it.</summary>
+/// <summary>A program the tray starts. The tray itself is never elevated: what needs administrator rights is this program's
+/// setup window, or one of the installed PowerShell scripts with Windows' own powershell.exe, through the UAC prompt. No
+/// secret is ever part of it.</summary>
 internal sealed record LaunchCommand(string File, string Arguments)
 {
     /// <summary>Through the UAC prompt.</summary>
@@ -46,7 +46,17 @@ internal sealed record LaunchCommand(string File, string Arguments)
         { AsAdministrator = true, WorkingFolder = setupFolder };
     }
 
-    /// <summary>The package's own setup. Not elevated: the script checks the package again and asks for administrator rights
+    /// <summary>The setup window for a setup folder, at one of its actions (<c>change</c>, <c>upgrade</c>). Its working folder is
+    /// Windows' own: an install may have to rename the setup folder.</summary>
+    /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
+    public static LaunchCommand SetupWindow(string program, string setupFolder, string start) =>
+        new(program, $"setup --setup-dir {Quote(Path.TrimEndingDirectorySeparator(setupFolder))} --start {start}")
+        { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory };
+
+    /// <summary>The app's program in a setup or install folder.</summary>
+    public static string AppProgram(string folder) => Path.Combine(folder, @"app\wintelefluxana.exe");
+
+    /// <summary>The setup of a package without the app. Not elevated: the script checks the package again and asks for administrator rights
     /// itself, as the Start menu entry does.</summary>
     public static LaunchCommand PackageSetup(PendingSetup pending) => new(PowerShell, $"-NoProfile -ExecutionPolicy Bypass -File {Quote(pending.OpenSetup)}") { Hidden = true };
 

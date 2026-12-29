@@ -495,18 +495,41 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             return;
         }
 
-        if (await FindProblemAsync(pending.Folder, pending.OpenSetup) is { } why)
+        // The package's own setup window when it has the app; the script else.
+        var program = LaunchCommand.AppProgram(pending.Folder);
+        var window = File.Exists(program);
+        if (await FindProblemAsync(pending.Folder, window ? program : pending.OpenSetup) is { } why)
         {
             ui.Message($"Setup was not started: {why}.\n\nRepair or reinstall the wintelefluxana package.", Severity.Warning);
             return;
         }
 
-        (await StartAsync(LaunchCommand.PackageSetup(pending)))?.Dispose();
+        (await StartAsync(window ? LaunchCommand.SetupWindow(program, pending.Folder, "upgrade") : LaunchCommand.PackageSetup(pending)))?.Dispose();
     });
 
     // ---------------------------------------------------------------- the installer, as administrator
 
-    public Task OpenSettingsAsync() => StartSetupAsync("install.ps1", "-ChangeSettings");
+    /// <summary>The setup window, at "change the settings". From the setup folder when that has the app: an install can then
+    /// replace the installed app, which it could not while a window ran from there.</summary>
+    public Task OpenSettingsAsync() => OnceAsync("setup", async () =>
+    {
+        var folder = Model.Settings?.SetupFolder;
+        var program = folder is null ? "" : LaunchCommand.AppProgram(folder);
+        var why = folder is null ? "no installer folder is recorded" : await FindProblemAsync(folder, Path.Combine(folder, "install.ps1"));
+        if (why is null && !File.Exists(program))
+        {
+            program = LaunchCommand.AppProgram(paths.Root);
+            why = await FindProblemAsync(Path.GetDirectoryName(program)!, program);
+        }
+
+        if (why is not null)
+        {
+            CannotStartSetup(why);
+            return;
+        }
+
+        (await StartAsync(LaunchCommand.SetupWindow(program, folder!, "change")))?.Dispose();
+    });
 
     public Task RescanHardwareAsync() => ui.Ask("Scans this PC's hardware again (after adding or changing a GPU, a WireView, a fan controller...) "
         + "and rebuilds its dashboards with the panels for every device found, as administrator. Collection is not interrupted.\n\n"
@@ -519,13 +542,16 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         var why = folder is null ? "no installer folder is recorded" : await FindProblemAsync(folder, Path.Combine(folder, script));
         if (why is not null)
         {
-            ui.Message($"The installer cannot be started from here: {why}.\n\nTo change settings, open PowerShell as administrator and run install.ps1 again "
-                + @"(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.", Severity.Warning);
+            CannotStartSetup(why);
             return;
         }
 
         (await StartAsync(LaunchCommand.Setup(folder!, script, arguments)))?.Dispose();
     });
+
+    void CannotStartSetup(string why) =>
+        ui.Message($"The installer cannot be started from here: {why}.\n\nTo change settings, open PowerShell as administrator and run install.ps1 again "
+            + @"(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.", Severity.Warning);
 
     /// <summary>Only a script that only administrators can change is started as administrator.</summary>
     Task<string?> FindProblemAsync(string folder, string script) => platform.Slow(() =>
