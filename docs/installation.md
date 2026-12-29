@@ -614,11 +614,44 @@ the credentials, `4` install failed and was rolled back, `5` install failed and 
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `7` the installed version is newer than this one (nothing changed), `1` anything else.
 
+## 2.0 pre-release: the setup wizard
+
+`wintelefluxana.exe setup` asks [the same questions](#the-questions) in a window instead of the console, with the
+same suggested answers. `install.ps1` still does the work, so the result is the same install, with the same checks and
+the same rollback. The flags and the console questions stay.
+
+- **Administrator rights:** Windows asks for them after the first page, before you type a password. Only generating the
+  files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
+- **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
+  **Next**. A wrong answer is said on the page it belongs to.
+- **Sensor source:** asked when the setup folder has the 2.0 collector. HWiNFO is preselected; LibreHardwareMonitor says
+  what can be missing. With it, setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair
+  does not ask again; **Change the settings of this install** does.
+- **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
+  or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
+  behind the wizard: answer them there.
+- **Moving from InfluxDB on this PC to a server:** an option keeps the InfluxDB and Grafana here (`-KeepLocalStack`).
+  They are removed unless you untick it; their data is kept either way.
+- **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps
+  and makes the files to look at. It is not there for generating files, which writes them either way, nor while HWiNFO
+  still has to be installed or started: setup plans from its readings.
+- **While it works** you see the current step and the log. Closing the window asks first. If you stop an install, its
+  programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
+- **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
+  tokens are blanked out.
+
+Passwords and tokens you type go to the installer through a private channel (its standard input). They are not in a
+command line, an environment variable, a file or the log.
+
+It works with the keyboard alone (Tab, arrow keys, Space, Enter for **Next**, Esc for **Cancel**), names its fields for
+screen readers, and follows Windows' display scaling and contrast themes.
+
 ## 2.0 pre-release: the collector
 
 `2.0-beta` can run the project's own [collector](data-model.md#the-collector) instead of the 1.x
-HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only, and the wizard does not
-offer it yet.
+HWiNFO plugin. It is pre-release: it ships from the `2.0-beta` branch only. The
+[2.0 setup wizard](#20-pre-release-the-setup-wizard) offers it when the setup folder has the collector
+package in `collector\`.
 
 The collector arrives as a package: a self-contained Windows x64 build with a manifest listing
 every file and its SHA-256. Take the `wtf-collector-*.zip` of a `2.0-beta` CI run (the **App build
@@ -716,7 +749,7 @@ through the PawnIO driver. Without it the install works, with fewer readings, an
 which key readings have no value and whether the driver is there. The installer offers to
 install PawnIO when it is missing: it asks first, or `-InstallPawnIO` agrees in advance, and PawnIO's own
 setup opens through WinGet. It is separate software by namazso and optional: after a no, or a failed
-driver install, the install goes on, and a no is not asked about again. If you install PawnIO yourself,
+driver install, the install goes on, and a no (`-InstallPawnIO:$false` says it in advance) is not asked about again. If you install PawnIO yourself,
 run `.\rescan-hardware.ps1` for the new panels.
 
 **From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was

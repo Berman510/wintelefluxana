@@ -27,7 +27,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/THIRD-PARTY-NOTICES.txt`, `src/licenses/` | Third-party software in a release or downloaded by the installer, with its licenses: [the one copy](#the-20-packages) |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
-| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx`. The source never ships; the [compiled packages](#the-20-packages) can |
+| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx` ([how the parts fit](app-design.md), [the setup wizard](#the-setup-wizard-20)). The source never ships; the [compiled packages](#the-20-packages) can |
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
@@ -35,6 +35,19 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
+
+### The setup wizard (2.0)
+
+`src/app/Wtf.Wizard` asks, `src/scripts/Invoke-Setup.ps1` works ([contract](app-design.md#setup)). The questions, their
+defaults and what they send are in `SetupModel.cs`, without a window, so tests cover them. Labels are in `Wording.cs`
+and are the same as in `Install-Wizard.ps1`: change both. A new `install.ps1` parameter the wizard sends must also be in
+the list of `Invoke-Setup.ps1`.
+
+| Command | What |
+|---|---|
+| `wintelefluxana.exe setup --setup-dir <folder>` | Uses that folder's `install.ps1` (in a checkout: the full path of `src`). **It really installs.** |
+| `wintelefluxana.exe setup --start <choice>` | Starts at `change`, `upgrade`, `repair`, `manage`, `local`, `remote` or `generate`; setup uses it when it restarts itself with administrator rights |
+| `wintelefluxana.exe setup --snapshot <folder>` | Draws every page with made-up answers to PNG files, also in a small window and at another display scaling. Reads and changes nothing on the PC. Look at them after changing a page |
 
 ## Tests
 

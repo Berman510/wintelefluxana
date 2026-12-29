@@ -484,7 +484,7 @@ try {
     # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
     $pawnOffer = $null
     if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
-        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined)
+        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined) -or ($PSBoundParameters.ContainsKey('InstallPawnIO') -and -not $InstallPawnIO)      # -InstallPawnIO:$false is a no, too
         $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
         if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
         if ($pawnOffer.Message) { Info $pawnOffer.Message }
@@ -632,9 +632,10 @@ try {
         try { $ver = Get-InfluxVersion -Url $InfluxUrl }
         catch {
             if ($GenerateOnly) { Fail 2 "Could not reach $InfluxUrl to detect its version ($($_.Exception.Message)). Pass -InfluxVersion 1, 2 or 3 to generate offline." }
-            Fail 3 $_.Exception.Message
+            if (-not ($Plan -and $Local)) { Fail 3 $_.Exception.Message }
+            Info 'Not there yet: a real run installs it first'
         }
-        Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })"
+        if ($ver) { Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })" }
     } else { Info "Offline: using InfluxDB $InfluxVersion.x as given" }
     $major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
     if (-not $major) { Fail 2 "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
