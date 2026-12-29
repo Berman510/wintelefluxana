@@ -40,7 +40,8 @@ param(
     [string]$HostName,       # 2.0 profiles: this PC's own case display, the host fixed to this Telegraf host tag
     [switch]$NoPrune,
     [switch]$PresentMon,     # keep the FPS tile even if no profile has PresentMon data
-    [string]$Datasource = 'PC Metrics'
+    [string]$Datasource = 'PC Metrics',
+    [string]$ChoicesPath     # 2.0 profiles: sensor-choices.json (docs/sensor-choices.md). What is not collected has no tile, or the next best reading; what is hidden from the main dashboard stays
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1') -Force
@@ -80,13 +81,16 @@ function Tile([int]$id, [string]$title, [string]$desc, $query, [string]$unit, [s
 # What each tile shows: one series.
 if ($sensorProfiles) {
     Import-Module (Join-Path $PSScriptRoot 'SensorQuery.psm1') -Force       # queries on wtf_sensor; after DashboardKit
-    Initialize-SensorQuery -SensorProfile $Profiles -TimeFilter $TF
+    Import-Module (Join-Path $PSScriptRoot 'SensorChoices.psm1')           # without -Force, which would take it from an installer that uses it
+    $off = @(if ($ChoicesPath) { (Read-SensorChoice -Path $ChoicesPath).NotCollected })
+    Initialize-SensorQuery -SensorProfile $Profiles -TimeFilter $TF -Hide $off
     function LiveSensor([string]$component, [string]$unit, [string[]]$reading) {
         $sets = @(Get-FirstSensorSet $component $unit $reading)
         if (-not $sets.Count) { return Q '' '' $false }
-        foreach ($s in $sets) { Q "SELECT max(""value"") FROM ""wtf_sensor"" WHERE $(Get-SensorWhere $s) GROUP BY time(`$__interval) fill(null)" }
+        foreach ($s in $sets) { SetQ $s 'SELECT max("value") FROM "wtf_sensor" WHERE {where} GROUP BY time($__interval) fill(null)' }
     }
     $hasFps = $PresentMon -or [bool]@($Profiles | ForEach-Object { $_.ProcessReadings } | Where-Object { $_.reading -ceq 'framerate_presented_avg' -and $_.unit -ceq 'fps' }).Count
+    if ($off -ccontains 'presentmon|framerate_presented_avg|fps') { $hasFps = $false }
     $live = @{
         CpuTemp  = LiveSensor 'cpu' 'celsius' 'cpu_package_temperature', 'core_max_temperature'
         GpuTemp  = LiveSensor 'gpu' 'celsius' 'gpu_temperature'

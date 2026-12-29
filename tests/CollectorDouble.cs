@@ -9,6 +9,7 @@
 //   nofile   the scan says it succeeded and wrote nothing
 //   old      a collector without the profile command (exit 2)
 //   silent   the scan works; the service's health lines say that nothing was written
+//   nochoices  the scan works; run is of a collector from before --choices: its usage text and exit 2
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -31,6 +32,11 @@ static class CollectorDouble
         string command = args.Length > 0 ? args[0] : "";
         if (command == "sleep") { Thread.Sleep(600000); return 0; }
         if (command == "profile") return Scan(home, behaviour, source, Option(args, "--out"));
+        if (command == "run" && behaviour == "nochoices" && Array.IndexOf(args, "--choices") >= 0)
+        {
+            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>]");
+            return 2;
+        }
         if (command != "run") { Console.Error.WriteLine("usage: a test double"); return 2; }
 
         Stream output = Console.OpenStandardOutput();

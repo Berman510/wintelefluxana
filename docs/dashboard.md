@@ -70,6 +70,19 @@ The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 509
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
 
+### Choosing what it shows (2.0)
+
+With the 2.0 collector, panels and single sensors can be left out, in the settings window or with `install.ps1`
+([sensor choices](sensor-choices.md)):
+
+- **A hidden panel** is gone, and so is a row without panels; the others in its line get wider. Its sensors stay in the
+  other panels they are in. A sensor that was only in that panel does not move to **All other sensors**.
+- **A hidden sensor**, or one that is not collected, is in no panel, legend or list. The other lines of its panels stay as
+  they are, with the same names. A panel goes when nothing is left in it, or only a limit line from the GPU driver.
+- Where a panel shows the best of several readings (CPU power in **Peak power**), it takes the next one for a hidden one.
+- **Hidden is not off:** a hidden sensor is still collected, and has its history when it is shown again.
+- The case display ignores what is hidden here, and has no tile for what is not collected.
+
 ## Case display
 
 A second, small dashboard for a screen inside the PC case, a bar monitor, a wall tablet or a kiosk:
@@ -187,9 +200,9 @@ No samples are missing: the HWiNFO bars have no gap, and coverage stays near 100
 |---|---|---|
 | **Pipeline status (last 3 min)** | OK for HWiNFO sensors, Telegraf collector and Windows counters | **NO RECENT DATA** for one source: Telegraf fresh + HWiNFO stale = HWiNFO closed or its shared memory expired; everything stale = Telegraf, the PC or the network is down. |
 | **Last seen** | a few seconds ago | How long ago each source last reported (up to 30 days back). Windows events are naturally sparse. |
-| **Telemetry coverage (range)** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
+| **Telemetry coverage** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
 | **Dropped / failed writes** | 0 | Metrics lost because the buffer overflowed, failed writes, failed collections. "not collected" = this PC's collector predates self-monitoring: run `install.ps1 -Upgrade`. |
-| **Windows uptime** | | A reset you did not cause = an unexpected reboot. |
+| **PC uptime** | | A reset you did not cause = an unexpected reboot. |
 | **Collector throughput** | gathered ≈ written | Written dropping to 0 while gathered continues = InfluxDB or network problem; data is buffered until the buffer is full. |
 | **Output buffer fill** | near 0% | Rises during an outage. At 100% the oldest metrics are dropped. |
 | **HWiNFO samples per interval** | steady bars | Zero = a gap in HWiNFO data. |
@@ -328,6 +341,6 @@ scripts replaces drive serial numbers and computer names, for sharing.
 | `win_eventlog` | Event Log subscription | `Source`, `EventID`, `Level`, `LevelText`, `Channel`, `host` | `Message`, `Data_*` |
 | `nvidia_smi` | nvidia-smi (NVIDIA only) | `name`, `index`, `uuid`, `pstate`, ... | clocks, power and `power_limit`, temps and `temperature_slow_threshold`, `memory_total`, PCIe link, `driver_version`, ... |
 | `wtf_annotation` | `Add-Annotation.ps1`, `Watch-ConfigChanges.ps1` | `host`, `kind`, `category` | `title`, `text` |
-| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `status` | `text`, session values |
+| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `session`, `status` | `text`, [session values](data-model.md#a-benchmarks-result) |
 | `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | | |
 | `win_services` | service state | `service_name` | `state`, `startup_mode` |

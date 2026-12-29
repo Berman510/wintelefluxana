@@ -12,6 +12,9 @@ internal static class TraySnapshot
 
     static readonly TrayModel Healthy = new() { Settings = Installed, Health = Health("hwinfo", "ok") };
 
+    static readonly BenchmarkChoice Recorded = new("20261210-090000-time-spy", "Time Spy", "SomeTest",
+        [new("SomeTest", 18432, 162.4, 113.5), new("SomeLauncher", 2790, 93, 30), new("Tom's Overlay & Clock", 1210, 121, 10)]);
+
     /// <summary>The menu's states, by file name.</summary>
     internal static IReadOnlyDictionary<string, TrayModel> Menus { get; } = new Dictionary<string, TrayModel>
     {
@@ -29,6 +32,7 @@ internal static class TraySnapshot
         ["menu-benchmark-running"] = Healthy with { Benchmark = new BenchmarkState(new RunningBenchmark("1", "Built-in benchmark, RT & DLSS", Now.AddSeconds(-83)), false, null) },
         ["menu-benchmark-cut-short"] = Healthy with { Benchmark = new BenchmarkState(new RunningBenchmark("1", "Built-in benchmark", Now.AddDays(-1)), true, null) },
         ["menu-benchmark-countdown"] = Healthy with { BenchmarkAction = new BenchmarkAction(true, Now.AddSeconds(-3), 10) },
+        ["menu-benchmark-other-game"] = Healthy with { Benchmark = new BenchmarkState(null, false, "completed: Time Spy") { Choice = Recorded } },
         ["menu-update"] = Healthy with { NewVersion = "2.1.0" },
         ["menu-finish-update"] = Healthy with { Pending = new PendingSetup("2.1.0", @"C:\example", @"C:\example\msi\Open-Setup.ps1") },
         ["menu-remote-without-link"] = Healthy with { Settings = Installed with { DashboardUrl = null, CaseDisplayUrl = null, Remote = true }, Exporting = true },
@@ -64,7 +68,10 @@ internal static class TraySnapshot
         Write("menu-export", Picture(export.DropDown));
         Write("menu-export-crash", Picture(export.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.DropDownItems.Count > 0).DropDown));
 
-        Write("dialog-benchmark", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "SomeGame", 60, 10), ["SomeGame"])));
+        Write("dialog-benchmark", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "", 60, 10), ["SomeGame"])));
+        Write("dialog-benchmark-last-game", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "SomeGame", 60, 10), ["SomeGame"])));
+        Write("dialog-benchmark-game", Picture(() => new ChooseGameDialog(Recorded)));
+        Write("dialog-benchmark-game-other", Picture(() => new ChooseGameDialog(Recorded), d => Check(d, "SomeLauncher")));
         Write("dialog-export", Picture(() => new ExportDialog(new ExportQuestion("Export the last 30 minutes", ExportRequest.Last30Minutes, "30 minutes ago", "now"))));
         Write("dialog-export-not-a-time", Picture(() => new ExportDialog(new ExportQuestion("Export diagnostics", ExportRequest.Custom, "sometime last week", "now"))));
     }
@@ -126,14 +133,28 @@ internal static class TraySnapshot
         return picture;
     }
 
+    static void Check(Control parent, string text)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is RadioButton button && button.Text == text)
+            {
+                button.Checked = true;
+            }
+
+            Check(c, text);
+        }
+    }
+
     /// <summary>A dialog, laid out by Windows far outside the screen.</summary>
-    static Bitmap Picture(Func<Form> create)
+    static Bitmap Picture(Func<Form> create, Action<Form>? change = null)
     {
         using var dialog = create();
         dialog.ShowInTaskbar = false;
         dialog.StartPosition = FormStartPosition.Manual;
         dialog.Location = new Point(-32000, -32000);
         dialog.Show();
+        change?.Invoke(dialog);
         Application.DoEvents();
         var picture = new Bitmap(dialog.Width, dialog.Height);
         dialog.DrawToBitmap(picture, new Rectangle(Point.Empty, dialog.Size));

@@ -76,6 +76,52 @@ internal sealed record BenchmarkRequest
     static bool IsProcessName(string name) => Regex.IsMatch(name, @"^[A-Za-z0-9 _.()+\-]{1,64}\z");
 }
 
+/// <summary>A program a benchmark recorded: how many frames it drew, for how long, and its average.</summary>
+internal sealed record RecordedProgram(string App, long Frames, double Seconds, double Fps);
+
+/// <summary>The programs a finished benchmark recorded, when there is more than one, and which of them was measured. The
+/// session file it comes from is this user's own: nothing in it is trusted. The elevated script takes only a session and a name,
+/// checks both again (Test-TrayBenchmarkChoice in Tray.psm1) and looks for the name in the capture itself.</summary>
+/// <param name="Benchmark">The name of the benchmark.</param>
+/// <param name="Used">The measured program.</param>
+internal sealed record BenchmarkChoice(string Session, string Benchmark, string Used, IReadOnlyList<RecordedProgram> Programs)
+{
+    const int MaxPrograms = 8;
+
+    /// <summary>Null when there is nothing to choose.</summary>
+    public static BenchmarkChoice? Read(JsonElement session)
+    {
+        var id = JsonText.Text(session, "id");
+        if (!Regex.IsMatch(id, @"^[0-9]{8}-[0-9]{6}-[a-z0-9]+(-[a-z0-9]+)*\z") || id.Length > 56
+            || JsonText.Get(session, "candidates") is not { ValueKind: JsonValueKind.Array } candidates || JsonText.Get(session, "results") is not { ValueKind: JsonValueKind.Object } results)
+        {
+            return null;
+        }
+
+        var programs = new List<RecordedProgram>();
+        foreach (var c in candidates.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object).Take(MaxPrograms))
+        {
+            var (app, frames, seconds, fps) = (JsonText.Text(c, "app"), JsonText.Number(c, "frames"), JsonText.Number(c, "seconds"), JsonText.Number(c, "fps"));
+            if (IsProgram(app) && frames is >= 0 and < 1e12 && seconds is >= 0 && fps is >= 0 && !programs.Exists(p => Same(p.App, app)))
+            {
+                programs.Add(new RecordedProgram(app, (long)frames, seconds.Value, fps.Value));
+            }
+        }
+
+        var used = programs.Find(p => Same(p.App, JsonText.Text(results, "app")));
+        return used is null || programs.Count < 2 ? null : new BenchmarkChoice(id, JsonText.Text(session, "name"), used.App, programs);
+    }
+
+    /// <summary>The request to measure another of the programs.</summary>
+    public string Encode(string app) => Programs.Any(p => p.App == app)
+        ? EncodedRequest.Encode(new Dictionary<string, object> { ["session"] = Session, ["app"] = app }, 4096)
+        : throw new InvalidRequestException($"'{app}' is not one of the recorded programs.");
+
+    static bool IsProgram(string name) => Regex.IsMatch(name, @"^[^\p{Cc}\p{Cf}""\\/:*?<>|]{1,128}\z") && name.Trim().Length > 0;
+
+    static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>A benchmark session that is running according to its file.</summary>
 internal sealed record RunningBenchmark(string Id, string Name, DateTimeOffset Start);
 
@@ -88,6 +134,9 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
 {
     public static readonly BenchmarkState None = new(null, false, null);
 
+    /// <summary>The programs the newest finished session recorded; null when there is nothing to choose.</summary>
+    public BenchmarkChoice? Choice { get; init; }
+
     /// <summary>A session that is running now, not one a restart cut short.</summary>
     public bool Active => Running is not null && !Interrupted;
 
@@ -96,6 +145,7 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
     {
         RunningBenchmark? running = null;
         string? last = null;
+        BenchmarkChoice? choice = null;
         var folders = roots.SelectMany(Folders).OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(maxSessions);
         foreach (var folder in folders)
         {
@@ -119,9 +169,9 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
                 {
                     running ??= new RunningBenchmark(id, JsonText.Text(s, "name"), start);
                 }
-                else
+                else if (last is null)
                 {
-                    last ??= Summary(s);
+                    (last, choice) = (Summary(s), BenchmarkChoice.Read(s));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -135,7 +185,7 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
             }
         }
 
-        return new BenchmarkState(running, running is not null && bootTime > running.Start, last);
+        return new BenchmarkState(running, running is not null && bootTime > running.Start, last) { Choice = choice };
     }
 
     static string[] Folders(string root)
@@ -150,7 +200,7 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
         }
     }
 
-    /// <summary>"completed: Name - 142 fps average (sampled), GPU 68 C max".</summary>
+    /// <summary>"completed: Name - 142 fps average (exact, SomeGame), GPU 68 C max".</summary>
     static string Summary(JsonElement session)
     {
         var results = JsonText.Get(session, "results") ?? default;
@@ -163,9 +213,10 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
             (average, low, kind) = (Value("sampled_fps_avg"), Value("sampled_fps_1pct_low"), "sampled");
         }
 
+        var app = results.ValueKind == JsonValueKind.Object ? JsonText.Text(results, "app") : "";
         if (average is { } a)
         {
-            parts.Add($"{Whole(a)} fps average{(low is { } l ? $", 1% low {Whole(l)}" : "")} ({kind})");
+            parts.Add($"{Whole(a)} fps average{(low is { } l ? $", 1% low {Whole(l)}" : "")} ({kind}{(app.Length > 0 ? $", {app}" : "")})");
         }
 
         if (Value("gpu_temp_max_c") is { } gpu)
@@ -185,6 +236,9 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
 /// <summary>What the elevated Invoke-TrayBenchmark.ps1 recorded about the last action.</summary>
 internal sealed record BenchmarkOutcome(bool Ok, string Message, DateTimeOffset At)
 {
+    /// <summary>The id of the session it is about, or "".</summary>
+    public string Session { get; init; } = "";
+
     /// <summary>The newest outcome since the action started, from the profile or the account's store.</summary>
     public static BenchmarkOutcome? Read(IEnumerable<string> files, DateTimeOffset since)
     {
@@ -196,7 +250,10 @@ internal sealed record BenchmarkOutcome(bool Ok, string Message, DateTimeOffset 
                 using var json = JsonDocument.Parse(JsonText.ReadShared(file, 64 * 1024));
                 if (JsonText.Time(json.RootElement, "at") is { } at && at >= since.AddSeconds(-5) && (newest is null || at > newest.At))
                 {
-                    newest = new BenchmarkOutcome(JsonText.IsTrue(json.RootElement, "ok"), JsonText.Text(json.RootElement, "message"), at);
+                    newest = new BenchmarkOutcome(JsonText.IsTrue(json.RootElement, "ok"), JsonText.Text(json.RootElement, "message"), at)
+                    {
+                        Session = JsonText.Text(json.RootElement, "session"),
+                    };
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

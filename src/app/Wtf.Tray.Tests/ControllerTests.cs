@@ -414,6 +414,113 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal("Run", ui.Defaults!.Name == "Benchmark" ? new TrayMemory(paths.StateFile).Benchmark.Name : "");
     }
 
+    const string TimeSpy = "20261210-080000-time-spy";
+
+    /// <summary>A finished benchmark that recorded a launcher and the test it started.</summary>
+    void Recorded(string used, string status = "completed") => folder.Write($@"user\benchmarks\{TimeSpy}\session.json", JsonSerializer.Serialize(new
+    {
+        id = TimeSpy, name = "Time Spy", status, start = pc.Now.UtcDateTime.ToString("o"), results = new { app = used, fps_avg = 90 },
+        candidates = new[] { new { app = "3DMarkTimeSpy", frames = 9000, seconds = 100, fps = 90 }, new { app = "3DMark", frames = 2790, seconds = 93, fps = 30 } },
+    }));
+
+    void Done(string message = "completed: Time Spy") =>
+        folder.Write(@"user\tray-benchmark.json", JsonSerializer.Serialize(new { ok = true, message, session = TimeSpy, at = pc.Now.UtcDateTime.ToString("o") }));
+
+    [Fact]
+    public async Task Asks_which_program_was_the_game_and_needs_nothing_more_to_keep_the_likely_one()
+    {
+        await tray.StartAsync();
+        ui.Benchmark = BenchmarkRequest.Create("Time Spy", "", "3DMark", 60, 0);
+        await tray.BenchmarkItemAsync();      // with a length: it stops by itself
+        Assert.False(ui.Defaults!.CapturesFrames);
+        Recorded("3DMarkTimeSpy");
+        Done();
+        ui.Game = "3DMarkTimeSpy";
+        pc.Programs[0].Exit(0);
+        await tray.CheckActionsAsync();
+        Assert.Equal((TimeSpy, "3DMarkTimeSpy", 2), (Assert.Single(ui.Games).Session, ui.Games[0].Used, ui.Games[0].Programs.Count));
+        Assert.Single(pc.Started);
+        Assert.Empty(ui.Balloons);
+        Assert.Equal("", new TrayMemory(paths.StateFile).Benchmark.Game);
+        Assert.Equal(new TrayItem("Change the game of the last benchmark..."), ui.View.ChangeGame);
+        await Later();
+        Assert.Single(ui.Games);
+    }
+
+    [Fact]
+    public async Task Has_another_recorded_program_measured_and_shows_its_result()
+    {
+        await tray.StartAsync();
+        Assert.False(ui.View.ChangeGame.Visible);
+        await tray.ChangeGameAsync();
+        Assert.Empty(ui.Games);
+        Recorded("3DMarkTimeSpy");
+        ui.Game = "3DMark";
+        await tray.ChangeGameAsync();
+        Assert.EndsWith($"-Action Choose -Request {ui.Games[0].Encode("3DMark")} -User {pc.Sid}", Assert.Single(pc.Started).Arguments);
+        Assert.True(pc.Started[0].AsAdministrator);
+        Assert.Equal((new TrayItem("Measuring the other game...", Enabled: false), false), (ui.View.Benchmark, ui.View.ChangeGame.Visible));
+        Recorded("3DMark");
+        Done("completed: Time Spy - 30 fps average (exact, 3DMark)");
+        pc.Programs[0].Exit(0);
+        await tray.CheckActionsAsync();
+        Assert.Equal(["completed: Time Spy - 30 fps average (exact, 3DMark)"], ui.Balloons);
+        Assert.Single(ui.Games);      // answered: not asked again
+
+        await tray.ChangeGameAsync();      // the measured one is chosen again
+        Assert.Single(pc.Started);
+        ui.Game = "3DMarkTimeSpy";
+        pc.Now = pc.Now.AddMinutes(1);      // the outcome of the first one is old by now
+        await tray.ChangeGameAsync();
+        pc.Programs[1].Exit(1);
+        await tray.CheckActionsAsync();
+        Assert.StartsWith("The other game was not measured, and the result is as it was (exit code 1).", Assert.Single(ui.Messages));
+    }
+
+    [Fact]
+    public async Task Asks_which_program_was_the_game_when_nothing_fills_the_screen_any_more()
+    {
+        Session("running", pc.Now);
+        await tray.StartAsync();
+        await tray.BenchmarkItemAsync();
+        File.Delete(folder[@"user\benchmarks\1\session.json"]);
+        Recorded("3DMarkTimeSpy");
+        Done();
+        pc.IsQuiet = true;
+        pc.Programs[0].Exit(0);
+        await tray.CheckActionsAsync();
+        await Later();
+        Assert.Empty(ui.Games);
+        pc.IsQuiet = false;
+        await Later();
+        await Later();
+        Assert.Single(ui.Games);
+    }
+
+    [Fact]
+    public async Task Asks_nothing_about_a_benchmark_that_was_cancelled_or_recorded_one_program()
+    {
+        Session("running", pc.Now);
+        await tray.StartAsync();
+        await tray.CancelBenchmarkAsync();
+        File.Delete(folder[@"user\benchmarks\1\session.json"]);
+        Recorded("3DMarkTimeSpy", "aborted");
+        Done("aborted: Time Spy");
+        pc.Programs[0].Exit(0);
+        await tray.CheckActionsAsync();
+        Assert.Empty(ui.Games);
+        Assert.Equal(["aborted: Time Spy"], ui.Balloons);
+    }
+
+    [Fact]
+    public async Task Knows_from_the_installed_copy_whether_frames_are_captured()
+    {
+        folder.Write(@"presentmon\PresentMon.exe", "");
+        await tray.StartAsync();
+        await tray.BenchmarkItemAsync();
+        Assert.True(ui.Defaults!.CapturesFrames);
+    }
+
     [Fact]
     public async Task Cancels_a_benchmark_and_says_why_one_failed()
     {
@@ -553,6 +660,17 @@ public sealed class ControllerTests : IDisposable
             return Benchmark;
         }
 
+        /// <summary>The answer, and every question.</summary>
+        public string? Game { get; set; }
+
+        public List<BenchmarkChoice> Games { get; } = [];
+
+        public string? AskGame(BenchmarkChoice choice)
+        {
+            Games.Add(choice);
+            return Game;
+        }
+
         public ExportRequest? AskExport(ExportQuestion question)
         {
             Question = question;
@@ -596,6 +714,9 @@ internal sealed class Pc : ITrayPlatform
     public string? Untrusted { get; set; }
     public IReadOnlyList<CrashEvent> Crashes { get; set; } = [];
     public bool Cancel { get; set; }
+
+    /// <summary>Why Windows does not start a program.</summary>
+    public Func<LaunchCommand, Exception?>? StartFails { get; set; }
     public List<LaunchCommand> Started { get; } = [];
     public List<Program> Programs { get; } = [];
     public List<string> Links { get; } = [];
@@ -625,6 +746,11 @@ internal sealed class Pc : ITrayPlatform
         if (Cancel)
         {
             return null;
+        }
+
+        if (StartFails?.Invoke(command) is { } failure)
+        {
+            throw failure;
         }
 
         Started.Add(command);

@@ -113,6 +113,14 @@ profile is not written. The dashboard generator reads it to decide which panels 
 gets; before the collector has run, the
 [2.0 hardware profile](#the-20-hardware-profile) is built from the scan below.
 
+With `--choices <file>` the collector does not write the readings whose id is in that file's
+`notCollected` ([which sensors are collected](sensor-choices.md), also the file's format and the ids).
+It reads the file once, when it starts. Its profile still lists those readings, so they can be turned
+on again; `readings` in the health line counts them, `written` does not. A file that is not there
+means nothing is off; one that cannot be read or is not valid is said in the log and every reading is
+collected. `New-TelegrafConfig.ps1` always passes `<DataDir>\sensor-choices.json`. The scan below
+takes no choices: it lists what there is to choose from.
+
 Checked 2026-12-15 on the reference machine, elevated: with LHM under the pinned Telegraf
 (1.40.4), 452 readings per gather, no errors, every line parsed; with HWiNFO, its 459 readings, the
 seven listed twice under one name told apart.
@@ -237,6 +245,8 @@ machine's with LHM.
 .\scripts\New-CaseDisplayDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <case-display.json>
 ```
 
+Both take `-ChoicesPath`, the sensors and panels to leave out ([sensor choices](sensor-choices.md#dashboard)).
+
 Its default uid is `wintelefluxana-gaming2`, and `wintelefluxana-pc2-<host>` with `-HostName`, so it
 never replaces a 1.x dashboard. Its queries (`src/scripts/SensorQuery.psm1`) follow these rules:
 
@@ -330,6 +340,26 @@ All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read `wtf_sens
 PC is the 2.0 one, made from its 2.0 profile. A transition dashboard reads the PC's 1.x names, so it
 is a bridge: once a PC has no 1.x data left in the range anyone looks at, it should get a 2.0
 dashboard without the 1.x subqueries, before its 1.x retention runs out.
+
+### A benchmark's result
+
+A finished session is one `wtf_benchmark` point (tags `host`, `benchmark`, `session`, `status`; its time is the session's end)
+and one `wtf_benchmark_span`. Besides the FPS and the telemetry, its fields say what they are about:
+
+| Field | |
+|---|---|
+| `app`, `app_source` | the measured program, and how it was chosen: `named`, `capture`, `chosen` or `sampled` ([which one](benchmarks.md#which-program-is-measured)) |
+| `telemetry_window` | `drawing`: temperatures, power, clocks, load and the coverage are of the time that program was drawing; `session`, or no such field in older results: of the whole session |
+| `telemetry_window_s`, `window_idle_s` | the length of that time, and the seconds without frames in it (gaps over 10 s) |
+| `start_ms`, `session_duration_s` | the whole session's, always |
+
+Measuring another program of the session afterwards replaces the point: same tags, same time. On InfluxDB 3, which cannot delete
+rows, a field that only the earlier result had is 0, `false` or empty. Counts (`frames`, `stutters`, `samples`, ...) are integers and every
+other number is a float, also when a stored result is sent again.
+
+`session.json` has the same results, and next to them `window` (the measured time in UTC) and `candidates` (the recorded
+programs: name, frames, seconds, average FPS). These two are for showing only: what a program did is always read from the
+capture itself.
 
 ## Changing the schema
 

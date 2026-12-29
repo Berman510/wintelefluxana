@@ -27,6 +27,9 @@ internal sealed class TrayMemory(string path)
     public void SaveBenchmark(BenchmarkRequest r) =>
         Save(new() { ["benchName"] = r.Name, ["benchGame"] = r.Game, ["benchDuration"] = r.DurationSeconds, ["benchDelay"] = r.DelaySeconds });
 
+    /// <summary>The program named for the last benchmark was not the one that was measured: the next one looks for itself.</summary>
+    public void ForgetGame() => Save(new() { ["benchGame"] = "" });
+
     string Text(string name)
     {
         try
@@ -75,4 +78,9 @@ internal sealed class TrayMemory(string path)
 }
 
 /// <summary>What the benchmark dialog starts with.</summary>
-internal sealed record BenchmarkDefaults(string Name, string Game, int DurationSeconds, int DelaySeconds);
+/// <param name="Game">The program named last time, or "" when it was left to be detected.</param>
+internal sealed record BenchmarkDefaults(string Name, string Game, int DurationSeconds, int DelaySeconds)
+{
+    /// <summary>Every program's frames are captured, so one that is not running yet is no problem.</summary>
+    public bool CapturesFrames { get; init; }
+}

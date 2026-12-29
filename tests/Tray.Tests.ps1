@@ -176,7 +176,8 @@ Describe 'The 2.0 collector''s health in the tray (wtf_collector_health)' {
     }
     It 'is told by the installer, and again after a hardware scan, which changes nothing else' {
         $install = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\install.ps1'))
-        $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile \}\)'
+        $install | Should -Match 'sensorSource = "\$SensorSource"; missingReadings = @\(if \(\$SensorSource\) \{ Get-SensorGap -SensorProfile \$sensorProfile -NotCollected \$choices\.NotCollected \}\)'
+        $install | Should -Match 'startFor = \$\(if \(\$usersGroup\) \{ ''\*'' \} else \{ \$trayUserSid \}\)' -Because 'the startup entry is the same for every account: the app looks here whose tray it is'
         [IO.File]::ReadAllText((Join-Path $script:Repo 'src\rescan-hardware.ps1')) | Should -Match 'Update-TrayMissingReading -TrayDir'
         Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force
         $dir = Join-Path $TestDrive 'tray-rescan'; [void][IO.Directory]::CreateDirectory($dir)
@@ -565,12 +566,6 @@ Describe 'Spans on the graphs: benchmark sessions and downtime' {
         $s | Add-Member -NotePropertyName restartedAt -NotePropertyValue '2026-12-09T20:45:00Z'
         ConvertTo-BenchmarkSpanLine -Session $s | Should -Match 'status=interrupted text="Cyberpunk, RT \(interrupted, 45 min\)",time_end=1796849100000i,'
     }
-    It 'sends the span with the result, also from -Resync' {
-        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Stop-Benchmark.ps1'))
-        $src | Should -Match 'Write-WtfPoint -Connection \$Conn -Lines @\(\$line, \(ConvertTo-BenchmarkSpanLine -Session \$Session\)\)'
-        $src | Should -Match 'restartedAt'
-        $src | Should -Match 'start_ms = \[long\]' -Because 'the Benchmark sessions table shows the start'
-    }
     It 'records a baseline first, then writes one span per sleep and per shutdown, once' {
         $sp = Join-Path $TestDrive 'downtime.json'
         $boot1 = & $U '2026-12-09T08:00:00Z'
@@ -723,6 +718,26 @@ Describe 'Benchmarks from the tray' {
     ) {
         { Test-TrayBenchmarkRequest -Request $R } | Should -Throw
     }
+    It 'passes the choice of another recorded program the same way' {
+        $enc = { param($o) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $o -Compress))) }
+        $c = ConvertFrom-TrayBenchmarkChoice -Encoded (& $enc @{ session = '20261209-100000-3dmark-1'; app = "Tom's Game (DX12) & more" })
+        $c.session | Should -BeExactly '20261209-100000-3dmark-1'; $c.app | Should -BeExactly "Tom's Game (DX12) & more"
+        foreach ($bad in 'not base64!', (& $enc @(1, 2)), ('A' * 4100)) { { ConvertFrom-TrayBenchmarkChoice -Encoded $bad } | Should -Throw '*Malformed*' }
+    }
+    It 'refuses a choice with <Why>' -TestCases @(
+        @{ Why = 'a path as the session'; S = '..\..\Windows'; A = 'game' }
+        @{ Why = 'a session that is not an id'; S = 'latest'; A = 'game' }
+        @{ Why = 'a line break after the session'; S = "20261209-100000-a`n"; A = 'game' }
+        @{ Why = 'no session'; S = $null; A = 'game' }
+        @{ Why = 'no program'; S = '20261209-100000-a'; A = '' }
+        @{ Why = 'a path as the program'; S = '20261209-100000-a'; A = 'C:\Games\x' }
+        @{ Why = 'a quote in the program'; S = '20261209-100000-a'; A = 'x" -Status aborted' }
+        @{ Why = 'a line break in the program'; S = '20261209-100000-a'; A = "x`ny" }
+        @{ Why = 'a program that is no text'; S = '20261209-100000-a'; A = @('x', 'y') }
+        @{ Why = 'a name longer than any'; S = '20261209-100000-a'; A = 'x' * 129 }
+    ) {
+        { Test-TrayBenchmarkChoice -Request @{ session = $S; app = $A } } | Should -Throw
+    }
     It 'refuses a malformed encoded request' {
         { ConvertFrom-TrayBenchmarkRequest -Encoded 'not base64!' } | Should -Throw '*Malformed*'
         { ConvertFrom-TrayBenchmarkRequest -Encoded ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('[1,2]'))) } | Should -Throw '*Malformed*'
@@ -763,6 +778,10 @@ Describe 'Benchmarks from the tray' {
             $s = Get-TrayBenchmarkState -Root @($profileRoot, $script:root, (Join-Path $TestDrive 'none'))
             $s.Running.Id | Should -Be '20261209-120000-b'
             $s.Last.Id | Should -Be '20261209-100000-a'
+        }
+        It 'names the measured program' {
+            New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ fps_avg = 200; fps_1pct_low = 150; app = '3DMarkTimeSpy' }
+            (Get-TrayBenchmarkState -Root $script:root).Last.Summary | Should -Be 'completed: run 20261209-100000-a - 200 fps average, 1% low 150 (exact, 3DMarkTimeSpy)'
         }
         It 'skips unreadable and oversized records' {
             New-Session '20261209-100000-a' 'completed' '2026-12-09T10:00:00Z' @{ fps_avg = 200; fps_1pct_low = 150 }

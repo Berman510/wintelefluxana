@@ -135,6 +135,108 @@ function Get-HostileSensorReading {
     New-SensorReading 'network' "nic[$odd]" 'nic_rate' 'bytes_per_second' @{ nicName = $odd; op = 'download' } "Adapter $odd" 'Download' $Source
 }
 
+function Read-SensorSelection {
+    <#
+    Each part of an InfluxQL query that reads wtf_sensor, as an object that says which series its WHERE clause selects:
+    Matches(tags), a dictionary of a reading's tags (component, sensor, reading and unit too; "$gpu" is what the GPU
+    dropdown is set to). Where is the clause, Rest the query without it. It throws for a clause it does not understand.
+    #>
+    param([Parameter(Mandatory)][string]$Query)
+    if (-not ('Wtf.Tests.Selection' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+namespace Wtf.Tests
+{
+    // One part of an InfluxQL query that reads wtf_sensor: its WHERE clause (AND, OR, parentheses, = != =~ !~ on tags),
+    // applied to a reading's tags. A tag a series does not have is '' there. Rest: the query without the clause.
+    public class Selection
+    {
+        public string Rest;
+        public string Where;
+        Func<Dictionary<string, string>, bool> test;
+        string s; int p;
+        static readonly Dictionary<string, Regex> cache = new Dictionary<string, Regex>();
+
+        public static List<Selection> Read(string query)
+        {
+            var found = new List<Selection>();
+            const string from = "FROM \"wtf_sensor\" WHERE ";
+            int at = 0;
+            while ((at = query.IndexOf(from, at, StringComparison.Ordinal)) >= 0)
+            {
+                var x = new Selection { s = query, p = at + from.Length };
+                int start = x.p;
+                x.test = x.Any();
+                x.Where = query.Substring(start, x.p - start);
+                x.Rest = query.Substring(0, start) + "..." + query.Substring(x.p);
+                string next = query.Substring(x.p);
+                if (next.Length > 0 && next[0] != ')' && !next.StartsWith(" GROUP BY ", StringComparison.Ordinal)) throw new FormatException("Not understood: " + next);
+                found.Add(x);
+                at = x.p;
+            }
+            return found;
+        }
+        public bool Matches(Dictionary<string, string> tags) { return test(tags); }
+
+        bool Take(string text)
+        {
+            if (string.CompareOrdinal(s, p, text, 0, text.Length) != 0) return false;
+            p += text.Length; return true;
+        }
+        Func<Dictionary<string, string>, bool> Any()
+        {
+            var a = All();
+            while (Take(" OR ")) { var x = a; var y = All(); a = t => x(t) || y(t); }
+            return a;
+        }
+        Func<Dictionary<string, string>, bool> All()
+        {
+            var a = One();
+            while (Take(" AND ")) { var x = a; var y = One(); a = t => x(t) && y(t); }
+            return a;
+        }
+        Func<Dictionary<string, string>, bool> One()
+        {
+            if (Take("$timeFilter")) return t => true;
+            if (Take("(")) { var a = Any(); if (!Take(")")) throw new FormatException("No ) at " + s.Substring(p)); return a; }
+            if (!Take("\"")) throw new FormatException("No condition at " + s.Substring(p));
+            int end = s.IndexOf('"', p);
+            string key = s.Substring(p, end - p); p = end + 1;
+            string op = null;
+            foreach (string o in new[] { " =~ ", " !~ ", " != ", " = " }) if (op == null && Take(o)) op = o.Trim();
+            if (op == null) throw new FormatException("No operator at " + s.Substring(p));
+            char quote = s[p++];
+            if (quote != (op.EndsWith("~", StringComparison.Ordinal) ? '/' : '\'')) throw new FormatException("Not the right value for " + op + " at " + s.Substring(p));
+            var v = new StringBuilder();
+            while (s[p] != quote)
+            {
+                if (s[p] == '\\' && (quote == '\'' || s[p + 1] == '/')) p++;
+                else if (s[p] == '\\') v.Append(s[p++]);
+                v.Append(s[p++]);
+            }
+            p++;
+            string value = v.ToString();
+            if (key == "host") return t => true;
+            if (quote == '\'')
+            {
+                bool same = op == "=";
+                return t => (Tag(t, key) == value.Replace("${gpu}", Tag(t, "$gpu"))) == same;
+            }
+            Regex r;
+            lock (cache) { if (!cache.TryGetValue(value, out r)) cache[value] = r = new Regex(value, RegexOptions.CultureInvariant); }
+            bool yes = op == "=~";
+            return t => r.IsMatch(Tag(t, key)) == yes;
+        }
+        static string Tag(Dictionary<string, string> t, string key) { string v; return t.TryGetValue(key, out v) ? v : ""; }
+    }
+}
+'@
+    }
+    [Wtf.Tests.Selection]::Read($Query)
+}
 function Read-SensorQuery {
     <#
     What each part of an InfluxQL query that reads wtf_sensor selects: its filters (tag, operator, value) and its GROUP BY
@@ -142,7 +244,7 @@ function Read-SensorQuery {
     #>
     param([Parameter(Mandatory)][string]$Query)
     $value = '''(?:[^''\\]|\\.)*''|/(?:[^/\\]|\\.)*/'
-    foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)|$)")) {
+    foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND| GROUP BY|$))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)(?! AND| GROUP BY|$)|$)")) {
         $filters = @(foreach ($f in [regex]::Matches($m.Groups['where'].Value, "(?:^| )""(?<key>\w+)"" (?<op>=~|!~|=|!=) (?<value>$value)")) {
             $text = $f.Groups['value'].Value.Substring(1, $f.Groups['value'].Length - 2)
             if ($f.Groups['op'].Value -notin '=~', '!~') { $text = $text -replace '\\(.)', '$1' }
@@ -158,6 +260,14 @@ function Get-SensorTag($Reading, [string]$Key) {
     if ($p.Count) { "$($p[0].Value)" } else { '' }
 }
 function Test-SensorQueryMatch($Part, $Reading, [string]$Gpu = '0') {
+    # A dashboard with hidden sensors has conditions with OR (Get-HiddenFilter): the list of filters is not enough.
+    if ($Part.Where.Contains(' OR ')) {
+        $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+        foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($Reading.$k)" }
+        foreach ($p in $Reading.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+        $tags['$gpu'] = $Gpu
+        return @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($Part.Where)")[0].Matches($tags)
+    }
     foreach ($f in $Part.Filters) {
         if ($f.Key -ceq 'host') { continue }
         $have = Get-SensorTag $Reading $f.Key
@@ -210,4 +320,4 @@ function Get-FreeTcpPort {
 }
 
 Export-ModuleMember -Function New-FixtureTelemetry, Get-FreeTcpPort, New-SensorReading, New-SensorFixtureProfile, Get-HwinfoSensorReading, Get-HostileSensorReading,
-    Read-SensorQuery, Get-SensorTag, Test-SensorQueryMatch, New-SensorFixtureTelemetry
+    Read-SensorSelection, Read-SensorQuery, Get-SensorTag, Test-SensorQueryMatch, New-SensorFixtureTelemetry

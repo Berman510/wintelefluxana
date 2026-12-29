@@ -30,6 +30,9 @@ internal sealed class SetupState
         SourceNote = Lines(data, "sourceNote");
         ProgramFolder = Text(Get(data, "folders"), "program") ?? "";
         DataFolder = Text(Get(data, "folders"), "data") ?? "";
+        TrayStartup = Text(data, "trayStartup") ?? "";
+        Choices = ChoiceLists.Read(Get(data, "choices"));
+        Catalog = ChoiceCatalog.Read(Get(data, "catalog"));
     }
 
     public string Version { get; }
@@ -74,6 +77,15 @@ internal sealed class SetupState
     public string ProgramFolder { get; }
     public string DataFolder { get; }
 
+    /// <summary>Whether Windows starts the tray at sign-in: <c>on</c>, <c>off</c>, or <c>disabled</c> by a person in Task Manager. Empty when the script does not say.</summary>
+    public string TrayStartup { get; }
+
+    /// <summary>The sensors and panels that are off; null without the 2.0 collector, or before its first dashboard was made here.</summary>
+    public ChoiceLists? Choices { get; }
+
+    /// <summary>The sensors and panels of this PC; null in the same cases.</summary>
+    public ChoiceCatalog? Catalog { get; }
+
     /// <summary>Takes over HWiNFO's part of a newer look at this PC, and keeps the rest.</summary>
     public void UpdateHwinfo(JsonElement data) => Hwinfo = ReadHwinfo(data);
 
@@ -86,6 +98,9 @@ internal sealed class SetupState
     };
 
     public bool SettingOn(string name) => Flag(_settings, name);
+
+    /// <summary>The setting is recorded, on or off.</summary>
+    public bool SettingKnown(string name) => Get(_settings, name).ValueKind is JsonValueKind.True or JsonValueKind.False;
 
     private static HwinfoState ReadHwinfo(JsonElement data)
     {

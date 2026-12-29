@@ -66,7 +66,12 @@ public class WindowTests
         Assert.True(added.Count > 15);
         // The title is made without Add-Item there; the other one is for a crash menu without crashes.
         string[] others = ["wintelefluxana", "No crash events in the last 24 hours"];
-        Assert.Equal(added.Except(others), All(menu.Strip.Items).Select(i => i.Text!).Except(others));
+        // Only this tray asks which recorded program was the game.
+        const string own = "Change the game of the last benchmark...";
+        Assert.DoesNotContain(own, added);
+        var have = All(menu.Strip.Items).Select(i => i.Text!).Except(others).ToList();
+        Assert.Equal(have.IndexOf("Cancel benchmark (kept, marked aborted)...") + 1, have.IndexOf(own));
+        Assert.Equal(added.Except(others), have.Where(t => t != own));
     });
 
     [Fact]
@@ -82,7 +87,7 @@ public class WindowTests
         }
 
         // Not offered at first.
-        menu.Show(TrayView.Of(TraySnapshot.Menus["menu-lhm-without-pawnio"], DateTimeOffset.UtcNow) with { Finish = new("f"), CancelBenchmark = new("c") });
+        menu.Show(TrayView.Of(TraySnapshot.Menus["menu-lhm-without-pawnio"], DateTimeOffset.UtcNow) with { Finish = new("f"), CancelBenchmark = new("c"), ChangeGame = new("g") });
         foreach (var i in All(menu.Strip.Items).Where(i => i.Enabled && i.DropDownItems.Count == 0))
         {
             i.PerformClick();
@@ -162,16 +167,24 @@ public class WindowTests
         var warned = new List<string>();
         var asked = new List<string>();
         var answer = false;
-        BenchmarkDialog New(string name, string game) => new(new BenchmarkDefaults(name, game, 60, 10), ["SomeGame"])
+        // What is typed: null leaves what the dialog starts with, from the last game (lastGame).
+        BenchmarkDialog New(string name, string? game = null, string lastGame = "", bool captures = false)
         {
-            Warn = warned.Add,
-            Running = () => [new RunningProgram("SomeGame", "Some Game: The Return")],
-            StartAnyway = text =>
+            var d = new BenchmarkDialog(new BenchmarkDefaults(name, lastGame, 60, 10) { CapturesFrames = captures }, ["Editor", "SomeGame"])
             {
-                asked.Add(text);
-                return answer;
-            },
-        };
+                Warn = warned.Add,
+                Running = () => [new RunningProgram("SomeGame", "Some Game: The Return")],
+                StartAnyway = text =>
+                {
+                    asked.Add(text);
+                    return answer;
+                },
+            };
+            d.Shown += (_, _) => GameBox(d).Text = game ?? GameBox(d).Text;      // as somebody would: in the open dialog
+            return d;
+        }
+
+        static ComboBox GameBox(Form d) => d.Controls[0].Controls.OfType<ComboBox>().Single();
         static BenchmarkRequest? Ok(BenchmarkDialog d)
         {
             using (d)
@@ -199,6 +212,34 @@ public class WindowTests
         Assert.StartsWith("No program named 'other' is running.", Assert.Single(asked));
         answer = true;
         Assert.Equal("other", Ok(New("a", "other"))!.Game);
+
+        // Detected unless one is chosen, or the last one is running.
+        asked.Clear();
+        Assert.Equal("", Ok(New("a"))!.Game);
+        Assert.Equal("", Ok(New("a", ""))!.Game);
+        Assert.Equal("", Ok(New("a", "detect AUTOMATICALLY "))!.Game);
+        Assert.Equal("SomeGame", Ok(New("a", lastGame: "somegame"))!.Game);
+        Assert.Equal("", Ok(New("a", lastGame: "Launcher"))!.Game);
+        using (var d = New("a", lastGame: "Launcher"))
+        {
+            Assert.Equal(["Detect automatically", "Editor", "SomeGame", "Launcher"], GameBox(d).Items.Cast<string>());
+        }
+
+        // Every program is captured: one that opens later is no reason to ask.
+        answer = false;
+        Assert.Equal("LaterGame", Ok(New("a", "LaterGame", captures: true))!.Game);
+        Assert.Empty(asked);
+    });
+
+    [Fact]
+    public void The_question_which_program_was_the_game_starts_with_the_measured_one() => OnUiThread(() =>
+    {
+        using var d = new ChooseGameDialog(new BenchmarkChoice("20261210-080000-a", "Run & more", "Test", [new("Launcher & co", 100, 10, 10), new("Test", 9000, 100, 90)]));
+        var buttons = d.Controls[0].Controls.OfType<RadioButton>().ToList();
+        Assert.Equal(["Launcher & co", "Test"], buttons.Select(b => b.Text));
+        Assert.Equal(("Test", "Keep this result"), (d.App, ((Button)d.AcceptButton!).Text));
+        buttons[0].Checked = true;
+        Assert.Equal(("Launcher & co", "Use the other one (administrator)"), (d.App, ((Button)d.AcceptButton!).Text));
     });
 
     [Fact]

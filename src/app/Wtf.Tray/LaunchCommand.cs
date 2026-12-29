@@ -26,9 +26,15 @@ internal sealed record LaunchCommand(string File, string Arguments)
     /// <summary>Invoke-TrayBenchmark.ps1. The request is base64: nothing in it to quote.</summary>
     /// <param name="status">With a stop: <c>aborted</c> or <c>interrupted</c>; null for a completed one.</param>
     /// <param name="sid">Whose tray asks: the tray for every user acts for this account.</param>
-    public static LaunchCommand Benchmark(string trayFolder, BenchmarkRequest? start, string? status, string sid) => new(PowerShell,
-        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(BenchmarkScript(trayFolder))} -Action {(start is null ? "Stop" : "Start")}"
-        + (start is null ? "" : $" -Request {start.Encode()}") + (status is null ? "" : $" -Status {status}") + $" -User {sid}")
+    public static LaunchCommand Benchmark(string trayFolder, BenchmarkRequest? start, string? status, string sid) =>
+        Benchmark(trayFolder, start is null ? "Stop" : "Start", (start is null ? "" : $" -Request {start.Encode()}") + (status is null ? "" : $" -Status {status}"), sid);
+
+    /// <summary>Invoke-TrayBenchmark.ps1, to measure another program a finished benchmark recorded.</summary>
+    public static LaunchCommand BenchmarkProgram(string trayFolder, BenchmarkChoice choice, string app, string sid) =>
+        Benchmark(trayFolder, "Choose", $" -Request {choice.Encode(app)}", sid);
+
+    static LaunchCommand Benchmark(string trayFolder, string action, string more, string sid) => new(PowerShell,
+        $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File {Quote(BenchmarkScript(trayFolder))} -Action {action}{more} -User {sid}")
     { AsAdministrator = true, Hidden = true };
 
     /// <summary>Invoke-TrayExport.ps1, in a window that shows the progress.</summary>
@@ -49,6 +55,48 @@ internal sealed record LaunchCommand(string File, string Arguments)
     /// <summary>The setup window for a setup folder, at one of its actions (<c>upgrade</c>).</summary>
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
     public static LaunchCommand SetupWindow(string program, string setupFolder, string start) => Window(program, "setup", setupFolder, $" --start {start}");
+
+    /// <summary>The tray itself, as this user. Its working folder is Windows' own, for the same reason as the windows'.</summary>
+    public static LaunchCommand Tray(string program) => new(program, "tray") { WorkingFolder = Environment.SystemDirectory };
+
+    /// <summary>The settings window of an install, as administrator, or why it is not started: only what only administrators can change
+    /// is. From the setup folder when that has the app: an install can then replace the installed app, which it could not while a
+    /// window ran from there. Slow.</summary>
+    /// <param name="findProblem"><see cref="PathTrust.FindProblem"/>.</param>
+    public static (LaunchCommand? Command, string Problem) FindSettingsWindow(string root, string? setupFolder, Func<string, string?> findProblem)
+    {
+        if (setupFolder is null)
+        {
+            return (null, "no installer folder is recorded");
+        }
+
+        var program = AppProgram(setupFolder);
+        var why = Problem(setupFolder, Path.Combine(setupFolder, "install.ps1"), findProblem);
+        if (why is null && !System.IO.File.Exists(program))
+        {
+            program = AppProgram(root);
+            why = Problem(Path.GetDirectoryName(program)!, program, findProblem);
+        }
+
+        return why is null ? (SettingsWindow(program, setupFolder), "") : (null, why);
+    }
+
+    /// <summary>Why a program of a folder is not started as administrator; null when it can be.</summary>
+    public static string? Problem(string folder, string file, Func<string, string?> findProblem)
+    {
+        try
+        {
+            return findProblem(folder) ?? (System.IO.File.Exists(file) ? null : $"{file} is missing");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"{folder} could not be checked ({ex.Message})";
+        }
+    }
+
+    public static string CannotStartSetup(string why) =>
+        $"The installer cannot be started from here: {why}.\n\nTo change settings, open PowerShell as administrator and run install.ps1 again "
+            + @"(for example .\install.ps1 -Interactive) from the folder you installed from. See docs/tray.md.";
 
     /// <summary>The settings window, which applies with the installer of a setup folder.</summary>
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>

@@ -458,15 +458,36 @@ function ConvertFrom-TrayBenchmarkRequest {
     Test-TrayBenchmarkRequest -Request $j
 }
 
+# After a benchmark the person can have another recorded program measured (Stop-Benchmark.ps1 -App): a session and a program's
+# name, passed and checked the same way. The name only selects one the capture has.
+function Test-TrayBenchmarkChoice {
+    <# The validated choice (ordered: session, app), or throws. The session's rule is Test-BenchmarkSessionId's (Wtf.Common.psm1). #>
+    param([Parameter(Mandatory)]$Request)
+    $from = $Request
+    $get = { param($k) if ($from -is [Collections.IDictionary]) { $from[$k] } elseif ($from.PSObject.Properties[$k]) { $from.$k } }
+    $id = & $get 'session'; $app = & $get 'app'
+    if ($id -isnot [string] -or $id.Length -gt 56 -or $id -cnotmatch '^\d{8}-\d{6}-[a-z0-9]+(-[a-z0-9]+)*\z') { throw 'Not a benchmark session.' }
+    if ($app -isnot [string] -or $app -notmatch '^[^\p{Cc}\p{Cf}"\\/:*?<>|]{1,128}\z' -or -not $app.Trim()) { throw 'Not a program name.' }
+    [ordered]@{ session = $id; app = $app }
+}
+function ConvertFrom-TrayBenchmarkChoice {
+    param([Parameter(Mandatory)][string]$Encoded)
+    if ($Encoded.Length -gt 4096 -or $Encoded -notmatch '^[A-Za-z0-9+/]+={0,2}\z') { throw 'Malformed benchmark request.' }
+    try { $j = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Encoded)) | ConvertFrom-Json } catch { throw 'Malformed benchmark request.' }
+    if ($null -eq $j -or $j -is [array] -or $j.GetType().Name -ne 'PSCustomObject') { throw 'Malformed benchmark request.' }
+    Test-TrayBenchmarkChoice -Request $j
+}
+
 function Get-TrayBenchmarkSummary {
-    <# One line for a finished session: "completed: Name - 142 fps average (sampled), GPU 68 C max". #>
+    <# One line for a finished session: "completed: Name - 142 fps average (exact, SomeGame), GPU 68 C max". #>
     param([Parameter(Mandatory)]$Session)
     $r = $Session.results
     $val = { param($k) if ($r -and $r.PSObject.Properties[$k] -and $null -ne $r.$k) { [double]$r.$k } else { $null } }
     $parts = @()
     $avg = & $val 'fps_avg'; $low = & $val 'fps_1pct_low'; $kind = 'exact'
     if ($null -eq $avg) { $avg = & $val 'sampled_fps_avg'; $low = & $val 'sampled_fps_1pct_low'; $kind = 'sampled' }
-    if ($null -ne $avg) { $parts += "$([math]::Round($avg)) fps average$(if ($null -ne $low) { ", 1% low $([math]::Round($low))" }) ($kind)" }
+    $app = if ($r -and $r.PSObject.Properties['app'] -and $r.app) { ", $($r.app)" } else { '' }
+    if ($null -ne $avg) { $parts += "$([math]::Round($avg)) fps average$(if ($null -ne $low) { ", 1% low $([math]::Round($low))" }) ($kind$app)" }
     $gt = & $val 'gpu_temp_max_c'; if ($null -ne $gt) { $parts += "GPU $([math]::Round($gt)) C max" }
     $len = & $val 'session_duration_s'; if ($null -ne $len) { $parts += $(if ($len -ge 90) { "$([math]::Round($len / 60)) min" } else { "$([math]::Round($len)) s" }) }
     "$($Session.status): $($Session.name)$(if ($parts) { ' - ' + ($parts -join ', ') })"
@@ -755,6 +776,6 @@ function Initialize-TrayUserStore {
 }
 
 Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Get-TraySensorGap, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
-    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
+    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Test-TrayBenchmarkChoice, ConvertFrom-TrayBenchmarkChoice, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

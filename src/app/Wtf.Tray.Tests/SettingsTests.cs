@@ -68,12 +68,38 @@ public class SettingsTests : IDisposable
     {
         Assert.Equal(new TrayArguments(null, null), TrayArguments.Parse([]));
         Assert.Equal(new TrayArguments(@"C:\a", @"C:\b"), TrayArguments.Parse(["--snapshot", @"C:\b", "--root", @"C:\a"]));
-        foreach (var bad in new[] { new[] { "--root" }, ["--root", "relative"], ["--other", @"C:\a"], [@"C:\a"], ["--root", @"C:\a", "--root", @"C:\b"] })
+        Assert.Equal(new TrayArguments(null, null, Startup: true), TrayArguments.Parse(["--startup"]));
+        Assert.Equal(new TrayArguments(@"C:\a", null, Startup: true), TrayArguments.Parse(["--startup", "--root", @"C:\a"]));
+        Assert.Equal(new TrayArguments(@"C:\a", null, Startup: true), TrayArguments.Parse(["--root", @"C:\a", "--startup"]));
+        foreach (var bad in new[] { new[] { "--root" }, ["--startup", "--startup"], ["--startup", @"C:\a"], ["--root", "--startup"], ["--root", "relative"], ["--other", @"C:\a"], [@"C:\a"], ["--root", @"C:\a", "--root", @"C:\b"] })
         {
             Assert.Null(TrayArguments.Parse(bad));
         }
 
         Assert.Equal(2, TrayEntry.Run(["--root"]));
+    }
+
+    [Theory]
+    [InlineData("""{ "startFor": "*" }""", true)]
+    [InlineData("""{ "startFor": "S-1-5-21-1-2-3-1001" }""", true)]
+    [InlineData("""{ "startFor": "s-1-5-21-1-2-3-1001" }""", true)]
+    [InlineData("""{ "startFor": "S-1-5-21-1-2-3-1002" }""", false)]
+    [InlineData("""{ "startFor": "S-1-5-21-1-2-3-10011" }""", false)]
+    [InlineData("""{ "startFor": "" }""", false)]
+    [InlineData("""{ "startFor": ["*"] }""", false)]
+    [InlineData("""{ "startFor": null }""", true)]
+    [InlineData("""{ "version": "1.15.0" }""", true)]      // from before there was a startup entry
+    [InlineData("not json", true)]      // the tray starts, and says that it cannot read its settings
+    public void Windows_starts_it_only_for_the_account_it_is_for(string json, bool starts) =>
+        Assert.Equal(starts, TrayEntry.StartsFor(folder.Write("tray.json", json), "S-1-5-21-1-2-3-1001"));
+
+    [Fact]
+    public async Task Another_accounts_tray_ends_at_sign_in_without_a_window()
+    {
+        folder.Write(@"tray\tray.json", """{ "startFor": "S-1-5-21-1-2-3-1002" }""");
+        // A message box would keep it from ending.
+        Assert.Equal(0, await Task.Run(() => TrayEntry.Run(["--startup", "--root", folder.Path])).WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.False(Directory.Exists(folder["user"]));
     }
 }
 

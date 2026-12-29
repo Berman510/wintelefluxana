@@ -45,7 +45,7 @@ $script:Schema = [ordered]@{
     internal_write       = @{ Tags = 'output', 'version', 'wtf_collector'; Text = @() }
     win_eventlog         = @{ Tags = 'Source', 'EventID', 'Level', 'LevelText', 'Channel'; Text = @() }
     wtf_annotation       = @{ Tags = 'category', 'kind'; Text = @() }
-    wtf_benchmark        = @{ Tags = 'session', 'status'; Text = 'coverage_source', 'gpu_selection', 'sampled_fps_note' }
+    wtf_benchmark        = @{ Tags = 'session', 'status'; Text = 'coverage_source', 'gpu_selection', 'sampled_fps_note', 'telemetry_window' }
     wtf_benchmark_span   = @{ Tags = 'session', 'status'; Text = @() }
     wtf_downtime         = @{ Tags = @('kind'); Text = @() }
     wtf_collection_pause = @{ Tags = @('scope'); Text = @() }

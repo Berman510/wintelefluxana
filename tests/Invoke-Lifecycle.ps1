@@ -32,10 +32,16 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
    double's (tests/CollectorDouble.cs, a package installed with -AllowUntrustedCollector); the installer has no
    switch for it. Its scan, time limit, rollback and checks are the real ones.
 9. 2.0 pre-release: the app (wintelefluxana.exe). An untrusted or changed package is refused; a failed upgrade that adds it
-   takes it away again and the PowerShell tray stays; app\ of the setup folder installs it, and the tray's task starts it; an
+   takes it away again and the PowerShell tray stays; app\ of the setup folder installs it, the tray's task is gone and the
+   PC's startup items start it, the Start menu opens it; an
    upgrade is refused while its setup window runs, and not blocked by its tray; a failed one puts the previous app back;
    -Repair keeps it; the uninstaller ends its tray and removes it. The programs that run meanwhile are a test double's
    (tests/AppDouble.cs): they hold their file open as the real one does, and need no signed-in user.
+   Start with Windows stays off, or turned off in Task Manager, until it is asked for; a startup entry or a shortcut of the
+   same name that starts something else is never replaced or removed. Whether the installer starts the tray again can only be
+   seen where somebody is signed in: the step says when nobody was.
+10. 2.0 pre-release: a sensor that is not collected and a hidden panel (docs/sensor-choices.md): in the config, the choices file
+   and the dashboard; kept by an upgrade and a rescan, restored by a failed upgrade; a collector from before the choices is refused.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
@@ -66,6 +72,8 @@ Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Uninstall.psm1') -Force     # Read-KeptRecord
 Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force  # Get-PcDashboardUid, Get-PcCaseDisplayUid
 Import-Module (Join-Path $repo 'src\scripts\SensorProfile.psm1') -Force # Read-SensorProfile
+Import-Module (Join-Path $repo 'src\scripts\SensorChoices.psm1') -Force # Read-SensorChoice
+Import-Module (Join-Path $repo 'src\scripts\AppStartup.psm1') -Force    # Get-StartupState, Get-StartMenuEntry, Get-DesktopUser
 $svc = 'wintelefluxana-telegraf'
 $trayTask = 'wintelefluxana-tray'
 $trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
@@ -78,8 +86,13 @@ $setupDir = Join-Path $rootDir 'setup'
 $appDir = Join-Path $rootDir 'app'
 $pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'       # what the Windows Installer package will own
 $pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$approvedKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'      # what Task Manager writes
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'wintelefluxana.lnk'
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
 if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
+if ((Get-StartupState).Command -or (Test-Path -LiteralPath $shortcut)) { throw 'A startup entry or a Start menu entry "wintelefluxana" already exists on this machine; not touching it.' }
 function Wait-TrayHealth([scriptblock]$Until, [int]$Seconds = 90) {
     # What the installed tray would show, from the real service: with the sensor source its tray.json names. The last look when -Until never holds.
     $set = Read-TraySettings -Path (Join-Path $trayDir 'tray.json'); $h = $null
@@ -93,11 +106,23 @@ function Wait-TrayHealth([scriptblock]$Until, [int]$Seconds = 90) {
     $h
 }
 
-function Test-TrayInstalled([switch]$AllUsers, [switch]$App) {
+function Test-TrayInstalled([switch]$AllUsers, [switch]$App, [switch]$StartupOff) {
     # Public files only administrators can change, a task that starts the tray for one user (or, -AllUsers, for each
-    # member of Users at their own sign-in), not elevated: the PowerShell tray or, -App, the installed app's.
-    $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue
+    # member of Users at their own sign-in), not elevated. -App: no task, the startup items start the installed app's tray
+    # (-StartupOff: they do not), and the Start menu opens it.
+    $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue; $entry = Get-StartupState; $link = Get-StartMenuEntry -Path $shortcut
+    $m = Read-WtfManifest -Path $manifest
+    if ($App) {
+        $exe = Join-Path $appDir 'wintelefluxana.exe'
+        Assert (-not $task -and @($m.scheduledTasks) -notcontains $trayTask) 'the tray still has a scheduled task, or the manifest records one'
+        Assert ($entry.Command -ceq $(if ($StartupOff) { '' } else { "`"$exe`" tray --startup" })) "the startup entry is '$($entry.Command)'"
+        Assert ($m.settings.trayStartup -is [bool] -and $m.settings.trayStartup -ne [bool]$StartupOff) "the manifest records trayStartup '$($m.settings.trayStartup)'"
+        Assert ($link -and $link.Target -ieq $exe -and $link.Arguments -ceq 'open' -and $m.paths.startMenu -eq $shortcut) "the Start menu entry starts '$($link.Target)' $($link.Arguments), recorded as '$($m.paths.startMenu)'"
+        $for = (Get-Content (Join-Path $trayDir 'tray.json') -Raw | ConvertFrom-Json).startFor
+        Assert ($for -ceq $(if ($AllUsers) { '*' } else { $me })) "tray.json says the tray starts for '$for'"
+    } else {
     Assert ([bool]$task) 'no tray task'
+    Assert (-not $entry.Command -and -not $link) "without the app there is a startup entry ($($entry.Command)) or a Start menu entry ($($link.Target))"
     $logon = if ($AllUsers) { 'Group' } else { 'Interactive' }
     Assert ($task.Principal.RunLevel -eq 'Limited' -and $task.Principal.LogonType -eq $logon) "tray task runs $($task.Principal.RunLevel)/$($task.Principal.LogonType), expected Limited/$logon"
     if ($AllUsers) {
@@ -106,8 +131,8 @@ function Test-TrayInstalled([switch]$AllUsers, [switch]$App) {
         Assert (-not @($task.Triggers | Where-Object { $_.UserId }).Count) 'the sign-in trigger names one user'
     }
     Assert (@($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1) 'tray task does not start at sign-in'
-    if ($App) { Assert ($task.Actions[0].Execute -eq (Join-Path $appDir 'wintelefluxana.exe') -and $task.Actions[0].Arguments -eq 'tray') "the tray task does not start the app: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)" }
-    else { Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)" }
+    Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)"
+    }
     foreach ($d in @($trayDir, $statusDir) + @(if ($App) { $appDir })) {
         $why = Find-TrayPathProblem -Path $d
         Assert (-not $why) "non-administrators could change ${d}: $why"
@@ -123,8 +148,8 @@ function Test-TrayInstalled([switch]$AllUsers, [switch]$App) {
         $why = Invoke-AsStandardUser { try { Find-TrayPathProblem -Path $d } catch { "cannot check: $_" } }
         Assert (-not $why) "the tray, not elevated, would refuse ${d}: $why"
     }
-    $m = Read-WtfManifest -Path $manifest
-    Assert ($m.settings.tray -and $m.paths.trayDir -and @($m.scheduledTasks) -contains $trayTask) 'tray not recorded in the manifest'
+    Assert ($m.settings.tray -and $m.paths.trayDir -and ($App -or @($m.scheduledTasks) -contains $trayTask)) 'tray not recorded in the manifest'
+    Assert (-not @(Get-ScheduledTask -TaskName 'wintelefluxana-tray-start-*' -ErrorAction SilentlyContinue).Count) 'the task that started the tray after the install was left behind'
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-lc-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -154,12 +179,14 @@ $script:ExactColumns = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard
     $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
     $p.targets[0].query -match '"fps_avg"' }
 # A window that animates (WPF), for PresentMon to capture real frames from.
-function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0, [string]$From = (Join-Path $repo 'src')) {
+function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0, [string]$From = (Join-Path $repo 'src'), [hashtable]$Lists = @{}) {
     # A child process, like a user running the script; the password reaches -Password as a SecureString through a
     # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
     if ($WithPassword) { $env:WTF_LC_PASSWORD = $telegrafPw }
     $env:WTF_LC_FROM = $From
+    # Lists of sensor ids reach it through a file: a command line would not carry their quotes and backslashes unchanged.
+    if ($Lists.Count) { $env:WTF_LC_LISTS = Join-Path $work 'lists.json'; $plain = @{}; foreach ($k in $Lists.Keys) { $plain[$k] = [string[]]@($Lists[$k] | ForEach-Object { "$_" }) }; [IO.File]::WriteAllText($env:WTF_LC_LISTS, (ConvertTo-Json -InputObject $plain -Compress), (New-Object Text.UTF8Encoding $false)) }
     # When each of the installer's own steps ("==> ...") began: where the time of a run goes is printed below.
     $clock = [Diagnostics.Stopwatch]::StartNew(); $marks = New-Object Collections.Generic.List[object]; $marks.Add(@('start', 0.0))
     try {
@@ -168,8 +195,8 @@ function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$Exp
             ForEach-Object { if ("$_" -match '^==> (.{1,40})') { $marks.Add(@($Matches[1], $clock.Elapsed.TotalSeconds)) }; $_ } | Out-File -FilePath $log -Width 4096
         $code = $LASTEXITCODE
     }
-    finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM -ErrorAction SilentlyContinue }
-    Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
+    finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM, Env:\WTF_LC_LISTS -ErrorAction SilentlyContinue }
+    Write-Host "    install.ps1 $($Arguments -join ' ')$(($Lists.Keys | Sort-Object | ForEach-Object { " -$_ ($(@($Lists[$_]).Count))" }) -join '') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
     $marks.Add(@('end', $clock.Elapsed.TotalSeconds))
     $slow = for ($i = 0; $i -lt $marks.Count - 1; $i++) { [pscustomobject]@{ Name = $marks[$i][0]; Seconds = $marks[$i + 1][1] - $marks[$i][1] } }
     Write-Host ("      {0:n0} s: {1}" -f $clock.Elapsed.TotalSeconds, (@($slow | Sort-Object Seconds -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:n0} s' -f $_.Name, $_.Seconds }) -join '; '))
@@ -187,6 +214,7 @@ for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     `$k = "`$(`$args[`$i])".TrimStart('-')
     if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' } elseif (`$v -eq '(empty)') { `$v = '' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
 }
+if (`$env:WTF_LC_LISTS) { foreach (`$p in ([IO.File]::ReadAllText(`$env:WTF_LC_LISTS) | ConvertFrom-Json).PSObject.Properties) { `$h[`$p.Name] = [string[]]@(`$p.Value | ForEach-Object { `$_ }) } }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
 & (Join-Path `$env:WTF_LC_FROM 'install.ps1') @h
 exit `$LASTEXITCODE
@@ -236,6 +264,9 @@ try {
         Assert (-not (Test-Path $installDir)) "$installDir still exists"
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
+        Assert (-not @(Get-ScheduledTask -TaskName 'wintelefluxana-tray-start-*' -ErrorAction SilentlyContinue).Count) 'a task that started the tray is still registered'
+        Assert (-not (Get-StartupState).Command -and @((Get-Item -LiteralPath $approvedKey -ErrorAction SilentlyContinue).Property) -notcontains 'wintelefluxana') 'the startup entry, or what Task Manager wrote about it, is still there'
+        Assert (-not (Test-Path -LiteralPath $shortcut)) 'the Start menu entry is still there'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
         Assert (-not (Test-Path $pmDir)) 'frame capture folder still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\setup'))) 'the installer copy for the tray still exists'
@@ -677,7 +708,11 @@ try {
             Assert ($r.exact -and $r.app -eq 'wtf-frames' -and $r.app_source -eq 'capture' -and -not $r.app_ambiguous) "exact $($r.exact), app '$($r.app)' ($($r.app_source)), ambiguous $($r.app_ambiguous); notes: $($r.notes)"
             Assert ([int]$r.frames -eq 1000 -and [double]$r.fps_avg -eq 100 -and [double]$r.frametime_p99_ms -eq 10 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), p99 $($r.frametime_p99_ms), complete $($r.capture_complete)"
             Assert ("$($r.notes)" -match 'busiest \(1000 of 1200 frames\)') "no note about the second stream: $($r.notes)"
-            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS'
+            # Afterwards, another recorded program: measured from the same capture, in place of the first result.
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $s.id -App otherapp -NoInflux *>&1
+            $again = Get-BenchmarkSession -Id $s.id; $r = $again.results
+            Assert ($again.status -eq 'completed' -and $r.app -eq 'otherapp' -and $r.app_source -eq 'chosen' -and [int]$r.frames -eq 150) "other program: $($again.status), app '$($r.app)' ($($r.app_source)), frames $($r.frames)"
+            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS; otherapp measured afterwards'
 
             # The storage budget: a capture whose CSV passes -MaxCaptureMB is ended by its watcher, and the results say so.
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle budget $(Get-Random)" -MaxCaptureMB 10 -NoInflux *>&1
@@ -962,11 +997,11 @@ try {
         # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
         # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
         $withWeakFile = {
-            param([string[]]$Arguments)
+            param([string[]]$Arguments, [hashtable]$Lists = @{})
             $weak = Join-Path $dataDir 'logs\lifecycle-weak.txt'
             Set-Content -LiteralPath $weak -Value 'x'
             & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
-            try { Invoke-Installer $Arguments -ExpectExit 4 } finally { Remove-Item -LiteralPath $weak -Force }
+            try { Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
         }
         $noLeftovers = {
             Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'
@@ -1096,9 +1131,18 @@ try {
             Test-TrayInstalled; & $noLeftovers
             'exit 4; no app folder, the task starts the PowerShell tray again'
         }
-        Test-Step 'uninstall before the first 2.0 installs' {
-            $code = & $uninstall @('-RemoveData') 'uninstall-before-f20.log'
-            Assert ($code -eq 0) "exit $code"
+        # A startup entry and a shortcut with our names that start another program.
+        $foreignProgram = Join-Path $env:SystemRoot 'System32\notepad.exe'; $foreignCommand = "`"$foreignProgram`" not-ours"
+        Test-Step 'uninstall before the first 2.0 installs; another program''s startup and Start menu entry of the same name stay' {
+            try {
+                New-ItemProperty -Path $runKey -Name 'wintelefluxana' -Value $foreignCommand -PropertyType String -Force | Out-Null
+                Set-StartMenuEntry -Path $shortcut -Executable $foreignProgram
+                $code = & $uninstall @('-RemoveData') 'uninstall-before-f20.log'
+                Assert ($code -eq 0) "exit $code"
+                $log = (Get-Content (Join-Path $work 'uninstall-before-f20.log') -Raw) -replace '\s+', ' '
+                Assert ((Get-StartupState).Command -ceq $foreignCommand -and (Get-StartMenuEntry -Path $shortcut).Target -ieq $foreignProgram) 'another program''s entry was removed'
+                Assert ($log -match "Left the startup entry 'wintelefluxana'" -and $log -match 'Left the Start menu entry') "the uninstaller did not say what it left: $log"
+            } finally { Remove-ItemProperty -Path $runKey -Name 'wintelefluxana' -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $shortcut -ErrorAction SilentlyContinue }
             & $nothingLeft
         }
         # ---- a first 2.0 install, on a PC without HWiNFO and without a 1.x install ----
@@ -1110,6 +1154,14 @@ try {
             Assert ($code -eq 2) "exit $code, expected 2"
             Assert ((Test-Path $root) -eq $rootBefore -and -not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Get-Service $svc -ErrorAction SilentlyContinue)) 'something was left behind'
             'exit 2; no program folder, service or manifest'
+        }
+        Test-Step '2.0: a collector from before the choice of sensors is refused, with nothing left behind (test double)' {
+            $rootBefore = Test-Path $root
+            $double = New-CollectorDouble -Dir (Join-Path $work 'double-nochoices') -Behaviour nochoices
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', $double, '-OutputDir', (Join-Path $work 'out-f20-nochoices'))) -WithPassword -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'The collector is older than this installer') "exit $code, expected 2 with the reason"
+            Assert ((Test-Path $root) -eq $rootBefore -and -not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Get-Service $svc -ErrorAction SilentlyContinue)) 'something was left behind'
+            'exit 2 with the reason: Telegraf would start it again for ever'
         }
         Test-Step '2.0: a first install without HWiNFO: collector, scan, dashboards, verified delivery; then uninstalled completely' {
             $out = Join-Path $work 'out-f20'
@@ -1211,6 +1263,64 @@ try {
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the plain upgrade'
             'the manifest choice survives: collector mode kept, plugin gone, service running'
         }
+        # ---- 2.0: what is turned off (docs/sensor-choices.md) ----
+        $choicesFile = Join-Path $dataDir 'sensor-choices.json'; $catalogFile = Join-Path $dataDir 'dashboard-catalog.json'
+        $titles = { param([string]$Dir) $d = Get-Content (Join-Path $Dir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object type -ne 'row' | ForEach-Object title) }
+        $pick = @{ Off = $null; Hidden = $null }
+        $testChoices = { param([string]$Dir)
+            $c = Read-SensorChoice -Path $choicesFile
+            Assert (((@($c.NotCollected) | Sort-Object) -join "`n") -ceq ((@($pick.Off.sensors) | Sort-Object) -join "`n") -and (@($c.HiddenPanels) -join ',') -ceq $pick.Hidden.key -and -not @($c.HiddenSensors).Count) 'the choices file does not hold what was chosen'
+            Assert ((Test-AdminOnlyAcl $choicesFile) -and (Test-AdminOnlyAcl $catalogFile)) 'the choices or the catalog are readable by non-administrators'
+            $now = & $titles $Dir
+            Assert ($now -cnotcontains $pick.Off.title -and $now -cnotcontains $pick.Hidden.title) "the dashboard still has '$($pick.Off.title)' or '$($pick.Hidden.title)'"
+            $k = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
+            Assert ($k -ccontains $pick.Off.key -and $k -ccontains $pick.Hidden.key) 'what is off is no longer in the list to choose from'
+        }
+        Test-Step '2.0: the sensors of one panel are not collected, another panel is hidden; the delivery check passes without them' {
+            Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw).Contains('"--choices", "' + $choicesFile.Replace('\', '\\') + '"')) 'the config does not give the collector the choices file'
+            Assert ((Test-Path $catalogFile) -and -not @((Read-SensorChoice -Path $choicesFile).NotCollected).Count) 'no catalog after an upgrade, or something is off that nobody turned off'
+            $cat = Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json; $value = @($cat.sensors | Where-Object hasValue | ForEach-Object id)
+            $was = & $titles (Join-Path $work 'out-c20-keep')
+            $there = @($cat.sections | ForEach-Object { $_.panels } | Where-Object { $t = $_.title; @($was | Where-Object { $_ -ceq $t }).Count -eq 1 })
+            # The panel with the fewest sensors. Not p404, which also shows Telegraf's own CPU values and stays for them.
+            $pick.Off = $there | Where-Object { $has = @($_.sensors | Where-Object { $_ -and $value -ccontains $_ }).Count; $_.key -ne 'p404' -and $has -and $has -lt $value.Count } | Sort-Object { @($_.sensors).Count } | Select-Object -First 1
+            Assert ([bool]$pick.Off) "test setup: no panel of this runner's $($value.Count) sensors with a value can be used"
+            $pick.Hidden = $there | Where-Object { $_.key -cne $pick.Off.key } | Select-Object -First 1
+            $out = Join-Path $work 'out-c20-choices'
+            $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-OutputDir', $out) -Lists @{ ExcludeSensor = @($pick.Off.sensors); HidePanel = @($pick.Hidden.key) }
+            Assert ($code -eq 0) "exit $code (0: the other sensors' readings were found in InfluxDB)"
+            & $testChoices $out
+            Assert ((& $readLog) -match '\d of them (is|are) turned off') 'the summary does not say how many sensors are off'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            "off: $(@($pick.Off.sensors).Count) sensors of '$($pick.Off.title)'; hidden: '$($pick.Hidden.title)'"
+        }
+        Test-Step '2.0: an upgrade and a rescan keep what is off; a failed upgrade restores it; turning everything off is refused' {
+            $out = Join-Path $work 'out-c20-choices2'
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', $out) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            & $testChoices $out
+            $files = @($manifest, $choicesFile, $catalogFile, (Join-Path $dataDir 'telegraf.conf')); $hash = { @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ' }; $before = & $hash
+            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
+            Assert ($code -eq 4 -and (& $hash) -eq $before) "a failed upgrade: exit $code (expected 4), or it changed the choices, the catalog, the manifest or the config"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            $all = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sensors | ForEach-Object id)
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', (Join-Path $work 'out-c20-choices4')) + $c20) -ExpectExit 2 -Lists @{ ExcludeSensor = $all }
+            Assert ($code -eq 2 -and (& $hash) -eq $before) "all $($all.Count) sensors off: exit $code (expected 2), or something changed"
+            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -DashboardUpdate Copy *>&1
+            Assert ($LASTEXITCODE -eq 3) "rescan: exit $LASTEXITCODE, expected 3"
+            & $testChoices (Join-Path $setupDir 'output')
+            'kept, restored, refused, and used by the rescan'
+        }
+        Test-Step '2.0: empty lists turn everything on again' {
+            $out = Join-Path $work 'out-c20-choices5'
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', $out) + $c20) -Lists @{ ExcludeSensor = @(); HidePanel = @() }
+            Assert ($code -in 0, 10) "exit $code"
+            $c = Read-SensorChoice -Path $choicesFile; $now = & $titles $out
+            Assert (-not @($c.NotCollected).Count -and -not @($c.HiddenPanels).Count) 'something is still off'
+            Assert ($now -ccontains $pick.Off.title -and $now -ccontains $pick.Hidden.title) 'a panel is not back'
+            'both panels are back'
+        }
         Test-Step '2.0: -Repair reuses the installed 2.0 profile; a rescan runs the installed collector and rebuilds the 2.0 dashboard, collection untouched' {
             $installed = Join-Path $dataDir 'hardware-profile.json'
             $hash = (Get-FileHash -LiteralPath $installed).Hash
@@ -1291,13 +1401,29 @@ try {
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
             Test-TrayInstalled -App; & $noLeftovers
         }
+        # What the last run said about the tray, against the processes. Without a signed-in user none can be started. -RealApp: the
+        # app itself, not a double, which ends at once where UAC is off (as on GitHub's runners): then that has to be said.
+        $trayStarted = { param([switch]$RealApp)
+            $said = & $readLog
+            if ($RealApp -and $said -match 'The tray did not stay running') {
+                Assert (-not @(Get-AppProcess -AppDir $appDir | Where-Object Tray).Count) 'the tray runs, and the installer says that it does not'
+                return 'the real tray does not stay running here, and the installer said so'
+            }
+            if (@(Get-DesktopUser | Where-Object Sid -eq $me).Count) {
+                Assert ($said -match 'The tray is running for' -and @(Get-AppProcess -AppDir $appDir | Where-Object Tray).Count) "this account is signed in, and no new tray runs: $([regex]::Match($said, 'The tray (is|was|did)[^!]{0,300}').Value)"
+                'a new tray runs'
+            } else {
+                Assert ($said -match 'The tray was not started: nobody it is for is signed in') 'nobody is signed in, and the installer does not say so'
+                'NOT TESTED: nobody is signed in on this machine, so the installer started no tray, and said so'
+            }
+        }
         $startApp = { param([string]$Command)
             $proc = Start-Process -FilePath (Join-Path $appDir 'wintelefluxana.exe') -ArgumentList $Command -PassThru
             Start-Sleep -Seconds 2
             Assert (@(Get-AppProcess -AppDir $appDir | Where-Object Id -eq $proc.Id).Count -eq 1) "test setup: the app ($Command) does not run"
             $proc
         }
-        Test-Step '2.0 app: app\ of the setup folder is installed without -AppDir, the tray''s task starts it, and the notices come along' {
+        Test-Step '2.0 app: app\ of the setup folder is installed without -AppDir, the startup items start it instead of the tray''s task, and the notices come along' {
             $src = Join-Path $work 'src-app'; New-Item -ItemType Directory -Path $src | Out-Null
             Get-ChildItem -LiteralPath (Join-Path $repo 'src') | Where-Object Name -ne 'app' | Copy-Item -Destination $src -Recurse
             Copy-Item -LiteralPath $appPkg -Destination (Join-Path $src 'app') -Recurse
@@ -1309,7 +1435,7 @@ try {
             foreach ($d in $setupDir, $appDir) { Assert ((Test-Path (Join-Path $d 'THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $d 'licenses\MPL-2.0.txt'))) "$d has no third-party notices" }
             $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $appDir 'wintelefluxana.exe')).ProductVersion
             Assert ((Read-WtfManifest -Path $manifest).dependencies.'wtf-app' -eq $info) "the manifest does not record the program's version, $info"
-            "$info, recorded as untrusted; the PowerShell tray's task now starts it"
+            "$info, recorded as untrusted; the PowerShell tray's task is gone; $(& $trayStarted -RealApp)"
         }
         Test-Step '2.0 app: another package replaces it; a running setup or settings window stops an upgrade before anything is touched' {
             $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app1, '-AllowUntrustedApp'))
@@ -1333,18 +1459,73 @@ try {
             Assert ($running.HasExited) 'the old tray still runs'
             Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
             & $testApp $app1
-            'exit 4; the previous app is back and intact, its task too'
+            'exit 4; the previous app is back and intact, its startup and Start menu entry too'
         }
         Test-Step '2.0 app: a running tray does not block an upgrade, and -Repair keeps the app' {
             $running = & $startApp 'tray'
             $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp'))
             Assert ($code -in 0, 10) "exit $code"
             Assert ($running.HasExited) 'the old tray still runs'
-            & $testApp $app2
+            & $testApp $app2; $tray = & $trayStarted
             $code = Invoke-Installer @('-Repair', '-SkipVerify', '-NonInteractive', '-OutputDir', (Join-Path $work 'out-app-repair'))
             Assert ($code -in 0, 10) "-Repair: exit $code"
             & $testApp $app2
-            'replaced with its tray running; kept by a run without a package'
+            "replaced with its tray running: $tray; kept by a run without a package"
+        }
+        Test-Step '2.0 app: Start with Windows stays off, or turned off in Task Manager, until -TrayStartup asks for it' {
+            $keep = $toApp + '-SkipVerify'
+            $code = Invoke-Installer ($keep + @('-TrayStartup', 'false'))
+            Assert ($code -in 0, 10) "-TrayStartup:`$false: exit $code"
+            Test-TrayInstalled -App -StartupOff
+            $code = Invoke-Installer $keep
+            Assert ($code -in 0, 10) "exit $code"
+            Test-TrayInstalled -App -StartupOff
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10) "-TrayStartup: exit $code"
+            Test-TrayInstalled -App
+            # As Task Manager turns an entry off: an odd first byte, then when.
+            if (-not (Test-Path $approvedKey)) { $null = New-Item -Path $approvedKey -Force }
+            New-ItemProperty -Path $approvedKey -Name 'wintelefluxana' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8)) -Force | Out-Null
+            Assert (Get-StartupState).Disabled 'test setup: the entry does not count as turned off'
+            $code = Invoke-Installer $keep
+            Assert ($code -in 0, 10 -and (Get-StartupState).Disabled) "a plain upgrade: exit $code, or it turned on what was turned off in Task Manager"
+            Test-TrayInstalled -App
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10 -and -not (Get-StartupState).Disabled) "-TrayStartup: exit $code, or it left the entry turned off"
+            Test-TrayInstalled -App
+            'kept off by upgrades both ways; on when asked for'
+        }
+        Test-Step '2.0 app: without the tray the Start menu still has the installer to open the settings with' {
+            # From a setup folder as a release has it: a checkout has no app package to copy.
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AllowUntrustedApp', '-Tray', 'false')) -From (Join-Path $work 'src-app')
+            Assert ($code -in 0, 10) "-Tray:`$false: exit $code"
+            $link = Get-StartMenuEntry -Path $shortcut
+            Assert ($link -and $link.Arguments -ceq 'open') 'no Start menu entry'
+            Assert (-not (Get-StartupState).Command) 'a startup entry without a tray'
+            Assert ((Test-Path (Join-Path $setupDir 'install.ps1')) -and -not (Test-CollectorPackage -Path (Join-Path $setupDir 'app') -Kind app)) 'no setup folder for the settings'
+            Assert (-not (Find-TrayPathProblem -Path $setupDir)) 'the setup folder can be changed by others'
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-Tray', '-TrayStartup'))
+            Assert ($code -in 0, 10) "the tray again: exit $code"
+            Test-TrayInstalled -App
+            'the settings can be opened without a tray'
+        }
+        Test-Step '2.0 app: another program''s startup entry stops an install that needs the name, and is left alone, like its shortcut' {
+            $program = Join-Path $env:SystemRoot 'System32\notepad.exe'; $command = "`"$program`" not-ours"; $keep = $toApp + '-SkipVerify'
+            $same = { (Get-StartupState).Command -ceq $command -and (Get-StartMenuEntry -Path $shortcut).Target -ieq $program }
+            try {
+                New-ItemProperty -Path $runKey -Name 'wintelefluxana' -Value $command -PropertyType String -Force | Out-Null
+                Set-StartMenuEntry -Path $shortcut -Executable $program
+                $mHash = (Get-FileHash $manifest).Hash
+                $code = Invoke-Installer $keep -ExpectExit 6
+                Assert ($code -eq 6 -and (& $same) -and (Get-FileHash $manifest).Hash -eq $mHash) "exit $code (expected 6), or something changed"
+                $code = Invoke-Installer ($keep + @('-TrayStartup', 'false'))
+                Assert ($code -in 0, 10 -and (& $same)) "-TrayStartup:`$false: exit $code, or another program's entry was changed"
+                Assert (-not (Read-WtfManifest -Path $manifest).paths.startMenu) 'another program''s Start menu entry is recorded as ours'
+            } finally { Remove-ItemProperty -Path $runKey -Name 'wintelefluxana' -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $shortcut -ErrorAction SilentlyContinue }
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10) "after they were gone: exit $code"
+            Test-TrayInstalled -App
+            'exit 6; installed without the startup entry, both left alone; then both are ours again'
         }
         Test-Step 'uninstall after the 2.0 steps, with the app''s tray running' {
             $running = & $startApp 'tray'
@@ -1357,7 +1538,9 @@ try {
 } finally {
     if ($influx -and -not $influx.HasExited) { Stop-Process -Id $influx.Id -Force }
     if (Get-Service $svc -ErrorAction SilentlyContinue) { Write-Warning "Cleaning up $svc after a failure"; Stop-Service $svc -Force -ErrorAction SilentlyContinue; & sc.exe delete $svc | Out-Null }
-    if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false }
+    foreach ($t in $trayTask, 'wintelefluxana-tray-start-*') { Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
+    foreach ($k in $runKey, $approvedKey) { Remove-ItemProperty -Path $k -Name 'wintelefluxana' -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
 }
 $failed = @($results | Where-Object { -not $_.Passed })
 Write-Host ("Lifecycle: {0} passed, {1} failed" -f ($results.Count - $failed.Count), $failed.Count)

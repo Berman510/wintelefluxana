@@ -11,6 +11,10 @@ internal sealed record TrayPaths(string Root, string UserFolder)
 
     public string StateFile => Path.Combine(UserFolder, "tray-state.json");
 
+    /// <summary>Whether benchmarks capture frames: the installer's own copy of PresentMon (Get-FrameCaptureDirectory) is there. Everybody can see
+    /// that it is, and only administrators can put it there.</summary>
+    public bool CapturesFrames => Directory.Exists(Path.Combine(Root, "presentmon"));
+
     public string ExportFolder => Path.Combine(UserFolder, "exports");
 
     /// <summary>The installed layout: this program is in <c>&lt;InstallRoot&gt;\app</c>.</summary>
@@ -32,14 +36,23 @@ internal sealed record TrayPaths(string Root, string UserFolder)
 /// <summary>The arguments after <c>tray</c>.</summary>
 /// <param name="Root"><c>--root</c>: another install folder, for tests.</param>
 /// <param name="SnapshotFolder"><c>--snapshot</c> (not documented for users): render the menu and dialogs to PNG files and exit.</param>
-internal sealed record TrayArguments(string? Root, string? SnapshotFolder)
+/// <param name="Startup"><c>--startup</c>: Windows started it at sign-in, whoever that is.</param>
+internal sealed record TrayArguments(string? Root, string? SnapshotFolder, bool Startup = false)
 {
     /// <summary>Null when the arguments are not understood.</summary>
     public static TrayArguments? Parse(IReadOnlyList<string> args)
     {
         string? root = null, snapshot = null;
+        var startup = false;
         for (var i = 0; i < args.Count; i += 2)
         {
+            if (args[i] == "--startup" && !startup)
+            {
+                startup = true;
+                i--;      // it has no value
+                continue;
+            }
+
             if (i + 1 >= args.Count || !Path.IsPathFullyQualified(args[i + 1]))
             {
                 return null;
@@ -53,6 +66,6 @@ internal sealed record TrayArguments(string? Root, string? SnapshotFolder)
             }
         }
 
-        return new TrayArguments(root, snapshot);
+        return new TrayArguments(root, snapshot, startup);
     }
 }

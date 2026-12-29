@@ -19,6 +19,9 @@ Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
 # approved a standard account's tray: the sessions then go to that account's store (Get-TrayUserStore).
 $script:SessionRoot = if ($env:WINTELEFLUXANA_BENCHMARK_ROOT) { $env:WINTELEFLUXANA_BENCHMARK_ROOT } else { Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks' }
 
+# A stretch without a frame that counts as a gap (loading, a pause): as long as a frame that is left out of the statistics.
+$script:IdleSeconds = 10
+
 function Get-Percentile([double[]]$Sorted, [double]$P) {
     # Linear interpolation between closest ranks; $Sorted ascending.
     if ($Sorted.Count -eq 0) { return [double]::NaN }
@@ -26,6 +29,13 @@ function Get-Percentile([double[]]$Sorted, [double]$P) {
     $rank = ($P / 100) * ($Sorted.Count - 1)
     $lo = [math]::Floor($rank); $hi = [math]::Ceiling($rank)
     $Sorted[$lo] + ($Sorted[$hi] - $Sorted[$lo]) * ($rank - $lo)
+}
+
+function Find-FirstAbove([double[]]$Sorted, [double]$Value) {
+    # Index of the first element above $Value in an ascending array (its length when there is none). NaN sorts first and is above nothing.
+    $lo = 0; $hi = $Sorted.Length
+    while ($lo -lt $hi) { $mid = $lo + (($hi - $lo) -shr 1); if ($Sorted[$mid] -gt $Value) { $hi = $mid } else { $lo = $mid + 1 } }
+    $lo
 }
 
 function Get-FrameTimeStats {
@@ -41,38 +51,36 @@ function Get-FrameTimeStats {
     the slowest 1% of frames), so values are comparable between sessions of this tool, not across tools.
     #>
     param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$FrameTimesMs, [double]$MaxFrameTimeMs = 10000)
-    # Loops over arrays, not the pipeline: a long capture has millions of frames.
-    $keep = New-Object System.Collections.Generic.List[double]; $excluded = New-Object System.Collections.Generic.List[double]; $nValid = 0; $total = 0.0
-    foreach ($x in $FrameTimesMs) {
-        if (-not ($x -gt 0)) { continue }
-        $nValid++
-        if ($MaxFrameTimeMs -gt 0 -and $x -gt $MaxFrameTimeMs) { $excluded.Add($x) } else { $keep.Add($x); $total += $x }
-    }
-    if ($keep.Count -lt 2) { return $null }
-    $ft = $keep.ToArray()
-    $sorted = $keep.ToArray(); [Array]::Sort($sorted)
+    # Sorted once, then cut by position: a long capture has millions of frames, and a loop over them in PowerShell takes seconds.
+    $all = [double[]]$FrameTimesMs.Clone(); [Array]::Sort($all)
+    $from = Find-FirstAbove $all 0
+    $to = if ($MaxFrameTimeMs -gt 0) { Find-FirstAbove $all $MaxFrameTimeMs } else { $all.Length }
+    $n = $to - $from; $nExcluded = $all.Length - $to
+    if ($n -lt 2) { return $null }
+    $sorted = New-Object double[] $n; [Array]::Copy($all, $from, $sorted, 0, $n)
+    $total = [System.Linq.Enumerable]::Sum($sorted)
     $median = Get-Percentile $sorted 50
     $p99 = Get-Percentile $sorted 99
     $p999 = Get-Percentile $sorted 99.9
-    $stutterLimit = [math]::Max(25, 2.5 * $median)
-    $stutters = 0; foreach ($x in $ft) { if ($x -gt $stutterLimit) { $stutters++ } }
+    $stutters = $n - (Find-FirstAbove $sorted ([math]::Max(25, 2.5 * $median)))
     $r = [ordered]@{
-        frames              = $ft.Count
+        frames              = $n
         capture_duration_s  = [math]::Round($total / 1000, 2)      # time covered by the frames used (not the session length)
-        fps_avg             = [math]::Round($ft.Count / ($total / 1000), 2)
+        fps_avg             = [math]::Round($n / ($total / 1000), 2)
         fps_1pct_low        = [math]::Round(1000 / $p99, 2)
         fps_01pct_low       = [math]::Round(1000 / $p999, 2)
-        frametime_avg_ms    = [math]::Round($total / $ft.Count, 3)
+        frametime_avg_ms    = [math]::Round($total / $n, 3)
         frametime_p50_ms    = [math]::Round($median, 3)
         frametime_p99_ms    = [math]::Round($p99, 3)
         frametime_max_ms    = [math]::Round($sorted[-1], 3)
         stutters            = $stutters
-        frames_invalid      = $FrameTimesMs.Count - $nValid
-        frames_excluded     = $excluded.Count
+        frames_invalid      = $from
+        frames_excluded     = $nExcluded
     }
-    if ($excluded.Count) {
-        $r['excluded_max_ms'] = [math]::Round([System.Linq.Enumerable]::Max([double[]]$excluded.ToArray()), 1)
-        $r['excluded_total_ms'] = [math]::Round([System.Linq.Enumerable]::Sum([double[]]$excluded.ToArray()), 1)   # time they covered, for capture coverage
+    if ($nExcluded) {
+        $long = New-Object double[] $nExcluded; [Array]::Copy($all, $to, $long, 0, $nExcluded)
+        $r['excluded_max_ms'] = [math]::Round($long[-1], 1)
+        $r['excluded_total_ms'] = [math]::Round([System.Linq.Enumerable]::Sum($long), 1)   # time they covered, for capture coverage
     }
     $r
 }
@@ -112,22 +120,43 @@ function Split-CsvLine([string]$Line) {
     $f.ToArray()
 }
 
+function Complete-CaptureSecond([System.Collections.Generic.List[object]]$Stream, [int]$Second) {
+    # Notes what each of Read-PresentMonCapture's streams drew in the second that is over.
+    foreach ($x in $Stream) {
+        $n = $x[0].Count; $drawn = $n - $x[3]
+        if ($drawn -le 0) { continue }
+        if ($drawn -ge 3) { $x[4].Add($Second) }        # 3 a second: not a blinking text cursor
+        if ($null -ne $x[5] -and $Second - $x[5] -gt $script:IdleSeconds) { $x[6] += $Second - $x[5] - 1 }
+        $x[5] = $Second; $x[3] = $n
+    }
+}
+
 function Read-PresentMonCapture {
     <#
-    One application's frame times from a PresentMon CSV, read once as a stream: a long capture of every
-    process has millions of rows, and only frame times (8 bytes each) are kept, per stream.
-    The application: -ProcessName, or else the one with the most frames, leaving out names matching
-    ^(-ExcludePattern)$ (desktop apps, browsers, launchers). Within it, the stream (process id and
-    swap chain) with the most frames: frames of different windows or processes are never mixed.
-    Supports PresentMon 2.x (MsBetweenPresents, or FrameTime) and 1.x (MsBetweenPresents).
-    Returns @{ App; FrameTimesMs; AppFrames; Streams; StreamFrames; RunnerUp; RunnerUpFrames; Rows;
-    RowsSkipped (incomplete lines: an interrupted capture's last line) }; App is $null when no
-    application is left.
+    The frame times in a PresentMon CSV, read once as a stream: a long capture of every process has millions of rows,
+    and only frame times (8 bytes each) are kept, per stream (process id and swap chain), with what each stream did
+    per second.
+    The application: -ProcessName, exactly that one; or the one Select-CaptureApp finds, with -Preferred as the one the
+    person named before the start. Names matching ^(-ExcludePattern)$ (desktop apps, browsers, launchers) are never
+    found, only named. Within it, the stream with the most frames: frames of different windows or processes are
+    never mixed.
+    Supports PresentMon 2.x (MsBetweenPresents, or FrameTime) and 1.x (MsBetweenPresents). Times come from TimeInQPC
+    or CPUStartQPC (--qpc_time: performance counter ticks, -QpcZero and -QpcFrequency from the capture's record), or
+    TimeInMs / TimeInSeconds (since PresentMon began); without such a column there are none. A frame time cannot
+    replace them: PresentMon forgets a swap chain that draws nothing for 4 seconds, and starts it at 0 again.
+    Returns @{ App; Source ('named', 'capture'); Passed (the preferred one, when another is used); FrameTimesMs; AppFrames;
+    Streams; StreamFrames; RunnerUp; RunnerUpFrames; Rows; RowsSkipped (incomplete lines: an interrupted capture's last
+    line); Clock ('qpc', 'start' or $null); FirstSeconds and LastSeconds (the stream's first and last frame on that
+    clock); IdleSeconds (in gaps over 10 s between them); Apps (Get-CaptureApp) }; App is $null when no application is left.
     #>
-    param([Parameter(Mandatory)][string]$Path, [string]$ProcessName, [string]$ExcludePattern)
-    $out = [pscustomobject]@{ App = $null; FrameTimesMs = [double[]]@(); AppFrames = 0L; Streams = 0; StreamFrames = 0L; RunnerUp = $null; RunnerUpFrames = 0L; Rows = 0L; RowsSkipped = 0L }
+    param([Parameter(Mandatory)][string]$Path, [string]$ProcessName, [string]$Preferred, [string]$ExcludePattern,
+        [double]$QpcFrequency = [Diagnostics.Stopwatch]::Frequency, [double]$QpcZero = 0)
+    $out = [pscustomobject]@{ App = $null; Source = $null; Passed = $null; FrameTimesMs = [double[]]@(); AppFrames = 0L; Streams = 0; StreamFrames = 0L; RunnerUp = $null; RunnerUpFrames = 0L
+        Rows = 0L; RowsSkipped = 0L; Clock = $null; FirstSeconds = $null; LastSeconds = $null; IdleSeconds = 0; Apps = @() }
     # Hashtables and -as: method calls with [ref] arguments (TryGetValue, TryParse) are many times slower in PowerShell 7.
-    $streams = @{}; $appOf = @{}         # case-insensitive keys
+    # A stream is an array, the fastest thing to change per row: 0 frame times, 1 first and 2 last time as in the file,
+    # 3 frames at the last second's end, 4 seconds it was drawing in, 5 last second with a frame, 6 idle seconds, 7 application.
+    $streams = @{}; $list = New-Object System.Collections.Generic.List[object]         # case-insensitive keys
     $r = New-Object IO.StreamReader -ArgumentList $Path, (New-Object Text.UTF8Encoding $false), $true, 1048576
     try {
         $header = $r.ReadLine()
@@ -137,42 +166,286 @@ function Read-PresentMonCapture {
         $ftCol = & $find @('MsBetweenPresents', 'FrameTime', 'msBetweenPresents')
         if ($ftCol -lt 0) { throw "$Path has no frame-time column (expected MsBetweenPresents or FrameTime)." }
         $appCol = & $find @('Application', 'ProcessName'); $pidCol = & $find @('ProcessID'); $scCol = & $find @('SwapChainAddress')
-        $n = $cols.Count; $rows = 0L; $skipped = 0L
+        $tCol = & $find @('TimeInQPC', 'CPUStartQPC', 'TimeInMs', 'TimeInSeconds')
+        $unit = 1.0
+        if ($tCol -ge 0) {
+            $out.Clock = if ($cols[$tCol] -like '*QPC') { 'qpc' } else { 'start' }
+            $unit = if ($out.Clock -eq 'qpc') { $QpcFrequency } elseif ($cols[$tCol] -eq 'TimeInMs') { 1000.0 } else { 1.0 }
+        }
+        # Split only as far as the last column that is used (plus the rest of the line): a row has about 30.
+        $need = [math]::Min($cols.Count, 2 + ($ftCol, $appCol, $pidCol, $scCol, $tCol | Measure-Object -Maximum).Maximum)
+        $comma = [char[]]','; $rows = 0L; $skipped = 0L
+        # The rows are in time order (within a second or so). At each new second, what every stream drew in the last one is noted:
+        # that costs nothing per row, and no time per frame is kept. (A function: dot-sourcing a script block here would make
+        # the whole loop twice as slow.)
+        $second = 0; $next = [double]::NegativeInfinity
         while ($null -ne ($line = $r.ReadLine())) {
             if ($line.Length -eq 0) { continue }
-            $f = if ($line.IndexOf('"') -lt 0) { $line.Split(',') } else { Split-CsvLine $line }
-            if ($f.Count -lt $n) { $skipped++; continue }
+            $f = if ($line.IndexOf('"') -lt 0) { $line.Split($comma, $need) } else { Split-CsvLine $line }
+            if ($f.Count -lt $need) { $skipped++; continue }
             $rows++
             $k = $(if ($appCol -ge 0) { $f[$appCol] }) + '|' + $(if ($pidCol -ge 0) { $f[$pidCol] }) + '|' + $(if ($scCol -ge 0) { $f[$scCol] })
-            $list = $streams[$k]
-            if ($null -eq $list) {
-                $list = New-Object System.Collections.Generic.List[double]; $streams[$k] = $list
+            $x = $streams[$k]
+            if ($null -eq $x) {
                 $a = if ($appCol -ge 0) { $f[$appCol] } else { '' }
                 if ($a.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { $a = $a.Substring(0, $a.Length - 4) }
-                $appOf[$k] = $a
+                $x = [object[]]@((New-Object System.Collections.Generic.List[double]), $null, $null, 0, (New-Object System.Collections.Generic.List[int]), $null, 0, $a)
+                $streams[$k] = $x; $list.Add($x)
             }
-            $v = $f[$ftCol] -as [double]          # culture-invariant, like PresentMon's CSV
-            if ($null -ne $v) { $list.Add($v) }
+            if ($tCol -ge 0) {
+                $t = $f[$tCol] -as [double]          # culture-invariant, like PresentMon's CSV
+                if ($null -ne $t) {
+                    if ($t -ge $next) { Complete-CaptureSecond $list $second; $second = [int][math]::Floor($t / $unit); $next = ($second + 1) * $unit }
+                    if ($null -eq $x[1]) { $x[1] = $t }
+                    $x[2] = $t
+                }
+            }
+            $v = $f[$ftCol] -as [double]
+            if ($null -ne $v) { $x[0].Add($v) }
         }
+        if ($tCol -ge 0) { Complete-CaptureSecond $list $second }
     } finally { $r.Dispose() }
     $out.Rows = $rows; $out.RowsSkipped = $skipped
-    $apps = @{}
-    foreach ($k in $streams.Keys) { $a = $appOf[$k]; $apps[$a] = $streams[$k].Count + $(if ($apps.ContainsKey($a)) { $apps[$a] } else { 0 }) }
     $rx = if ($ExcludePattern) { New-Object regex ("^($ExcludePattern)$", 'IgnoreCase') } else { $null }
+    $zero = if ($out.Clock -eq 'qpc') { $QpcZero } else { 0.0 }
+    $out.Apps = @(Get-CaptureApp -Stream $list.ToArray() -Exclude $rx -Zero $zero -Unit $unit)
     if ($ProcessName) {
         $want = $ProcessName -replace '\.exe$', ''
-        $out.App = @($apps.Keys | Where-Object { $_ -ieq $want })[0]
+        $mine = @($out.Apps | Where-Object { $_.App -ieq $want })[0]; $out.Source = 'named'
     } else {
-        $ranked = @($apps.GetEnumerator() | Where-Object { -not $rx -or -not $rx.IsMatch($_.Key) } | Sort-Object { $_.Value } -Descending)
-        if ($ranked.Count) { $out.App = $ranked[0].Key }
-        if ($ranked.Count -gt 1) { $out.RunnerUp = $ranked[1].Key; $out.RunnerUpFrames = [long]$ranked[1].Value }
+        $sel = Select-CaptureApp -Apps $out.Apps -Preferred $Preferred
+        $mine = $sel.App; $out.Source = $sel.Source; $out.Passed = $sel.Passed
+        if ($sel.RunnerUp) { $out.RunnerUp = $sel.RunnerUp.App; $out.RunnerUpFrames = $sel.RunnerUp.Frames }
     }
-    if ($null -eq $out.App) { return $out }
-    $mine = @($streams.Keys | Where-Object { $appOf[$_] -ieq $out.App } | Sort-Object { $streams[$_].Count } -Descending)
-    $out.AppFrames = [long]$apps[$out.App]; $out.Streams = $mine.Count; $out.StreamFrames = [long]$streams[$mine[0]].Count
-    $out.FrameTimesMs = $streams[$mine[0]].ToArray()
+    if ($null -eq $mine) { return $out }
+    $out.App = $mine.App; $out.AppFrames = $mine.Frames; $out.Streams = $mine.Streams; $out.StreamFrames = $mine.StreamFrames
+    $out.FirstSeconds = $mine.FirstSeconds; $out.LastSeconds = $mine.LastSeconds; $out.IdleSeconds = $mine.IdleSeconds
+    $out.FrameTimesMs = $mine.Times.ToArray()
     $out
 }
+
+function Get-CaptureApp {
+    <#
+    The applications of a capture, the one with the most frames first, from Read-PresentMonCapture's streams: App, Frames
+    (of all its streams), Streams, Excluded, Began (its first frame, in seconds), Drawing (the seconds in which one of its
+    streams drew at least 3 frames), and of its busiest stream StreamFrames, Times, FirstSeconds, LastSeconds and IdleSeconds.
+    #>
+    param([object[]]$Stream = @(), $Exclude, [double]$Zero, [double]$Unit = 1)
+    $from = $Zero; $second = $Unit
+    $apps = foreach ($g in ($Stream | Group-Object { $_[7] })) {
+        $busy = $null; $frames = 0L; $began = $null; $drawing = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($x in $g.Group) {
+            $frames += $x[0].Count
+            if ($null -eq $busy -or $x[0].Count -gt $busy[0].Count) { $busy = $x }
+            if ($null -ne $x[1] -and ($null -eq $began -or $x[1] -lt $began)) { $began = $x[1] }
+            foreach ($sec in $x[4]) { [void]$drawing.Add($sec) }
+        }
+        $at = { param($t) if ($null -ne $t) { ($t - $from) / $second } }
+        [pscustomobject]@{ App = "$($g.Name)"; Frames = $frames; Streams = $g.Count; Excluded = [bool]($Exclude -and $Exclude.IsMatch("$($g.Name)")); Began = (& $at $began); Drawing = $drawing
+            StreamFrames = [long]$busy[0].Count; Times = $busy[0]; FirstSeconds = (& $at $busy[1]); LastSeconds = (& $at $busy[2]); IdleSeconds = $busy[6] }
+    }
+    @($apps | Sort-Object @{ Expression = 'Frames'; Descending = $true }, @{ Expression = 'App' })
+}
+
+function Test-CaptureTookOver {
+    <#
+    Whether $Other, not the program the person named ($Named), is what the benchmark was about: a launcher was named, and
+    the test it started is another program. All of:
+     - they hardly drew at the same time: less than a quarter of the seconds $Named was drawing in are seconds $Other was
+       drawing in too. This is what tells a launcher from a slow game: the game keeps drawing next to a busy background
+       program, and so is never passed over for it, however many frames that has;
+     - $Other drew at least twice as many frames, and for at least half as long: a launcher's menu can draw for a while
+       too, but what somebody opened for a moment after a slow game is not the game;
+     - $Other began after $Named, or drew for at least four times as long: a launcher that was busy before a slow game is
+       not what took over from it.
+    Without times in the capture this cannot be told: $false.
+    #>
+    param([Parameter(Mandatory)]$Named, [Parameter(Mandatory)]$Other)
+    if ($null -eq $Named.Began -or $null -eq $Other.Began -or $Other.Frames -lt 2 * $Named.Frames -or $Other.Drawing.Count -lt 0.5 * $Named.Drawing.Count) { return $false }
+    $together = 0; foreach ($sec in $Named.Drawing) { if ($Other.Drawing.Contains($sec)) { $together++ } }
+    if ($Named.Drawing.Count -and $together -ge 0.25 * $Named.Drawing.Count) { return $false }
+    [bool]($Other.Began -gt $Named.Began -or $Other.Drawing.Count -ge 4 * $Named.Drawing.Count)
+}
+
+function Select-CaptureApp {
+    <#
+    The application a capture is about ($Apps: Get-CaptureApp). -Preferred, the one the person named, if it drew and no
+    other took over from it (Test-CaptureTookOver); else the one with the most frames that is not excluded.
+    Returns @{ App; Source = 'named' | 'capture'; Passed = the preferred one when it is not used; RunnerUp }.
+    #>
+    param([object[]]$Apps = @(), [string]$Preferred)
+    $want = $Preferred -replace '\.exe$', ''
+    $mine = if ($want) { @($Apps | Where-Object { $_.App -ieq $want })[0] } else { $null }
+    $others = @($Apps | Where-Object { -not $_.Excluded -and $_.App -ine $want })
+    $used = $null
+    if ($mine -and $mine.Frames -ge 2) {
+        $used = @($others | Where-Object { Test-CaptureTookOver -Named $mine -Other $_ })[0]
+        if (-not $used) { return [pscustomobject]@{ App = $mine; Source = 'named'; Passed = $null; RunnerUp = $others[0] } }
+    } elseif ($others.Count) { $used = $others[0] }
+    if (-not $used) { return [pscustomobject]@{ App = $mine; Source = 'named'; Passed = $null; RunnerUp = $null } }
+    $passed = if (-not $want) { $null } elseif ($mine) { $mine } else { [pscustomobject]@{ App = $want; Frames = 0L } }
+    [pscustomobject]@{ App = $used; Source = 'capture'; Passed = $passed; RunnerUp = @($others | Where-Object { $_.App -ne $used.App })[0] }
+}
+
+function Get-CaptureCandidate {
+    <#
+    The programs a person can choose from after a benchmark, for session.json: app, frames, seconds and fps (of its
+    busiest stream, as the results would have them), at most -Max. Those that drew for at least 5 seconds, or, without times in
+    the capture, at least 100 frames; always the one that is measured (-Used) and the one that was named (-Named), if
+    it has 2 frames. A desktop app, browser or launcher only when it was named.
+    #>
+    param([object[]]$Apps = @(), [string]$Used, [string]$Named, [double]$MaxFrameTimeMs = 10000, [int]$Max = 8)
+    $n = 0
+    foreach ($a in ($Apps | Sort-Object @{ Expression = { $_.App -ieq $Used -or $_.App -ieq $Named }; Descending = $true }, @{ Expression = 'Frames'; Descending = $true })) {
+        if ($n -ge $Max) { break }
+        $asked = $a.App -ieq $Used -or $a.App -ieq $Named
+        $long = if ($null -ne $a.Began) { $a.Drawing.Count -ge 5 } else { $a.Frames -ge 100 }
+        if (-not $asked -and ($a.Excluded -or -not $long)) { continue }
+        # A name is shown by the tray, and comes back from it: only what a file can be called (as Test-TrayBenchmarkChoice).
+        if ($a.App -notmatch '^[^\p{Cc}\p{Cf}"\\/:*?<>|]{1,128}\z') { continue }
+        $s = Get-FrameTimeStats -FrameTimesMs $a.Times.ToArray() -MaxFrameTimeMs $MaxFrameTimeMs
+        if (-not $s) { continue }
+        $n++
+        [ordered]@{ app = $a.App; frames = [long]$s['frames']; seconds = $s['capture_duration_s']; fps = $s['fps_avg'] }
+    }
+}
+
+function Get-CaptureWindow {
+    <#
+    When the measured program was drawing, in UTC: from its first to its last frame ($Capture: Read-PresentMonCapture),
+    within the session. The capture's record says what its clock means: with --qpc_time the performance counter and the
+    time read together right before PresentMon started (clock), else the moment PresentMon started (startUtc; its own
+    clock begins some tenths of a second later). $null when the capture has no times.
+    #>
+    param([Parameter(Mandatory)]$Capture, $Record, [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End)
+    if ($null -eq $Capture.FirstSeconds -or $null -eq $Record) { return }
+    $clock = if ($Record.PSObject.Properties['clock']) { $Record.clock } else { $null }
+    $zero = if ($Capture.Clock -eq 'qpc') { if ($clock) { $clock.utc } } elseif ($Record.PSObject.Properties['startUtc']) { $Record.startUtc }
+    if (-not $zero) { return }
+    $zero = (ConvertTo-LocalTime $zero).ToUniversalTime()
+    $a = $zero.AddSeconds($Capture.FirstSeconds); $b = $zero.AddSeconds($Capture.LastSeconds)
+    $s = $Start.ToUniversalTime(); $e = $End.ToUniversalTime()
+    if ($a -lt $s) { $a = $s }; if ($b -gt $e) { $b = $e }
+    if ($b -gt $a) { [pscustomobject]@{ Start = $a; End = $b } }
+}
+
+function Measure-BenchmarkCapture {
+    <#
+    What a session's capture says: the exact statistics of one application, which one and why, when it was drawing, and
+    the other programs to choose from. The caller has checked that only administrators can change the file (-Path) and
+    its record (-Record).
+    -Game: the program named before the start, a preference (Select-CaptureApp). -App: the one the person chose
+    afterwards; exactly that one, and an error when it has no frames.
+    -StopReason: why the watcher ended the capture early. -EndedBy: why it ended before the session did otherwise.
+    Returns @{ App; Source; Exact; Results; Notes; Window; Candidates }.
+    #>
+    param([Parameter(Mandatory)][string]$Path, $Record, [string]$Game, [string]$App, [string]$ExcludePattern, [double]$MaxFrameTimeMs = 10000,
+        [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End, [string]$StopReason, [string]$EndedBy)
+    $read = @{ Path = $Path; ExcludePattern = $ExcludePattern }
+    if ($Record -and $Record.PSObject.Properties['clock'] -and $Record.clock) { $read.QpcZero = [double]$Record.clock.qpc; $read.QpcFrequency = [double]$Record.clock.frequency }
+    if ($App) { $read.ProcessName = $App } elseif ($Game) { $read.Preferred = $Game }
+    $c = Read-PresentMonCapture @read
+    $results = [ordered]@{}; $notes = New-Object System.Collections.Generic.List[string]
+    $stats = if ($c.App) { Get-FrameTimeStats -FrameTimesMs $c.FrameTimesMs -MaxFrameTimeMs $MaxFrameTimeMs } else { $null }
+    $candidates = @(Get-CaptureCandidate -Apps $c.Apps -Used $c.App -Named $Game -MaxFrameTimeMs $MaxFrameTimeMs)
+    if ($App -and -not $stats) {
+        $have = @($candidates | ForEach-Object { $_.app }) -join ', '
+        throw "The capture has no frames of '$App'.$(if ($have) { " It has: $have." })"
+    }
+    $used = $c.App; $source = if ($App) { 'chosen' } else { $c.Source }
+    if ($c.App -and $source -eq 'capture') {
+        if ($c.Passed) {
+            $drew = if ($c.Passed.Frames) { "only $($c.Passed.Frames) frames, and next to nothing while $($c.App).exe was drawing" } else { 'no frames' }
+            $notes.Add("$($c.Passed.App).exe was named, but drew $drew`: measured $($c.App).exe instead ($($c.AppFrames) frames)")
+        } else { $notes.Add("measured $($c.App).exe, the application with the most frames") }
+        # Ambiguous: another application had at least a quarter as many frames.
+        if ($c.RunnerUp -and $c.RunnerUpFrames -ge 0.25 * $c.AppFrames) {
+            $results['app_ambiguous'] = $true
+            $notes.Add("$($c.RunnerUp).exe also presented $($c.RunnerUpFrames) frames (vs $($c.AppFrames)): if that was the game, choose it")
+        }
+    } elseif ($source -eq 'named' -and $c.App -and $c.RunnerUp -and $c.RunnerUpFrames -gt $c.AppFrames) {
+        $notes.Add("measured $($c.App).exe as named; $($c.RunnerUp).exe drew more frames ($($c.RunnerUpFrames) vs $($c.AppFrames))")
+    }
+    if ($c.Streams -gt 1) { $notes.Add("$($c.App).exe presented in $($c.Streams) windows or processes: the exact values are from the busiest ($($c.StreamFrames) of $($c.AppFrames) frames)") }
+    if ($StopReason) { $results['capture_stopped'] = $StopReason; $notes.Add("frame capture ended early: $StopReason") }
+    if ($c.RowsSkipped) { $notes.Add("$($c.RowsSkipped) incomplete line(s) in the capture skipped (capture cut short)") }
+    $window = $null
+    if ($stats) {
+        foreach ($k in $stats.Keys) { $results[$k] = $stats[$k] }
+        if ($stats['frames_excluded']) { $notes.Add("$($stats['frames_excluded']) frame(s) longer than $MaxFrameTimeMs ms excluded (longest $($stats['excluded_max_ms']) ms)") }
+        $window = Get-CaptureWindow -Capture $c -Record $Record -Start $Start -End $End
+        $seconds = ($End - $Start).TotalSeconds
+        $covered = [double]$stats['capture_duration_s'] + $(if ($stats['frames_excluded']) { [double]$stats['excluded_total_ms'] / 1000 } else { 0 })   # every excluded frame's time too
+        $max = if ($Record -and $Record.PSObject.Properties['maxSeconds']) { [double]$Record.maxSeconds } else { 0 }
+        $limit = if ($max -and $seconds -gt $max) { " (capture limit $([math]::Round($max / 60)) min)" } else { '' }
+        if ($window) {
+            # Incomplete: the capture ended before the session did, and the program may have gone on drawing. Drawing for only a part
+            # of the session is normal: menus, or a test that opened later.
+            $cut = $max -and $seconds -gt $max + 10 -and ($window.End - $Start.ToUniversalTime()).TotalSeconds -ge $max - 10
+            $results['capture_complete'] = -not ($StopReason -or $EndedBy -or $cut)
+            if ($EndedBy) { $notes.Add("frame capture ended before the session: $EndedBy") }
+        } else {
+            # No times in the capture: complete unless its frames are clearly less than the session, however it ended.
+            $results['capture_complete'] = -not ($StopReason -or ($seconds -gt 30 -and $covered -lt 0.9 * $seconds - 5))
+        }
+        if (-not $results['capture_complete']) { $notes.Add("frames cover $([math]::Round($covered)) s of the $([math]::Round($seconds)) s session$limit") }
+    } else { $notes.Add('the capture has no frames of a game') }
+    [pscustomobject]@{ App = $used; Source = $source; Exact = [bool]$stats; Results = $results; Notes = $notes; Window = $window; IdleSeconds = $c.IdleSeconds; Candidates = $candidates }
+}
+
+function Get-BenchmarkResult {
+    <#
+    A session's results: what its capture says (-Measured: Measure-BenchmarkCapture, or $null without one) and the summary
+    of its telemetry (-Connection, or $null for none). The telemetry covers the time the measured program was drawing when
+    the capture says when that was (telemetry_window 'drawing'), else the whole session ('session'): menus, loading and
+    whatever else ran do not belong in the average temperature of a test. Gaps between its first and last frame (loading,
+    a pause) are part of the window; window_idle_s has their length.
+    -Game: the program named before the start, for a session without a capture. -Note: what the caller found.
+    Returns @{ Results; Window = @{ kind; start; end } }, both for the session file.
+    #>
+    param([Parameter(Mandatory)]$Session, $Measured, $Connection, [string]$Game, [int]$Gpu = -2, [Parameter(Mandatory)][datetime]$Start, [Parameter(Mandatory)][datetime]$End,
+        [string]$ExcludePattern, [string[]]$Note = @())
+    $results = [ordered]@{}; $notes = New-Object System.Collections.Generic.List[string]
+    foreach ($n in $Note) { $notes.Add($n) }
+    $app = if ($Measured -and $Measured.App) { $Measured.App } elseif ($Game) { $Game } else { $null }
+    $source = if ($Measured -and $Measured.App) { $Measured.Source } elseif ($Game) { 'named' } else { $null }
+    if ($Measured) {
+        foreach ($k in $Measured.Results.Keys) { $results[$k] = $Measured.Results[$k] }
+        foreach ($n in $Measured.Notes) { $notes.Add($n) }
+    }
+    $sessionSeconds = ($End - $Start).TotalSeconds
+    $from = $Start; $to = $End; $kind = 'session'
+    if ($Measured -and $Measured.Window) { $from = $Measured.Window.Start; $to = $Measured.Window.End; $kind = 'drawing' }
+    $windowSeconds = ($to - $from).TotalSeconds
+    if ($Connection) {
+        $prop = { param([string]$n) if ($Session.PSObject.Properties[$n]) { $Session.$n } }
+        $gpuSel = if ($Gpu -ge -1) { $Gpu } elseif ($null -ne (& $prop 'gpu')) { [int](& $prop 'gpu') } else { -1 }
+        $iv = if (& $prop 'hwinfoIntervalSec') { [double](& $prop 'hwinfoIntervalSec') } else { 1 }
+        $sensorIv = if (& $prop 'sensorIntervalSec') { [double](& $prop 'sensorIntervalSec') } else { 10 }      # 2.0: Telegraf's interval
+        # The same application as the exact values; with none, the one HWiNFO sampled most.
+        $tel = Get-BenchmarkTelemetry -Connection $Connection -HostName $Session.host -Start $from -End $to -Game $app -Gpu $gpuSel -IntervalSec $iv -SensorIntervalSec $sensorIv -ExcludePattern $ExcludePattern
+        foreach ($k in $tel.Keys) { $results[$k] = $tel[$k] }
+        if (-not $app -and $tel.Contains('sampled_fps_app')) { $app = "$($tel['sampled_fps_app'])"; $source = 'sampled' }
+        elseif ($app -and -not $tel.Contains('sampled_fps_app') -and -not $tel.Contains('sampled_fps_note')) { $notes.Add("HWiNFO sampled no FPS for $app.exe") }
+        if ($tel.Contains('sampled_fps_note')) { $notes.Add($tel['sampled_fps_note']) }
+        if ($tel.Contains('gpu_note')) { $notes.Add($tel['gpu_note']) }
+        if ($tel.Contains('telemetry_failed')) { $notes.Add("telemetry queries failed: $($tel['telemetry_failed']) (those values are unknown, not zero)") }
+        if (-not $tel.Contains('coverage_pct')) { $notes.Add($(if ($kind -eq 'drawing') { "no telemetry found for the $([math]::Round($windowSeconds)) s $app.exe was drawing" } else { 'no telemetry found for the session window' })) }
+        if ($kind -eq 'drawing' -and $windowSeconds -lt 0.9 * $sessionSeconds) {
+            $notes.Add("temperatures, power, clocks and load cover the $([math]::Round($windowSeconds)) s $app.exe was drawing, not the whole $([math]::Round($sessionSeconds)) s session")
+        }
+        if ($kind -eq 'drawing' -and $Measured.IdleSeconds) { $notes.Add("$app.exe drew nothing for $($Measured.IdleSeconds) s of that (loading, or a pause); they are part of it") }
+    }
+    $results['telemetry_window'] = $kind
+    $results['telemetry_window_s'] = [math]::Round($windowSeconds, 1)
+    if ($kind -eq 'drawing') { $results['window_idle_s'] = [double]$Measured.IdleSeconds }
+    $results['exact'] = [bool]($Measured -and $Measured.Exact)
+    if ($app) { $results['app'] = $app; $results['app_source'] = $source }      # one application for every FPS value
+    $results['session_duration_s'] = [math]::Round($sessionSeconds, 1)    # wall clock, start to stop
+    if ($notes.Count) { $results['notes'] = ($notes -join '; ') }
+    [pscustomobject]@{ Results = $results; Window = [ordered]@{ kind = $kind; start = $from.ToUniversalTime().ToString('o'); end = $to.ToUniversalTime().ToString('o') } }
+}
+
 function Read-PresentMonCsv {
     <#
     Frame times (ms) from a PresentMon CSV: -ProcessName's, or the application with the most frames
@@ -230,6 +503,67 @@ function ConvertTo-BenchmarkSpanLine {
         -Tags ([ordered]@{ host = "$(& $prop 'host')"; benchmark = $name; session = "$(& $prop 'id')"; status = $status }) `
         -Fields ([ordered]@{ title = "Benchmark: $name"; text = "$name ($status, $length)"; time_end = [long][DateTimeOffset]::new($end.ToUniversalTime()).ToUnixTimeMilliseconds() }) `
         -Timestamp $start
+}
+
+# Results that are whole numbers in InfluxDB; every other number is a float. A session read back from its file does not say
+# (Windows PowerShell writes the float 60.0 as 60), and InfluxDB refuses a field that changes its type.
+$script:WholeResults = 'frames', 'stutters', 'frames_invalid', 'frames_excluded', 'gpu_index', 'sampled_fps_apps', 'samples', 'intervals_expected', 'intervals_with_data'
+
+function Get-BenchmarkField {
+    <# A stopped session's wtf_benchmark fields: its results, a text and its start. Tags and time are Send-BenchmarkResult's. #>
+    param([Parameter(Mandatory)]$Session)
+    $fields = [ordered]@{ text = "Benchmark $($Session.status): $($Session.name)"
+        start_ms = [long][DateTimeOffset]::new((ConvertTo-LocalTime $Session.start).ToUniversalTime()).ToUnixTimeMilliseconds() }   # the table's Start column
+    # In-process results are a dictionary; a session read back from JSON has an object.
+    $r = $Session.results
+    $names = if ($r -is [System.Collections.IDictionary]) { @($r.Keys) } else { @($r.PSObject.Properties.Name) }
+    foreach ($k in $names) {
+        $v = if ($r -is [System.Collections.IDictionary]) { $r[$k] } else { $r.$k }
+        $fields[$k] = if ($null -eq $v -or $v -is [bool] -or $v -isnot [ValueType] -or $v -is [datetime]) { $v } elseif ($script:WholeResults -contains $k) { [long]$v } else { [double]$v }
+    }
+    $fields
+}
+
+function Clear-BenchmarkPoint {
+    <#
+    Makes room for a new result of a session that InfluxDB has already. Writing the same point again replaces only the
+    fields it has: one the new result lacks (the sampled FPS of another program, say) would stay and look like its own. So when
+    there are such fields, the stored result is deleted (InfluxDB 1.x and 2.x). InfluxDB 3 cannot delete rows; there, and where
+    deleting is refused, those fields are returned to be written empty: "", 0 or false.
+    Only this session's result: never its "started" marker, and nothing of another PC.
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][System.Collections.IDictionary]$Fields)
+    $new = $Fields
+    $where = '"host" = {0} AND "session" = {1} AND "status" = {2}' -f (ConvertTo-InfluxQLString "$($Session.host)"), (ConvertTo-InfluxQLString "$($Session.id)"), (ConvertTo-InfluxQLString "$($Session.status)")
+    $find = {
+        $stale = [ordered]@{}
+        foreach ($row in @(ConvertFrom-InfluxSeries (Invoke-WtfQuery -Connection $Connection -Query "SELECT * FROM ""wtf_benchmark"" WHERE $where"))) {
+            foreach ($p in $row.PSObject.Properties) {
+                if ($null -eq $p.Value -or $p.Name -in 'time', 'host', 'benchmark', 'session', 'status' -or ($new.Contains($p.Name) -and $null -ne $new[$p.Name])) { continue }
+                $stale[$p.Name] = if ($p.Value -is [bool]) { $false } elseif ($p.Value -is [string]) { '' } elseif ($script:WholeResults -contains $p.Name) { 0L } else { 0.0 }
+            }
+        }
+        $stale
+    }
+    $stale = & $find
+    if ($stale.Count -and $Connection.Major -lt 3) {
+        try { $null = Invoke-WtfQuery -Connection $Connection -Query "DELETE FROM ""wtf_benchmark"" WHERE $where" -Post; $stale = & $find }
+        catch { Write-Verbose "InfluxDB did not delete the earlier result: $_" }
+    }
+    $stale
+}
+
+function Send-BenchmarkResult {
+    <#
+    Writes a stopped session's result and its span. Same tags and timestamp every time: sending it again overwrites the point
+    instead of duplicating it. -Replace: InfluxDB may have an earlier result of this session, with fields this one lacks.
+    #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Connection, [switch]$Replace)
+    $fields = Get-BenchmarkField -Session $Session
+    if ($Replace) { $stale = Clear-BenchmarkPoint -Session $Session -Connection $Connection -Fields $fields; foreach ($k in $stale.Keys) { $fields[$k] = $stale[$k] } }
+    $line = ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $Session.host; benchmark = $Session.name; session = $Session.id; status = $Session.status }) `
+        -Fields $fields -Timestamp (ConvertTo-LocalTime $Session.end)
+    Write-WtfPoint -Connection $Connection -Lines @($line, (ConvertTo-BenchmarkSpanLine -Session $Session))
 }
 
 function New-BenchmarkSessionId([string]$Name, [datetime]$Start) {
@@ -533,8 +867,8 @@ function Get-BenchmarkTelemetry {
 function Get-BenchmarkComparisonWarning {
     <#
     Why two sessions may not be comparable, worst first: a different application measured, exact vs
-    sampled FPS, an ambiguous application, an incomplete capture, a different benchmark, low telemetry
-    coverage. Compare-Benchmark.ps1 shows them before the numbers.
+    sampled FPS, an ambiguous application, an incomplete capture, telemetry of the time the program was drawing vs the whole
+    session, a different benchmark, low telemetry coverage. Compare-Benchmark.ps1 shows them before the numbers.
     #>
     param([Parameter(Mandatory)]$Baseline, [Parameter(Mandatory)]$Candidate)
     $r = { param($s, [string]$k) if ($s.results -is [System.Collections.IDictionary]) { if ($s.results.Contains($k)) { $s.results[$k] } } elseif ($s.results -and $s.results.PSObject.Properties[$k]) { $s.results.$k } }
@@ -551,6 +885,13 @@ function Get-BenchmarkComparisonWarning {
         if (& $r $s 'app_ambiguous') { "Session $($s.id): the application was ambiguous (another one had nearly as many frames): $(& $r $s 'notes')" }
         $cc = & $r $s 'capture_complete'
         if ($null -ne $cc -and -not $cc) { "Session $($s.id): the frame capture is incomplete (frames cover less of the session than it lasted)." }
+    }
+    # Sessions from before telemetry_window cover the whole session.
+    $kind = { param($s) if ("$(& $r $s 'telemetry_window')" -eq 'drawing') { 'drawing' } else { 'session' } }
+    $hasTel = { param($s) $null -ne (& $r $s 'coverage_pct') }
+    if ((& $hasTel $Baseline) -and (& $hasTel $Candidate) -and (& $kind $Baseline) -ne (& $kind $Candidate)) {
+        $part, $whole = if ((& $kind $Baseline) -eq 'drawing') { $Baseline, $Candidate } else { $Candidate, $Baseline }
+        "Different windows: temperatures, power, clocks and load cover only the time the program was drawing in $($part.id), and the whole session, menus and loading included, in $($whole.id)."
     }
     if ($Baseline.name -ne $Candidate.name) { "Different benchmarks: '$($Baseline.name)' vs '$($Candidate.name)'." }
     foreach ($s in $Baseline, $Candidate) { $cov = & $r $s 'coverage_pct'; if ($null -ne $cov -and $cov -lt 90) { "Session $($s.id) has only $cov% telemetry coverage." } }
@@ -583,4 +924,4 @@ function Compare-BenchmarkResult {
 
 Export-ModuleMember -Function Get-BenchmarkStoreRoot, ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
     Get-BenchmarkSession, Get-BenchmarkTelemetry, Get-WtfReadingFilter, Select-WtfFirstReading, Get-WtfMergedValue, Get-WtfSampledApp, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
-    Select-BenchmarkApp, Test-BenchmarkCaptureProcess
+    Select-BenchmarkApp, Test-BenchmarkCaptureProcess, Select-CaptureApp, Measure-BenchmarkCapture, Get-BenchmarkResult, Get-BenchmarkField, Send-BenchmarkResult

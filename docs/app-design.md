@@ -8,16 +8,19 @@ scripts stay the engine: the installer, its transaction and rollback, benchmarks
 | `wintelefluxana.exe tray` | notification-area icon, as the signed-in user, never elevated | `Wtf.Tray` | `Start-Tray.ps1`, `Tray.psm1` |
 | `wintelefluxana.exe setup` | setup wizard; asks Windows for administrator rights itself | `Wtf.Wizard` | `Install-Wizard.ps1` |
 | `wintelefluxana.exe settings` | [settings window](#settings) of an install; asks Windows for administrator rights itself | `Wtf.Wizard` | `install.ps1 -ChangeSettings` |
+| `wintelefluxana.exe open` | what the Start menu opens: the tray if it is not running, then the settings window | `Wtf.App` | |
 | `wintelefluxana.exe --version` | prints the version, for checks | `Wtf.App` | |
 
 Without arguments it is `setup`. Arguments it does not understand end it with exit code 2, without a window.
+
+[Choosing sensors and panels, and starting with Windows](sensor-choices.md) has the contract for those settings, the startup entry and the Start menu.
 
 The logic of each is kept out of the forms, in classes the test projects (`Wtf.Tray.Tests`, `Wtf.Wizard.Tests`) cover.
 
 ## Where it lives
 
 - Installed: `<InstallRoot>\app\` (`C:\Program Files\wintelefluxana\app`), changeable only by administrators. The
-  tray's scheduled task starts `app\wintelefluxana.exe tray`.
+  PC's startup items start `app\wintelefluxana.exe tray --startup`, the Start menu `app\wintelefluxana.exe open`.
 - In a setup folder (the package, the ZIP, `<InstallRoot>\setup`): `app\` next to `install.ps1`. `setup` finds its
   setup folder there, or takes `--setup-dir <folder>`.
 - The app package is built like the collector's: `tools/Build-App.ps1` writes a self-contained single file with a
@@ -43,8 +46,19 @@ with the same validated, encoded requests, from the same checked folders.
   the path check of the whole folder. **Rescan hardware** runs its script.
 - `tray.json` also has `sensorSource` (`lhm`, `hwinfo`, or empty for the 1.x plugin) and `missingReadings` (the kinds of
   readings this PC has none of, by fixed names).
+- `tray --startup` is what Windows' [startup entry](sensor-choices.md#starting-with-windows) runs. It ends at once, without a
+  window, when `startFor` of `tray.json` is neither `*` nor this account's SID. Without `startFor` (an older `tray.json`), or when
+  the file cannot be read, the tray starts. Started any other way, it does not look at it.
 - For development: `tray --root <folder>` uses another install folder, with the user's own state in `<folder>\user`.
   `tray --snapshot <folder>` writes pictures of the menu and dialogs, and starts nothing.
+
+`open` is the entry in the Start menu. It takes no arguments.
+
+1. The tray starts, as this user, when the install has one (`tray.json` and the installed program are there) and no tray holds the
+   lock in this session: also for an account `startFor` does not name. Not when `open` itself runs as administrator, because
+   the tray would too. If it cannot be started, a message says so and the settings open all the same.
+2. A settings window that is open comes to the front, without a question from Windows. Otherwise it opens as the tray's **Settings**
+   does, after the same path check. Without a tray, the program looks for its setup folder as `settings` does.
 
 With the 2.0 collector, `collector.json` also carries its health, one `wtf_collector_health` metric per source: tag
 `source` (`lhm`, `hwinfo`), fields `readings`, `written`, `errors`, `poll_ms`, `state`.
@@ -71,7 +85,8 @@ Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": {
 | `plan` | `install.ps1 -WhatIf` with these parameters. Refused with `GenerateOnly`, which writes its files either way |
 | `install` | `install.ps1 -NonInteractive` with these parameters |
 
-`parameters` are `install.ps1` parameter names, from a fixed list in the script; anything else is refused. `secrets`:
+`parameters` are `install.ps1` parameter names, from a fixed list in the script; anything else is refused. A value is a text, a
+number, a boolean or an array of texts (`ExcludeSensor`, `HideSensor`, `HidePanel`), also an empty one. `secrets`:
 `Password`, `Token`, `GrafanaToken`, `GrafanaPassword`, turned into secure strings at once.
 
 - `GrafanaPassword` with the parameter `GrafanaCredential` (the user name) is an account of your own Grafana. Alone, it is
@@ -85,7 +100,8 @@ Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": {
 cannot be read without administrator rights), `installed` (`version`, `mode`, `installedAt`), `settings` (named ones only, no
 secrets), `conflict` (why this copy must not install), `frameCapture`, `localStack`, `grafanaExists`, `grafanaTokenSaved` (that
 there is one for the recorded address, never the token), `folders` (`program`, `data`), `app` and `collector` (below),
-`hwinfo`, `pawnio`, `sourceNote`, `legacy` and `outputDir`.
+`hwinfo`, `pawnio`, `sourceNote`, `legacy`, `outputDir`, `trayStartup` (`on`, `off`, `disabled`), and `choices` and `catalog`
+([the contract](sensor-choices.md#installer)).
 
 Standard output is UTF-8, one JSON object per line: `{"type":"log","level":"info|ok|warn|error","text":"..."}` while it
 works, then one `{"type":"result","ok":true|false,"exitCode":n,"message":"...","data":{...}}`. `exitCode` is the installer's.
@@ -131,6 +147,14 @@ same install, one as recorded and one as edited, and applying is the `install` o
   `ForgetGrafanaToken`. `DashboardUpdate` is sent only when it is not `Copy`, and is not remembered.
 - **A setting that does not apply** is off and says why (`SettingsModel.WhyNot`), or is left out. An install of 1.x stays on
   its plugin until another source is chosen.
+- **Sensors and panels** (`Choices.cs`): `ChoiceModel` holds three lists of what is off and sends each only when it changed, whole,
+  with the ids that are not in the catalog. A search only decides what is shown. With one, the buttons read **All shown** and
+  **None shown**, and they and the box of a group change nothing outside it. Without any sensor left nothing can be applied.
+  A `choices` that is not three lists of texts counts as missing: read as empty, it would turn everything on. Without `choices` or
+  `catalog` the tabs say why there is no list.
+- **Start with Windows** shows `trayStartup`. When Task Manager has it off, the box is not ticked and says so; ticking it sends
+  `TrayStartup`. It is sent only when it changed. An install from before this setting (`off`, and nothing in `settings`) shows it
+  ticked, because the installer turns it on. Setup does not ask about it.
 - **Before the installer starts**, the window makes the wizard's checks: another InfluxDB is asked for its version, changed
   Grafana settings are tried, opening Grafana to the network without signing in is confirmed, and so are
   [development builds](#development-builds), each time. With HWiNFO as the source and no readings from it, nothing can be

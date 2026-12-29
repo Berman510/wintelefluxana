@@ -62,6 +62,7 @@ internal sealed class SetupModel
         DiskBuffer = state.SettingOn("diskBuffer");
         Tray = state.Installed is null || state.SettingOn("tray");
         TrayAllUsers = state.SettingOn("trayAllUsers");
+        TrayStartup = StartsNow(state);
         StayPaused = !state.SettingOn("resumeAfterRestart");
         FrameCapture = state.FrameCapture;
         RemoveLocalStack = wasLocal;
@@ -73,6 +74,17 @@ internal sealed class SetupModel
         DashboardLink = state.Setting("dashboardLink") ?? "";
         OutputDir = state.OutputDir;
     }
+
+    /// <summary>
+    /// Whether the tray starts with Windows as it is now. The engine looks at Windows, not only at the record; an engine
+    /// from before this setting says nothing.
+    /// </summary>
+    private static bool StartsNow(SetupState state) => state.TrayStartup switch
+    {
+        "on" => true,
+        "off" or "disabled" => false,
+        _ => !state.SettingKnown("trayStartup") || state.SettingOn("trayStartup"),
+    };
 
     public SetupState State { get; }
     public IReadOnlyList<SetupAction> Actions { get; }
@@ -125,6 +137,8 @@ internal sealed class SetupModel
     public bool DiskBuffer { get; set; }
     public bool Tray { get; set; }
     public bool TrayAllUsers { get; set; }
+    /// <summary>The tray starts when someone signs in. It means nothing without the tray.</summary>
+    public bool TrayStartup { get; set; }
     public bool StayPaused { get; set; }
     public bool FrameCapture { get; set; }
     public bool RemoveLocalStack { get; set; }
@@ -414,6 +428,7 @@ internal sealed class SetupModel
             {
                 p["Tray"] = Tray;
                 p["TrayAllUsers"] = TrayAllUsers;
+                if (Tray && Action == SetupAction.Change) p["TrayStartup"] = TrayStartup;      // setup does not ask: a new tray starts with Windows
                 p["ResumeAfterRestart"] = !StayPaused;
                 p["FrameCapture"] = FrameCapture;
             }

@@ -23,6 +23,7 @@ internal static class Wording
     {
         nameof(SetupModel.PresentMon) => m.EffectiveSource != SetupModel.Lhm,      // game FPS comes from HWiNFO
         nameof(SetupModel.WireView) or nameof(SetupModel.DiskBuffer) => true,
+        nameof(SetupModel.TrayStartup) => false,      // only the settings window has it: a new tray starts with Windows
         nameof(SetupModel.RemoveLocalStack) => (m.Action == SetupAction.Remote || m.ChangesRemote) && m.State.LocalStack,
         _ => m.Installs,
     });
@@ -37,6 +38,7 @@ internal static class Wording
         yield return new("DiskBuffer", "Keep unsent data on disk", "survives Telegraf restarts during an InfluxDB outage; more disk writes", x => x.DiskBuffer, (x, on) => x.DiskBuffer = on);
         yield return new("Tray", "Tray icon", "collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user", x => x.Tray, (x, on) => x.SetTray(on));
         yield return new("TrayAllUsers", "Tray icon for every user", "everyone who signs in to this PC gets the tray, with benchmarks and exports (administrator approval each time); unticked: only the signed-in user", x => x.TrayAllUsers, (x, on) => x.SetTrayAllUsers(on));
+        yield return new("TrayStartup", "Start with Windows", "the tray icon starts at sign-in", x => x.Tray && x.TrayStartup, (x, on) => x.TrayStartup = on);
         yield return new("StayPaused", "Stay paused after a restart", "a pause from the tray lasts until you resume it, also across restarts", x => x.StayPaused, (x, on) => x.StayPaused = on);
         yield return new("FrameCapture", "Exact benchmark FPS (frame capture)",
             $"every frame with Intel PresentMon (MIT, signed): 1% lows, frame times, stutters; {(m.State.FrameCapture ? "preselected: PresentMon is already on this PC, or was chosen before" : "downloads it (about 1 MB)")}", x => x.FrameCapture, (x, on) => x.FrameCapture = on);

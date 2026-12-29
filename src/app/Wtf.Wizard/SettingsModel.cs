@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Wtf.Wizard;
 
-internal enum SettingsTab { General, Sensors, Database, Grafana, CaseDisplay, About }
+internal enum SettingsTab { General, Sensors, Dashboard, Database, Grafana, CaseDisplay, About }
 
 /// <summary>
 /// The settings window without its window. It holds two <see cref="SetupModel"/>s of the same install: one as it is
@@ -23,6 +23,7 @@ internal sealed class SettingsModel
         if (state.Installed is null) throw new ArgumentException("There is no install to change.", nameof(state));
         Saved = Recorded(state);
         Edited = Recorded(state);
+        if (state is { Catalog: { } catalog, Choices: { } off } && Saved.RecordedSource.Length > 0) Choices = new(catalog, off);
     }
 
     private static SetupModel Recorded(SetupState state)
@@ -34,6 +35,7 @@ internal sealed class SettingsModel
         if (m.RecordedSource == SetupModel.Lhm) m.InstallPawnIO = false;      // not installed, and that is how it is now
         m.RetentionDays = Days(m.RetentionDays).ToString(CultureInfo.InvariantCulture);
         m.SendDashboard = state.GrafanaTokenSaved;      // what an upgrade does by itself
+        if (!m.Tray) m.TrayStartup = true;      // a tray that is added starts with Windows, unless that is unticked
         return m;
     }
 
@@ -41,6 +43,9 @@ internal sealed class SettingsModel
 
     /// <summary>The answers the window shows and changes.</summary>
     public SetupModel Edited { get; }
+
+    /// <summary>The sensors and panels of this PC with what is ticked; null when there is nothing to choose from (<see cref="WhyNoChoices"/>).</summary>
+    public ChoiceModel? Choices { get; }
 
     public SetupState State => Edited.State;
     public bool IsLocal => Edited.IsLocal;
@@ -99,6 +104,13 @@ internal sealed class SettingsModel
         foreach (var (name, value) in r.Parameters.ToArray())
             if (!keep.Contains(name) && before.TryGetValue(name, out var was) && was.Equals(value)) r.Parameters.Remove(name);
         if (UpdatesDashboard && DashboardUpdate != DashboardUpdates[0]) r.Parameters["DashboardUpdate"] = DashboardUpdate;
+        // Each replaces the recorded one as a whole, so what is off and not on this PC is in it too.
+        foreach (var (name, off) in Choices?.Changes ?? []) r.Parameters[name] = off;
+        // Left alone, the installer goes by its record. Where that is not what the window shows (the entry was deleted), what it shows
+        // counts, once something else is applied. Not when it is off in Task Manager: the installer respects that by itself.
+        var recorded = !State.SettingKnown("trayStartup") || State.SettingOn("trayStartup");
+        if (Edited.Tray && State.TrayStartup is "on" or "off" && Edited.TrayStartup != recorded && (r.Secrets.Count > 0 || r.Parameters.Keys.Any(k => !Always.Contains(k))))
+            r.Parameters["TrayStartup"] = Edited.TrayStartup;
         return r;
     }
 
@@ -110,6 +122,7 @@ internal sealed class SettingsModel
         {
             if (!HasChanges) return null;
             if (HwinfoProblem is { } h) return (SettingsTab.Sensors, h);
+            if (Choices?.CollectsNothing == true) return (SettingsTab.Sensors, new("No sensor is ticked, so nothing would be collected. Tick at least one.", nameof(Choices)));
             if (Edited.ChangesRemote)
             {
                 if (New(WizardPage.Influx) is { } i) return (SettingsTab.Database, i);
@@ -154,8 +167,24 @@ internal sealed class SettingsModel
         nameof(SetupModel.InstallPawnIO) when State.PawnIOInstalled => "It is installed.",
         nameof(SetupModel.InstallPawnIO) when !State.Winget => Wording.NoWingetForPawnIO,
         nameof(DashboardUpdate) when !UpdatesDashboard => "No dashboard is sent.",
+        nameof(SetupModel.TrayStartup) when !Edited.Tray => "Without the tray icon there is nothing to start.",
         _ => null,
     };
+
+    /// <summary>What "Start with Windows" means on this PC, and why it is off when it was not turned off here.</summary>
+    public string StartupNote =>
+        State.TrayStartup == "disabled" && Saved.Tray && !Edited.TrayStartup
+            ? "It is turned off in Task Manager, under Startup apps. Tick it to turn it on again."
+            : $"The tray icon starts when {(Edited.TrayAllUsers ? "anyone signs in to this PC" : "its user signs in")}. Unticked, start it from the Start menu.";
+
+    /// <summary>Why there are no sensors and panels to choose from; empty when there are.</summary>
+    public string WhyNoChoices =>
+        Choices is not null ? "" :
+        Edited.EffectiveSource.Length == 0 ? "Choosing sensors and panels needs the 2.0 collector. This install reads HWiNFO through the 1.x plugin, which collects everything." :
+        "The sensors and panels of this PC are not listed yet. They are here after the next upgrade, or after any other change is applied.";
+
+    /// <summary>What becomes of the changed dashboard when nothing sends it to Grafana; null when something does.</summary>
+    public string? ImportNote => UpdatesDashboard ? null : "No dashboard is sent to your Grafana (Grafana tab). After applying, import the changed dashboard.json there yourself.";
 
     // ---- what applying does
     /// <summary>In one line, before it is done.</summary>

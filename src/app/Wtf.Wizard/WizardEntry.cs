@@ -9,6 +9,9 @@ public static class WizardEntry
     /// <summary>The settings window. The same exit codes.</summary>
     public static int RunSettings(string[] args) => Run(WizardOptions.Parse(args, settings: true));
 
+    /// <summary>Brings the settings window that is open to the front; false when there is none.</summary>
+    public static bool ShowOpenSettings() => OpenWindow.Show();
+
     private static int Run(WizardOptions? given)
     {
         if (given is not { } options) return 2;

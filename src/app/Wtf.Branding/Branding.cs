@@ -13,6 +13,9 @@ public static class Brand
     /// <summary>Where the releases of wintelefluxana and their notes are.</summary>
     public const string ReleasesPage = "https://github.com/Berman510/wintelefluxana/releases";
 
+    /// <summary>The website of wintelefluxana.</summary>
+    public const string Website = "https://wtfa.bermanoc.net/";
+
     public static readonly Color BackdropTop = Color.FromArgb(0x17, 0x28, 0x3a);    // #17283a
     public static readonly Color BackdropBottom = Color.FromArgb(0x0b, 0x14, 0x21); // #0b1421
     public static readonly Color Edge = Color.FromArgb(0x52, 0x6b, 0x85);           // #526b85

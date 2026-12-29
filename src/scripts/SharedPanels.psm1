@@ -15,18 +15,18 @@ function Get-CoverageNote {
 function Add-CollectorPanel {
     <# Panels 1003-1007: telemetry coverage, dropped and failed writes, uptime, throughput, buffer fill. #>
     param([Parameter(Mandatory)][string]$TimeFilter, [Parameter(Mandatory)][double]$CollectionIntervalSeconds)
-    StatP 1003 'Telemetry coverage (range)' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
+    StatP 1003 'Telemetry coverage' "Share of the selected time range with Windows counter data from this PC (expects one sample every $CollectionIntervalSeconds s). Below 100% = gaps (PC off or asleep, collector stopped, network/InfluxDB outage beyond the buffer)." @(
         # Samples x interval / length of the selected range (${__from}/${__to}: epoch ms, filled in by Grafana from the dashboard's
         # time range). Exact for any range: no partial first/last time buckets. Not $__range_s: Grafana 13 no longer fills that in for
         # these queries (InfluxDB: "missing parameter: __range_s"). One sample more than fits (a sample on each edge) is shown as 100.
         Q "SELECT count(""System_Up_Time"") * $CollectionIntervalSeconds * 100000 / (`${__to} - `${__from}) FROM ""win_system"" WHERE $TimeFilter" 'Coverage'
     ) 'percent' 'red:0,orange:50,green:95' 'lastNotNull' 'NO DATA' @() 'auto' @([ordered]@{ type = 'range'; options = [ordered]@{ from = 100; to = 1000000; result = [ordered]@{ text = '100%'; color = 'green' } } })
-    StatP 1004 'Dropped / failed writes (range)' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
+    StatP 1004 'Lost or failed writes' 'Metrics Telegraf discarded because its buffer overflowed during an outage, and failed write attempts to InfluxDB. "not collected" = this PC''s collector does not report its own health (re-run install.ps1).' @(
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""metrics_dropped"")) AS ""d"" FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Dropped metrics'
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""write_errors"")) AS ""d"" FROM ""internal_write"" WHERE $TimeFilter AND ""output"" =~ /^influxdb/ GROUP BY time(1m), ""output"")" 'Write errors'
         Q "SELECT sum(""d"") FROM (SELECT non_negative_difference(last(""gather_errors"")) AS ""d"" FROM ""internal_agent"" WHERE $TimeFilter GROUP BY time(1m))" 'Gather errors'
     ) 'none' 'green:0,orange:1,red:1000' 'lastNotNull' 'not collected' @() 'value_and_name'
-    StatP 1005 'Windows uptime' 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' @(
+    StatP 1005 'PC uptime' 'Time since Windows last started (latest value). A reset you did not cause = an unexpected reboot; see Kernel-Power / EventLog 6008 in the event log.' @(
         Q "SELECT last(""System_Up_Time"") FROM ""win_system"" WHERE $TimeFilter" 'Uptime'
     ) 's' 'text:0' 'lastNotNull' 'NO DATA'
     TS 1006 'Collector throughput' 'Metrics per second gathered by Telegraf and written to InfluxDB. Written dropping to 0 while gathered continues = InfluxDB/network problem (data is buffered until the buffer is full). Dropped (red) = data lost. A Telegraf restart resets its counters; that is not drawn as a drop.' @(
@@ -45,10 +45,10 @@ function Add-CrashStatPanel {
     StatP 103 'GPU driver faults' ('GPU driver errors (NVIDIA nvlddmkm / AMD amdkmdag) and display-driver timeouts (Display / TDR) in the range. Non-zero around a crash = the GPU faulted (overclock/undervolt, driver, power delivery, or a game bug that hangs the GPU); it does not by itself say which.' + $script:NoteCoverage) @(
         Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TimeFilter AND ""Source"" =~ /^(nvlddmkm|amdkmdag|Display)$/" 'GPU faults'
     ) 'none' 'green:0,red:1'
-    StatP 104 'Hardware errors (WHEA)' ('WHEA-Logger events: errors reported by the hardware (CPU cache/fabric, memory controller, PCIe). Repeated ones while gaming suggest CPU/RAM/fabric overclock, PBO or undervolt instability; a single corrected error is not proof of a fault.' + $script:NoteCoverage) @(
+    StatP 104 'Hardware errors' ('WHEA-Logger events: errors reported by the hardware (CPU cache/fabric, memory controller, PCIe). Repeated ones while gaming suggest CPU/RAM/fabric overclock, PBO or undervolt instability; a single corrected error is not proof of a fault.' + $script:NoteCoverage) @(
         Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TimeFilter AND ""Source"" = 'Microsoft-Windows-WHEA-Logger'" 'WHEA'
     ) 'none' 'green:0,red:1'
-    StatP 105 'App crashes / hangs / power loss' ('Application Error (crash), Application Hang, unexpected shutdown (EventLog 6008) and Kernel-Power 41 (Windows restarted without a clean shutdown: a hard crash, a forced power-off or a power loss - the event alone does not say which).' + $script:NoteCoverage) @(
+    StatP 105 'Crashes, power loss' ('Application Error (crash), Application Hang, unexpected shutdown (EventLog 6008) and Kernel-Power 41 (Windows restarted without a clean shutdown: a hard crash, a forced power-off or a power loss - the event alone does not say which).' + $script:NoteCoverage) @(
         Q "SELECT count(""Message"") FROM ""win_eventlog"" WHERE $TimeFilter AND (""Source"" =~ /^(Application Error|Application Hang)$/ OR (""Source"" = 'EventLog' AND ""EventID"" = '6008') OR (""Source"" = 'Microsoft-Windows-Kernel-Power' AND ""EventID"" = '41'))" 'events'
     ) 'none' 'green:0,orange:1'
 }
@@ -56,7 +56,7 @@ function Add-CrashStatPanel {
 function Add-NvidiaLinkPanel {
     <# Panel 107: the best PCIe link each NVIDIA GPU reached (nvidia-smi). #>
     param([Parameter(Mandatory)][string]$TimeFilter, [Parameter(Mandatory)][bool]$HasNvidiaSmi)
-    StatP 107 'PCIe link (best in range)' 'Highest PCIe generation and lane width each NVIDIA GPU''s link reached (nvidia-smi, per GPU index). Should be your slot''s maximum (e.g. Gen 5 x16) whenever the GPU was busy; lower at idle is normal power saving.' @(
+    StatP 107 'Best PCIe link' 'Highest PCIe generation and lane width each NVIDIA GPU''s link reached (nvidia-smi, per GPU index). Should be your slot''s maximum (e.g. Gen 5 x16) whenever the GPU was busy; lower at idle is normal power saving.' @(
         Q "SELECT max(""pcie_link_gen_current"") FROM ""nvidia_smi"" WHERE $TimeFilter GROUP BY ""index""" 'GPU $tag_index Gen' $HasNvidiaSmi
         Q "SELECT max(""pcie_link_width_current"") FROM ""nvidia_smi"" WHERE $TimeFilter GROUP BY ""index""" 'GPU $tag_index Lanes' $HasNvidiaSmi
     ) 'none' 'text:0' 'lastNotNull' 'n/a' @(
@@ -130,7 +130,7 @@ function Add-BenchmarkPanel {
     # without a capture says "no capture" there. Every column has a width that fits its values (Grafana does not
     # size table columns to their content), and long headers wrap. Start and End in the same format.
     $bmCols = @(
-        @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235)
+        @('start_ms', 'Start', 155), @('', 'End', 155), @('session_duration_s', 'Duration', 80), @('benchmark', 'Benchmark', 190), @('session', 'Session', 235), @('app', 'Game', 150)
         @('sampled_fps_avg', 'FPS avg (sampled)', 90), @('sampled_fps_1pct_low', '1% low (sampled)', 90)
         @('fps_avg', 'FPS avg (exact)', 95, 'x'), @('fps_1pct_low', '1% low (exact)', 95, 'x'), @('frametime_p99_ms', 'Frame time p99 ms', 95, 'x'), @('stutters', 'Stutters', 95, 'x')
         @('gpu_temp_max_c', 'GPU max C', 75), @('gpu_power_avg_w', 'GPU W avg', 75), @('cpu_temp_max_c', 'CPU max C', 75), @('coverage_pct', 'Coverage %', 85)
@@ -149,7 +149,7 @@ function Add-BenchmarkPanel {
     $bmDesc = 'Completed runs from Start-/Stop-Benchmark.ps1 or the tray, newest first: compare before/after a change. ' + $SampledSource + ' ' +
         $(if ($FrameCapture) { '"exact" values and the frame-time columns come from a PresentMon capture of every frame; a run without one shows "no capture". Do not compare a sampled value with an exact one. ' }
           else { 'Exact FPS and frame-time columns appear when benchmarks capture every frame (install.ps1 -FrameCapture). ' }) +
-        'Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
+        'Temperatures and power cover the time the game was drawing where every frame was captured, else the whole run. Differences of 1-3% are normal run-to-run noise. Start says "not recorded" for runs saved before 1.7.2 (End minus Duration is the start). Details and comparisons: Compare-Benchmark.ps1.'
     TableP 803 'Benchmark sessions' $bmDesc @(
         Q "SELECT $bmSelect FROM ""wtf_benchmark"" WHERE $TimeFilter AND ""status"" = 'completed' ORDER BY time DESC LIMIT 100" '' $true 'table'
     ) $bmOv @([ordered]@{ id = 'organize'; options = [ordered]@{ renameByName = [ordered]@{ Time = 'End' }; indexByName = $bmIndex } })

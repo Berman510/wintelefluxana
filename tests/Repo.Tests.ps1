@@ -248,6 +248,8 @@ Describe 'Install options survive upgrade and repair' {
             AllowUntrustedCollector = 'consent for this run only (the installed collector keeps the trust recorded in settings.collector)'
             AppDir = 'this run: the package source; an upgrade without it takes app\ of the setup folder, or keeps the installed app'
             AllowUntrustedApp = 'consent for this run only (the installed app keeps the trust recorded in settings.app)'
+            ExcludeSensor = 'kept in sensor-choices.json, and read from it'; HideSensor = 'kept in sensor-choices.json'; HidePanel = 'kept in sensor-choices.json'
+            TrayStartup = 'restored from the recorded choice, off or on (settings.trayStartup, $startWithWindows)'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value

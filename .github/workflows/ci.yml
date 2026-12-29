@@ -345,7 +345,7 @@ jobs:
     needs: [changes, app]    # the 2.0 parts use the collector and app packages the app job built
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

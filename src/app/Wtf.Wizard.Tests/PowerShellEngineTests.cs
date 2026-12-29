@@ -141,6 +141,28 @@ public sealed class PowerShellEngineTests : IDisposable
         Assert.Contains("exit code 3", r.Message);
     }
 
+    /// <summary>What the installer has started elsewhere, such as the tray through Windows, is not the window's to end. And what the
+    /// job ends has another exit code than Stop-Process and Process.Kill give (-1): the two can be told apart afterwards.</summary>
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]      // the window goes away without Release
+    public async Task The_job_ends_only_what_is_in_it(bool stop, int exitCode)
+    {
+        Process Start() => Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        using var outside = Start();
+        using var inside = Start();
+        try
+        {
+            using (var job = new EngineJob(inside)) if (stop) job.Stop();
+            await inside.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(exitCode, inside.ExitCode);
+            Assert.False(outside.WaitForExit(500));
+        }
+        finally { outside.Kill(); }
+        Assert.True(outside.WaitForExit(20000));
+        Assert.Equal(-1, outside.ExitCode);
+    }
+
     /// <summary>The real script and its read-only look at this PC, understood by the wizard.</summary>
     [Fact]
     public async Task The_real_script_describes_this_pc()
