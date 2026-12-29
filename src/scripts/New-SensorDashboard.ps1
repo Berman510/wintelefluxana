@@ -303,8 +303,8 @@ $q = @(SQ 'max' (WV 'celsius' $RX_WV_TEMP))
 TS 364 'Connector temperatures' 'Every WireView temperature sensor (peak per interval): the two onboard sensors at the connector input and output, plus the external probes if connected (an unconnected probe simply has no line). A steady climb at constant load, or one sensor running well above the others, points to a hot pin or poor contact.' $q 'celsius' 0 $null 'green:0,orange:60,red:80' @(Get-NameOverride $q) $wvCustom
 $q = @(SQ 'min' (WV 'volt' '.*pin_.*voltage'))
 TS 365 'Pin voltages' 'Voltage at each 12V pin (lowest per interval). Should stay close to 12 V; sagging below ~11.4 V under load means a weak PSU rail, cable or connector.' $q 'volt' $null $null 'red:0,orange:11.4,green:11.7' @(Get-NameOverride $q) $wvCustom
-$q = @(foreach ($component in 'addon', 'other') { Flag $component '.*(fault|alarm|warn|over|imbalance|exceed).*' $WIREVIEW | ForEach-Object { SQ 'max' $_ } })
-StateP 366 'WireView fault flags' ('The WireView''s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval, empty = no data). Any red here deserves a look at the cable and connector, even if the GPU kept running.' + $WVNOTE) $q 'FAULT' -AnyNonZeroBad
+$q = @(foreach ($component in 'addon', 'other') { Flag $component '.*(fault|alarm|warn|over|imbalance|exceed).*' $WIREVIEW | ForEach-Object { SQ 'max' (Join-SameName $_) } })     # HWiNFO lists each alarm twice
+StateP 366 'WireView fault flags' ('The WireView''s own protection alarms: chip or probe over-temperature, total over-current, single-wire over-current, over-power and current imbalance (red = active in that interval, empty = no data). Any red here deserves a look at the cable and connector, even if the GPU kept running.' + $WVNOTE) $q 'FAULT' -AnyNonZeroBad -overrides @(Get-NameOverride $q)
 $q = @(SQ 'mean' (WV 'percent' '.*fan.*'))
 TS 367 'WireView fan' 'Duty of the fan header on the WireView (%), if you use it to cool the connector area.' $q 'percent' 0 100 'green:0' @(Get-NameOverride $q)
 
@@ -508,7 +508,7 @@ $layout = @(
             @(@(1006, 8, 7), @(1007, 8, 7), @(1008, 8, 7))) }
     @{ Title = 'Gaming - frame rate, frame time, CPU vs GPU bound'; Lines = @(@(, @(204, 24, 6)), @(@(201, 12, 9), @(202, 12, 9)), @(, @(203, 24, 8))) }
     @{ Title = 'GPU'; Lines = @(@(@(301, 12, 8), @(302, 12, 8)), @(@(303, 12, 8), @(304, 12, 8)), @(@(305, 12, 8), @(309, 12, 8)), @(@(306, 12, 7), @(307, 12, 7))) }
-    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 8, 8), @(368, 8, 8), @(362, 8, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 5), @(367, 8, 5))) }
+    @{ Title = 'GPU power connector (WireView)'; Lines = @(@(@(361, 8, 8), @(368, 8, 8), @(362, 8, 8)), @(@(363, 8, 8), @(364, 8, 8), @(365, 8, 8)), @(@(366, 16, 7), @(367, 8, 7))) }
     @{ Title = 'CPU'; Lines = @(@(@(401, 12, 8), @(402, 12, 8)), @(@(403, 12, 8), @(404, 12, 8)), @(@(405, 12, 8), @(406, 12, 8))) }
     @{ Title = 'System memory & DRAM'; Lines = @(@(@(501, 12, 8), @(502, 12, 8)), @(@(503, 8, 8), @(504, 8, 8), @(505, 8, 8)), @(, @(506, 24, 4))) }
     @{ Title = 'Power delivery, motherboard & cooling'; Lines = @(@(@(601, 12, 8), @(602, 12, 8)), @(@(603, 12, 8), @(604, 12, 8)), @(@(605, 12, 8), @(606, 12, 8))) + @(& $lineOf $psuIds) }

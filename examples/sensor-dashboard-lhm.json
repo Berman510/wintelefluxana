@@ -7469,7 +7469,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading core $tag_coreIndex",
-                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_power\u0027 AND \"unit\" = \u0027watt\u0027 GROUP BY time($__interval), \"sensor\", \"coreIndex\", \"cpuIndex\" fill(null)",
+                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_power\u0027 AND \"unit\" = \u0027watt\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"coreIndex\", \"cpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -7567,7 +7567,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading core $tag_coreIndex",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_clock\u0027 AND \"unit\" = \u0027mhz\u0027 GROUP BY time($__interval), \"sensor\", \"coreIndex\", \"cpuIndex\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_clock\u0027 AND \"unit\" = \u0027mhz\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"coreIndex\", \"cpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           },
@@ -7676,7 +7676,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading thread $tag_logicalIndex",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_logical_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"cpuIndex\", \"logicalIndex\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_logical_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"cpuIndex\", \"logicalIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           },
@@ -7687,7 +7687,7 @@
                                                                              },
                                                               "refId":  "B",
                                                               "alias":  "$tag_reading",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_total_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"cpuIndex\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_total_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"cpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -7785,7 +7785,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading core $tag_coreIndex",
-                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_ratio\u0027 AND \"unit\" = \u0027count\u0027 GROUP BY time($__interval), \"sensor\", \"coreIndex\", \"cpuIndex\" fill(null)",
+                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027cpu\u0027 AND \"reading\" = \u0027cpu_core_ratio\u0027 AND \"unit\" = \u0027count\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"coreIndex\", \"cpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -7883,7 +7883,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading $tag_engine $tag_instance $tag_lhmSensor",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027gpu_d3d_engine_usage\u0027 AND \"unit\" = \u0027percent\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"engine\", \"gpuIndex\", \"instance\", \"lhmSensor\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027gpu_d3d_engine_usage\u0027 AND \"unit\" = \u0027percent\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"engine\", \"gpuIndex\", \"instance\", \"lhmSensor\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           },
@@ -7894,7 +7894,7 @@
                                                                              },
                                                               "refId":  "B",
                                                               "alias":  "$tag_reading",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027gpu_board_power_usage\u0027 AND \"unit\" = \u0027percent\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"gpuIndex\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027gpu_board_power_usage\u0027 AND \"unit\" = \u0027percent\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"gpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -8090,7 +8090,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading",
-                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027fullscreen_fps\u0027 AND \"unit\" = \u0027count\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"gpuIndex\" fill(null)",
+                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027gpu\u0027 AND \"reading\" = \u0027fullscreen_fps\u0027 AND \"unit\" = \u0027count\u0027 AND \"gpuIndex\" = \u0027${gpu}\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"gpuIndex\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -8188,7 +8188,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading $tag_rail",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027board\u0027 AND \"reading\" = \u0027board_voltage\u0027 AND \"unit\" = \u0027volt\u0027 AND \"rail\" =~ /^(vbat|voltage_11|voltage_12|voltage_13|voltage_14|voltage_15|voltage_2|voltage_5|voltage_6|voltage_7)$/ AND \"sensor\" = \u0027board\u0027 GROUP BY time($__interval), \"sensor\", \"rail\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027board\u0027 AND \"reading\" = \u0027board_voltage\u0027 AND \"unit\" = \u0027volt\u0027 AND \"rail\" =~ /^(vbat|voltage_11|voltage_12|voltage_13|voltage_14|voltage_15|voltage_2|voltage_5|voltage_6|voltage_7)$/ AND \"sensor\" = \u0027board\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"rail\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -8384,7 +8384,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_sensor $tag_reading",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027dimm\u0027 AND \"reading\" = \u0027dimm_capacity\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"dimmSlot\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027dimm\u0027 AND \"reading\" = \u0027dimm_capacity\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"dimmSlot\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -8678,7 +8678,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading $tag_op",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_activity\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"driveId\", \"op\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_activity\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"driveId\", \"op\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           },
@@ -8787,7 +8787,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading $tag_op",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_host_data_total\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"driveId\", \"op\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_host_data_total\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"driveId\", \"op\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           },
@@ -8896,7 +8896,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_reading $tag_op",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_rate\u0027 AND \"unit\" = \u0027bytes_per_second\u0027 GROUP BY time($__interval), \"sensor\", \"driveId\", \"op\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027drive\u0027 AND \"reading\" = \u0027drive_rate\u0027 AND \"unit\" = \u0027bytes_per_second\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"driveId\", \"op\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -9190,7 +9190,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_sensor $tag_reading",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027network_utilization_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"nicName\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027network_utilization_usage\u0027 AND \"unit\" = \u0027percent\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"nicName\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -9288,7 +9288,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_sensor $tag_reading $tag_op",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027nic_data_total\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"nicName\", \"op\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027nic_data_total\u0027 AND \"unit\" = \u0027bytes\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"nicName\", \"op\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }
@@ -9386,7 +9386,7 @@
                                                                              },
                                                               "refId":  "A",
                                                               "alias":  "$tag_sensor $tag_reading $tag_op",
-                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027nic_rate\u0027 AND \"unit\" = \u0027bytes_per_second\u0027 GROUP BY time($__interval), \"sensor\", \"nicName\", \"op\" fill(null)",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027network\u0027 AND \"reading\" = \u0027nic_rate\u0027 AND \"unit\" = \u0027bytes_per_second\u0027 GROUP BY time($__interval), \"sensor\", \"reading\", \"nicName\", \"op\" fill(null)",
                                                               "rawQuery":  true,
                                                               "resultFormat":  "time_series"
                                                           }

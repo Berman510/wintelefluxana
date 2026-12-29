@@ -264,18 +264,19 @@ function BarP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [stri
         namePlacement = 'left'; showUnfilled = $true; sizing = 'auto'; minVizWidth = 8; minVizHeight = 16 }
     Add-Panel $id $title $desc $queries 'bargauge' $opt $d $overrides
 }
-function StateP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$onText = 'LIMIT', [switch]$AnyNonZeroBad) {
-    <# State timeline: 0 = OK (green), 1 = active (red), 2 = "normal, always on" (blue). Gaps stay empty (no data is not OK). #>
+function StateP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$onText = 'LIMIT', [switch]$AnyNonZeroBad, [object[]]$overrides = @()) {
+    <# State timeline: 0 = OK (green), 1 = active (red), 2 = "normal, always on" (blue). A state lasts until the next reading; gaps where
+    a graph line breaks (Get-GraphGapMs) stay empty (no data is not OK). #>
     $map = @(
         [ordered]@{ type = 'value'; options = [ordered]@{ '0' = [ordered]@{ text = 'OK'; color = 'green'; index = 0 } } },
         (RangeMap 0.5 1.5 $onText 'red' 1),
         (RangeMap 1.5 1000000 'normal (always on)' 'blue' 2))
     if ($AnyNonZeroBad) { $map = @($map[0], (RangeMap 0.5 1000000000 $onText 'red' 1)) }
     $d = [ordered]@{ thresholds = Th 'green:0,red:0.5,blue:1.5'; color = [ordered]@{ mode = 'thresholds' }; mappings = $map
-        custom = [ordered]@{ lineWidth = 0; fillOpacity = 80; hideFrom = [ordered]@{ legend = $false; tooltip = $false; viz = $false } } }
+        custom = [ordered]@{ lineWidth = 0; fillOpacity = 80; spanNulls = $script:Ctx.GapMs; hideFrom = [ordered]@{ legend = $false; tooltip = $false; viz = $false } } }
     $opt = [ordered]@{ mergeValues = $true; showValue = 'never'; alignValue = 'left'; rowHeight = 0.8
         legend = [ordered]@{ showLegend = $false; displayMode = 'list'; placement = 'bottom' }; tooltip = [ordered]@{ mode = 'single'; sort = 'none' } }
-    Add-Panel $id $title $desc $queries 'state-timeline' $opt $d
+    Add-Panel $id $title $desc $queries 'state-timeline' $opt $d $overrides
 }
 function TableP([int]$id, [string]$title, [string]$desc, [object[]]$queries, [object[]]$overrides = @(), [object[]]$transformations = @()) {
     Add-Panel $id $title $desc $queries 'table' ([ordered]@{ showHeader = $true; cellHeight = 'sm'; footer = [ordered]@{ show = $false } }) `

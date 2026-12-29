@@ -114,6 +114,11 @@ function Get-FirstSensorSet([string]$Component, [string]$Unit, [string[]]$Readin
 }
 
 # ------------------------------------------------------------------ queries
+function Join-SameName($Set) {
+    <# The set with readings of one name on one device as one series, where a source lists the same thing more than once. #>
+    if ($Set.HasValue) { $Set.Keys = @($Set.Keys | Where-Object { $_ -cne 'hwinfoReading' }) }
+    $Set
+}
 function Get-SensorWhere($Set) {
     <# The filter of a set, for a query SQ and SVal do not cover. Its readings count as placed. #>
     foreach ($i in $Set.Items) { $null = $script:Placed.Add($i.Key) }
@@ -170,10 +175,11 @@ function Get-SeriesName($Set, [string]$Alias) {
 }
 function New-SensorQuery([string]$Agg, $Set, $Label, [string]$Scale, [string]$Group) {
     if (-not $Set.HasValue) { return Q '' '' $false }
-    $keys = @('sensor') + $(if ($Set.Names.Count -gt 1) { 'reading' }) + $Set.Keys | Where-Object { $_ }
+    $alias = if ($Group -ceq 'one') { "$Label" } else { Get-SeriesAlias $Set $Label }
+    # Grafana fills in a tag in a name only when the query groups by it.
+    $keys = @('sensor') + $(if ($Set.Names.Count -gt 1 -or $alias -cmatch '\$tag_reading\b') { 'reading' }) + $Set.Keys | Where-Object { $_ }
     $tags = @($keys | ForEach-Object { '"' + $_ + '"' }) -join ', '
     $by = switch ($Group) { 'series' { " GROUP BY time(`$__interval), $tags fill(null)" } 'instance' { " GROUP BY $tags" } default { '' } }
-    $alias = if ($Group -ceq 'one') { "$Label" } else { Get-SeriesAlias $Set $Label }
     $q = Q ("SELECT $Agg(""value"")$Scale FROM ""wtf_sensor"" WHERE $(Get-SensorWhere $Set)$by") $alias
     if ($Group -cne 'one') { $q | Add-Member -NotePropertyName SeriesNames -NotePropertyValue @(Get-SeriesName $Set $alias) }
     $q
@@ -278,5 +284,5 @@ function Set-StableOrder($Dashboard) {
     }
 }
 
-Export-ModuleMember -Function Get-GpuVariable, Set-StableOrder, Initialize-SensorQuery, SR, SQ, SVal, Get-FirstSensorSet, Get-SensorWhere, Get-GameFilter, Get-NameOverride, Get-UnplacedSensor, Get-SensorDevice,
+Export-ModuleMember -Function Get-GpuVariable, Set-StableOrder, Initialize-SensorQuery, SR, SQ, SVal, Get-FirstSensorSet, Join-SameName, Get-SensorWhere, Get-GameFilter, Get-NameOverride, Get-UnplacedSensor, Get-SensorDevice,
     Get-DeviceSensorSet, Get-RemainingSensorSet, Get-SensorMatch, ConvertTo-SensorRegexText, ConvertTo-PanelText, Get-SensorDisplayName

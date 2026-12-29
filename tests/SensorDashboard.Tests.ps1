@@ -44,6 +44,14 @@ BeforeAll {
         $panels = @(Get-Panel $Dashboard)
         # Panel ids and places.
         foreach ($g in ($panels | Group-Object id | Where-Object Count -gt 1)) { "panel id $($g.Name) is used $($g.Count) times" }
+        # Grafana fills in $tag_x only from a tag the query groups by; for any other the legend shows "$tag_x" itself.
+        foreach ($p in $panels | Where-Object { $_.PSObject.Properties['targets'] }) {
+            foreach ($t in $p.targets) {
+                foreach ($m in [regex]::Matches("$($t.alias)", '\$tag_(\w+)')) {
+                    if ("$($t.query)" -cnotmatch "GROUP BY .*`"$($m.Groups[1].Value)`"") { "panel $($p.id) shows $($m.Value) as it is: $($t.query)" }
+                }
+            }
+        }
         # What is on the page together: the dashboard's own panels, and those of each collapsed row (Grafana moves the rest down when it opens).
         $pages = @(, @($Dashboard.panels)) + @($Dashboard.panels | Where-Object { $_.type -eq 'row' -and @($_.panels).Count } | ForEach-Object { , @($_.panels) })
         foreach ($page in $pages) {
@@ -97,7 +105,9 @@ BeforeAll {
                             foreach ($g in ($hit | Group-Object { $r = $_; @($s.GroupBy | ForEach-Object { Get-SensorTag $r $_ }) -join "`n" } | Where-Object Count -gt 1)) {
                                 $extreme = $s.Select -cmatch '^(max|min)\("value"\)(?! -)' -and $q -notmatch 'GROUP BY time'
                                 $spread = $s.Select -cmatch '^max\("value"\) - min\("value"\)'
-                                if (-not $extreme -and -not $spread) { "${where}: one series mixes $(@($g.Group | Select-Object -First 3 | ForEach-Object { Get-Identity $_ }) -join ' and '): $q" }
+                                # An alarm HWiNFO lists twice under one name: on when either is.
+                                $alarm = $p.type -ceq 'state-timeline' -and $s.Select -cmatch '^max\("value"\)' -and @($g.Group | ForEach-Object { (Get-Identity $_) -replace '\|hwinfoReading=[^|]*', '' } | Select-Object -Unique).Count -eq 1
+                                if (-not $extreme -and -not $spread -and -not $alarm) { "${where}: one series mixes $(@($g.Group | Select-Object -First 3 | ForEach-Object { Get-Identity $_ }) -join ' and '): $q" }
                             }
                         }
                     }
@@ -296,6 +306,30 @@ Describe 'New-SensorDashboard: other hardware' {
         foreach ($p in Get-Panel $d) { "$($p.title)" | Should -Not -Match 'recover|PCIe error' }
         foreach ($p in @(Get-Panel $d | Where-Object { $_.PSObject.Properties['targets'] -and @($_.targets | Where-Object { $_.query -match 'recover|crc_error|nak' }).Count })) { $p.id | Should -BeGreaterThan 3000 }
     }
+    It 'shows each WireView alarm once, by its name, although HWiNFO lists every one twice' {
+        $wv = 'other[thermal_grizzly_wireview_pro_ii]'; $name = 'Thermal Grizzly WireView Pro II'
+        $flags = foreach ($f in @('over_current_limit_exceeded_wire', 'Over Current Limit Exceeded (Wire)', '08000009'), @('current_imbalance', 'Current Imbalance', '0800000b')) {
+            New-SensorReading other $wv $f[0] count @{} $name $f[1]
+            New-SensorReading other $wv $f[0] count @{ hwinfoReading = $f[2] } $name $f[1]
+        }
+        $path = New-Profile (@(Get-BasicReading) + @($flags) + @(New-SensorReading other $wv fan_duty_usage percent @{} $name 'Fan Duty'))
+        $d = Get-Dashboard $path
+        $p = @(Get-Panel $d | Where-Object id -eq 366)[0]
+        @($p.targets).Count | Should -Be 1
+        $p.targets[0].alias | Should -Be '$tag_reading'
+        $p.targets[0].query | Should -Match '^SELECT max\("value"\)' -Because 'an alarm shows when either of the two reports it'
+        $p.targets[0].query | Should -Not -Match 'hwinfoReading'
+        @($p.fieldConfig.overrides | ForEach-Object { $_.properties[0].value }) | Should -Be @('Current Imbalance', 'Over Current Limit Exceeded (Wire)')
+        $p.gridPos.h | Should -BeGreaterOrEqual 7 -Because 'six names have to fit above each other'
+        $fan = @(Get-Panel $d | Where-Object id -eq 367)[0]
+        $fan.targets[0].query | Should -Match 'GROUP BY [^)]*\([^)]*\)[^)]*"reading"'
+    }
+    It 'draws a state until the next reading, not only at the moment of each, and leaves real gaps empty' {
+        $d = Get-Dashboard (New-Profile @(Get-HwinfoSensorReading) $true)
+        $states = @(Get-Panel $d | Where-Object type -eq 'state-timeline'); $states.Count | Should -BeGreaterThan 2
+        $line = @(Get-Panel $d | Where-Object type -eq 'timeseries')[0].fieldConfig.defaults.custom.spanNulls
+        foreach ($p in $states) { $p.fieldConfig.defaults.custom.spanNulls | Should -Be $line }
+    }
     It 'shows games by the process tag, without background programs, never by the per-process sensor' {
         $path = New-Profile @(Get-HwinfoSensorReading) $true
         $queries = @(Get-PanelQuery (Get-Dashboard $path) | Where-Object { $_ -match '"process"' })
@@ -358,7 +392,7 @@ Describe 'Queries on wtf_sensor' {
         @(Get-DashboardProblem $d $path) -join "`n" | Should -BeNullOrEmpty
         $queries = @(Get-PanelQuery $d | Where-Object { $_ -match '"reading" = ''level''' })
         $queries.Count | Should -Be 2
-        @($queries | Where-Object { $_ -match '"unit" = ''percent''' })[0] | Should -Match 'GROUP BY time\(\$__interval\), "sensor", "hwinfoReading"'
+        @($queries | Where-Object { $_ -match '"unit" = ''percent''' })[0] | Should -Match 'GROUP BY time\(\$__interval\), "sensor", "reading", "hwinfoReading"'
     }
     It 'is refused by the check these tests use when a filter is missing or a series is mixed' {
         # So the check itself is known to fail on each kind of mistake.
