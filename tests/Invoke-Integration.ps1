@@ -226,7 +226,7 @@ function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End,
     foreach ($q in @($transPanels | ForEach-Object { $_.targets } | ForEach-Object { $_.query } | Where-Object { $_ -match '"wtf_sensor"' } | Select-Object -Unique)) {
         $q = $q.Replace('/^$host$/', "/^$($pc.Host)$/").Replace('${gpu:regex}', '0').Replace('${gpu}', '0')
         $parts = @(Read-SensorQuery $q.Replace($only, ''))
-        if (-not @($pc.Readings | Where-Object { $_.hasValue } | Where-Object { $r = $_; @($parts | Where-Object { Test-SensorQueryMatch $_ $r '0' }).Count }).Count) { continue }
+        if (-not @($parts | ForEach-Object { Get-MatchingReading $pc $_ '0' }).Count) { continue }
         $n++
         $r = Invoke-WtfQuery -Connection $Connection -Query $q.Replace('$timeFilter', $tf).Replace('$__interval', '30s')
         if (-not ($r.PSObject.Properties['series'] -and $r.series)) { "no data: $q" }
@@ -235,6 +235,14 @@ function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End,
     $n
 }
 function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
+function Get-OffValue([double[]]$Values, [double[]]$Want) {
+    <# The values that are near none of the wanted ones (Test-Near, without a call for every point). #>
+    foreach ($v in $Values) {
+        $near = $false
+        foreach ($w in $Want) { if ([math]::Abs($v - $w) -le 1e-6 * [math]::Max(1, [math]::Abs($w))) { $near = $true; break } }
+        if (-not $near) { $v }
+    }
+}
 
 # ------------------------------------------------------------------ 2.0 dashboards (a database that never held 1.x data)
 # Three PCs with the 2.0 collector and a database of their own: the reference machine with LibreHardwareMonitor, one with
@@ -267,6 +275,13 @@ foreach ($pc in $sensorPcs) {
         }
     }
     $pc | Add-Member -NotePropertyName Targets -NotePropertyValue $targets20
+    # Each reading's tags as Read-SensorSelection's Matches takes them ($null for a reading without a value, which is never written).
+    $pc | Add-Member -NotePropertyName TagSets -NotePropertyValue @(foreach ($r in $pc.Readings) {
+            if (-not $r.hasValue) { , $null; continue }
+            $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+            foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($r.$k)" }
+            foreach ($p in $r.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+            , $tags })
     $pc | Add-Member -NotePropertyName Gpus -NotePropertyValue @(@($pc.Readings | ForEach-Object { Get-SensorTag $_ 'gpuIndex' } | Where-Object { $_ } | Select-Object -Unique) + '0' | Select-Object -Unique)
 }
 Write-Host "2.0 dashboards: $(@($sensorPcs | ForEach-Object { $_.Targets }).Count) queries for $($sensorPcs.Count) PCs"
@@ -275,33 +290,50 @@ function Expand-SensorQuery($Pc, [string]$Query, [string]$Gpu, [long]$FromMs, [l
     # The dashboard variables, as the browser fills them in.
     $Query.Replace('/^$host$/', "/^$($Pc.Host)$/").Replace('${gpu}', $Gpu).Replace('${__from}', "$FromMs").Replace('${__to}', "$ToMs")
 }
+$script:selections = @{}; $script:expectations = @{}
+function Get-MatchingReading($Pc, $Part, [string]$Gpu) {
+    <# The positions of the PC's readings that a part of a query (Read-SensorQuery) selects. Each WHERE clause is read once. #>
+    $selection = $script:selections[$Part.Where]
+    if (-not $selection) { $selection = $script:selections[$Part.Where] = @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($Part.Where)")[0] }
+    for ($i = 0; $i -lt $Pc.TagSets.Count; $i++) {
+        $tags = $Pc.TagSets[$i]
+        if ($null -eq $tags) { continue }
+        $tags['$gpu'] = $Gpu
+        if ($selection.Matches($tags)) { $i }
+    }
+}
 function Get-SensorExpectation($Pc, [string]$Query, [string]$Gpu) {
     <#
     What a query on wtf_sensor must answer: one value per series, from the readings its filters select (null when it is not
     a query on wtf_sensor). Exact: whether each value can be compared, which arithmetic such as a unit factor prevents.
+    Worked out once per query: the same queries run against InfluxDB and through Grafana.
     #>
+    $id = "$($Pc.Host)|$Gpu|$Query"
+    if ($script:expectations.ContainsKey($id)) { return $script:expectations[$id] }
     $parts = @(Read-SensorQuery $Query)
-    if (-not $parts.Count) { return }
+    if (-not $parts.Count) { $script:expectations[$id] = $null; return }
     $s = $parts[0]
-    $rows = @(for ($i = 0; $i -lt $Pc.Readings.Count; $i++) {
-        $r = $Pc.Readings[$i]
-        if ($r.hasValue -and (Test-SensorQueryMatch $s $r $Gpu)) { [pscustomobject]@{ Series = @($s.GroupBy | ForEach-Object { Get-SensorTag $r $_ }) -join "`n"; Value = $Pc.Base + $i } }
-    })
     $m = [regex]::Match($Query, '^SELECT (max|min|mean)\("value"\) FROM "wtf_sensor"')
-    [pscustomobject]@{ Exact = $m.Success; Keys = $s.GroupBy
-        Series = @($rows | Group-Object Series | ForEach-Object {
-            $values = $_.Group.Value | Measure-Object -Maximum -Minimum
-            $keep = if ($m.Groups[1].Value -eq 'min') { $values.Minimum } else { $values.Maximum }
-            if ($m.Groups[1].Value -eq 'mean' -and $_.Count -gt 1) { throw "a mean of $($_.Count) readings: $Query" }
-            [double]$keep }) }
+    $kind = $m.Groups[1].Value
+    $series = New-Object 'Collections.Generic.Dictionary[string,double]' ([StringComparer]::Ordinal)
+    foreach ($i in @(Get-MatchingReading $Pc $s $Gpu)) {
+        $name = @(foreach ($k in $s.GroupBy) { "$($Pc.TagSets[$i][$k])" }) -join "`n"
+        $value = [double]($Pc.Base + $i)
+        if (-not $series.ContainsKey($name)) { $series[$name] = $value; continue }
+        if ($kind -eq 'mean') { throw "a mean of several readings: $Query" }
+        $series[$name] = if ($kind -eq 'min') { [math]::Min($series[$name], $value) } else { [math]::Max($series[$name], $value) }
+    }
+    $script:expectations[$id] = [pscustomobject]@{ Exact = $m.Success; Keys = $s.GroupBy; Series = [double[]]@($series.Values) }
+    $script:expectations[$id]
 }
 function Compare-SensorAnswer($Want, [object[]]$Got) {
     <# -Got: per returned series, its values. Returns what is wrong. #>
-    $have = @($Got | ForEach-Object { , @($_ | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) } | Where-Object { $_.Count })
+    $have = New-Object Collections.Generic.List[double[]]
+    foreach ($series in $Got) { $values = [double[]]@(foreach ($x in $series) { if ($null -ne $x) { $x } }); if ($values.Count) { $have.Add($values) } }
     if (-not $Want.Series.Count) { if ($have.Count) { return "$($have.Count) series where none was expected" } else { return } }
     if (-not $have.Count) { return 'no data' }
     if (-not $Want.Exact) { return }
-    foreach ($values in $have) { $first = $values[0]; if (@($values | Where-Object { -not (Test-Near $_ $first) }).Count) { return "one series holds several readings: $(@($values | Select-Object -Unique -First 3) -join ' ')" } }
+    foreach ($values in $have) { if (@(Get-OffValue $values $values[0]).Count) { return "one series holds several readings: $(@($values | Select-Object -Unique -First 3) -join ' ')" } }
     $a = @($Want.Series | Sort-Object | ForEach-Object { [math]::Round($_, 3) }) -join ' '; $b = @($have | ForEach-Object { [math]::Round($_[0], 3) } | Sort-Object) -join ' '
     if ($a -ne $b) { "values $b, expected $a" }
 }
@@ -597,7 +629,7 @@ foreach ($v in $Versions) {
                         $col = @($s.columns | Where-Object { $_ -in 'mean', 'max', 'fps', 'FPS avg', '1% low FPS' })[0]
                         if (-not $col) { continue }      # the samples-only query
                         $at = [array]::IndexOf(@($s.columns), $col)
-                        $off = @($s.values | ForEach-Object { $_[$at] } | Where-Object { $null -ne $_ -and -not (Test-Near ([double]$_) $transGameConst[$reading]) })
+                        $off = @(Get-OffValue @(foreach ($row in $s.values) { if ($null -ne $row[$at]) { $row[$at] } }) $transGameConst[$reading])
                         if ($off.Count) { $bad += "panel $($p.id) $($t.refId) ${reading}: $($off[0]), expected $($transGameConst[$reading])" }
                     }
                     continue
@@ -608,8 +640,8 @@ foreach ($v in $Versions) {
                 $names = @($series | ForEach-Object { $_.name } | Sort-Object)
                 if (($names -join ',') -ne 'hwinfo,wtf_sensor') { $bad += "panel $($p.id) $($t.refId) '$($t.alias)': series $($names -join ',')"; continue }
                 foreach ($s in $series) {
-                    $vals = @($s.values | ForEach-Object { $_[1] } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
-                    $off = @($vals | Where-Object { $x = $_; -not @($want | Where-Object { Test-Near $x $_ }).Count })
+                    $vals = @(foreach ($row in $s.values) { if ($null -ne $row[1]) { [double]$row[1] } })
+                    $off = @(Get-OffValue $vals $want)
                     if (-not $vals.Count -or $off.Count) { $bad += "panel $($p.id) $($t.refId) '$($t.alias)' $($s.name): $($vals.Count) values, $(@($off | Select-Object -First 3) -join ' ') not among $(@($want | Select-Object -First 5) -join ' ')" }
                 }
             }
