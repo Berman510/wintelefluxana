@@ -100,6 +100,9 @@ param(
     [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' reads HWiNFO shared memory through it; '' (default) is the 1.x hwinfo-telegraf-plugin
     [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); default: collector\ next to this script, when it is there; needed with -SensorSource on a new install, and on upgrades that change the collector
     [string]$AppDir,                                # 2.0 pre-release: the app package folder (contents of the wtf-app-*.zip: wintelefluxana.exe, the tray and the setup window); default: app\ next to this script, when it is there
+    [string[]]$ExcludeSensor,                       # 2.0: sensors that are not collected, by id (dashboard-catalog.json lists them): replaces the whole list, @() collects everything. Not given: as it was. What was stored stays
+    [string[]]$HideSensor,                          # 2.0: sensors that are collected and not shown on the dashboard, by id; as -ExcludeSensor
+    [string[]]$HidePanel,                           # 2.0: dashboard panels that are left out, by key; as -ExcludeSensor
     [switch]$AllowUntrustedApp,                     # 2.0 pre-release: install an app package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [switch]$AllowUntrustedCollector,               # 2.0 pre-release: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
@@ -125,6 +128,7 @@ param(
     [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
     [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
+    [switch]$TrayStartup,                           # 2.0, -Tray: the app's tray starts with Windows (default). -TrayStartup:$false: only from the Start menu. Given outright, it also undoes "Disabled" in Task Manager's Startup apps
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$TrayAllUsers,                          # -Tray: for every account that signs in to this PC, with benchmarks, exports and pausing (each still asks for administrator approval); -TrayAllUsers:$false goes back to one account
     [switch]$GenerateOnly,
@@ -163,6 +167,8 @@ Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force       # 2.0: the 
 Import-Module (Join-Path $Scripts 'PawnIO.psm1') -Force              # 2.0: the optional driver LibreHardwareMonitor reads the CPU and motherboard through
 Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force    # 2.0: the scan, and the dashboards next to the 1.x ones
 Import-Module (Join-Path $Scripts 'AppInstall.psm1') -Force          # 2.0: the app, and the packages that came with this setup folder
+Import-Module (Join-Path $Scripts 'AppStartup.psm1') -Force          # 2.0: the app's startup entry and Start menu entry, and starting the tray
+Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force       # 2.0: what is not collected, and what the dashboard hides
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -339,6 +345,11 @@ try {
         } catch { Fail 2 "-TrayUser '$who' is not an account on this PC." }
         if ($trayUserSid -notmatch '^S-1-5-21-') { Fail 2 "-TrayUser must be a person's account, not '$trayUserName'." }
     }
+    # Start with Windows: as asked for, else as recorded (off stays off), else on.
+    $startupGiven = $PSBoundParameters.ContainsKey('TrayStartup')
+    $startupRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['trayStartup'] -and $manifest.settings.trayStartup -is [bool]) { $manifest.settings.trayStartup } else { $null }
+    $startWithWindows = if ($startupGiven) { [bool]$TrayStartup } elseif ($null -ne $startupRecord) { $startupRecord } else { $true }
+    if ($startupGiven -and $TrayStartup -and -not $Tray -and -not $GenerateOnly -and -not $Validate) { Write-Warning '-TrayStartup has no effect without the tray (-Tray).' }
     $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
     $journalPath = Join-Path $DataRoot 'install-transaction.json'
     if (-not $GenerateOnly -and (Test-Path -LiteralPath $journalPath)) {
@@ -381,6 +392,27 @@ try {
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
     # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
     if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
+    # 2.0: what is not collected and what the dashboard hides (docs/sensor-choices.md). A list that is not given stays as
+    # installed. A file that cannot be read stops the install: going on would turn on what someone turned off.
+    $choiceLists = [ordered]@{ ExcludeSensor = 'NotCollected'; HideSensor = 'HiddenSensors'; HidePanel = 'HiddenPanels' }
+    $choicesGiven = @($choiceLists.Keys | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if ($choicesGiven.Count -and -not $SensorSource) { Fail 2 "-$($choicesGiven -join ', -') needs the 2.0 collector (-SensorSource hwinfo or lhm). Nothing was changed." }
+    $choices = $null; $installedChoices = Join-Path $DataDir 'sensor-choices.json'; $installedCatalog = Join-Path $DataDir 'dashboard-catalog.json'
+    if ($SensorSource -and -not $Validate) {
+        $lists = @{}
+        # -GenerateOnly uses nothing of an install: only what is given.
+        if ($choicesGiven.Count -lt $choiceLists.Count -and -not $GenerateOnly) {
+            $was = try { Read-SensorChoice -Path $installedChoices } catch {
+                if ($installing -or $isAdmin) { Fail 2 "$("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed. Put the file right, or delete it: then everything is collected and shown." }
+                Write-Warning "$("$($_.Exception.Message)".TrimEnd('.')). What is planned here takes everything as turned on."
+                New-SensorChoice
+            }
+            foreach ($k in $choiceLists.Keys) { $lists[$choiceLists[$k]] = $was.($choiceLists[$k]) }
+        }
+        # An empty text counts as nothing: 'powershell -File' cannot pass an empty list.
+        foreach ($k in $choicesGiven) { $lists[$choiceLists[$k]] = [string[]]@((Get-Variable -Name $k -ValueOnly) | Where-Object { $_ }) }
+        try { $choices = New-SensorChoice @lists } catch { Fail 2 "$($_.Exception.Message) Nothing was changed." }
+    }
     # 2.0 pre-release: the collector (-SensorSource), resolved and checked here, before anything is touched.
     # The SYSTEM service runs it, so a package must be intact (its manifest, every file's size and SHA-256,
     # nothing else, no links) AND come from a trusted source: its manifest's SHA-256 pinned in dependencies.json,
@@ -432,6 +464,27 @@ try {
         if ($appPlan.Problem) { Fail 2 "$("$($appPlan.Problem)".TrimEnd('.')). Nothing was changed." }
         foreach ($w in $appPlan.Warnings) { Write-Warning $w }
         if ($appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') { Info "An unfinished install left the app moved aside; this run will have $($appPlan.Recovery.Message)" }
+        # How the app starts: a startup entry and a Start menu entry with our name are ours only when they start this install's program.
+        if ($Tray -and $startupGiven -and -not $TrayStartup -and $appPlan.Action -eq 'none') { Fail 2 '-TrayStartup:$false needs the app (-AppDir, or a setup folder that has app\): without it the tray can only be started by its scheduled task. Nothing was changed.' }
+        $ownPrograms = @($appPlan.Executable) + @(if ($manifest -and $manifest.paths -and $manifest.paths.PSObject.Properties['appDir'] -and "$($manifest.paths.appDir)") { Join-Path "$($manifest.paths.appDir)" 'wintelefluxana.exe' })
+        $recordedUser = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['trayUser']) { "$($manifest.settings.trayUser)" }
+        $startupUsers = @(@(if ($trayUserSid) { $trayUserSid } elseif ($usersGroup) { Get-DesktopUser | ForEach-Object Sid }; $recordedUser) | Where-Object { $_ } | Select-Object -Unique)      # whose own "Disabled" counts
+        $startupWas = Get-StartupState -UserSid $startupUsers
+        $startupOurs = Test-OwnExecutable -Path $startupWas.Executable -Own $ownPrograms
+        # An earlier version's task that someone turned off in Task Scheduler: they did not want it to start.
+        if ($Tray -and -not $startupGiven -and $null -eq $startupRecord -and $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks }) -and "$((Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue).State)" -eq 'Disabled') {
+            $startWithWindows = $false; Info "The tray's scheduled task is turned off, so the tray will not start with Windows (-TrayStartup turns it on)"
+        }
+        $wantStartup = [bool]($Tray -and $startWithWindows -and $appPlan.Action -ne 'none')
+        if ($startupWas.Command -and -not $startupOurs) {
+            $what = "The startup entry 'wintelefluxana' of this PC starts $($startupWas.Command), not this install's program"
+            if ($wantStartup) { Fail 6 "$what. Nothing was changed. Remove it (HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run), or install with -TrayStartup:`$false." }
+            Write-Warning "$what. It is left alone."
+        }
+        $menuPath = Get-StartMenuPath; $menuWas = Get-StartMenuEntry -Path $menuPath
+        $menuOurs = $menuWas -and (Test-OwnExecutable -Path $menuWas.Target -Own $ownPrograms)
+        if ($menuWas -and -not $menuOurs) { Write-Warning "$menuPath starts $(if ($menuWas.Target) { $menuWas.Target } else { 'something that cannot be read' }), not this install's program: it is left alone, and the app gets no entry in the Start menu." }
+        $wantMenu = $menuPath -and $appPlan.Action -ne 'none' -and (-not $menuWas -or $menuOurs)
         $why = if ($installing) { Get-OpenSetupProblem -Folder @(Get-AppReplacedFolder -Plan $appPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -RefreshesSetup:($Tray -or $package.IsPackage)) }
         if ($why) { Fail 2 "$why Nothing was changed." }
     }
@@ -556,6 +609,21 @@ try {
         }
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
         Ok "Found $(@($scan.Profile.Readings).Count) sensor readings"
+    }
+
+    # Refused while nothing is changed yet: choices that leave nothing to collect, and a collector that does not know them.
+    if ($SensorSource -and -not $Validate) {
+        $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } elseif ($installing) { $nothingChanged } else { 'Nothing was changed.' }
+        $why = if ($installing) { Get-CollectorChoiceProblem -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -ManifestSha256 $collectorCheck.ManifestSha256 }
+        if ($why) { Fail 2 "$why $unchanged" }
+        $known = if ($scan) { $scan.Profile } elseif ($ProfilePath) { Read-SensorProfile -Path $ProfilePath }
+        if ($known) {
+            $why = Get-SensorChoiceProblem -SensorProfile $known -NotCollected $choices.NotCollected
+            if ($why) { Fail 2 "$why $unchanged" }
+            $given = @(if ('ExcludeSensor' -in $choicesGiven) { $choices.NotCollected }; if ('HideSensor' -in $choicesGiven) { $choices.HiddenSensors })
+            $unknown = @(Get-UnknownChoice -SensorProfile $known -Id $given | Select-Object -Unique)
+            if ($unknown.Count) { Write-Warning "$($unknown.Count) of the sensors given are not on this PC (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
+        }
     }
 
     # ============================================================== local stack
@@ -802,10 +870,21 @@ try {
     if ($perPc) { $dashArgs.HostName = $pcHost }
     if ($SensorSource) {
         $dashArgs.CaseUid = $dashPlan.CaseUid; $dashArgs.CaseHostName = $dashPlan.CaseHostName; $dashArgs.LinkHistory = $dashPlan.Has1x
+        # Written here first, from the same lists: the dashboards are made with it, and the install puts it in the data folder.
+        $dashArgs.ChoicesPath = Join-Path $OutputDir 'sensor-choices.json'; $dashArgs.CatalogPath = Join-Path $OutputDir 'dashboard-catalog.json'
+        if (-not $noProfile) {
+            Write-SensorChoice -Path $dashArgs.ChoicesPath -Choice $choices
+            if (Test-Path -LiteralPath $dashArgs.CatalogPath) { Remove-Item -LiteralPath $dashArgs.CatalogPath -Force }      # never an earlier run's
+        }
         if ($WireView) { Info '-WireView has no effect with the 2.0 collector: its dashboards have panels for what the scan found.' }
     }
     $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
     if (-not $noProfile) { $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture) }
+    if ('HidePanel' -in $choicesGiven -and $choices.HiddenPanels.Count -and -not $noProfile -and (Test-Path -LiteralPath $dashArgs.CatalogPath)) {
+        $keys = @((Get-Content -LiteralPath $dashArgs.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json).sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
+        $unknown = @($choices.HiddenPanels | Where-Object { $_ -cnotin $keys })
+        if ($unknown.Count) { Write-Warning "$($unknown.Count) of the panels given are not on this PC's dashboard (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
+    }
     $overviewFile = Join-Path $OutputDir 'overview.json'
     $caseFile = Join-Path $OutputDir 'case-display.json'
 
@@ -838,8 +917,19 @@ try {
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned "$(if ($SensorSource) { 'verify that new collector data arrives in InfluxDB' } else { 'verify that new HWiNFO data arrives in InfluxDB' }); roll back on failure" }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
-    if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' (it starts $(if ($appPlan.Action -eq 'none') { 'the PowerShell tray' } else { $appPlan.Executable })) at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
-    elseif ($wasTray) { Planned "remove the tray (task '$TrayTask', $TrayDir, $StatusDir)" }
+    if ($choices -and ($choicesGiven.Count -or $choices.NotCollected.Count -or $choices.HiddenSensors.Count -or $choices.HiddenPanels.Count)) {
+        Planned "sensors and panels that are off, in ${installedChoices}: $($choices.NotCollected.Count) sensors not collected, $($choices.HiddenSensors.Count) sensors and $($choices.HiddenPanels.Count) panels not on the dashboard"
+    }
+    $trayFor = if ($trayUserName) { $trayUserName } else { 'the signed-in user' }
+    if ($Tray) {
+        Planned "tray for ${trayFor}: status folder $StatusDir and tray files in $TrayDir (users read, administrators change)"
+        if ($appPlan.Action -eq 'none') { Planned "task '$TrayTask': it starts the PowerShell tray at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
+        elseif ($wantStartup) { Planned "startup entry 'wintelefluxana' of this PC: it starts the tray at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)$(if ($startupWas.Disabled) { if ($startupGiven) { '; it is turned off in Task Manager now, and is turned on again' } else { '; it stays turned off, as set in Task Manager' } })" }
+        else { Planned "the tray does not start with Windows$(if ($startupOurs) { ' (remove its startup entry)' }): it starts from the Start menu" }
+    }
+    elseif ($wasTray) { Planned "remove the tray ($TrayDir, $StatusDir, and what starts it)" }
+    if ($wantMenu) { Planned "Start menu entry $menuPath (opens the app)" }
+    if ($Tray -and $appPlan.Action -ne 'none' -and $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks })) { Planned "remove the scheduled task '$TrayTask' of the earlier version" }
     Planned "write the install manifest $ManifestPath"
     if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
 
@@ -889,13 +979,16 @@ try {
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
             InstallRootExisted = $installRootExisted; StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
             TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null
-            App = $null; AppTrayStopped = 0      # the app folder's step, and how many of its trays were ended for it (started again on a rollback)
+            App = $null
+            TraySessions = @(Get-TrayProcess -TrayDir $TrayDir -AppDir $appPlan.Directory | ForEach-Object SessionId | Select-Object -Unique)      # where a tray runs now: it runs there again afterwards, also after a rollback
+            Startup = $null; StartMenu = $null      # the startup entry and the Start menu entry as they were, once this run touches them
             Collector = $null }      # the collector folder step (Update-CollectorFolder): reused, installed or replaced
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
         # 2.0: the 1.x profile kept as history, and the list of readings the new service writes when it starts.
-        if ($SensorSource) { $targetFiles += (Join-Path $DataDir 'hardware-profile-1.x.json'), (Join-Path $DataDir 'collector-profile.json') }
+        # What is turned off, and what there is to choose from, change with it.
+        if ($SensorSource) { $targetFiles += (Join-Path $DataDir 'hardware-profile-1.x.json'), (Join-Path $DataDir 'collector-profile.json'), $installedChoices, $installedCatalog }
         $existingFiles = @($targetFiles | Where-Object { Test-Path -LiteralPath $_ })
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
@@ -934,6 +1027,7 @@ try {
             if (-not (Test-Path -LiteralPath $kept1x)) { $kept1x = $null }
         }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
+        if ($SensorSource) { Write-SensorChoice -Path $installedChoices -Choice $choices }      # the collector reads it when the service starts
         # The 2.0 collector is part of the transaction, like the frame capture folder. What an unfinished install
         # left is recovered first. A new package (checked in its staging folder) is moved into place, the previous
         # folder kept aside until the commit (deleted then, put back on a rollback); a kept collector is left
@@ -967,7 +1061,7 @@ try {
             Info 'Removed hwinfo-telegraf-plugin.exe (the collector replaces it)'
         }
         # Copied files are owned by whoever copied them: give them the admin-only ACL and owner.
-        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($CaCertificate) { $caInstalled }))
+        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($SensorSource) { $installedChoices }) + @(if ($CaCertificate) { $caInstalled }))
         # Every file the SYSTEM service runs or reads, and the folders above them: a non-administrator
         # who can change any of them can get code run as SYSTEM.
         $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
@@ -1003,11 +1097,16 @@ try {
         }
         $exactColumns = [bool]$pmRecord -or $wasCapture
         if ($exactColumns -ne ($useCapture -or $wasCapture)) { & $newDashboard $exactColumns; Info 'Dashboard generated again, without the exact benchmark columns (no frame capture)' }
+        if ($SensorSource) {
+            # What there is to choose from, for the settings window: of the dashboard as it is now.
+            Copy-Item -LiteralPath $dashArgs.CatalogPath $installedCatalog -Force
+            Protect-ServiceFile -Path $installedCatalog
+        }
 
         # The app: the same step as the collector's, in <InstallRoot>\app, whether or not the tray is used (setup is in it too).
         if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') {
             # Windows does not rename a folder while a program in it runs. The tray is started again after the commit, or by the rollback.
-            if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -eq 'restore-previous') { $transaction.AppTrayStopped = Stop-TrayProcess -AppDir $appPlan.Directory }
+            if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -eq 'restore-previous') { $null = Stop-TrayProcess -AppDir $appPlan.Directory }
             try { $transaction.App = Update-CollectorFolder -InstallDir $InstallRoot -Staged $appStaged -RecordedSha256 $appPlan.RecordedSha256 -Kind app }
             catch {
                 if ($_.Exception.Data['CollectorStep']) { $transaction.App = $_.Exception.Data['CollectorStep'] }      # as for the collector: the rollback must know
@@ -1023,8 +1122,8 @@ try {
         }
 
         if ($Tray) {
-            # Nothing privileged: public files only (users read, administrators change) and a task that
-            # starts the tray as that user, not elevated. docs/tray-design.md.
+            # Nothing privileged: public files only (users read, administrators change), and the PC's startup entry
+            # (below) or a task that starts the tray as that user, not elevated. docs/tray-design.md.
             Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
             foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
             $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'HWiNFO.psm1'
@@ -1056,31 +1155,61 @@ try {
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
                 statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec)
                 # 2.0: whose readings, and which kinds this PC gives none of, by fixed names (Get-SensorGap); the profile itself is administrators-only.
-                sensorSource = "$SensorSource"; missingReadings = @(if ($SensorSource) { Get-SensorGap -SensorProfile $sensorProfile }) }
+                sensorSource = "$SensorSource"; missingReadings = @(if ($SensorSource) { Get-SensorGap -SensorProfile $sensorProfile -NotCollected $choices.NotCollected })
+                # The PC's startup entry starts the app for everyone: whose tray it is, or * for every account.
+                startFor = $(if ($usersGroup) { '*' } else { $trayUserSid }) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
             foreach ($dir in @($StatusDir, $TrayDir) + @(if ($appPlan.Action -ne 'none') { $appPlan.Directory })) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
-            if ($old -and $TrayTask -notin @(if ($manifest) { $manifest.scheduledTasks })) { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
-            if ($old) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
-            $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-            $trayArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`""
-            # No console window: -WindowStyle Hidden is ignored when Windows Terminal is the default terminal
-            # (a visible tab, and closing it ends the tray). Windows' own conhost.exe --headless (Windows 10
-            # 2004 and later) gives PowerShell a console without any window.
-            $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
-            # The app needs neither: it is a Windows program, with no console. Without it, the PowerShell tray as in 1.x.
-            $trayAction = if ($appPlan.Action -ne 'none') { New-ScheduledTaskAction -Execute $appPlan.Executable -Argument 'tray' }
-                          elseif ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) { New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$winPs`" $trayArgs" }
-                          else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
-            $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
-                -Action $trayAction `
-                -Trigger $(if ($usersGroup) { New-ScheduledTaskTrigger -AtLogOn } else { New-ScheduledTaskTrigger -AtLogOn -User $trayUserName }) `
-                -Principal $(if ($usersGroup) { New-ScheduledTaskPrincipal -GroupId $usersGroup -RunLevel Limited } else { New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited }) `
-                -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
-            $transaction.TrayTaskTouched = $true
-            Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
-            Ok "Tray prepared for $trayUserName (starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated); status in $StatusDir"
+            $oldOurs = $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks })
+            if ($old -and -not $oldOurs -and $appPlan.Action -eq 'none') { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
+            if ($old -and $oldOurs) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
+            if ($appPlan.Action -ne 'none') {
+                # The app starts from the PC's startup entry (below). The task of an earlier version goes, or it would start twice.
+                if ($old -and $oldOurs) { $transaction.TrayTaskTouched = $true; Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false; Info "Removed the scheduled task '$TrayTask': the app starts from the PC's startup items" }
+                elseif ($old) { Write-Warning "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's: it is left alone." }
+            } else {
+                $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+                $trayArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`""
+                # No console window: -WindowStyle Hidden is ignored when Windows Terminal is the default terminal
+                # (a visible tab, and closing it ends the tray). Windows' own conhost.exe --headless (Windows 10
+                # 2004 and later) gives PowerShell a console without any window.
+                $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
+                $trayAction = if ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) { New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$winPs`" $trayArgs" }
+                              else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
+                $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
+                    -Action $trayAction `
+                    -Trigger $(if ($usersGroup) { New-ScheduledTaskTrigger -AtLogOn } else { New-ScheduledTaskTrigger -AtLogOn -User $trayUserName }) `
+                    -Principal $(if ($usersGroup) { New-ScheduledTaskPrincipal -GroupId $usersGroup -RunLevel Limited } else { New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited }) `
+                    -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Disable:(-not $startWithWindows))
+                $transaction.TrayTaskTouched = $true
+                Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
+            }
+            Ok "Tray prepared for $trayUserName ($(if ($startWithWindows) { "starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated" } else { 'does not start with Windows' })); status in $StatusDir"
         }
+
+        # How the app starts, both only while they are ours or not there (checked at the preflight, and read again now).
+        $now = Get-StartupState -UserSid $startupUsers
+        $nowOurs = Test-OwnExecutable -Path $now.Executable -Own $ownPrograms
+        if ($wantStartup) {
+            if ($now.Command -and -not $nowOurs) { Fail 6 "The startup entry 'wintelefluxana' of this PC now starts $($now.Command), not this install's program." }
+            $transaction.Startup = $now
+            Set-StartupEntry -Executable $appPlan.Executable
+            # Turned off in Task Manager stays off, unless it was asked for now; an entry that is new starts on.
+            if ($startupGiven -or -not $now.Command) { Clear-StartupDisabled -UserSid $startupUsers }
+        } elseif ($nowOurs) {
+            $transaction.Startup = $now
+            Remove-StartupEntry; Clear-StartupDisabled -UserSid $startupUsers
+            Info 'Removed the startup entry: the tray does not start with Windows'
+        }
+        $menuNow = Get-StartMenuEntry -Path $menuPath; $menuNowOurs = $menuNow -and (Test-OwnExecutable -Path $menuNow.Target -Own $ownPrograms)
+        $menuRecord = $null
+        if ($wantMenu -and (-not $menuNow -or $menuNowOurs)) {
+            $transaction.StartMenu = @{ Was = $menuNow }
+            Set-StartMenuEntry -Path $menuPath -Executable $appPlan.Executable
+            $menuRecord = $menuPath
+            Ok "In the Start menu: wintelefluxana ($menuPath)"
+        } elseif ($menuNowOurs) { $transaction.StartMenu = @{ Was = $menuNow }; Restore-StartMenuEntry -Path $menuPath -Entry $null }      # the app it opens is not used any more
 
         if ($package.IsPackage) {
             # Retired with or without the tray, and only once the tray points at the package: at no point does it name a
@@ -1196,8 +1325,9 @@ try {
             elseif ($manifest -and $manifest.settings.PSObject.Properties['upgradedFrom1x']) { $history = $manifest.settings.upgradedFrom1x }
             $settings.hardwareProfileSchema = 2; $settings.upgradedFrom1x = $history
         }
-        if ($Tray) { $tasks = @($tasks) + $TrayTask }
+        if ($Tray -and $appPlan.Action -eq 'none') { $tasks = @($tasks) + $TrayTask }
         $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.trayAllUsers = [bool]($Tray -and $TrayAllUsers); $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
+        $settings.trayStartup = $(if ($Tray) { [bool]$startWithWindows } else { $null })      # a tray that is added later starts with Windows
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
@@ -1205,6 +1335,7 @@ try {
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
         if ($appPlan.Check -or $appPlan.Recorded) { $paths.appDir = $appPlan.Directory }
+        if ($menuRecord) { $paths.startMenu = $menuRecord }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
         if ($oldStack) {
             $tasks = @($tasks) + $oldStack.Tasks; $rules = @($rules) + $oldStack.Rules
@@ -1272,7 +1403,7 @@ try {
             try {
                 if ($transaction.App) {
                     $was = $transaction.App.State
-                    if ($was -in 'replaced', 'installed') { $transaction.AppTrayStopped += Stop-TrayProcess -AppDir $appPlan.Directory }      # one a sign-in started meanwhile
+                    if ($was -in 'replaced', 'installed') { $null = Stop-TrayProcess -AppDir $appPlan.Directory }      # one a sign-in started meanwhile
                     Undo-CollectorUpdate -Step $transaction.App
                     if ($was -eq 'replaced') { Info 'Restored the previous app folder' } elseif ($was -eq 'installed') { Info 'Removed the app folder this install added' }
                 }
@@ -1303,8 +1434,18 @@ try {
                 if (-not $transaction.TrayDirExisted -and (Test-Path -LiteralPath $TrayDir)) { Remove-SafePath -Path $TrayDir -Under $InstallRoot }
                 if (-not $transaction.StatusDirExisted -and (Test-Path -LiteralPath $StatusDir)) { Remove-SafePath -Path $StatusDir -Under $DataRoot }
             } catch { $rbErrors += "tray: $_" }
-            # Last, with its files and its task back: the app's tray this run ended. If it cannot start now, it does at the next sign-in.
-            if ($transaction.AppTrayStopped -and $wasTray) { try { Start-ScheduledTask -TaskName $TrayTask; Info 'Started the previous tray again' } catch { Info 'The previous tray starts again at the next sign-in' } }
+            try { if ($transaction.Startup) { Restore-StartupState -State $transaction.Startup; Info 'Restored the startup entry' } } catch { $rbErrors += "startup entry: $_" }
+            try { if ($transaction.StartMenu) { Restore-StartMenuEntry -Path $menuPath -Entry $transaction.StartMenu.Was; Info 'Restored the Start menu entry' } } catch { $rbErrors += "Start menu: $_" }
+            # Last, with its files and what starts it back: the trays that ran before this run. Not part of the rollback's result: collection does not need them.
+            if ($transaction.TraySessions.Count) {
+                try {
+                    $how = if ($transaction.App -and (Test-Path -LiteralPath $appPlan.Executable)) { @{ Executable = $appPlan.Executable } } elseif (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { @{ TaskName = $TrayTask } } elseif (Test-Path -LiteralPath $appPlan.Executable) { @{ Executable = $appPlan.Executable } }
+                    if ($how) {
+                        $t = Get-TrayStartText -Result (Start-InstalledTray @how -TrayDir $TrayDir -AppDir $appPlan.Directory -SessionId $transaction.TraySessions) -Startup $(if ($startupOurs -or $transaction.TrayTaskXml -or $how.TaskName) { 'on' } else { 'off' }) -App ([bool]$menuOurs)
+                        if ($t.Ok) { Info "The previous version is back. $($t.Text)" } else { Write-Warning "The previous version is back. $($t.Text)" }
+                    }
+                } catch { Write-Warning "The previous tray was not started again: $($_.Exception.Message)" }
+            }
             try {
                 # Only if this run wrote it: an older .previous from an earlier upgrade must not replace a good manifest.
                 if ($transaction.ManifestWritten) {
@@ -1355,10 +1496,15 @@ try {
     if ($Tray -or $wasTray) { Invoke-PostCommit 'Tray' {
         $null = Stop-TrayProcess -TrayDir $TrayDir -AppDir $appPlan.Directory      # an older tray keeps running old code otherwise
         if ($Tray) {
-            try { Start-ScheduledTask -TaskName $TrayTask; Ok "Tray started for $trayUserName (look in the notification area)" }
-            catch { Info "The tray starts the next time $(if ($usersGroup) { 'each user' } else { $trayUserName }) signs in." }
+            $app = $appPlan.Action -ne 'none'
+            $startup = if (-not $startWithWindows) { 'off' } elseif ($app -and (Get-StartupState -UserSid $trayUserSid).Disabled) { 'disabled' } else { 'on' }
+            # For whom it starts with Windows, and wherever one ran before this install ended it.
+            $who = @{ SessionId = $transaction.TraySessions; Everyone = $startup -eq 'on' -and [bool]$usersGroup; UserSid = @(if ($startup -eq 'on' -and $trayUserSid) { $trayUserSid }) }
+            $how = if ($app) { @{ Executable = $appPlan.Executable } } else { @{ TaskName = $TrayTask } }
+            $t = Get-TrayStartText -Result $(if ($startup -eq 'on' -or $transaction.TraySessions.Count) { Start-InstalledTray @how @who -TrayDir $TrayDir -AppDir $appPlan.Directory }) -Startup $startup -App ([bool]$menuRecord)
+            if ($t.Ok) { Ok $t.Text } else { Write-Warning $t.Text }
         } else {
-            if (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
+            if ($TrayTask -in @($manifest.scheduledTasks) -and (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue)) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
             foreach ($x in @(@($TrayDir, $InstallRoot), @($StatusDir, $DataRoot))) { if (Test-Path -LiteralPath $x[0]) { Remove-SafePath -Path $x[0] -Under $x[1] } }
             Ok 'Removed the tray'
         }
@@ -1472,7 +1618,8 @@ try {
     }
     if ($SensorSource) {
         $label = 'Sensors:    '
-        foreach ($line in Get-SensorSummary -SensorProfile $sensorProfile) { Info "$label$line"; $label = ' ' * 12 }
+        foreach ($line in Get-SensorSummary -SensorProfile $sensorProfile -NotCollected $choices.NotCollected) { Info "$label$line"; $label = ' ' * 12 }
+        if ($choices.HiddenSensors.Count -or $choices.HiddenPanels.Count) { Info "Hidden:     $($choices.HiddenSensors.Count) sensors and $($choices.HiddenPanels.Count) panels are not on the dashboard; they are collected all the same" }
         if ($dashPlan.Has1x) { Info "1.x:        its dashboard is kept, with what was collected until the upgrade; the 2.0 dashboard's menu '1.x history' opens it" }
         if ($perPc -and $CaseDisplay -ne 'None') { Info "Case display: this PC has its own now, uid $($dashPlan.CaseUid) ($caseFile; docs/dashboard.md#case-display)" }
     }

@@ -4,6 +4,7 @@
 
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1')
+Import-Module (Join-Path $PSScriptRoot 'SensorChoices.psm1')      # Get-SensorChoiceId
 
 $script:ScanSeconds = 10        # the source is polled about once a second; a reading that needs two polls gets them
 $script:ScanTimeoutSec = 120    # opening the sensors can take a while (many drives, a slow driver)
@@ -98,6 +99,17 @@ function Get-CollectorScanProblem {
     $null
 }
 
+function Assert-CollectorRunnable([string]$Directory, [string]$ManifestSha256) {
+    # Right before a collector package is run: intact, the one that was accepted before, and for an elevated run in a folder others cannot change.
+    $refuse = { param([string]$m) $e = New-Object Exception $m; $e.Data['ExitCode'] = 2; throw $e }
+    $state = Get-CollectorPackageState -Path $Directory
+    if ($state.Problem) { & $refuse "The collector in $Directory is not intact, so it was not run: $("$($state.Problem)".TrimEnd('.'))." }
+    if ($state.ManifestSha256 -ine $ManifestSha256) { & $refuse "The collector in $Directory is not the one that was checked, so it was not run." }
+    if (Test-WtfElevated) {
+        $weak = @(Find-ServiceTrustProblem -Path $Directory | Where-Object Scope -eq 'tree') | Select-Object -First 1
+        if ($weak) { & $refuse "The collector in $Directory can be changed by non-administrators ($($weak.Path): $($weak.Problem)), so it was not run. Pass -CollectorDir with a collector package to replace it." }
+    }
+}
 function Invoke-CollectorScan {
     <#
     Runs the one-shot sensor scan (Wtf.Collector profile) of the collector package in -Directory, into the new file
@@ -109,13 +121,7 @@ function Invoke-CollectorScan {
     param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][ValidateSet('lhm', 'hwinfo')][string]$Source, [Parameter(Mandatory)][string]$OutFile,
         [Parameter(Mandatory)][string]$ManifestSha256, [ValidateRange(1, 120)][int]$Seconds = $script:ScanSeconds, [int]$TimeoutSec = $script:ScanTimeoutSec)
     $refuse = { param([string]$m) $e = New-Object Exception $m; $e.Data['ExitCode'] = 2; throw $e }
-    $state = Get-CollectorPackageState -Path $Directory
-    if ($state.Problem) { & $refuse "The collector in $Directory is not intact, so it was not run: $("$($state.Problem)".TrimEnd('.'))." }
-    if ($state.ManifestSha256 -ine $ManifestSha256) { & $refuse "The collector in $Directory is not the one that was checked, so it was not run." }
-    if (Test-WtfElevated) {
-        $weak = @(Find-ServiceTrustProblem -Path $Directory | Where-Object Scope -eq 'tree') | Select-Object -First 1
-        if ($weak) { & $refuse "The collector in $Directory can be changed by non-administrators ($($weak.Path): $($weak.Problem)), so it was not run. Pass -CollectorDir with a collector package to replace it." }
-    }
+    Assert-CollectorRunnable $Directory $ManifestSha256
     if (Test-Path -LiteralPath $OutFile) { & $refuse "The sensor scan writes a new file, and $OutFile already exists." }
     $r = Invoke-BoundedProcess -Exe (Join-Path $Directory 'Wtf.Collector.exe') -Arguments @('profile', '--source', $Source, '--out', $OutFile, '--seconds', "$Seconds") -TimeoutSec $TimeoutSec
     $why = Get-CollectorScanProblem -Result $r -Source $Source -OutFile $OutFile -TimeoutSec $TimeoutSec
@@ -169,11 +175,27 @@ function Test-PawnIOInstalled {
     [bool]@($Key | Where-Object { Test-Path -LiteralPath $_ }).Count
 }
 
+function Get-ChoiceSet([string[]]$Id) {
+    $set = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($i in $Id) { if ($i) { [void]$set.Add($i) } }
+    , $set
+}
 function Get-SensorGap {
-    <# The key readings a 2.0 hardware profile has no value for, by name, in the order people look for them. #>
-    param([Parameter(Mandatory)]$SensorProfile)
+    <#
+    The key readings a 2.0 hardware profile has no value for, by name, in the order people look for them. -NotCollected
+    (sensor ids, SensorChoices.psm1): what is turned off is not missing. A profile lists those sensors with the value they
+    have, so they are no gap; a kind without a value of which every sensor is turned off is not one either.
+    #>
+    param([Parameter(Mandatory)]$SensorProfile, [AllowNull()][string[]]$NotCollected)
     $have = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($r in $SensorProfile.Readings) { if ($r.hasValue) { [void]$have.Add("$($r.component) $($r.unit)") } }
+    $off = Get-ChoiceSet $NotCollected
+    $kinds = @{}      # of the sensors without a value: whether all of the kind are turned off
+    foreach ($r in $SensorProfile.Readings) {
+        $kind = "$($r.component) $($r.unit)"
+        if ($r.hasValue) { [void]$have.Add($kind) }
+        elseif ($off.Count) { $kinds[$kind] = $kinds[$kind] -ne $false -and $off.Contains((Get-SensorChoiceId -Reading $r)) }
+    }
+    foreach ($kind in $kinds.Keys) { if ($kinds[$kind]) { [void]$have.Add($kind) } }
     foreach ($k in @(
             @('CPU temperature', 'cpu celsius'), @('CPU power', 'cpu watt'), @('CPU clock speeds', 'cpu mhz')
             @('motherboard temperatures', 'board celsius'), @('motherboard voltages', 'board volt'), @('fan speeds from the motherboard', 'board rpm')
@@ -182,13 +204,44 @@ function Get-SensorGap {
     }
 }
 
+function Get-SensorChoiceProblem {
+    <# Why these choices cannot be used with this PC's sensors ($null: they can): nothing with a value would be left to collect. #>
+    param([Parameter(Mandatory)]$SensorProfile, [AllowNull()][string[]]$NotCollected)
+    $off = Get-ChoiceSet $NotCollected
+    if (-not $off.Count) { return $null }
+    $with = @($SensorProfile.Readings | Where-Object { $_.hasValue })
+    if (-not $with.Count) { $with = @($SensorProfile.Readings) }      # none has a value yet: then all count
+    foreach ($r in $with) { if (-not $off.Contains((Get-SensorChoiceId -Reading $r))) { return $null } }
+    'Every sensor this PC has a value for would be turned off, so nothing would be collected. Leave at least one on (-ExcludeSensor lists the ones that are off; an empty list turns all of them on).'
+}
+function Get-UnknownChoice {
+    <# The ids among -Id that no sensor of this PC has (now): they are kept, and have no effect until the device is there. #>
+    param([Parameter(Mandatory)]$SensorProfile, [AllowNull()][string[]]$Id)
+    if (-not @($Id | Where-Object { $_ }).Count) { return }
+    $known = Get-ChoiceSet @($SensorProfile.Readings | ForEach-Object { Get-SensorChoiceId -Reading $_ })
+    foreach ($i in $Id) { if ($i -and -not $i.StartsWith('presentmon|', [StringComparison]::Ordinal) -and -not $known.Contains($i)) { $i } }      # a game's readings are there only while one runs
+}
+function Get-CollectorChoiceProblem {
+    <#
+    Why the collector in -Directory cannot be used with this installer ($null: it can). The Telegraf config names a choices
+    file (run --choices); a collector from before that ends at once, Telegraf starts it again for ever, and nothing is
+    collected. Asked with an incomplete command, which it answers with its usage text without looking at a sensor. Only
+    that clear answer counts: anything else is left to the check that data arrives. Throws as Invoke-CollectorScan does
+    when the package is not the one that was accepted (-ManifestSha256).
+    #>
+    param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][string]$ManifestSha256, [int]$TimeoutSec = 30)
+    Assert-CollectorRunnable $Directory $ManifestSha256
+    $r = Invoke-BoundedProcess -Exe (Join-Path $Directory 'Wtf.Collector.exe') -Arguments @('run', '--choices') -TimeoutSec $TimeoutSec
+    $usage = @($r.Errors | Where-Object { $_ -like 'usage:*' }) -join ' '
+    if ($r.ExitCode -eq 2 -and $usage -and $usage -notlike '*--choices*') { 'The collector is older than this installer: it does not know the choice of sensors, and would not start. Pass -CollectorDir with the collector package of this release.' }
+}
 function Update-TrayMissingReading {
     <# After a new scan: the kinds of readings it has no value for, in the tray's public settings (tray.json). Nothing else in it changes. #>
-    param([Parameter(Mandatory)][string]$TrayDir, [Parameter(Mandatory)]$SensorProfile)
+    param([Parameter(Mandatory)][string]$TrayDir, [Parameter(Mandatory)]$SensorProfile, [AllowNull()][string[]]$NotCollected)
     $file = Join-Path $TrayDir 'tray.json'
     if (-not (Test-Path -LiteralPath $file)) { return }
     $j = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-    $j | Add-Member -NotePropertyName missingReadings -NotePropertyValue ([string[]]@(Get-SensorGap -SensorProfile $SensorProfile)) -Force
+    $j | Add-Member -NotePropertyName missingReadings -NotePropertyValue ([string[]]@(Get-SensorGap -SensorProfile $SensorProfile -NotCollected $NotCollected)) -Force
     Write-PublicReadFile -Path $file -Content ($j | ConvertTo-Json)
 }
 
@@ -214,12 +267,16 @@ function Get-SensorSummary {
     <#
     What a scan found, for the end of an install: one line with the counts, and when key readings are missing, which
     and why. -PawnIO: whether the driver LibreHardwareMonitor reads the CPU and the motherboard through is installed.
+    -NotCollected: the sensor ids that are turned off, which are counted and not called missing.
     #>
-    param([Parameter(Mandatory)]$SensorProfile, [bool]$PawnIO = (Test-PawnIOInstalled))
+    param([Parameter(Mandatory)]$SensorProfile, [bool]$PawnIO = (Test-PawnIOInstalled), [AllowNull()][string[]]$NotCollected)
     $p = $SensorProfile
     $with = @($p.Readings | Where-Object { $_.hasValue }).Count
     "$with sensor readings from $($script:SourceNames["$($p.Source)"])$(if ($with -lt @($p.Readings).Count) { " ($(@($p.Readings).Count - $with) more without a value yet)" })"
-    $gap = @(Get-SensorGap -SensorProfile $p)
+    $off = Get-ChoiceSet $NotCollected
+    $off = if ($off.Count) { @($p.Readings | Where-Object { $off.Contains((Get-SensorChoiceId -Reading $_)) }).Count } else { 0 }
+    if ($off) { "$off of them $(if ($off -eq 1) { 'is' } else { 'are' }) turned off: not collected, and not on the dashboards." }
+    $gap = @(Get-SensorGap -SensorProfile $p -NotCollected $NotCollected)
     if (-not $gap.Count) { return }
     "No values for: $($gap -join ', '). The dashboards have no panels for them."
     if ($p.Source -ceq 'hwinfo') { 'HWiNFO does not list them on this PC (or they are turned off in its sensors window).' }
@@ -315,4 +372,4 @@ function Get-CollectorDeliveryProblem {
 }
 
 Export-ModuleMember -Function Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
-    Test-PawnIOInstalled, Get-SensorGap, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem
+    Test-PawnIOInstalled, Get-SensorGap, Get-SensorChoiceProblem, Get-UnknownChoice, Get-CollectorChoiceProblem, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem

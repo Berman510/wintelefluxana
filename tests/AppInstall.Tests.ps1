@@ -301,9 +301,31 @@ Describe 'The app in install.ps1 and uninstall.ps1' {
         $app.Count | Should -Be 3
         foreach ($f in @($used) + $app | Sort-Object -Unique) { $installed | Should -Contain $f }
     }
-    It 'the tray''s task starts the app when there is one, else the PowerShell tray' {
-        $script:install | Should -Match "if \(\`$appPlan\.Action -ne 'none'\) \{ New-ScheduledTaskAction -Execute \`$appPlan\.Executable -Argument 'tray' \}"
-        $script:install | Should -Match 'New-ScheduledTaskAction -Execute \$conhost'
+    It 'the app starts from the startup items; only the PowerShell tray has a task, and only that is recorded' {
+        $script:install | Should -Match "(?s)if \(\`$appPlan\.Action -ne 'none'\) \{\s+# The app starts from the PC's startup entry.*?Unregister-ScheduledTask -TaskName \`$TrayTask.*?\} else \{.*?New-ScheduledTaskAction -Execute \`$conhost.*?Register-ScheduledTask -TaskName \`$TrayTask -InputObject"
+        $script:install | Should -Not -Match 'New-ScheduledTaskAction -Execute \$appPlan'
+        $null = Get-At "if (`$Tray -and `$appPlan.Action -eq 'none') { `$tasks = @(`$tasks) + `$TrayTask }"
+    }
+    It 'what starts the app is kept for the rollback before it is changed, and put back before the previous tray starts' {
+        $order = @('# ========================================================== transaction', 'TraySessions = @(Get-TrayProcess', '$transaction.TrayTaskTouched = $true; Unregister-ScheduledTask', '$now = Get-StartupState', 'Set-StartupEntry -Executable $appPlan.Executable',
+            'Set-StartMenuEntry -Path $menuPath', '$transaction.Committed = $true', "'==> Rolling back' ", 'Register-ScheduledTask -TaskName $TrayTask -Xml', 'Restore-StartupState -State $transaction.Startup',
+            'Restore-StartMenuEntry -Path $menuPath -Entry $transaction.StartMenu.Was', '-SessionId $transaction.TraySessions) -Startup $(', '$who = @{ SessionId = $transaction.TraySessions') | ForEach-Object { Get-At $_ }
+        ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
+        $script:install | Should -Match '\$transaction\.Startup = \$now\s+Set-StartupEntry'; $script:install | Should -Match '\$transaction\.Startup = \$now\s+Remove-StartupEntry'
+        $script:install | Should -Match '\$transaction\.StartMenu = @\{ Was = \$menuNow \}\s+Set-StartMenuEntry'
+    }
+    It 'never says that a tray was started without having looked' {
+        $script:install | Should -Not -Match 'Tray started|Start-ScheduledTask'
+        [regex]::Matches($script:install, 'Get-TrayStartText -Result').Count | Should -Be 2 -Because 'after the commit and after a rollback'
+    }
+    It 'what is turned off is in the transaction: backed up with the other files, written before the service starts, made administrators-only' {
+        $order = @('$targetFiles += (Join-Path $DataDir ''hardware-profile-1.x.json''), (Join-Path $DataDir ''collector-profile.json''), $installedChoices, $installedCatalog', '$existingFiles = @(', 'Write-SensorChoice -Path $installedChoices -Choice $choices',
+            '@(if ($SensorSource) { $installedChoices })', 'Copy-Item -LiteralPath $dashArgs.CatalogPath $installedCatalog -Force', 'Protect-ServiceFile -Path $installedCatalog', 'Start-Service -Name $ServiceName -ErrorAction Stop', '$transaction.Committed = $true') | ForEach-Object { Get-At $_ }
+        ($order | Sort-Object) -join ',' | Should -Be ($order -join ',')
+    }
+    It 'choices that leave nothing, and a collector from before the choices, are refused before the transaction and the local InfluxDB' {
+        $stack = Get-At '# ============================================================== local stack'
+        foreach ($t in 'Get-CollectorChoiceProblem -Directory', 'Get-SensorChoiceProblem -SensorProfile $known') { Get-At $t | Should -BeLessThan $stack }
     }
     It 'the setup folder for Settings gets the installed app, after it is in place' {
         $put = Get-At "Update-SetupFolder -Source `$PSScriptRoot -InstallRoot `$InstallRoot -DataRoot `$DataRoot -App `$(if (`$appPlan.Action -ne 'none') { `$appPlan.Directory })"
@@ -318,5 +340,7 @@ Describe 'The app in install.ps1 and uninstall.ps1' {
     It 'uninstall ends the app''s programs before it deletes the folder' {
         $stop = $script:uninstall.IndexOf('-SetupToo'); $delete = $script:uninstall.IndexOf('Remove-Folder $appDir')
         $stop | Should -BeGreaterThan 0; $delete | Should -BeGreaterThan $stop
+        # What would start it again goes first.
+        $script:uninstall.IndexOf('Remove-StartupEntry') | Should -BeGreaterThan 0; $script:uninstall.IndexOf('Remove-StartupEntry') | Should -BeLessThan $stop
     }
 }
