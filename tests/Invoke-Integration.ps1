@@ -117,9 +117,7 @@ function New-ItFixture {
     $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $hostName; name = 'IT bench'; id = 'it-1'; status = 'completed'; start = $script:end.AddMinutes(-7).ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-5).ToUniversalTime().ToString('o') })
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_collection_pause' -Tags ([ordered]@{ host = $hostName; scope = 'remote' }) -Fields ([ordered]@{ title = 'Collection paused'; text = 'Paused from the tray for 2 min (Telegraf stopped).'; time_end = [long]$tEnd }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $hostName; kind = 'shutdown' }) -Fields ([ordered]@{ title = 'Off'; text = 'Shut down for 2 min until Windows started again.'; time_end = [long]$tEnd }) -Timestamp $t
-    Write-Host "Fixture: $($script:lines.Count) points for $hostName (and one of each marker for $otherHost)"
 }
-New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
 # Every fixture's hardware in one dashboard (as for several PCs): Intel and AMD GPU queries run too (no data for this host).
 $allProfiles = @($profilePath) + @(Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\profiles') -Filter *.json | Where-Object FullName -ne $profilePath | ForEach-Object FullName)
@@ -173,32 +171,24 @@ $transGameReadings = @(@(Get-Content -LiteralPath $transMapPath -Raw -Encoding U
 $transGameConst = @{}; for ($i = 0; $i -lt $transGameReadings.Count; $i++) { $transGameConst[$transGameReadings[$i].reading] = 2000.0 + $i }
 Write-Host "Transition dashboard: $(@($transPanels | ForEach-Object { $_.targets }).Count) queries in $($transPanels.Count) panels, $($transEntries.Count) 1.x readings"
 function New-TransitionFixture([datetime]$End) {
+    $stamps = @(for ($s = 0; $s -lt 60; $s++) { Get-LineStamp $End.AddSeconds(-1200 + 20 * $s) })
     for ($i = 0; $i -lt $transEntries.Count; $i++) {
         $e = $transEntries[$i]; $c = 10.0 + $i
         $new = [ordered]@{ host = $transHost; component = $e.component; sensor = $e.sensor; reading = $e.reading; unit = $e.unit; source = 'hwinfo' }
         foreach ($p in $e.tags.PSObject.Properties) { $new[$p.Name] = [string]$p.Value }
         $decoy = [ordered]@{}; foreach ($k in $new.Keys) { $decoy[$k] = $new[$k] }; $decoy.hwinfoReading = '0000beef'
-        for ($s = 0; $s -lt 60; $s++) {
-            $ts = $End.AddSeconds(-1200 + 20 * $s)
-            if ($s -lt 30) {
-                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = $e.sensorName; readingName = $e.readingName }) -Fields @{ $e.field = $c } -Timestamp $ts
-            } else {
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c * [double]$e.factor + [double]$e.offset } -Timestamp $ts
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $decoy -Fields @{ value = ($c + 1000) * [double]$e.factor + [double]$e.offset } -Timestamp $ts
-            }
-        }
+        # Constant values: a series' line is made once, and each point is that line with its time.
+        $v1 = ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = $e.sensorName; readingName = $e.readingName }) -Fields @{ $e.field = $c }
+        $v2 = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c * [double]$e.factor + [double]$e.offset }
+        $v2Decoy = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $decoy -Fields @{ value = ($c + 1000) * [double]$e.factor + [double]$e.offset }
+        for ($s = 0; $s -lt 60; $s++) { if ($s -lt 30) { $v1 + $stamps[$s] } else { $v2 + $stamps[$s]; $v2Decoy + $stamps[$s] } }
     }
     for ($i = 0; $i -lt $transGameReadings.Count; $i++) {
         $e = $transGameReadings[$i]; $c = 2000.0 + $i
         $new = [ordered]@{ host = $transHost; component = 'other'; sensor = "other[presentmon_${transGame}_exe]"; reading = $e.reading; unit = $e.unit; source = 'hwinfo'; process = "$transGame.exe" }
-        for ($s = 0; $s -lt 60; $s++) {
-            $ts = $End.AddSeconds(-1200 + 20 * $s)
-            if ($s -lt 30) {
-                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = "PresentMon [$transGame.exe]"; readingName = $e.readingName }) -Fields @{ other = $c } -Timestamp $ts
-            } else {
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c } -Timestamp $ts
-            }
-        }
+        $v1 = ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = "PresentMon [$transGame.exe]"; readingName = $e.readingName }) -Fields @{ other = $c }
+        $v2 = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c }
+        for ($s = 0; $s -lt 60; $s++) { $(if ($s -lt 30) { $v1 } else { $v2 }) + $stamps[$s] }
     }
 }
 function Expand-TransitionQuery([string]$q) {
@@ -349,7 +339,9 @@ $mixPcs['both'] = @($mixPcs['1x']) + @($mixPcs['20']) + 'IT-UP'
 function Get-MixKind([string]$Pc) { if ($Pc -eq 'IT-UP') { 'UP' } else { $Pc.Split('-')[-1] } }
 function New-MixFixture([string[]]$Pcs, [datetime]$Now = (Get-Date)) {
     <# Line protocol up to 5 minutes ahead of -Now: what a rule or panel reads stays current while a slow runner gets to it. #>
-    $point = { param($m, $t, $f, [datetime]$at) ConvertTo-LineProtocol -Measurement $m -Tags $t -Fields $f -Timestamp $at }
+    # The points of one time, every 20 s from 120 minutes before -Now; a running collector's counters are that time in s.
+    $times = @(for ($s = 120 * 60; $s -ge -300; $s -= 20) { $at = $Now.AddSeconds(-$s); [pscustomobject]@{ Min = $s / 60.0; Stamp = Get-LineStamp $at; Counter = "$(([DateTimeOffset]$at).ToUnixTimeSeconds())" } })
+    $counter = [long]987654321      # stands for the counter in a series' line
     foreach ($pc in $Pcs) {
         $kind = Get-MixKind $pc
         $level = switch ($kind) { 'HOT' { 9 } 'WARM' { 10 } default { 8 } }
@@ -365,28 +357,32 @@ function New-MixFixture([string[]]$Pcs, [datetime]$Now = (Get-Date)) {
         if ($kind -eq 'STOP' -or $kind -eq 'SILENT') { $gather = @(20, -5); $stuck = $true }
         if ($kind -eq 'NOWRITE') { $written0 = @(29, -5) }
         if ($kind -eq 'OFF') { $gather = $agent = @(120, 110); if ($v1) { $v1 = $gather }; if ($v2) { $v2 = $gather } }
-        for ($s = 120 * 60; $s -ge -300; $s -= 20) {
-            $at = $Now.AddSeconds(-$s); $min = $s / 60.0
-            $in = { param($w) $w -and $min -le $w[0] -and $min -ge $w[1] }
-            $counter = [long]([DateTimeOffset]$at).ToUnixTimeSeconds()
-            if (& $in $agent) { & $point 'internal_agent' @{ host = $pc } @{ metrics_gathered = $counter } $at }
-            if (& $in $gather) {
-                $alias = if ($pc -like 'IT-V1-*' -or ($pc -eq 'IT-UP' -and $min -ge 4)) { 'hwinfo' } else { 'wtf' }
-                & $point 'internal_gather' ([ordered]@{ host = $pc; input = 'execd'; alias = $alias }) @{ metrics_gathered = $(if ($stuck) { [long]5000 } else { $counter }); errors = [long]0 } $at
-            }
-            if (& $in $v1) {
-                foreach ($r in $mixReadings) { & $point 'hwinfo' ([ordered]@{ host = $pc; sensorName = $r[0]; readingName = $r[1] }) @{ $r[2] = [double]$r[$level] } $at }
-            }
-            if (& $in $v2) {
+        # The lines of each series, made once: every point is one of them with its time (and counter).
+        $agentLine = ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $pc } -Fields @{ metrics_gathered = $counter }
+        $gatherLine = @{}
+        foreach ($alias in 'hwinfo', 'wtf') {
+            $gatherLine[$alias] = ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $pc; input = 'execd'; alias = $alias }) -Fields @{ metrics_gathered = $(if ($stuck) { [long]5000 } else { $counter }); errors = [long]0 }
+        }
+        $v1Lines = @(if ($v1) { foreach ($r in $mixReadings) { ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $pc; sensorName = $r[0]; readingName = $r[1] }) -Fields @{ $r[2] = [double]$r[$level] } } })
+        $v2Lines = @(if ($v2) {
                 foreach ($r in $mixReadings) {
                     $tags = [ordered]@{ host = $pc; component = $r[3]; sensor = $r[4]; reading = $r[5]; unit = $r[6]; source = 'hwinfo' }
                     foreach ($k in $r[7].Keys) { $tags[$k] = $r[7][$k] }
                     # The upgraded PC's 2.0 values are 1 higher, so its one line shows where each half is from.
-                    & $point 'wtf_sensor' $tags @{ value = [double]$r[$level] + $(if ($pc -eq 'IT-UP') { 1 } else { 0 }) } $at
+                    ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $tags -Fields @{ value = [double]$r[$level] + $(if ($pc -eq 'IT-UP') { 1 } else { 0 }) }
                 }
-                & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]$mixReadings.Count; written = [long]$mixReadings.Count; errors = [long]0; state = 'ok' } $at
+                ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $pc; source = 'hwinfo' } -Fields @{ readings = [long]$mixReadings.Count; written = [long]$mixReadings.Count; errors = [long]0; state = 'ok' } })
+        $written0Line = ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $pc; source = 'hwinfo' } -Fields @{ readings = [long]0; written = [long]0; errors = [long]1; state = 'failed' }
+        foreach ($t in $times) {
+            $min = $t.Min
+            if ($min -le $agent[0] -and $min -ge $agent[1]) { $agentLine.Replace("$counter", $t.Counter) + $t.Stamp }
+            if ($min -le $gather[0] -and $min -ge $gather[1]) {
+                $alias = if ($pc -like 'IT-V1-*' -or ($pc -eq 'IT-UP' -and $min -ge 4)) { 'hwinfo' } else { 'wtf' }
+                $gatherLine[$alias].Replace("$counter", $t.Counter) + $t.Stamp
             }
-            if (& $in $written0) { & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]0; written = [long]0; errors = [long]1; state = 'failed' } $at }
+            if ($v1 -and $min -le $v1[0] -and $min -ge $v1[1]) { foreach ($line in $v1Lines) { $line + $t.Stamp } }
+            if ($v2 -and $min -le $v2[0] -and $min -ge $v2[1]) { foreach ($line in $v2Lines) { $line + $t.Stamp } }
+            if ($written0 -and $min -le $written0[0] -and $min -ge $written0[1]) { $written0Line + $t.Stamp }
         }
     }
 }
@@ -544,7 +540,7 @@ foreach ($v in $Versions) {
     if (-not $conn) { continue }
     $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
     $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
-        New-ItFixture 6>$null
+        New-ItFixture
         Write-FixtureLine -Connection $conn -Lines $lines
         Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
         $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]
