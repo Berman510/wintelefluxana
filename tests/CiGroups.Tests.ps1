@@ -53,17 +53,24 @@ Describe 'Which test groups a change concerns' {
 }
 
 Describe 'When everything runs' {
-    It 'after a merge, by hand, and for a pull request that changes VERSION or whose base is unknown' {
-        Test-CiFullRun -EventName push -Version 2.0.0 -BaseVersion 2.0.0 | Should -BeTrue
+    It 'after a merge, by hand, and for a pull request that changes VERSION, comes from a fork, or whose base is unknown' {
+        Test-CiFullRun -EventName push -Version 2.0.0 -BaseVersion 2.0.0 -OwnBranch | Should -BeTrue
         Test-CiFullRun -EventName workflow_dispatch | Should -BeTrue
-        Test-CiFullRun -EventName pull_request -Version 2.0.1 -BaseVersion 2.0.0 | Should -BeTrue
-        Test-CiFullRun -EventName pull_request -Version 2.0.0 | Should -BeTrue
+        Test-CiFullRun -EventName pull_request -Version 2.0.1 -BaseVersion 2.0.0 -OwnBranch | Should -BeTrue
+        Test-CiFullRun -EventName pull_request -Version 2.0.0 -OwnBranch | Should -BeTrue
         Test-CiFullRun -EventName pull_request | Should -BeTrue
-        Test-CiFullRun -EventName pull_request -Version 2.0.0 -BaseVersion 2.0.0 | Should -BeFalse
+        Test-CiFullRun -EventName pull_request -Version 2.0.0 -BaseVersion 2.0.0 | Should -BeTrue -Because 'it comes from a fork'
+        Test-CiFullRun -EventName pull_request -Version 2.0.0 -BaseVersion 2.0.0 -OwnBranch | Should -BeFalse
     }
 }
 
 Describe 'ci.yml and the groups' {
+    It 'uses no cached modules or packages in a full run: that one can be what a release rests on' {
+        foreach ($j in 'test-parts', 'test-pwsh-parts') { Get-Job $j | Should -Match "(?m)- id: modules\n        if: needs\.changes\.outputs\.full == 'false' && " }
+        foreach ($j in 'app', 'packages') { Get-Job $j | Should -Match "(?m)^          cache: \`$\{\{ needs\.changes\.outputs\.full == 'false' \}\}$" }
+        Get-Job 'changes' | Should -Match 'HEAD_REPO: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}'
+        Get-Job 'changes' | Should -Match '-OwnBranch:\(\$env:HEAD_REPO -ceq \$env:GITHUB_REPOSITORY\)'
+    }
     It 'looks up every group, and each job runs when its group is due' {
         $changes = Get-Job 'changes'
         foreach ($g in Get-CiGroup) {

@@ -26,13 +26,15 @@ jobs:
   # the long jobs. They still report (as skipped), so required checks on master pass.
   # Of the rest, a pull request skips the test groups that passed before with exactly the files they depend on
   # (tools/CiGroups.psm1): in an earlier run of it, or on the branch it goes to. The cache holds only that fact, under a key
-  # made of those files. A merge, a manual run and a pull request that changes VERSION run everything.
+  # made of those files. A merge, a manual run and a pull request that changes VERSION or comes from a fork run everything, and
+  # use no cached modules or NuGet packages: code of a pull request could have written them.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      full: ${{ steps.plan.outputs.full }}
       dashboards: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.dashboards.outputs.cache-hit != 'true') }}
       dashboards-key: ${{ steps.plan.outputs.dashboards }}
       dotnet: ${{ steps.diff.outputs.code == 'true' && (steps.plan.outputs.full == 'true' || steps.dotnet.outputs.cache-hit != 'true') }}
@@ -68,11 +70,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Module ./tools/CiGroups.psm1
           $base = if ($env:BASE) { "$(git show "$($env:BASE):src/VERSION")".Trim() } else { '' }
-          $full = Test-CiFullRun -EventName $env:EVENT -Version (Get-Content src/VERSION -Raw).Trim() -BaseVersion $base
+          $full = Test-CiFullRun -EventName $env:EVENT -Version (Get-Content src/VERSION -Raw).Trim() -BaseVersion $base -OwnBranch:($env:HEAD_REPO -ceq $env:GITHUB_REPOSITORY)
           "full=$("$full".ToLower())" >> $env:GITHUB_OUTPUT
           $tree = @(git -c core.quotePath=false ls-tree -r HEAD); if ($LASTEXITCODE) { throw 'git ls-tree failed' }
           foreach ($g in Get-CiGroup) { "$g=$(Get-CiGroupKey -Group $g -Tree $tree)" >> $env:GITHUB_OUTPUT }
@@ -198,7 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
       - id: modules
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/psmodules
@@ -269,7 +272,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
       - id: modules
-        if: matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true'
+        if: needs.changes.outputs.full == 'false' && (matrix.part == 'rest' || needs.changes.outputs.dashboards == 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/psmodules
@@ -342,7 +345,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: src/app/global.json
-          cache: true
+          cache: ${{ needs.changes.outputs.full == 'false' }}
           cache-dependency-path: src/app/**/packages.lock.json
       - name: Download the pinned Telegraf (verified like the installer does)
         shell: powershell
@@ -385,7 +388,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: src/app/global.json
-          cache: true
+          cache: ${{ needs.changes.outputs.full == 'false' }}
           cache-dependency-path: src/app/**/packages.lock.json
       - name: Build the collector package (wtf-collector zip)
         shell: pwsh

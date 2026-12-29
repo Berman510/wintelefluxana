@@ -42,9 +42,10 @@ function Test-CiFullRun {
     <#
     Whether every group runs whatever passed before: always, except for a pull request that leaves VERSION alone. One that
     changes it can become a release from its own run, which needs every job to have run (Test-PullRequestRunTrust).
+    One from a fork (not -OwnBranch) runs everything too: its code could have written what an earlier run left in the cache.
     #>
-    param([Parameter(Mandatory)][string]$EventName, [string]$Version, [string]$BaseVersion)
-    -not ($EventName -ceq 'pull_request' -and $Version -and $Version -ceq $BaseVersion)
+    param([Parameter(Mandatory)][string]$EventName, [string]$Version, [string]$BaseVersion, [switch]$OwnBranch)
+    -not ($OwnBranch -and $EventName -ceq 'pull_request' -and $Version -and $Version -ceq $BaseVersion)
 }
 
 Export-ModuleMember -Function Get-CiGroup, Test-CiGroupInput, Get-CiGroupKey, Test-CiFullRun

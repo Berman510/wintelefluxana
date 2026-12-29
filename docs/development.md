@@ -106,7 +106,8 @@ generator makes from that profile.
 passed, in the same pull request or on the branch it goes to: the dashboard tests, the .NET tests, the integration servers, the
 lifecycle, the MSI lifecycle and the local stack. `tools/CiGroups.psm1` says which files each depends on; the **What runs** step of
 **Detect changes** shows the result. If a test starts to read another part of the repository, add it there. After a merge, for a manual
-run and for a pull request that changes `src/VERSION`, everything runs, so a file missing from that list cannot reach a release.
+run and for a pull request that changes `src/VERSION` or comes from a fork, everything runs, without cached modules or NuGet packages. So neither a file
+missing from that list nor something a pull request left in the cache can reach a release.
 
 - **test-parts**, **test-pwsh-parts**: unit tests, in two parts for each PowerShell version (`-Part`). **test** and **test-pwsh** are the
   checks branch protection requires: they pass only when both parts do. The Windows PowerShell part also lints: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
