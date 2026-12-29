@@ -62,6 +62,7 @@ Grafana locally if you do not already run them. HWiNFO Free is suitable for trou
 [Requirements and licensing details](docs/installation.md).
 
 - **Download and verify:** [ZIP](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) · [SHA-256](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip.sha256) · [Verify build provenance](docs/security.md#checking-where-a-release-came-from), then follow the steps by hand below.
+- **Windows installer (MSI, signed):** `wintelefluxana-<version>.msi` from the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest). Leave **Open wintelefluxana setup now** ticked on its last page: the package only brings the setup files, and setup installs or updates the collector ([details](docs/installation.md#with-the-windows-installer-package)). Windows may still warn about a new download that few people have used yet.
 - **Quick install:** the one-line command below. It runs downloaded PowerShell as administrator; it
   checks the release ZIP's SHA-256, but does not itself verify the bootstrapper's provenance
   attestation ([details](docs/security.md#the-one-line-installer-irm-getps1--iex)).

@@ -630,3 +630,31 @@ never uninstalled by our uninstaller.
 | README restructure, release download instructions, architecture diagram | done | README is an overview; details in `docs/` |
 | CONTRIBUTING / SECURITY / templates | done | issue forms: bug, hardware compatibility, feature |
 | Screenshots | done (2026-12-08) | overview, gaming, GPU, PCIe, collector health during an outage, install wizard; still missing in [screenshots](screenshots.md): WireView, benchmark comparison, incident correlation |
+
+## Done for 1.14.0: the signed MSI installer
+
+**A signed MSI installer** (1.14.0; decided 2026-12-27, brought forward from 2.0). A normal Windows
+download with a verified publisher, which also proves the signing and the MSI before 2.0 depends on
+them. The MSI stays thin: it installs WTFA's signed files in Program Files, a Start menu entry and
+the entry in Windows' installed apps, then opens today's setup wizard. The PowerShell installer
+stays the engine, with its own transaction and rollback, and does not run inside the MSI's.
+
+- The PowerShell scripts in it are signed as well as the MSI, with Azure Artifact Signing.
+- Uninstalling from Windows' installed apps runs WTFA's uninstaller, with its choices of what to keep.
+- It takes over an install made with `get.ps1` or the ZIP, never leaving two copies; both stay supported.
+- Signing needs the owner's approval, once for the scripts and once for the MSI, so the build tools never
+  run next to the signing identity. The whole release waits for it and no longer publishes by itself on merge.
+- The release workflow for this is in place ([how](development.md#the-signed-package)); the signing pilot
+  of 2026-12-28 signed and verified a test package, with two separate approvals.
+- The docs do not promise the absence of SmartScreen warnings: a new download has to earn reputation.
+- Built with WiX Toolset 7 (its licence is accepted; its fee does not apply to this project).
+- The MSI owns only its own folder, `C:\Program Files\wintelefluxana-setup`; the PowerShell installer
+  keeps owning everything it installs. `get.ps1` and the ZIP refuse on a PC the MSI manages and link to it.
+- Tests: the MSI's lifecycle on a CI runner
+  (install, upgrade, take-over, repair, uninstall, failure at each step).
+- Left for a later 1.14.x: silent installs with settings (`msiexec /qn`).
+- The package alone does not update the collector; setup does. The tray says when setup still has to run
+  (2026-12-28), and [the docs](installation.md#with-the-windows-installer-package) give both steps for
+  silent installs. The tray of 1.13.1 and older cannot say it, so **the 1.14.0 release notes must**.
+
+Otherwise unchanged in 1.14.0: the wizard, the tray, the collector and the dashboards. Those are 2.0.

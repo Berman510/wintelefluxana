@@ -22,7 +22,8 @@ Exit codes: 0 done; 3 done, but the dashboards are to be imported by hand (no sa
 anything else failed.
 
 The tray's "Rescan hardware..." runs this. Run it from an elevated PowerShell in the setup folder
-(C:\Program Files\wintelefluxana\setup). One thing needs the full upgrade: starting or stopping
+(C:\Program Files\wintelefluxana\setup). The files go to output\ there, or for an install from a Windows
+Installer package to C:\ProgramData\wintelefluxana\output. One thing needs the full upgrade: starting or stopping
 nvidia-smi collection when an NVIDIA GPU arrives or leaves; this says so when it is the case.
 
 .EXAMPLE
@@ -59,9 +60,9 @@ if ($sensorSource -and [int](& $get 'hardwareProfileSchema' 0) -lt 2) { throw 'T
 if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $sensorSource; if ($why) { throw "$why Nothing was changed." } }
 $readProfile = { param([string]$p) if ($sensorSource) { Read-SensorProfile -Path $p } else { Read-HardwareProfile -Path $p } }
 $local = "$($manifest.mode)" -eq 'local'
-$outputDir = Join-Path $PSScriptRoot 'output'
+$outputDir = Get-DefaultOutputDirectory -Package (Get-WtfPackage) -ScriptRoot $PSScriptRoot -DataRoot $DataRoot
 $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['installRoot']) { "$($manifest.paths.installRoot)" } else { Split-Path -Parent $PSScriptRoot }
-# Admin-only, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
+# Changeable only by administrators, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
 $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
 if ($why) { throw "Cannot protect ${outputDir}: $why" }
 try {
@@ -170,7 +171,7 @@ try {
     Step 'Done'
     Info "The hardware profile and dashboards are in $outputDir."
 } finally {
-    # New files are owned by whoever wrote them: admin-only again, also when the rescan stopped early.
+    # New files are owned by whoever wrote them: protected again, also when the rescan stopped early.
     $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
-    if ($why) { Write-Warning "The files in $outputDir could not be made administrators-only: $why" }
+    if ($why) { Write-Warning "The files in $outputDir could not be protected: $why" }
 }

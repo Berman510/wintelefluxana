@@ -14,7 +14,7 @@ $script:TrayTask = 'wintelefluxana-tray'
 $script:ReportFolders = [ordered]@{ incidents = 'incident reports'; diagnostics = 'diagnostics exports'; captures = 'raw benchmark captures' }
 $script:ComponentIds = @('frameCapture', 'localStack', 'localData', 'reports', 'hwinfo')
 # What an install creates directly in its data folder. Removing "all local data" removes these and nothing else.
-$script:DataRootNames = '^(install-manifest\.json(\.previous)?|install-transaction\.json|grafana-token\.json|kept-components\.json|telegraf|status|influxdb|grafana|users|incidents|diagnostics|captures|staging-[0-9a-f]{8,32}|\..+\.tmp)$'
+$script:DataRootNames = '^(install-manifest\.json(\.previous)?|install-transaction\.json|grafana-token\.json|kept-components\.json|telegraf|status|influxdb|grafana|users|incidents|diagnostics|captures|output|staging-[0-9a-f]{8,32}|\..+\.tmp)$'
 
 function Get-KeptRecordPath { param([Parameter(Mandatory)][string]$DataRoot) Join-Path $DataRoot 'kept-components.json' }
 
@@ -185,6 +185,22 @@ function Get-HwinfoOwnership {
     [pscustomobject]@{ Owned = $true; Reason = '' }
 }
 
+function Get-UninstallOptionProblem {
+    <# Why uninstall.ps1's options cannot be used together ('' when they can). -NonInteractive promises that nothing asks. #>
+    param([switch]$NonInteractive, [switch]$Interactive, [switch]$RemoveHWiNFO, [switch]$ConfirmEachStep)
+    if (-not $NonInteractive) { return '' }
+    if ($Interactive) { return 'Use either -Interactive or -NonInteractive.' }
+    if ($ConfirmEachStep) { return '-Confirm asks before each step, so it cannot be combined with -NonInteractive.' }
+    if ($RemoveHWiNFO) { return "HWiNFO's own uninstaller opens and asks, so -RemoveHWiNFO cannot be combined with -NonInteractive. Remove HWiNFO in Settings > Apps > Installed apps, or run this without -NonInteractive." }
+    ''
+}
+
+function Test-UninstallMenu {
+    <# Whether uninstall.ps1 shows its menu: asked for, or run without any option from a console; never with -NonInteractive. #>
+    param([switch]$NonInteractive, [switch]$Interactive, [int]$OptionCount, [bool]$Console)
+    -not $NonInteractive -and ($Interactive -or ($OptionCount -eq 0 -and $Console))
+}
+
 function Get-UninstallComponent {
     <#
     The optional components this install added and that are still on the PC, from the install manifest,
@@ -320,6 +336,6 @@ function Get-DataRootEntry {
     [pscustomobject]@{ Owned = $owned.ToArray(); Foreign = $foreign.ToArray() }
 }
 
-Export-ModuleMember -Function Get-KeptRecordPath, Read-KeptRecord, Get-UninstallComponent, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
+Export-ModuleMember -Function Get-UninstallOptionProblem, Test-UninstallMenu, Get-KeptRecordPath, Read-KeptRecord, Get-UninstallComponent, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
     Get-HwinfoOwnership, Get-ProtectedFileProblem, Test-PathWithin, Get-ServiceExecutablePath, Test-OwnedServiceBinary, Get-TaskActionTarget,
     Get-TaskOwnershipProblem, Get-FirewallRuleOwnershipProblem, Get-DataRootEntry

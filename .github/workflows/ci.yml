@@ -249,12 +249,20 @@ jobs:
           name: app-test-results
           path: app-test-results
 
-  integration:
-    name: Integration (InfluxDB 1/2/3, Grafana)
+  # One job per InfluxDB version: one after another they took up to 30 minutes with the 2.0 queries.
+  integration-servers:
+    name: Integration servers (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: InfluxDB 1 and Grafana, version: '1', grafana: 'true' }    # Grafana reads the InfluxDB 1 server
+          - { name: InfluxDB 2, version: '2', grafana: 'false' }
+          - { name: InfluxDB 3, version: '3', grafana: 'false' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Keyed on the pinned downloads only (name, URL, SHA-256), not the whole dependencies.json:
@@ -294,13 +302,31 @@ jobs:
       - name: Run
         shell: powershell
         run: |
-          .\tests\Invoke-Integration.ps1 -ResultPath integration-results.json
+          .\tests\Invoke-Integration.ps1 -Versions $env:INFLUX_VERSION -Grafana ($env:WITH_GRAFANA -eq 'true') -ResultPath integration-results.json
           exit $LASTEXITCODE
+        env:
+          INFLUX_VERSION: ${{ matrix.version }}
+          WITH_GRAFANA: ${{ matrix.grafana }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: integration-results
+          name: integration-results-${{ matrix.version }}
           path: integration-results.json
+
+  # The check branch protection requires, under its old name: green only when every server's job is.
+  integration:
+    name: Integration (InfluxDB 1/2/3, Grafana)
+    needs: [changes, integration-servers]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every server's job passed
+        env:
+          RESULT: ${{ needs.integration-servers.result }}
+        run: |
+          echo "Integration servers: $RESULT"
+          [ "$RESULT" = success ]
 
   lifecycle:
     name: Install lifecycle (install, rollback, upgrade, uninstall)
@@ -326,6 +352,33 @@ jobs:
         with:
           name: lifecycle-results
           path: lifecycle-results.json
+
+  # The Windows Installer package, UNSIGNED and only as test versions (99.0.1, 99.0.2) built on the runner: install,
+  # repair, upgrade, forced failures, take-over of the published 1.13.1, uninstall. The packages are not uploaded and
+  # nothing is published; the logs are kept.
+  msi-lifecycle:
+    name: MSI lifecycle (install, upgrade, take-over, uninstall)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run
+        shell: powershell
+        run: |
+          .\tests\Invoke-MsiLifecycle.ps1 -ResultPath msi-lifecycle-results.json -LogDirectory msi-lifecycle-logs
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-lifecycle-results
+          path: |
+            msi-lifecycle-results.json
+            msi-lifecycle-logs
 
   localstack:
     name: Local stack (real InfluxDB + Grafana start, rollback)

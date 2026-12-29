@@ -30,13 +30,15 @@ install/data root) before it is deleted.
 Installs made before the manifest existed (service "telegraf" in C:\Program Files\Telegraf) are
 removed only when their telegraf.conf carries the wintelefluxana header.
 
-Exit codes: 0 done | 1 error (including a requested HWiNFO removal that did not happen) | 2 not elevated.
+Exit codes: 0 done | 1 error (including a requested HWiNFO removal that did not happen) | 2 not elevated, or
+options that cannot be used (nothing was changed) | 3 cancelled in the menu (nothing was changed).
 
 .EXAMPLE
 .\uninstall.ps1                               # the defaults above
 .\uninstall.ps1 -RemoveData                   # also the local history
 .\uninstall.ps1 -KeepLocalStack               # keep the local InfluxDB and Grafana running, with their data
 .\uninstall.ps1 -KeepReports -RemoveHWiNFO    # keep reports; also remove the HWiNFO the installer added
+.\uninstall.ps1 -NonInteractive               # the defaults above, without any question
 .\uninstall.ps1 -WhatIf                       # show what would be removed
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -51,7 +53,8 @@ param(
     [switch]$Local,                           # accepted for compatibility (the manifest says whether a local stack exists)
     [string]$LocalInstallRoot = (Join-Path $env:ProgramFiles 'wintelefluxana'),
     [string]$TaskPrefix = 'wintelefluxana',   # pre-manifest -Local installs only
-    [switch]$Interactive                      # always show the menu (shown anyway when run without flags in a console)
+    [switch]$Interactive,                     # always show the menu (shown anyway when run without flags in a console)
+    [switch]$NonInteractive                   # never ask anything: the defaults, changed only by the other flags (not with -RemoveHWiNFO)
 )
 $ErrorActionPreference = 'Stop'
 $wi = $WhatIfPreference; $WhatIfPreference = $false     # module loading would otherwise print -WhatIf noise
@@ -61,6 +64,10 @@ Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\Uninstall.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\HWiNFO.Setup.psm1') -Force
 $WhatIfPreference = $wi
+
+$why = Get-UninstallOptionProblem -NonInteractive:$NonInteractive -Interactive:$Interactive -RemoveHWiNFO:$RemoveHWiNFO -ConfirmEachStep:([bool]$PSBoundParameters['Confirm'])
+if ($why) { Write-Host "$why Nothing was changed." -ForegroundColor Red; exit 2 }
+if ($NonInteractive) { $ConfirmPreference = 'None' }      # also when the session it runs in asks for confirmations
 
 $manifestPath = Get-WtfManifestPath -DataRoot $DataRoot
 $keptPath = Get-KeptRecordPath -DataRoot $DataRoot
@@ -83,7 +90,7 @@ foreach ($f in @(@('KeepFrameCapture', 'frameCapture', $true), @('KeepLocalStack
         $choices[$f[1]] = $(if ($on -eq $f[2]) { 'keep' } else { 'remove' })
     }
 }
-if ($Interactive -or ($PSBoundParameters.Count -eq 0 -and (Test-TuiAvailable))) {
+if (Test-UninstallMenu -NonInteractive:$NonInteractive -Interactive:$Interactive -OptionCount $PSBoundParameters.Count -Console (Test-TuiAvailable)) {
     if (-not (Test-TuiAvailable)) { Write-Host '-Interactive needs an interactive console.' -ForegroundColor Red; exit 2 }
     $rows = [ordered]@{}
     if ($m) {
@@ -100,7 +107,7 @@ if ($Interactive -or ($PSBoundParameters.Count -eq 0 -and (Test-TuiAvailable))) 
             $sel = [bool[]]@($components | ForEach-Object { $d = $(if ($choices.ContainsKey($_.Id)) { $choices[$_.Id] } else { $_.Default }); $d -eq 'remove' })
             $pick = Read-TuiMenu -Title 'Choose what to remove (checked = removed, unchecked = kept)' -Multi -Selected $sel `
                 -Options @($components | ForEach-Object { [pscustomobject]@{ Label = $_.Label; Description = $_.Description } })
-            if ($null -eq $pick) { Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+            if ($null -eq $pick) { Write-Host 'Cancelled: nothing was changed.'; exit 3 }
             for ($i = 0; $i -lt $components.Count; $i++) { $choices[$components[$i].Id] = $(if ($pick[$i]) { 'remove' } else { 'keep' }) }
             try { $null = Resolve-UninstallChoice -Components $components -Choices $choices; break }
             catch { Write-Host "    $($_.Exception.Message)" -ForegroundColor Yellow; $choices.Remove('localData') }
@@ -113,7 +120,7 @@ if ($Interactive -or ($PSBoundParameters.Count -eq 0 -and (Test-TuiAvailable))) 
     $label = if ($null -ne $c) { $opts[$c].Label } else { 'Cancel' }
     switch -Wildcard ($label) {
         'Only show*' { $WhatIfPreference = $true }
-        'Cancel' { Write-Host 'Cancelled: nothing was changed.'; exit 0 }
+        'Cancel' { Write-Host 'Cancelled: nothing was changed.'; exit 3 }
     }
 }
 try { $choice = Resolve-UninstallChoice -Components $components -Choices $choices }
@@ -272,13 +279,14 @@ try {
             # The installer copy the tray runs (Settings); get.ps1 -Uninstall deletes it itself when this runs from it.
             $setupDir = Join-Path $installRoot 'setup'
             if ([IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -ne $setupDir) { Remove-Folder $setupDir @($installRoot) 'installer copy for the tray' }
-            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{8}$' })) {
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
             }
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^collector\.staging-[0-9a-f]{32}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'collector staging folder left by an unfinished install'
             }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
+            Remove-Folder (Join-Path $dataRoot 'output') @($dataRoot) 'generated dashboards and config'      # an install from a Windows Installer package
             # The Telegraf data folder holds the InfluxDB credentials (config + backups): always removed.
             Remove-Folder $m.paths.dataDir @($dataRoot) 'Telegraf config with credentials, logs, backups' -Kind DataDir
             Remove-LocalData $dataRoot $rec

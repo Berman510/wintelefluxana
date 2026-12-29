@@ -15,8 +15,10 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
    the tray kept through a rolled-back upgrade, removed with -Tray false, added again;
 5. uninstall: service, program folder, tray and manifest gone; frame capture and reports kept on request,
    recorded, taken over by a new install, and removed by running the uninstaller again;
-6. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
-7. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built): a
+6. a Windows Installer package's folder (a copy of src and its registry record, no MSI): a failed upgrade from it puts the
+   tray's setup folder back, a good one retires it; other copies are refused (exit 6), as is an older version (exit 7);
+7. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
+8. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built): a
    package the installer does not accept, or an unpinned unsigned one without -AllowUntrustedCollector,
    is refused before anything is touched; a failed upgrade to the collector brings the 1.x plugin back;
    -Upgrade -SensorSource lhm -CollectorDir -AllowUntrustedCollector replaces the 1.x plugin with the
@@ -48,11 +50,11 @@ $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force      # Invoke-AsStandardUser, New-CollectorDouble
 Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Uninstall.psm1') -Force     # Read-KeptRecord
 Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force  # Get-PcDashboardUid, Get-PcCaseDisplayUid
 Import-Module (Join-Path $repo 'src\scripts\SensorProfile.psm1') -Force # Read-SensorProfile
-Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force        # New-CollectorDouble
 $svc = 'wintelefluxana-telegraf'
 $trayTask = 'wintelefluxana-tray'
 $trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
@@ -60,6 +62,10 @@ $statusDir = Join-Path $env:ProgramData 'wintelefluxana\status'
 $installDir = Join-Path $env:ProgramFiles 'wintelefluxana\telegraf'
 $dataDir = Join-Path $env:ProgramData 'wintelefluxana\telegraf'
 $manifest = Get-WtfManifestPath
+$rootDir = Join-Path $env:ProgramFiles 'wintelefluxana'
+$setupDir = Join-Path $rootDir 'setup'
+$pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'       # what the Windows Installer package will own
+$pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
 if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
 function Test-TrayInstalled([switch]$AllUsers) {
@@ -85,6 +91,12 @@ function Test-TrayInstalled([switch]$AllUsers) {
     foreach ($f in 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'tray.json') { Assert (Test-Path (Join-Path $trayDir $f)) "$f missing" }
     $tj = Get-Content (Join-Path $trayDir 'tray.json') -Raw
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
+    # As the tray runs, without administrator rights: it reads these folders before it starts anything elevated from them
+    # (until 1.13.1 the installer left the setup folder and the folder above closed, so Settings and Rescan were refused).
+    foreach ($d in $trayDir, ($tj | ConvertFrom-Json).setupDir) {
+        $why = Invoke-AsStandardUser { try { Find-TrayPathProblem -Path $d } catch { "cannot check: $_" } }
+        Assert (-not $why) "the tray, not elevated, would refuse ${d}: $why"
+    }
     $m = Read-WtfManifest -Path $manifest
     Assert ($m.settings.tray -and $m.paths.trayDir -and @($m.scheduledTasks) -contains $trayTask) 'tray not recorded in the manifest'
 }
@@ -111,13 +123,14 @@ $script:ExactColumns = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard
     $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
     $p.targets[0].query -match '"fps_avg"' }
 # A window that animates (WPF), for PresentMon to capture real frames from.
-function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0) {
+function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0, [string]$From = (Join-Path $repo 'src')) {
     # A child process, like a user running the script; the password reaches -Password as a SecureString through a
     # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
     if ($WithPassword) { $env:WTF_LC_PASSWORD = $telegrafPw }
+    $env:WTF_LC_FROM = $From
     try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper @Arguments *> $log; $code = $LASTEXITCODE }
-    finally { Remove-Item Env:\WTF_LC_PASSWORD -ErrorAction SilentlyContinue }
+    finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM -ErrorAction SilentlyContinue }
     Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
     # A deliberate failure's output is labelled, so the only unlabelled ERROR lines in a passing run's log are real ones.
     $prefix = if ($ExpectExit -and $code -eq $ExpectExit) { '      expected | ' } else { '      ' }
@@ -134,7 +147,7 @@ for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' } elseif (`$v -eq '(empty)') { `$v = '' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
 }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
-& '$(Join-Path $repo 'src\install.ps1')' @h
+& (Join-Path `$env:WTF_LC_FROM 'install.ps1') @h
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding `$false))
 
@@ -276,6 +289,18 @@ try {
         Assert ($code -in 0, 10) "exit $code (adding it again)"
         Test-TrayInstalled
         'removed, then added again'
+    }
+    Test-Step 'folders that 1.13.1 left closed to users are repaired by an upgrade, without opening the collector''s folder' {
+        foreach ($d in $setupDir, $rootDir) { Set-Acl -LiteralPath $d -AclObject (New-AdminOnlySecurity -Directory) }
+        Assert ([bool](Invoke-AsStandardUser { try { Find-TrayPathProblem -Path $setupDir } catch { "$_" } })) 'test setup: the setup folder is not closed'
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-repair'))
+        Assert ($code -in 0, 10) "exit $code"
+        Test-TrayInstalled
+        foreach ($d in $rootDir, $setupDir) {
+            Assert (Invoke-AsStandardUser { try { [IO.File]::WriteAllText((Join-Path $d 'planted.txt'), 'x'); $false } catch { $true } }) "a user can write in $d"
+        }
+        foreach ($d in $installDir, $dataDir) { Assert (Invoke-AsStandardUser { try { $null = [IO.Directory]::GetFileSystemEntries($d); $false } catch { $true } }) "a user can list $d" }
+        "exit $code; the tray can check its folders again; the collector's stay closed"
     }
     Test-Step 'benchmark from the tray: the tray runs an admin-only copy of the installer (not the checkout it ran from); refused from an unprotected folder; a timed session runs, stops itself, is saved and marked' {
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
@@ -925,6 +950,78 @@ try {
         Assert ((Get-Service $svc).Status -eq 'Running' -and (Read-WtfManifest -Path $manifest)) 'not installed'
         "exit $code; record gone"
     }
+    # ---- a Windows Installer package's folder: a copy of src with the permissions and the record an installed package has
+    $output = Join-Path $env:ProgramData 'wintelefluxana\output'
+    $pkgState = { @(Get-Item -LiteralPath $pkgDir) + @(Get-ChildItem -LiteralPath $pkgDir -Recurse -Force) | ForEach-Object {
+            "$($_.FullName)|$((Get-Acl -LiteralPath $_.FullName).Sddl)|$(if (-not $_.PSIsContainer) { (Get-FileHash -LiteralPath $_.FullName).Hash })" } }
+    $setRecord = {
+        New-Item -Path $pkgKey -Force | Out-Null
+        foreach ($v in @{ InstallFolder = "$pkgDir\"; Version = Get-WtfVersion; ProductCode = '{0F6B1D2A-1111-4222-8333-ABCDEF012345}' }.GetEnumerator()) { Set-ItemProperty -Path $pkgKey -Name $v.Key -Value $v.Value }
+    }
+    $fromPackage = @('-Upgrade', '-NonInteractive', '-ProfilePath', $profilePath)      # no -OutputDir: the default is under test
+    Test-Step 'upgrade from an installed package that fails: the setup folder and the tray are as before, the package''s folder untouched' {
+        Assert (-not (Test-Path $pkgDir) -and -not (Test-Path $pkgKey)) 'test setup: a package is already here'
+        Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination $pkgDir -Recurse
+        Remove-Item -LiteralPath (Join-Path $pkgDir 'output') -Recurse -Force -ErrorAction SilentlyContinue
+        $why = New-PublicReadDirectory -Path $pkgDir
+        Assert (-not $why) "test setup: $why"
+        & $setRecord
+        $script:pkgBefore = & $pkgState
+        $setupBefore = (Get-FileHash (Join-Path $setupDir 'install.ps1')).Hash; $trayBefore = [IO.File]::ReadAllText((Join-Path $trayDir 'tray.json'))
+        $code = Invoke-Installer ($fromPackage + @('-VerifyTimeoutSec', '30')) -From $pkgDir -ExpectExit 4
+        Assert ($code -eq 4) "exit $code, expected 4"
+        Assert ((Get-FileHash (Join-Path $setupDir 'install.ps1')).Hash -eq $setupBefore) 'the setup folder was not put back'
+        Assert (-not @(Get-ChildItem $rootDir -Directory | Where-Object Name -Match '^setup\.').Count) 'a setup.old-* or setup.new-* folder was left'
+        Assert ([IO.File]::ReadAllText((Join-Path $trayDir 'tray.json')) -eq $trayBefore) 'tray.json not restored'
+        Test-TrayInstalled
+        Assert ((Get-Service $svc).Status -eq 'Running') 'service not running again'
+        Assert (-not (Compare-Object $pkgBefore (& $pkgState))) 'the package''s folder changed'
+        'exit 4; setup folder, tray and service as before'
+    }
+    Test-Step 'upgrade from an installed package without the tray: the earlier setup folder is removed; generated files are in the data folder' {
+        $code = Invoke-Installer ($fromPackage + @('-SkipVerify', '-Tray', 'false')) -From $pkgDir
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (-not (Test-Path $setupDir)) 'the setup folder is still there'
+        Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task left behind'
+        foreach ($n in 'dashboard.json', 'overview.json') { Assert (Invoke-AsStandardUser { try { $null = [IO.File]::ReadAllText((Join-Path $output $n)); $true } catch { $false } }) "a browser that is not elevated cannot read $n to import it" }
+        foreach ($n in 'telegraf.conf', 'hardware-profile.json') {
+            Assert (Test-Path (Join-Path $output $n)) "no $n in $output"
+            Assert (Invoke-AsStandardUser { try { $null = [IO.File]::ReadAllText((Join-Path $output $n)); $false } catch { $true } }) "every user can read $n"
+        }
+        Assert (-not (Compare-Object $pkgBefore (& $pkgState))) 'the package''s folder changed'
+        "exit $code"
+    }
+    Test-Step 'upgrade from an installed package with the tray, after a run that was killed: the tray runs the package''s installer; a rescan from it writes in the data folder' {
+        # A killed run: the setup folder moved aside, nothing committed or rolled back.
+        $old = Join-Path $rootDir 'setup.old-0123abcd'
+        Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination $old -Recurse
+        $code = Invoke-Installer ($fromPackage + @('-SkipVerify', '-Tray', '-TrayUser', $env:USERNAME)) -From $pkgDir
+        Assert ($code -in 0, 10) "exit $code"
+        Assert (-not (Test-Path $old) -and -not (Test-Path $setupDir)) 'an earlier setup folder is still there'
+        Assert ((Get-Content (Join-Path $trayDir 'tray.json') -Raw | ConvertFrom-Json).setupDir -eq $pkgDir) 'the tray does not use the package''s folder'
+        Test-TrayInstalled
+        Remove-Item -LiteralPath (Join-Path $output 'dashboard.json')
+        $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkgDir 'rescan-hardware.ps1') -ProfilePath $profilePath -DashboardUpdate Copy *>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 3 -and (Test-Path (Join-Path $output 'dashboard.json'))) "rescan: exit $LASTEXITCODE (3: done, the files to be imported by hand)`: $out"
+        Assert (-not (Compare-Object $pkgBefore (& $pkgState))) 'the package''s folder changed'
+        "exit $code; tray and rescan use $pkgDir"
+    }
+    Test-Step 'refused with nothing changed: another copy on a PC with the package (exit 6), an older version (exit 7)' {
+        $state = { (Get-FileHash $manifest).Hash; (Get-FileHash (Join-Path $dataDir 'telegraf.conf')).Hash; (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId).StartTime.Ticks; Test-Path $setupDir }
+        $before = (& $state) -join '|'
+        $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-refused')) -ExpectExit 6
+        Assert ($code -eq 6) "a checkout on a PC with the package: exit $code, expected 6"
+        $older = Join-Path $work 'older'; Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination $older -Recurse
+        [IO.File]::WriteAllText((Join-Path $older 'VERSION'), "0.0.1`n")
+        Remove-Item -Path $pkgKey -Recurse       # without the package: only the version is in the way
+        try {
+            $code = Invoke-Installer @('-Upgrade', '-SkipVerify', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-refused')) -From $older -ExpectExit 7
+            Assert ($code -eq 7) "an older version: exit $code, expected 7"
+        } finally { & $setRecord }
+        Assert (((& $state) -join '|') -eq $before) 'something changed'
+        Assert (-not (Test-Path (Join-Path $work 'out-refused'))) 'files were generated'
+        'exit 6 and 7; config, manifest and the running service as before'
+    }
     Test-Step 'a manifest that non-administrators can change is refused before anything is removed' {
         $acl = Get-Acl -LiteralPath $manifest
         $open = Get-Acl -LiteralPath $manifest
@@ -947,7 +1044,7 @@ try {
         # An earlier uninstall stopped after removing the service: this run finds the manifest and finishes.
         Stop-Service $svc -Force; & sc.exe delete $svc | Out-Null
         try {
-            $code = & $uninstall @('-KeepReports') 'uninstall-keep2.log'
+            $code = & $uninstall @('-NonInteractive', '-KeepReports') 'uninstall-keep2.log'
             $log = (Get-Content -LiteralPath (Join-Path $work 'uninstall-keep2.log') -Raw) -replace '\s+', ' '
             Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
             Assert (-not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Test-Path $trayDir)) 'the interrupted uninstall was not finished'
@@ -971,7 +1068,13 @@ try {
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
+        Assert (-not (Test-Path $output)) 'the generated files in the data folder still exist'
         'nothing left'
+    }
+    Test-Step 'uninstalling left the package''s folder to Windows Installer' {
+        try { Assert (-not (Compare-Object $pkgBefore (& $pkgState))) 'the package''s folder changed' }
+        finally { Remove-Item -Path $pkgKey -Recurse -Force; Remove-Item -LiteralPath $pkgDir -Recurse -Force }
+        'untouched; then removed by this test'
     }
     if ($CollectorPackage) {
         # ---- a first 2.0 install, on a PC without HWiNFO and without a 1.x install ----

@@ -39,7 +39,9 @@ function Get-ReleaseRequiredJob {
     the workflow, so adding a CI job without deciding about it here fails the tests.
     #>
     @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
-        'Install lifecycle (install, rollback, upgrade, uninstall)', 'Local stack (real InfluxDB + Grafana start, rollback)',
+        'Integration servers (InfluxDB 1 and Grafana)', 'Integration servers (InfluxDB 2)', 'Integration servers (InfluxDB 3)',
+        'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
+        'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
         'Pinned components inventory', 'Website content', 'App build and tests (.NET)')
 }
@@ -178,6 +180,102 @@ function Get-ReleaseAction {
     @{ Action = 'complete'; Upload = @(); Reason = 'already published with identical assets' }
 }
 
+function Test-ReleaseHasMsi {
+    <# Whether a version's release contains the signed Windows Installer package: from 1.14.0 on. #>
+    param([Parameter(Mandatory)][string]$Version)
+    $v = ConvertTo-ReleaseVersion $Version
+    if (-not $v) { throw "'$Version' is not MAJOR.MINOR.PATCH." }
+    $v -ge [version]'1.14.0'
+}
+
+function Test-VersionChanged {
+    <# Whether a merge changed VERSION, from the text of the file at its parent commit ('' = there was none). #>
+    param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][AllowNull()][string]$Before)
+    "$Before".Trim() -ne $Version
+}
+
+function Get-ReleaseAssetName {
+    <# The files of a version's release. -WithoutMsi: those the prepare job builds, before anything is signed. #>
+    param([Parameter(Mandatory)][string]$Version, [switch]$WithoutMsi)
+    "wintelefluxana-$Version.zip", "wintelefluxana-$Version.zip.sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$Version.sbom.cdx.json", 'get.ps1',
+        "website-content-$Version.zip", "website-content-$Version.zip.sha256", "website-content-$Version.manifest.json"
+    if (-not $WithoutMsi -and (Test-ReleaseHasMsi $Version)) { "wintelefluxana-$Version.msi", "wintelefluxana-$Version.msi.sha256" }
+}
+
+function Get-ReleaseMsiArtifactName {
+    <# The workflow artifact holding the signed and verified package of one version, built from one commit. #>
+    param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Sha)
+    "verified-msi-$Version-$Sha"
+}
+
+function Select-ReleaseMsiArtifact {
+    <#
+    The newest artifact of that name an earlier attempt left ($null: none). Any workflow run of the repository can
+    upload an artifact with any name, a fork's pull request too, so only one made by the Release workflow, on -Branch
+    of this repository, counts. -Runs: the artifacts' workflow runs, as the API gives them. (The package's signature
+    and content are checked as well, whatever it comes from.)
+    #>
+    param([Parameter(Mandatory)][string]$Name, [object[]]$Artifacts = @(), [object[]]$Runs = @(), [Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Branch)
+    foreach ($a in @($Artifacts | Where-Object { $_ -and $_.name -ceq $Name -and -not $_.expired } | Sort-Object { [long]$_.id } -Descending)) {
+        $r = @($Runs | Where-Object { $_ -and "$($_.id)" -eq "$($a.workflow_run.id)" }) | Select-Object -First 1
+        if (-not $r -or "$($r.repository.full_name)" -ne $Repository -or "$($r.head_repository.full_name)" -ne $Repository) { continue }
+        if ("$($r.event)" -notin 'push', 'workflow_run', 'workflow_dispatch' -or "$($r.head_branch)" -ne $Branch) { continue }
+        if (Test-WorkflowPath "$($r.path)" '.github/workflows/release.yml') { return $a }
+    }
+    $null
+}
+
+function Get-ReleaseMsiPlan {
+    <#
+    Where a release's signed package comes from. A package signed again has other bytes and another package code, and
+    Windows Installer refuses it over the first one of the same version (error 1638), so one that exists is used again.
+      -Remote:         what GitHub has for the tag, as for Get-ReleaseAction
+      -ArtifactSha256: the package an earlier attempt left as an artifact, already verified ('' = none)
+    Returns @{ Source; Reason } with Source:
+      none     - this version has no package
+      release  - the package already uploaded to the release
+      artifact - the one an earlier attempt signed and verified
+      sign     - there is none yet: sign one
+      stop     - the published release has no usable package and must not get another one
+    #>
+    param([Parameter(Mandatory)][string]$Version, $Remote, [AllowEmptyString()][string]$ArtifactSha256 = '')
+    if (-not (Test-ReleaseHasMsi $Version)) { return @{ Source = 'none'; Reason = "releases have the package from 1.14.0 on" } }
+    $msi = "wintelefluxana-$Version.msi"
+    $assets = if ($Remote -and $Remote.Assets) { $Remote.Assets } else { @{} }
+    # The hash of the .sha256 file that goes with a package of a given hash: whether the release's names that package.
+    $names = { param([string]$hash) $assets.ContainsKey("$msi.sha256") -and "$($assets["$msi.sha256"])" -eq (Get-TextSha256 "$hash  $msi`n") }
+    if ($Remote -and -not $Remote.IsDraft) {
+        if ($assets.ContainsKey($msi)) { return @{ Source = 'release'; Reason = 'the package is published' } }
+        if ($ArtifactSha256 -and (-not $assets.ContainsKey("$msi.sha256") -or (& $names $ArtifactSha256))) { return @{ Source = 'artifact'; Reason = 'the published release lacks the package an earlier attempt signed' } }
+        return @{ Source = 'stop'; Reason = "the published release lacks $msi and no earlier attempt's package matches it; one signed now would be another package of the same version" }
+    }
+    if ($ArtifactSha256) { return @{ Source = 'artifact'; Reason = 'an earlier attempt signed and verified it' } }
+    if ($assets.ContainsKey($msi) -and (& $names "$($assets[$msi])")) { return @{ Source = 'release'; Reason = 'an earlier attempt uploaded it to the draft' } }
+    @{ Source = 'sign'; Reason = 'no signed package of this version and commit exists yet' }
+}
+
+function Get-TextSha256([string]$Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) -replace '-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+}
+
+function Invoke-PackageSmokeTest {
+    <#
+    Runs an extracted package from -Root, offline and without administrator rights: the version it reports, and the
+    config and dashboard it generates from the shipped example profile into -OutputDir. Throws when something is off.
+    #>
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$OutputDir)
+    $ErrorActionPreference = 'Stop'
+    $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Import-Module '$Root\scripts\Wtf.Common.psm1'; Get-WtfVersion"
+    if ("$v".Trim() -ne $Version) { throw "Smoke test: the package reports version '$v', expected $Version." }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\install.ps1" -GenerateOnly -NonInteractive -InfluxUrl http://192.0.2.10:8086 -InfluxVersion 1 `
+        -Username telegraf -ProfilePath "$Root\examples\hardware-profile.json" -OutputDir $OutputDir | Out-Null
+    if ($LASTEXITCODE) { throw "Smoke test: install.ps1 -GenerateOnly exited with $LASTEXITCODE." }
+    foreach ($f in 'telegraf.conf', 'dashboard.json') { if (-not (Test-Path -LiteralPath (Join-Path $OutputDir $f))) { throw "Smoke test: -GenerateOnly did not write $f." } }
+    if ((Get-Content -LiteralPath (Join-Path $OutputDir 'telegraf.conf') -TotalCount 1) -notmatch [regex]::Escape($Version)) { throw 'Smoke test: the generated config does not carry the release version.' }
+    $null = Get-Content -LiteralPath (Join-Path $OutputDir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
 function Invoke-Gh {
     # gh with JSON output parsed; throws on failure. -AllowMissing returns $null for HTTP 404.
     param([string[]]$Arguments, [switch]$Json, [switch]$AllowMissing)
@@ -194,4 +292,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh

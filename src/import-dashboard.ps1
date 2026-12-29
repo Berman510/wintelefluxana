@@ -39,7 +39,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Token')][securestring]$Token,
     [Parameter(Mandatory, ParameterSetName = 'Credential')][pscredential]$Credential,
     [Parameter(Mandatory, ParameterSetName = 'Connection')]$Connection,   # the installer's, already checked
-    [string[]]$DashboardPath,                 # default: .\output\dashboard.json and, if there, .\output\overview.json and .\output\case-display.json
+    [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json and case-display.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$FolderUid,                       # for a new dashboard (default: the 'wintelefluxana' folder, made if missing); an existing one stays in its folder
     [string]$Datasource = 'PC Metrics',
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask'
@@ -51,10 +51,11 @@ Import-Module (Join-Path $scripts 'Grafana.psm1')
 Import-Module (Join-Path $scripts 'Wtf.Tui.psm1')
 
 if (-not $DashboardPath) {
-    $DashboardPath = @(Join-Path $PSScriptRoot 'output\dashboard.json')
-    $overview = Join-Path $PSScriptRoot 'output\overview.json'
+    $output = Get-DefaultOutputDirectory -Package (Get-WtfPackage) -ScriptRoot $PSScriptRoot
+    $DashboardPath = @(Join-Path $output 'dashboard.json')
+    $overview = Join-Path $output 'overview.json'
     if (Test-Path -LiteralPath $overview) { $DashboardPath += $overview }
-    $case = Join-Path $PSScriptRoot 'output\case-display.json'
+    $case = Join-Path $output 'case-display.json'
     if (Test-Path -LiteralPath $case) { $DashboardPath += $case }
 }
 $manual = "Import it by hand instead: in Grafana, Dashboards > New > Import, and upload $($DashboardPath -join ' and ')."

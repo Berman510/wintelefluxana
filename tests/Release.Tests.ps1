@@ -79,17 +79,25 @@ Describe 'Fast path: releasing a merge from its pull request''s CI run' {
 Describe 'Required release jobs (one policy, kept in step with the CI workflow)' {
     It 'lists exactly the jobs of ci.yml, by display name' {
         $lines = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\.github\workflows\ci.yml'))
-        # Each job's first 4-space "name:" between its id line and the next job id line.
-        $names = New-Object System.Collections.Generic.List[string]; $inJobs = $false; $want = $false
+        # Each job's first 4-space "name:" between its id line and the next job id line. A matrix job counts once per entry.
+        $names = New-Object System.Collections.Generic.List[string]; $inJobs = $false; $want = $false; $matrix = $null
         foreach ($l in $lines) {
             if ($l -match '^jobs:\s*$') { $inJobs = $true; continue }
             if (-not $inJobs) { continue }
             if ($l -match '^\S') { break }
-            if ($l -match '^  [a-z][a-z0-9_-]*:\s*$') { $want = $true; continue }
-            if ($want -and $l -match '^    name:\s*(.+?)\s*$') { $names.Add($Matches[1].Trim("'", '"')); $want = $false }
+            if ($l -match '^  [a-z][a-z0-9_-]*:\s*$') { $want = $true; $matrix = $null; continue }
+            if ($want -and $l -match '^    name:\s*(.+?)\s*$') {
+                $name = $Matches[1].Trim("'", '"'); $want = $false
+                if ($name.Contains('${{ matrix.name }}')) { $matrix = $name } else { $names.Add($name) }
+            } elseif ($matrix -and $l -match '^          - \{ name: ([^,}]+),') { $names.Add($matrix.Replace('${{ matrix.name }}', $Matches[1].Trim())) }
         }
         @($names).Count | Should -BeGreaterThan 5
+        @($names | Where-Object { $_ -match '\$\{\{' }) | Should -HaveCount 0
         @($names | Sort-Object) | Should -Be @(Get-ReleaseRequiredJob | Sort-Object)
+    }
+    It 'includes both lifecycle jobs: the scripts'' and the Windows Installer package''s' {
+        Get-ReleaseRequiredJob | Should -Contain 'Install lifecycle (install, rollback, upgrade, uninstall)'
+        Get-ReleaseRequiredJob | Should -Contain 'MSI lifecycle (install, upgrade, take-over, uninstall)'
     }
     It 'is what the publisher uses unless told otherwise' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\tools\Publish-Release.ps1'))
@@ -173,6 +181,194 @@ Describe 'Release publication is idempotent and recoverable' {
     It 'refuses when a published release has unexpected extra assets' {
         $extra = $assets.Clone(); $extra['payload.exe'] = '00'
         (Get-ReleaseAction -Local $assets -Remote @{ IsDraft = $false; Sha = 'c'; Assets = $extra } -Sha c).Action | Should -Be 'conflict'
+    }
+}
+
+Describe 'The signed package of a release (from 1.14.0 on)' {
+    BeforeAll {
+        $script:msi = 'wintelefluxana-1.14.0.msi'
+        function Get-Sha([string]$Text) { $h = [Security.Cryptography.SHA256]::Create(); try { ([BitConverter]::ToString($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) -replace '-', '').ToLower() } finally { $h.Dispose() } }
+        $script:a = 'a' * 64; $script:b = 'b' * 64
+        $script:listed = @{ $msi = $a; "$msi.sha256" = (Get-Sha "$a  $msi`n") }
+        function New-MsiRun([hashtable]$Set = @{}) {
+            $r = [ordered]@{ id = 7; repository = @{ full_name = 'o/r' }; head_repository = @{ full_name = 'o/r' }; event = 'push'; head_branch = 'master'; path = '.github/workflows/release.yml' }
+            foreach ($k in $Set.Keys) { $r[$k] = $Set[$k] }
+            [pscustomobject]$r
+        }
+        function New-Artifact([hashtable]$Set = @{}) {
+            $r = [ordered]@{ id = 70; name = 'verified-msi-1.14.0-c'; expired = $false; workflow_run = @{ id = 7 } }
+            foreach ($k in $Set.Keys) { $r[$k] = $Set[$k] }
+            [pscustomobject]$r
+        }
+    }
+    It 'is part of <v>: <has>' -ForEach @(@{ v = '1.13.1'; has = $false }, @{ v = '1.13.99'; has = $false }, @{ v = '1.14.0'; has = $true }, @{ v = '1.14.1'; has = $true }, @{ v = '2.0.0'; has = $true }, @{ v = '0.0.99'; has = $false }) {
+        Test-ReleaseHasMsi $v | Should -Be $has
+    }
+    It 'adds two files to the release, and to nothing before 1.14.0' {
+        $old = @(Get-ReleaseAssetName 1.13.2); $old | Should -HaveCount 9; $old -join ' ' | Should -Not -Match '\.msi'
+        @(Get-ReleaseAssetName 1.14.0 | Where-Object { $_ -notin @(Get-ReleaseAssetName 1.14.0 -WithoutMsi) }) | Should -Be @($msi, "$msi.sha256")
+    }
+    It 'a merge changed VERSION or it did not: <Before>' -ForEach @(@{ Before = "1.13.1`n"; is = $true }, @{ Before = "1.14.0`r`n"; is = $false }, @{ Before = ''; is = $true }) { Test-VersionChanged -Version 1.14.0 -Before $Before | Should -Be $is }
+    It 'comes from <source> for <case>' -ForEach @(
+        @{ case = 'a version before 1.14.0'; v = '1.13.2'; r = $null; h = ''; source = 'none' }
+        @{ case = 'a first attempt'; v = '1.14.0'; r = $null; h = ''; source = 'sign' }
+        @{ case = 'a retry after a failed publish'; v = '1.14.0'; r = $null; h = 'a'; source = 'artifact' }
+        @{ case = 'a draft without the package'; v = '1.14.0'; r = @{ IsDraft = $true }; h = ''; source = 'sign' }
+        @{ case = 'a draft with it, its artifact gone'; v = '1.14.0'; r = @{ IsDraft = $true; Listed = $true }; h = ''; source = 'release' }
+        @{ case = 'a draft with it and the artifact'; v = '1.14.0'; r = @{ IsDraft = $true; Listed = $true }; h = 'a'; source = 'artifact' }
+        @{ case = 'a draft with a half-uploaded package'; v = '1.14.0'; r = @{ IsDraft = $true; Listed = $true; Msi = 'c' }; h = ''; source = 'sign' }
+        @{ case = 'a published release'; v = '1.14.0'; r = @{ Listed = $true }; h = ''; source = 'release' }
+        @{ case = 'a published release and another artifact'; v = '1.14.0'; r = @{ Listed = $true }; h = 'b'; source = 'release' }
+        @{ case = 'a published release that lost the package, the artifact there'; v = '1.14.0'; r = @{ Listed = $true; Msi = '' }; h = 'a'; source = 'artifact' }
+        @{ case = 'a published release that lost the package, another artifact'; v = '1.14.0'; r = @{ Listed = $true; Msi = '' }; h = 'b'; source = 'stop' }
+        @{ case = 'a published release that lost the package, no artifact'; v = '1.14.0'; r = @{ Listed = $true; Msi = '' }; h = ''; source = 'stop' }
+        @{ case = 'a published release that never had one'; v = '1.14.0'; r = @{ }; h = ''; source = 'stop' }
+    ) {
+        $remote = $null
+        if ($null -ne $r) {
+            $remote = @{ IsDraft = [bool]$r.IsDraft; Sha = 'c'; Assets = @{ 'wintelefluxana.zip' = 'z' } }
+            if ($r.Listed) { foreach ($k in $listed.Keys) { $remote.Assets[$k] = $listed[$k] } }
+            if ($r.ContainsKey('Msi')) { if ($r.Msi) { $remote.Assets[$msi] = $r.Msi * 64 } else { $remote.Assets.Remove($msi) } }
+        }
+        $hash = if ($h) { $h * 64 } else { '' }
+        (Get-ReleaseMsiPlan -Version $v -Remote $remote -ArtifactSha256 $hash).Source | Should -Be $source
+    }
+    It 'takes the newest artifact the Release workflow of this repository left' {
+        $s = Select-ReleaseMsiArtifact -Name verified-msi-1.14.0-c -Repository o/r -Branch master -Artifacts @((New-Artifact), (New-Artifact @{ id = 100 }), (New-Artifact @{ id = 200; name = 'other' })) -Runs (New-MsiRun)
+        $s.id | Should -Be 100
+    }
+    It 'does not take one from <case>' -ForEach @(
+        @{ case = 'a pull request'; Run = @{ event = 'pull_request' } }
+        @{ case = 'a fork'; Run = @{ head_repository = @{ full_name = 'evil/r' } } }
+        @{ case = 'another branch'; Run = @{ head_branch = 'feature' } }
+        @{ case = 'another workflow'; Run = @{ path = '.github/workflows/signing-pilot.yml' } }
+        @{ case = 'a workflow file with a similar name'; Run = @{ path = '.github/workflows/release.yml.yml' } }
+        @{ case = 'a run that is not known'; Run = @{ id = 8 } }
+        @{ case = 'the past (expired)'; Artifact = @{ expired = $true } }
+        @{ case = 'another commit'; Artifact = @{ name = 'verified-msi-1.14.0-d' } }
+    ) {
+        if (-not $Run) { $Run = @{} }; if (-not $Artifact) { $Artifact = @{} }
+        Select-ReleaseMsiArtifact -Name verified-msi-1.14.0-c -Repository o/r -Branch master -Artifacts (New-Artifact $Artifact) -Runs (New-MsiRun $Run) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Publish-Release.ps1, its two phases (a stand-in repository, build and GitHub)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+        $script:Utf8 = New-Object Text.UTF8Encoding $false
+        $script:Tools = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools'
+        $script:Folders = New-Object System.Collections.Generic.List[string]
+        function Invoke-GitIn([string]$Dir) { $ErrorActionPreference = 'Continue'; $o = & git -C $Dir -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.autocrlf=false @args 2>&1; if ($LASTEXITCODE) { throw "git $args failed: $o" }; "$o" }
+        function New-StandInRepository([string]$Version, [string]$Before = '1.13.1') {
+            # The scripts under test with two stand-ins: a build that writes one line per file, and a payload of one script.
+            $r = New-TestDirectory 'publish'; $script:Folders.Add($r)
+            foreach ($d in 'tools', 'src\scripts') { [void][IO.Directory]::CreateDirectory("$r\$d") }
+            foreach ($f in 'Publish-Release.ps1', 'Release.psm1', 'SignedMsi.psm1', 'Msi.psm1') { Copy-Item (Join-Path $script:Tools $f) "$r\tools" }
+            Copy-Item (Join-Path $script:Tools '..\src\scripts\*.psm1') "$r\src\scripts"
+            [IO.File]::WriteAllText("$r\tools\Build-Release.ps1", @'
+param($Version, $OutDir, [switch]$SmokeTest, $PreviousTag)
+Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
+$null = New-Item -ItemType Directory -Force -Path "$OutDir\wintelefluxana-$Version"
+foreach ($n in @(Get-ReleaseAssetName $Version -WithoutMsi) + "wintelefluxana-$Version.notes.md") { [IO.File]::WriteAllText("$((Resolve-Path $OutDir).ProviderPath)\$n", "$n`n") }
+'@, $script:Utf8)
+            [IO.File]::WriteAllText("$r\tools\New-MsiSigningInput.ps1", @'
+param($ReleaseStage, $HandoffDir)
+$s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::WriteAllText("$s\a.ps1", "1`n")
+@{ 'payload-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\payload"; 'scripts-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\scripts" }
+'@, $script:Utf8)
+            $null = Invoke-GitIn $r init -q -b master
+            foreach ($v in $Before, $Version) { [IO.File]::WriteAllText("$r\src\VERSION", "$v`n", $script:Utf8); $null = Invoke-GitIn $r add -A; $null = Invoke-GitIn $r commit -q --allow-empty -m $v }
+            $r
+        }
+        function Invoke-Publish([string]$Repo, [string]$Arguments) {
+            <# In a process of its own, with a gh that knows one good CI run and no release, and notes every call. #>
+            [IO.File]::WriteAllText("$Repo\drive.ps1", @"
+`$ErrorActionPreference = 'Stop'
+`$global:Sha = (& git -C '$Repo' rev-parse HEAD).Trim(); `$global:Created = `$false
+function global:gh {
+    `$global:LASTEXITCODE = 0; `$line = "`$args"
+    [IO.File]::AppendAllText('$Repo\gh.txt', "`$line``n")
+    if (`$line -match 'actions/runs/5/jobs') { '{"jobs":[{"name":"unit","conclusion":"success"}]}' }
+    elseif (`$line -match 'actions/runs/5') { '{"id":5,"run_number":5,"event":"push","head_branch":"master","conclusion":"success","head_sha":"' + `$global:Sha + '","path":".github/workflows/ci.yml","repository":{"full_name":"o/r"},"head_repository":{"full_name":"o/r"}}' }
+    elseif (`$line -match 'actions/artifacts') { '{"artifacts":[]}' }
+    elseif (`$line -match '/releases\?') { '[]' }
+    elseif (`$line -match 'git/ref/tags') { `$global:LASTEXITCODE = 1; 'HTTP 404' }
+    elseif (`$line -match '^release create') { `$global:LASTEXITCODE = 1; 'stand-in: stopped at the upload' }
+    else { `$global:LASTEXITCODE = 1; "unexpected: `$line" }
+}
+Set-Location '$Repo'
+& '$Repo\tools\Publish-Release.ps1' -Repository o/r -RequiredJobs unit $Arguments
+"@, $script:Utf8)
+            $saved = $env:GITHUB_OUTPUT, $env:GH_TOKEN; $env:GITHUB_OUTPUT = "$Repo\out.txt"; $env:GH_TOKEN = 'none'
+            $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $o = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Repo\drive.ps1" 2>&1 | Out-String }
+            finally { $ErrorActionPreference = $eap; $env:GITHUB_OUTPUT, $env:GH_TOKEN = $saved }
+            $out = @{}; if (Test-Path "$Repo\out.txt") { foreach ($l in [IO.File]::ReadAllLines("$Repo\out.txt")) { $k, $x = $l.TrimStart([char]0xFEFF) -split '=', 2; $out[$k] = $x }; [IO.File]::Delete("$Repo\out.txt") }
+            $gh = if (Test-Path "$Repo\gh.txt") { [IO.File]::ReadAllText("$Repo\gh.txt") } else { '' }
+            if ($gh) { [IO.File]::Delete("$Repo\gh.txt") }
+            [pscustomobject]@{ Text = $o -replace '\s+', ' '; Out = $out; Gh = $gh }
+        }
+        $script:Prepare = '-PrepareOnly -CiRunId 5 -SkipCiArtifactCheck'
+    }
+    AfterAll { foreach ($d in $script:Folders) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    It 'a merge that changes no version ends at once: nothing built, nothing to sign, no approval' {
+        $r = New-StandInRepository 1.14.0 -Before 1.14.0
+        $x = Invoke-Publish $r $Prepare
+        $x.Out.action | Should -Be 'skip' -Because $x.Text
+        $x.Out.ContainsKey('msi') | Should -BeFalse
+        $x.Gh | Should -BeNullOrEmpty; Test-Path "$r\handoff" | Should -BeFalse
+        (Invoke-Publish $r "$Prepare -Requested").Out.msi | Should -Be 'sign'      # started by hand for this commit
+    }
+    It '1.14.0: prepares everything for signing, publishes nothing, then refuses to publish without the package' {
+        $r = New-StandInRepository 1.14.0
+        $x = Invoke-Publish $r $Prepare
+        $x.Out.action | Should -Be 'create' -Because $x.Text
+        $x.Out.msi | Should -Be 'sign'
+        foreach ($k in 'files', 'payload', 'scripts') { $x.Out["$k-sha256"] | Should -Match '^[0-9a-f]{64}$' }
+        $x.Gh | Should -Not -Match '(?m)^release '
+        $files = $x.Out['files-sha256']
+        $y = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist2"
+        $y.Text | Should -Match 'not published without its signed package'; $y.Gh | Should -Not -Match '(?m)^release '
+        # With a package that is not signed by the project: refused too.
+        [void][IO.Directory]::CreateDirectory("$r\m"); foreach ($n in 'wintelefluxana-1.14.0.msi', 'wintelefluxana-1.14.0.msi.sha256') { [IO.File]::WriteAllText("$r\m\$n", 'not a package') }
+        Import-Module (Join-Path $script:Tools 'SignedMsi.psm1') -Force
+        $sha = New-Handoff -Source "$r\m" -Destination "$r\handoff\msi"
+        $z = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist3 -MsiDir handoff\msi -MsiSha256 $sha"
+        $z.Text | Should -Match 'Not publishing wintelefluxana-1\.14\.0\.msi'; $z.Gh | Should -Not -Match '(?m)^release '
+    }
+    It '1.13.2: publishes without a package or a signature, as before' {
+        $r = New-StandInRepository 1.13.2
+        $x = Invoke-Publish $r $Prepare
+        $x.Out.msi | Should -Be 'none' -Because $x.Text; $x.Out.ContainsKey('scripts-sha256') | Should -BeFalse
+        $y = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $($x.Out['files-sha256']) -OutDir dist2"
+        $y.Gh | Should -Match '(?m)^release create v1\.13\.2 .*--draft'
+        $y.Gh | Should -Not -Match '\.msi'
+    }
+    It 'refuses prepared files that changed on the way' {
+        $r = New-StandInRepository 1.13.2
+        $x = Invoke-Publish $r $Prepare
+        [IO.File]::WriteAllText("$r\handoff\release\files\get.ps1", 'other')
+        $y = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $($x.Out['files-sha256']) -OutDir dist2"
+        $y.Text | Should -Match 'get\.ps1 is not the listed file'; $y.Gh | Should -Not -Match '(?m)^release '
+    }
+}
+
+Describe 'Release notes: the package alone does not update the collector' {
+    BeforeAll {
+        $script:out = Join-Path ([IO.Path]::GetTempPath()) ('notes-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        foreach ($v in '1.13.2', '1.14.0') { & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Version $v -OutDir "$out\$v" 6>$null 3>$null | Out-Null }
+        $script:with = [IO.File]::ReadAllText("$out\1.14.0\wintelefluxana-1.14.0.notes.md"); $script:without = [IO.File]::ReadAllText("$out\1.13.2\wintelefluxana-1.13.2.notes.md")
+    }
+    AfterAll { [IO.Directory]::Delete($out, $true) }
+    It 'says so first, in bold, when the release has the package' {
+        $with | Should -Match '\*\*Installing or upgrading the package does not install or update the collector\. Setup does\.\*\*'
+        $with | Should -Match '\*\*A silent install \(`msiexec /qn`\) opens no setup window, so run both steps: the package, then setup\*\*'
+        $with | Should -Match 'https://github\.com/Berman510/wintelefluxana/blob/v1\.14\.0/docs/installation\.md#with-the-windows-installer-package'
+        $with.IndexOf('does not install or update the collector') | Should -BeLessThan $with.IndexOf('irm https://')
+    }
+    It 'says nothing about a package a release does not have' { $without | Should -Not -Match '(?i)\.msi|msiexec|### Windows Installer|does not install or update|Without the package' }
+    It 'links to a part of the guide that exists' {
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\installation.md')) | Should -Match '(?m)^#+ With the Windows Installer package\s*$'
     }
 }
 
@@ -463,6 +659,97 @@ exit 7
         Test-Path "$fake\setup\install.ps1" | Should -BeTrue
         Test-Path "$fake\setup\stale.txt" | Should -BeFalse
         @(Get-ChildItem $fake | Where-Object Name -Match '^setup\.(new|old)-').Count | Should -Be 0     # no .new- or .old- folders left
+    }
+    Context 'on a PC that already has an install' {
+        BeforeAll {
+            # The same script with its registry key, data folder and setup folder pointed at test ones.
+            function New-TestGet([string]$Dir, [string]$Key) {
+                $t = $getSrc
+                foreach ($r in @(@("`$packageHive = 'LocalMachine'", "`$packageHive = 'CurrentUser'"), @("`$packageKey = 'SOFTWARE\wintelefluxana\Package'", "`$packageKey = '$Key'"),
+                        @("Join-Path `$env:ProgramData 'wintelefluxana'", "'$Dir\pd'"), @("`$setupFolder = Join-Path `$env:ProgramFiles 'wintelefluxana\setup'", "`$setupFolder = '$Dir\pf\setup'"))) {
+                    ([regex]::Matches($t, [regex]::Escape($r[0]))).Count | Should -Be 1 -Because $r[0]
+                    $t = $t.Replace($r[0], $r[1])
+                }
+                [scriptblock]::Create($t)
+            }
+            function New-ManifestFile([string]$Dir, [string]$Version) {
+                [void][IO.Directory]::CreateDirectory("$Dir\pd")
+                [IO.File]::WriteAllText("$Dir\pd\install-manifest.json", (@{ product = 'wintelefluxana'; schemaVersion = 1; version = $Version; paths = @{ installRoot = "$Dir\pf" } } | ConvertTo-Json))
+            }
+            function New-EarlierSetup([string]$Dir) { [void][IO.Directory]::CreateDirectory("$Dir\pf\setup"); foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText("$Dir\pf\setup\$f", 'earlier') } }
+        }
+        BeforeEach {
+            $script:dir = New-TestDirectory 'wtf-get'; $script:rel = New-TestDirectory 'wtf-rel'; $script:u = New-FakeRelease $rel
+            $script:key = "Software\wintelefluxana-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+            $script:get = New-TestGet $dir $key
+            New-EarlierSetup $dir
+            function Set-Package([string]$Folder, [switch]$WithoutFolder) {
+                if (-not $WithoutFolder) { [void][IO.Directory]::CreateDirectory($Folder); [IO.File]::WriteAllText("$Folder\install.ps1", 'package') }
+                $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($key); $k.SetValue('InstallFolder', "$Folder\"); $k.SetValue('Version', '1.14.0'); $k.Dispose()
+            }
+        }
+        AfterEach { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key, $false); Remove-Item -LiteralPath $dir, $rel -Recurse -Force -ErrorAction SilentlyContinue }
+        It 'as a Windows Installer package: <what> stops before downloading or changing anything (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ what = 'an install'; opt = @{}; dest = 'pf\setup'; rx = '*Nothing was downloaded or changed*releases*' }
+            @{ what = '-Uninstall'; opt = @{ Uninstall = $true }; dest = 'pf\setup'; rx = '*Settings > Apps > Installed apps*' }
+            @{ what = '-DownloadOnly over the setup folder'; opt = @{ DownloadOnly = $true }; dest = 'pf\setup'; rx = '*pass -Destination with another folder*' }
+            @{ what = '-DownloadOnly into the package''s folder'; opt = @{ DownloadOnly = $true }; dest = 'pf\wintelefluxana-setup'; rx = '*belongs to the package*' }
+        ) {
+            Set-Package "$dir\pf\wintelefluxana-setup"
+            # A release address that does not exist: reaching the download would fail with another message.
+            { & $get -Version 9.9.9 -BaseUrl 'file:///C:/no-such-release' -Destination "$dir\$dest" @opt 6>$null } | Should -Throw $rx
+            [IO.File]::ReadAllText("$dir\pf\setup\install.ps1") | Should -Be 'earlier'
+            [IO.File]::ReadAllText("$dir\pf\wintelefluxana-setup\install.ps1") | Should -Be 'package'
+            @(Get-ChildItem "$dir\pf").Count | Should -Be 2
+        }
+        It 'as a Windows Installer package: -DownloadOnly to a folder of your own still works' {
+            Set-Package "$dir\pf\wintelefluxana-setup"
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\mine" 6>$null
+            [IO.File]::ReadAllText("$dir\mine\VERSION").Trim() | Should -Be '9.9.9'
+        }
+        It 'a record left by a package whose folder is gone does not block it' {
+            Set-Package "$dir\pf\wintelefluxana-setup" -WithoutFolder
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\pf\setup" 6>$null
+            [IO.File]::ReadAllText("$dir\pf\setup\VERSION").Trim() | Should -Be '9.9.9'
+        }
+        It 'of a newer version: <what> stops before downloading or changing anything (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ what = 'an install'; opt = @{}; rx = '*uninstall first (the local history is kept)*' }
+            @{ what = '-Uninstall'; opt = @{ Uninstall = $true }; rx = '*with -Version 10.0.0*' }
+            @{ what = '-DownloadOnly over the setup folder'; opt = @{ DownloadOnly = $true }; rx = '*pass -Destination with another folder*' }
+        ) {
+            New-ManifestFile $dir '10.0.0'      # newer than 9.9.9 as a version, older as text
+            { & $get -Version 9.9.9 -BaseUrl 'file:///C:/no-such-release' -Destination "$dir\pf\setup" @opt 6>$null } | Should -Throw $rx
+            [IO.File]::ReadAllText("$dir\pf\setup\install.ps1") | Should -Be 'earlier'
+        }
+        It 'of a newer version: -DownloadOnly to a folder of your own, and of an older or the same version: go on' {
+            New-ManifestFile $dir '10.0.0'
+            & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\mine" 6>$null
+            Test-Path "$dir\mine\install.ps1" | Should -BeTrue
+            foreach ($v in '9.9.8', '9.9.9') {
+                New-ManifestFile $dir $v
+                & $get -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$dir\pf\setup" 6>$null
+                [IO.File]::ReadAllText("$dir\pf\setup\VERSION").Trim() | Should -Be '9.9.9'
+            }
+        }
+        It '-Uninstall: the setup folder goes only when the install is gone (<case>) (needs admin)' -Skip:(-not $isAdminDiscovery) -TestCases @(
+            @{ case = 'removed'; code = 0; removes = $true; stays = $false }
+            @{ case = 'cancelled'; code = 3; removes = $false; stays = $true }
+            @{ case = '-WhatIf or -KeepFiles: exit 0 with the install still there'; code = 0; removes = $false; stays = $true }
+            @{ case = 'failed'; code = 1; removes = $false; stays = $true }
+        ) {
+            New-ManifestFile $dir '9.9.9'
+            # A stand-in for uninstall.ps1, in the fake release.
+            Remove-Item "$rel\*.zip*"
+            [IO.File]::WriteAllText("$rel\pkg\wintelefluxana\uninstall.ps1", "param([switch]`$KeepFiles)`n$(if ($removes) { "Remove-Item -LiteralPath '$dir\pd\install-manifest.json'" })`nexit $code")
+            Compress-Archive -Path "$rel\pkg\wintelefluxana" -DestinationPath "$rel\wintelefluxana-9.9.9.zip"
+            [IO.File]::WriteAllText("$rel\wintelefluxana-9.9.9.zip.sha256", (Get-FileHash "$rel\wintelefluxana-9.9.9.zip" -Algorithm SHA256).Hash)
+            $prot = New-AdminOnlyDirectory
+            try {
+                & $get -Version 9.9.9 -BaseUrl $u -Uninstall -Destination "$prot\inner\setup" 3>$null 6>$null
+                $LASTEXITCODE | Should -Be $code
+                Test-Path "$prot\inner\setup\uninstall.ps1" | Should -Be $stays
+            } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+        }
     }
     It 'starts Windows PowerShell by its full path in the Windows folder, not through PATH' {
         $getSrc | Should -Match "GetFolderPath\('System'\)\) 'WindowsPowerShell\\v1\.0\\powershell\.exe'"

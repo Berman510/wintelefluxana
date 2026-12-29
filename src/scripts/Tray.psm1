@@ -192,6 +192,44 @@ function Get-TrayReleaseUrl {
     "https://github.com/Berman510/wintelefluxana/releases/tag/v$v"
 }
 
+function Get-TrayPackageRecord {
+    # What the Windows Installer package recorded about itself (HKLM, 64-bit view: only administrators write it), or
+    # nothing. The key is the one Get-WtfPackageRegistration (Wtf.Common.psm1) reads; the tray does not load that module.
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $base.OpenSubKey('SOFTWARE\wintelefluxana\Package')
+        if (-not $key) { return }
+        try { [pscustomobject]@{ InstallFolder = "$($key.GetValue('InstallFolder'))"; Version = "$($key.GetValue('Version'))" } } finally { $key.Dispose() }
+    } finally { $base.Dispose() }
+}
+
+function Get-TrayPendingSetup {
+    <#
+    The installed Windows Installer package when it is newer than the collector: the package only brings the setup
+    files, so the old collector keeps running until setup is run too. Returns Version, Folder and OpenSetup (the
+    script that opens the package's setup and asks for administrator rights), or nothing.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$InstalledVersion, $Package = (Get-TrayPackageRecord))
+    if (-not $Package -or (Compare-TrayVersion -Current $InstalledVersion -Latest "$($Package.Version)") -ne 1) { return }
+    $folder = "$($Package.InstallFolder)".TrimEnd('\')
+    if ($folder -notmatch '^[A-Za-z]:\\[^\\]' -or $folder.Substring(2) -match '[:*?"<>|%]') { return }
+    $open = [IO.Path]::Combine($folder, 'msi\Open-Setup.ps1')
+    if (-not [IO.File]::Exists($open)) { return }
+    [pscustomobject]@{ Version = "$($Package.Version)"; Folder = $folder; OpenSetup = $open }
+}
+
+function Get-TrayUpdateState {
+    <#
+    What the newest release means for this PC: 'Release' (newer than everything here: its page), 'Setup' (its package,
+    or a newer one, is already here and waits for setup: no download), 'Current', or 'Unknown' (not comparable).
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$InstalledVersion, [string]$Latest, $Pending)
+    $cmp = Compare-TrayVersion -Current $InstalledVersion -Latest $Latest
+    if ($null -eq $cmp) { return 'Unknown' }
+    if ($Pending) { if ((Compare-TrayVersion -Current $Pending.Version -Latest $Latest) -eq 1) { return 'Release' } else { return 'Setup' } }
+    if ($cmp -eq 1) { 'Release' } else { 'Current' }
+}
+
 function Find-TrayPathProblem {
     <#
     Why a folder tree (the setup folder Settings starts install.ps1 from, elevated) could be changed
@@ -567,7 +605,7 @@ function Initialize-TrayUserStore {
     $dir
 }
 
-Export-ModuleMember -Function Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+Export-ModuleMember -Function Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

@@ -4,6 +4,15 @@
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 $script:AdminSids = @('S-1-5-18', 'S-1-5-32-544')     # LocalSystem, BUILTIN\Administrators
+$script:TrustedInstallerSid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+# Where a Windows Installer package records the folder it owns (64-bit view). Constants on purpose, not parameters or
+# environment variables: what runs elevated must not be told by its caller where the package is.
+$script:PackageRegistryHive = 'LocalMachine'
+$script:PackageRegistryKey = 'SOFTWARE\wintelefluxana\Package'
+$script:ReleasesUrl = 'https://github.com/Berman510/wintelefluxana/releases'
+# The top level of a release (tools/Build-Release.ps1; a test compares them): what the setup folder is made of.
+$script:PackageEntries = @('install.ps1', 'uninstall.ps1', 'setup-influxdb.ps1', 'import-dashboard.ps1', 'rescan-hardware.ps1', 'dependencies.json', 'VERSION',
+    'README.md', 'LICENSE', 'SECURITY.md', 'CONTRIBUTING.md', 'scripts', 'docs', 'examples', 'deploy')
 # Functions of a module read preference variables from the module and the global scope, not from the
 # script that calls them: a script started with & (as get.ps1 starts install.ps1) gets a progress bar
 # here, which makes Invoke-WebRequest and Expand-Archive in Windows PowerShell 5.1 many times slower
@@ -35,6 +44,106 @@ function Get-WtfVersion {
     $f = Join-Path $script:RepoRoot 'VERSION'
     if (Test-Path $f) { $v = (Get-Content $f -TotalCount 1).Trim(); if ($v) { return $v } }
     'dev'
+}
+
+# ------------------------------------------------------------------ the Windows Installer package
+function Get-WtfPackageRegistration {
+    <# What a Windows Installer package recorded about itself (HKLM, 64-bit view), or $null. Not checked here. #>
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PackageRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $base.OpenSubKey($script:PackageRegistryKey)
+        if (-not $key) { return $null }
+        try {
+            $value = { param([string]$n) "$($key.GetValue($n, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))" }
+            [pscustomobject]@{ InstallFolder = (& $value 'InstallFolder'); Version = (& $value 'Version'); ProductCode = (& $value 'ProductCode') }
+        } finally { $key.Dispose() }
+    } finally { $base.Dispose() }
+}
+
+function Get-WtfPackage {
+    <#
+    Whether these scripts run from the folder of an installed Windows Installer package, and whether this PC has one.
+      IsPackage   they do, and everything agrees: the running folder is the registered one, it holds the registered
+                  version, it is not a link or reached through one, and only administrators can change it.
+      InFolder    the running folder is the registered one, whether or not the rest agrees (never write into it).
+      Managed     a package is installed: the registered folder is there with an installer in it. A record left without
+                  its folder does not count, so it cannot block other installs for good.
+      Problem     why the record is not usable or the folder is not accepted as the package ('' when nothing is wrong).
+    -Registration: for tests (default: the registry).
+    #>
+    param([string]$Folder = $script:RepoRoot, $Registration = (Get-WtfPackageRegistration))
+    $r = [pscustomobject]@{ IsPackage = $false; InFolder = $false; Managed = $false; Folder = $null; Version = $null; ProductCode = $null; Problem = '' }
+    if (-not $Registration) { return $r }
+    $where = "the package record in the registry (HKLM\$script:PackageRegistryKey)"
+    $named = "$($Registration.InstallFolder)"
+    if ($named -notmatch '^[A-Za-z]:\\[^\\]' -or $named.Substring(2) -match '[:*?"<>|%]') { $r.Problem = "$where names no usable folder ('$named')"; return $r }
+    $r.Folder = [IO.Path]::GetFullPath($named).TrimEnd('\')
+    $r.Version = "$($Registration.Version)"; $r.ProductCode = "$($Registration.ProductCode)"
+    $r.InFolder = [IO.Path]::GetFullPath($Folder).TrimEnd('\') -ieq $r.Folder
+    if (-not (Test-Path -LiteralPath (Join-Path $r.Folder 'install.ps1') -PathType Leaf)) { $r.Problem = "$where names $($r.Folder), which holds no wintelefluxana installer"; return $r }
+    $r.Managed = $true
+    if (-not $r.InFolder) { return $r }
+    $versionFile = Join-Path $r.Folder 'VERSION'
+    $have = if (Test-Path -LiteralPath $versionFile -PathType Leaf) { "$(Get-Content -LiteralPath $versionFile -TotalCount 1)".Trim() } else { '' }
+    if ($r.Version -notmatch '^\d+\.\d+\.\d+$' -or $have -ne $r.Version) { $r.Problem = "$where says version '$($r.Version)', but $($r.Folder) holds '$have'"; return $r }
+    if ($r.ProductCode -notmatch '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$') { $r.Problem = "$where has no valid product code ('$($r.ProductCode)')"; return $r }
+    $link = Find-ReparsePointInPath -Path $r.Folder
+    if ($link) { $r.Problem = "$link is a link or junction"; return $r }
+    # The signed-in user does not count as an administrator, even when this runs elevated: their other programs do not.
+    $strict = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($sid in $script:AdminSids + $script:TrustedInstallerSid) { [void]$strict.Add($sid) }
+    $bad = @(Find-ServiceTrustProblem -Path $r.Folder -Ancestors -AdminSid $strict) | Select-Object -First 1
+    if ($bad) { $r.Problem = "non-administrators can change $($bad.Path) ($($bad.Problem))"; return $r }
+    $r.IsPackage = $true
+    $r
+}
+
+function Get-InstallConflict {
+    <#
+    Why this copy of the installer must not install on this PC, before anything is changed: Code (install.ps1's exit code)
+    and Message, or nothing.
+      6  a Windows Installer package is installed and this copy is not it: two copies would each think they are the install.
+      7  the install is newer than this copy. Files a newer version wrote (settings, databases) are not made for an older one.
+    Versions that are not MAJOR.MINOR.PATCH ("dev") are not compared.
+    #>
+    param([Parameter(Mandatory)]$Package, [AllowEmptyString()][AllowNull()][string]$InstalledVersion, [string]$Version = (Get-WtfVersion))
+    if ($Package.Managed -and $Package.InFolder -and -not $Package.IsPackage) {
+        return [pscustomobject]@{ Code = 6; Message = "$($Package.Folder) is registered as the installed wintelefluxana package, but cannot be used: $($Package.Problem). Nothing was changed. Repair or reinstall the package: $script:ReleasesUrl" }
+    }
+    if ($Package.Managed -and -not $Package.InFolder) {
+        return [pscustomobject]@{ Code = 6; Message = "wintelefluxana $($Package.Version) is installed on this PC as a Windows Installer package, in $($Package.Folder); this copy is not part of it. Nothing was changed. " +
+            "To change that install, run $(Join-Path $Package.Folder 'install.ps1'); for a newer version, get its package: $script:ReleasesUrl" }
+    }
+    $x = '^\d+\.\d+\.\d+$'
+    if ("$InstalledVersion" -match $x -and $Version -match $x -and [version]$Version -lt [version]$InstalledVersion) {
+        return [pscustomobject]@{ Code = 7; Message = "wintelefluxana $InstalledVersion is installed, and this is the older $Version. Nothing was changed. Use $InstalledVersion or newer ($script:ReleasesUrl). " +
+            "To go back to $Version, uninstall first (uninstall.ps1 keeps the local history), then install $Version." }
+    }
+}
+
+function Get-DefaultOutputDirectory {
+    <#
+    Where generated files go without -OutputDir: 'output' next to the scripts, but never in a package's folder, which
+    only Windows Installer changes: there, <DataRoot>\output (Initialize-OutputDirectory protects it).
+    #>
+    param([Parameter(Mandatory)]$Package, [Parameter(Mandatory)][string]$ScriptRoot, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    if ($Package.InFolder) { Join-Path $DataRoot 'output' } else { Join-Path $ScriptRoot 'output' }
+}
+
+function Get-DefaultReportDirectory {
+    <#
+    Where incident reports go without -OutDir. An installed copy (under the install root, or an installed package's folder,
+    also when the manifest cannot be read) uses the administrators-only <data root>\incidents: the setup folder's output is
+    readable by every user, and the package's folder belongs to Windows Installer. Any other copy: output\incidents next to it.
+    Returns Path and Protected (whether the folder has to be administrators-only).
+    #>
+    param([Parameter(Mandatory)]$Package, $Manifest, [Parameter(Mandatory)][string]$ScriptRoot)
+    $paths = if ($Manifest) { $Manifest.paths } else { $null }
+    $installRoot = if ($paths -and $paths.installRoot) { [IO.Path]::GetFullPath("$($paths.installRoot)").TrimEnd('\') + '\' } else { $null }
+    $installed = $installRoot -and ([IO.Path]::GetFullPath($ScriptRoot).TrimEnd('\') + '\').StartsWith($installRoot, [StringComparison]::OrdinalIgnoreCase)
+    if (-not $installed -and -not $Package.InFolder) { return [pscustomobject]@{ Path = (Join-Path $ScriptRoot 'output\incidents'); Protected = $false } }
+    $dataRoot = if ($paths -and $paths.dataRoot) { "$($paths.dataRoot)" } else { Join-Path $env:ProgramData 'wintelefluxana' }
+    [pscustomobject]@{ Path = (Join-Path $dataRoot 'incidents'); Protected = $true }
 }
 
 # ------------------------------------------------------------------ secrets
@@ -221,6 +330,43 @@ function New-PublicReadDirectory {
     foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) { if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" } }
     Set-Acl -LiteralPath $full -AclObject (New-PublicReadSecurity -Directory)
     foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) { Set-Acl -LiteralPath $c.FullName -AclObject (New-PublicReadSecurity -Directory:$c.PSIsContainer) }
+    $null
+}
+
+function Add-UsersFolderRead($Security) {
+    # Users may list this one folder and read its permissions; nothing in it inherits that.
+    $Security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+        (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'None', 'None', 'Allow')))
+    $Security
+}
+
+function Test-UsersCanRead([string]$Path) {
+    # An Allow entry with read and execute, on this item itself, for a group every signed-in user is in.
+    $need = [int][Security.AccessControl.FileSystemRights]::ReadAndExecute
+    foreach ($r in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if ($r.IdentityReference.Value -in 'S-1-5-32-545', 'S-1-5-11', 'S-1-1-0' -and ([int]$r.FileSystemRights -band $need) -eq $need) { return $true }
+    }
+    $false
+}
+
+function Initialize-InstallRoot {
+    <#
+    The folder above the program folders (C:\Program Files\wintelefluxana). Created readable by Users, like everything in
+    Program Files: the tray, which is not elevated, checks the folders above its own and above the setup folder, and
+    cannot when they are closed to it. The folders in it that must stay closed (telegraf, presentmon) have their own
+    permissions. An existing one is only touched when it has exactly the permissions the installer gave it up to 1.13.1
+    (SYSTEM and Administrators, nothing inherited): Users may then read the folder itself, and nothing in it is opened,
+    as -InstallDir can put it next to files that are not ours. Returns $null, else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if (-not (Test-Path -LiteralPath $full)) { return (New-PublicReadDirectory -Path $full) }
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
+    $acl = Get-Acl -LiteralPath $full
+    $others = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -notin $script:AdminSids })
+    if ($acl.AreAccessRulesProtected -and -not $others.Count) { Set-Acl -LiteralPath $full -AclObject (Add-UsersFolderRead (New-AdminOnlySecurity -Directory)) }
     $null
 }
 
@@ -682,37 +828,6 @@ function Get-CollectorTrustPolicy {
     [pscustomobject]@{ Pinned = $pins; Publisher = $pub; PublisherEku = $eku; OtherPublishers = $others }
 }
 
-function Test-CertificateSubjectName {
-    <# True when a certificate subject's CN or O is exactly $Name: the same characters, case included (not merely a subject containing it). #>
-    param([AllowEmptyString()][string]$Subject, [Parameter(Mandatory)][string]$Name)
-    if (-not $Subject) { return $false }
-    $lines = try { (New-Object Security.Cryptography.X509Certificates.X500DistinguishedName $Subject).Decode([Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split "`r?`n" } catch { @() }
-    foreach ($l in $lines) {
-        if ($l -match '^\s*(CN|O)=(.*)$') {
-            $v = $Matches[2].Trim()
-            if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2) }
-            if ($v -ceq $Name) { return $true }
-        }
-    }
-    $false
-}
-
-function Test-CollectorSigner {
-    <#
-    True when a certificate is the project's own: its subject's CN or O is exactly -Publisher, and it carries -Eku,
-    the ID Azure Artifact Signing puts in every certificate of one certificate profile and in no other. The name
-    alone would not do: someone else with the same name can get a valid certificate too. The certificates
-    themselves change daily, so there is no thumbprint to compare.
-    #>
-    param($Certificate, [Parameter(Mandatory)][string]$Publisher, [Parameter(Mandatory)][string]$Eku)
-    if (-not $Certificate -or -not (Test-CertificateSubjectName -Subject "$($Certificate.Subject)" -Name $Publisher)) { return $false }
-    foreach ($x in $Certificate.Extensions) {
-        if ($x -isnot [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) { continue }
-        foreach ($o in $x.EnhancedKeyUsages) { if ($o.Value -ceq $Eku) { return $true } }
-    }
-    $false
-}
-
 function Get-CollectorSignatureProblem {
     <#
     Why a package does not pass as a signed build ($null when it does): Wtf.Collector.exe carries a
@@ -797,14 +912,14 @@ function New-CollectorStagingDirectory {
     <#
     A new, empty folder for one collector package, <InstallRoot>\collector.staging-<random>: created by
     this call (never one found there), administrators-only from creation (unless -SkipAcl, for tests),
-    not reached through a link. The package is copied here, checked here and moved from here into
+    not reached through a link. A missing InstallRoot is made as install.ps1 makes it (Initialize-InstallRoot). The package is copied here, checked here and moved from here into
     place, so the bytes checked are the bytes installed. Returns its path.
     #>
     param([Parameter(Mandatory)][string]$InstallRoot, [switch]$SkipAcl)
     $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
     if (-not [IO.Directory]::Exists($root)) {
         if ($SkipAcl) { [void][IO.Directory]::CreateDirectory($root) }
-        else { $why = New-ProtectedInstallDirectory -Path $root; if ($why) { throw "Cannot prepare ${root}: $why" } }
+        else { $why = Initialize-InstallRoot -Path $root; if ($why) { throw "Cannot prepare ${root}: $why" } }
     }
     $link = Find-ReparsePointInPath -Path $root
     if ($link) { throw "Cannot stage the collector in ${root}: $link is a link or junction." }
@@ -1087,65 +1202,184 @@ function New-ProtectedInstallDirectory {
     Test-AdminOnlyAcl -Path $full -Explain
 }
 
+function Move-SetupReport {
+    <#
+    Incident reports that earlier versions wrote to the setup folder (<Output>\incidents) go to the admin-only
+    <DataRoot>\incidents: that folder is readable by Users, and is replaced or removed by an install.
+    Returns $null, else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Output, [Parameter(Mandatory)][string]$DataRoot)
+    $full = [IO.Path]::GetFullPath($Output).TrimEnd('\')
+    $reports = Join-Path $full 'incidents'
+    if (-not [IO.Directory]::Exists($reports)) { return $null }
+    if (Find-ReparsePointInPath -Path $reports) { return "$reports is a link or junction" }
+    $to = Join-Path $DataRoot 'incidents'
+    $why = New-ProtectedInstallDirectory -Path $to
+    if ($why) { return "Cannot prepare ${to}: $why" }
+    $dest = Join-Path $to ('from-setup-folder-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
+    if ([IO.Path]::GetPathRoot($reports) -eq [IO.Path]::GetPathRoot($to)) { [IO.Directory]::Move($reports, $dest) }
+    else { Copy-Item -LiteralPath $reports -Destination $dest -Recurse; Remove-SafePath -Path $reports -Under @($full) }
+    # They keep the permissions they had. New-ProtectedInstallDirectory -Repair is not enough: it leaves a folder alone
+    # that only administrators can change, also when every user can read it (as get.ps1 leaves the setup folder).
+    foreach ($e in @(Get-Item -LiteralPath $dest -Force) + @(Get-ChildItem -LiteralPath $dest -Recurse -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "Cannot protect ${dest}: $($e.FullName) is a link or junction" }
+        Set-Acl -LiteralPath $e.FullName -AclObject (New-AdminOnlySecurity -Directory:$e.PSIsContainer)
+    }
+    $null
+}
+
 function Initialize-OutputDirectory {
     <#
-    The folder install.ps1 and rescan-hardware.ps1 write generated files to (-OutputDir, by default
-    'output' next to the script). Inside the install's tree (the setup folder the tray runs elevated), it
-    and every file in it get the setup folder's own permissions: readable by Users, changeable only by
-    SYSTEM and Administrators, owned by Administrators (New-PublicReadDirectory). Program Files' CREATOR
-    OWNER entry would otherwise give the account that ran the installer full control, and the tray refuses
-    that setup folder; with no read access at all, the tray (which runs as the user) cannot check it and
-    fails. Call it before writing and again after the last write (a new file is owned by its creator).
-    Elsewhere it only creates the folder. With -DataRoot, incident reports that earlier versions wrote there
-    (output\incidents) are moved first to the admin-only <DataRoot>\incidents: that folder is readable by Users.
+    The folder install.ps1 and rescan-hardware.ps1 write generated files to (-OutputDir; default:
+    Get-DefaultOutputDirectory). Call it before writing and again after the last write (a new file is owned by its
+    creator). By place:
+    - inside the install's tree (the setup folder the tray runs elevated), it and every file in it get the setup
+      folder's own permissions: readable by Users, changeable only by SYSTEM and Administrators, owned by
+      Administrators (New-PublicReadDirectory). Program Files' CREATOR OWNER entry would otherwise give the account
+      that ran the installer full control, and the tray refuses that setup folder; with no read access at all, the
+      tray (which runs as the user) cannot check it and fails. With -DataRoot, old incident reports in it are moved
+      out first (Move-SetupReport);
+    - <DataRoot>\output (an install from a Windows Installer package): Initialize-DataOutputDirectory;
+    - elsewhere it only creates the folder.
     Returns $null, else the reason.
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot, [string]$DataRoot)
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if ($DataRoot -and $full -ieq (Join-Path ([IO.Path]::GetFullPath($DataRoot).TrimEnd('\')) 'output')) { return (Initialize-DataOutputDirectory -Path $full) }
     $root = if ($InstallRoot) { [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\' } else { $null }
     if (-not $root -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
         New-Item -ItemType Directory -Force -Path $full | Out-Null; return $null
     }
-    $reports = Join-Path $full 'incidents'
-    if ($DataRoot -and [IO.Directory]::Exists($reports)) {
-        if (Find-ReparsePointInPath -Path $reports) { return "$reports is a link or junction" }
-        $to = Join-Path $DataRoot 'incidents'
-        $why = New-ProtectedInstallDirectory -Path $to
-        if ($why) { return "Cannot prepare ${to}: $why" }
-        $dest = Join-Path $to ('from-setup-folder-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
-        if ([IO.Path]::GetPathRoot($reports) -eq [IO.Path]::GetPathRoot($to)) { [IO.Directory]::Move($reports, $dest) }
-        else { Copy-Item -LiteralPath $reports -Destination $dest -Recurse; Remove-SafePath -Path $reports -Under @($full) }
-        $why = New-ProtectedInstallDirectory -Path $dest -Repair
-        if ($why) { return "Cannot protect ${dest}: $why" }
-    }
+    if ($DataRoot) { $why = Move-SetupReport -Output $full -DataRoot $DataRoot; if ($why) { return $why } }
     New-PublicReadDirectory -Path $full
 }
 
-# ------------------------------------------------------------------ the installed setup folder (the tray's installer)
-function Update-SetupFolder {
+function Initialize-DataOutputDirectory {
     <#
-    The tray runs the installer elevated (Settings, Pause, benchmarks), so it records a setup folder only
-    administrators can change: <InstallRoot>\setup, where get.ps1 extracts a release. An install or upgrade
-    run from another folder (a download, a repository checkout) copies the package it runs from there, so
-    the tray never points at a folder its user can change, and never at an older installer.
-    Part of the install transaction: the folder it replaces is moved aside and put back by
-    Undo-SetupFolderUpdate, deleted by Complete-SetupFolderUpdate. Recovers what a killed run left first.
-    Returns a step object (Directory, Old, Changed); throws when the folder cannot be prepared.
+    <DataRoot>\output: administrators only (telegraf.conf names the InfluxDB address and account, hardware-profile.json
+    every device), except the dashboard files, which Users may read, and the folder, which they may list: importing
+    a dashboard by hand is an upload from a browser, which is not elevated. They hold panel definitions with the PC's
+    name and device names, no address or credential.
+    Everyone may create folders in C:\ProgramData. So a data folder that others could change is taken over first, and an
+    'output' already in such a folder is refused: install.ps1 builds the service's configuration from these files.
+    Returns $null, else the reason.
     #>
-    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$InstallRoot)
-    $dest = Join-Path ([IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')) 'setup'
-    $src = [IO.Path]::GetFullPath($Source).TrimEnd('\')
-    $parent = Split-Path -Parent $dest
-    # A killed run: put a folder that was moved aside back when none took its place, then clear what is left.
-    $left = @(Get-ChildItem -LiteralPath $parent -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{8}$' })
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-WtfElevated)) { return 'only administrators can write there' }
+    $link = Find-ReparsePointInPath -Path $Path
+    if ($link) { return "$link is a link or junction" }
+    $parent = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $parent) -or -not (Test-AdminOnlyAcl -Path $parent)) {
+        if (Test-Path -LiteralPath $Path) { return "$parent could be changed by non-administrators, so the files in $Path cannot be trusted; delete that folder and run this again" }
+        $null = New-RestrictedDirectory -Path $parent
+    }
+    $folder = Add-UsersFolderRead (New-AdminOnlySecurity -Directory)
+    if (-not (Test-Path -LiteralPath $Path)) { New-DirectoryWithSecurity $Path $folder; return $null }
+    $items = @(Get-ChildItem -LiteralPath $Path -Recurse -Force)
+    $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
+    if ($link) { return "$($link.FullName) is a link or junction" }
+    Set-Acl -LiteralPath $Path -AclObject $folder
+    foreach ($i in $items) {
+        $readable = -not $i.PSIsContainer -and $i.DirectoryName -ieq $Path -and $i.Name -in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json'
+        Set-Acl -LiteralPath $i.FullName -AclObject $(if ($readable) { New-PublicReadSecurity } else { New-AdminOnlySecurity -Directory:$i.PSIsContainer })
+    }
+    $null
+}
+
+# ------------------------------------------------------------------ the installed setup folder (the tray's installer)
+function Test-PackageEntry([string]$RelativePath) {
+    # Part of a release: under one of its top-level names, and not a deploy\...\.env (the file people make from .env.example, with passwords).
+    $parts = $RelativePath.Split('\')
+    if ($parts[0] -notin $script:PackageEntries) { return $false }
+    -not @($parts | Where-Object { $_ -like '.env*' -and $_ -ne '.env.example' }).Count
+}
+
+function Set-SetupFolderAccess {
+    <#
+    Gives a setup folder its permissions: Users read and execute (the tray, which is not elevated, checks every file in it
+    before it starts anything from it), only SYSTEM and Administrators change, owned by Administrators.
+    A file that is not part of a release (one someone added, or a deploy\...\.env with passwords) stays closed: Users may
+    see that it is there and who can change it, which is what the tray checks, but not read it.
+    Returns $null, else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
+    $items = @(Get-ChildItem -LiteralPath $full -Recurse -Force)
+    $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
+    if ($link) { return "$($link.FullName) is a link or junction" }
+    # The deepest first, the folder itself last: a folder's new entries reach what still inherits in it, and by then nothing does.
+    foreach ($i in $items | Sort-Object { $_.FullName.Length } -Descending) {
+        $rel = $i.FullName.Substring($full.Length + 1)
+        $public = $rel -match '^output(\\|$)' -or (Test-PackageEntry $rel)
+        $sec = if ($public) { New-PublicReadSecurity -Directory:$i.PSIsContainer }
+            elseif ($i.PSIsContainer) { Add-UsersFolderRead (New-AdminOnlySecurity -Directory) }
+            else {
+                $f = New-AdminOnlySecurity
+                $f.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadPermissions, ReadAttributes', 'Allow')))
+                $f
+            }
+        Set-Acl -LiteralPath $i.FullName -AclObject $sec
+    }
+    Set-Acl -LiteralPath $full -AclObject (New-PublicReadSecurity -Directory)
+    $null
+}
+
+function Restore-InterruptedSetupFolder {
+    <#
+    What a killed run left in the install root: a setup folder that was moved aside is put back when none took its place;
+    then what is left of setup.new-* and setup.old-* is deleted (get.ps1's have 6 digits, the installer's 8).
+    #>
+    param([Parameter(Mandatory)][string]$InstallRoot)
+    $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\'); $dest = Join-Path $root 'setup'
+    $left = @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })
     if (-not (Test-Path -LiteralPath $dest)) {
         $back = $left | Where-Object { $_.Name -like 'setup.old-*' } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
         if ($back) { [IO.Directory]::Move($back.FullName, $dest); $left = @($left | Where-Object { $_.FullName -ne $back.FullName }) }
     }
     foreach ($l in $left) { Remove-SafePath -Path $l.FullName -Under @($InstallRoot) }
-    $step = [pscustomobject]@{ Directory = $dest; Old = $null; Changed = $false }
-    if ($src -eq $dest) { return $step }
-    foreach ($e in Get-ChildItem -LiteralPath $src -Recurse -Force) {
+}
+
+function New-SetupFolderStep([string]$Directory) {
+    # Directory: what the tray runs from. Old: the setup folder moved aside, put back at Home on a rollback. Created: the
+    # folder this step made, the only one a rollback may delete. Kept: why a folder at setup was left alone.
+    [pscustomobject]@{ Directory = $Directory; Old = $null; Home = $null; Created = $null; Changed = $false; Kept = $null }
+}
+
+function Test-SetupFolderOurs([string]$Path) {
+    (Test-Path -LiteralPath (Join-Path $Path 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $Path 'VERSION'))
+}
+
+function Update-SetupFolder {
+    <#
+    The tray runs the installer elevated (Settings, Pause, benchmarks), so it records a setup folder only
+    administrators can change: <InstallRoot>\setup, where get.ps1 extracts a release. An install or upgrade
+    run from another folder (a download, a repository checkout) copies the package it runs from there, so
+    the tray never points at a folder its user can change, and never at an older installer. Only files of a
+    release are copied: Users may read the copy (Set-SetupFolderAccess). Run from the setup folder itself,
+    nothing is copied, but a folder closed to Users (as installs up to 1.13.1 left it) is opened for reading.
+    Part of the install transaction: the folder it replaces is moved aside and put back by
+    Undo-SetupFolderUpdate, deleted by Complete-SetupFolderUpdate. Recovers what a killed run left first.
+    -DataRoot: old incident reports in the folder are moved there before it is opened or replaced.
+    Returns a step object (New-SetupFolderStep); throws when the folder cannot be prepared.
+    #>
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$InstallRoot, [string]$DataRoot)
+    $parent = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+    $dest = Join-Path $parent 'setup'
+    $src = [IO.Path]::GetFullPath($Source).TrimEnd('\')
+    Restore-InterruptedSetupFolder -InstallRoot $InstallRoot
+    $step = New-SetupFolderStep $dest
+    if ($src -eq $dest) {
+        if (-not (Test-UsersCanRead $dest)) {
+            if ($DataRoot) { $why = Move-SetupReport -Output (Join-Path $dest 'output') -DataRoot $DataRoot; if ($why) { throw $why } }
+            $why = Set-SetupFolderAccess -Path $dest
+            if ($why) { throw "Cannot make $dest readable for the tray: $why" }
+        }
+        return $step
+    }
+    $items = @(Get-ChildItem -LiteralPath $src -Recurse -Force)
+    foreach ($e in $items) {
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot copy the installer to ${dest}: $($e.FullName) is a link or junction." }
     }
     $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -1153,16 +1387,21 @@ function Update-SetupFolder {
     $why = New-ProtectedInstallDirectory -Path $new
     if ($why) { throw "Cannot prepare ${new}: $why" }
     try {
-        # The package as it runs, without what it generated (output) or hidden folders (.git).
-        foreach ($e in Get-ChildItem -LiteralPath $src -Force | Where-Object { $_.Name -ne 'output' -and $_.Name -notlike '.*' }) {
-            Copy-Item -LiteralPath $e.FullName -Destination $new -Recurse -Force
+        # The package as it runs, without what it generated (output), hidden folders (.git) or files someone added.
+        foreach ($e in $items | Where-Object { -not $_.PSIsContainer }) {
+            $rel = $e.FullName.Substring($src.Length + 1)
+            if (-not (Test-PackageEntry $rel)) { continue }
+            $to = Join-Path $new $rel
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $to))
+            [IO.File]::Copy($e.FullName, $to)
         }
-        $why = New-ProtectedInstallDirectory -Path $new -Repair        # copies get the admin-only ACL, owned by Administrators
+        $why = Set-SetupFolderAccess -Path $new                         # owned by Administrators, whoever copied them
         if ($why) { throw "Cannot protect ${new}: $why" }
         if (Test-Path -LiteralPath $dest) {
             if (Find-ReparsePointInPath -Path $dest) { throw "$dest is a link or junction." }
-            if (-not ((Test-Path -LiteralPath (Join-Path $dest 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $dest 'VERSION')))) { throw "$dest is not an earlier wintelefluxana setup folder: not replaced." }
-            $step.Old = Join-Path $parent "setup.old-$id"
+            if (-not (Test-SetupFolderOurs $dest)) { throw "$dest is not an earlier wintelefluxana setup folder: not replaced." }
+            if ($DataRoot) { $why = Move-SetupReport -Output (Join-Path $dest 'output') -DataRoot $DataRoot; if ($why) { throw $why } }
+            $step.Old = Join-Path $parent "setup.old-$id"; $step.Home = $dest
             [IO.Directory]::Move($dest, $step.Old)
         }
         [IO.Directory]::Move($new, $dest)
@@ -1171,16 +1410,46 @@ function Update-SetupFolder {
         if ($step.Old -and -not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $step.Old)) { [IO.Directory]::Move($step.Old, $dest) }
         throw
     }
+    $step.Created = $dest
     $step.Changed = $true
     $step
 }
 
+function Switch-SetupFolderToPackage {
+    <#
+    An install run from a Windows Installer package: the tray runs the package's own folder, and an <InstallRoot>\setup
+    from an earlier install (get.ps1, the ZIP) is retired, so no second, older installer stays on the PC. Same
+    transaction as Update-SetupFolder: moved aside here, put back by Undo-SetupFolderUpdate, deleted by
+    Complete-SetupFolderUpdate. Nothing here writes to, moves or deletes the package's folder: Windows Installer owns it.
+    A folder at setup that is not ours, or a link, is left alone and named in Kept.
+    #>
+    param([Parameter(Mandatory)][string]$PackageFolder, [Parameter(Mandatory)][string]$InstallRoot, [string]$DataRoot)
+    $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+    $setup = Join-Path $root 'setup'
+    $step = New-SetupFolderStep ([IO.Path]::GetFullPath($PackageFolder).TrimEnd('\'))
+    if (Test-PathOverlap $step.Directory $setup) { throw "The package's folder $($step.Directory) and $setup overlap; nothing was moved." }
+    Restore-InterruptedSetupFolder -InstallRoot $InstallRoot
+    if (-not (Test-Path -LiteralPath $setup)) { return $step }
+    if (Find-ReparsePointInPath -Path $setup) { $step.Kept = "$setup is a link or junction"; return $step }
+    if (-not (Test-SetupFolderOurs $setup)) { $step.Kept = "$setup is not an earlier wintelefluxana setup folder"; return $step }
+    if ($DataRoot) { $why = Move-SetupReport -Output (Join-Path $setup 'output') -DataRoot $DataRoot; if ($why) { throw $why } }
+    $old = Join-Path $root "setup.old-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try { [IO.Directory]::Move($setup, $old) } catch { throw "Could not move the earlier setup folder $setup aside (a program or window may have it open: close it and try again): $($_.Exception.Message)" }
+    $step.Old = $old; $step.Home = $setup; $step.Changed = $true
+    $step
+}
+
+function Test-PathOverlap([string]$A, [string]$B) {
+    # The same folder, or one inside the other.
+    $x = [IO.Path]::GetFullPath($A).TrimEnd('\') + '\'; $y = [IO.Path]::GetFullPath($B).TrimEnd('\') + '\'
+    $x.StartsWith($y, [StringComparison]::OrdinalIgnoreCase) -or $y.StartsWith($x, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Undo-SetupFolderUpdate {
-    <# Puts the setup folder Update-SetupFolder replaced back (or removes the one it created). #>
+    <# Puts back the setup folder that was moved aside, after removing the one this step created (and only that one). #>
     param([Parameter(Mandatory)]$Step, [Parameter(Mandatory)][string]$InstallRoot)
-    if (-not $Step.Changed) { return }
-    if (Test-Path -LiteralPath $Step.Directory) { Remove-SafePath -Path $Step.Directory -Under @($InstallRoot) }
-    if ($Step.Old -and (Test-Path -LiteralPath $Step.Old)) { [IO.Directory]::Move($Step.Old, $Step.Directory) }
+    if ($Step.Created -and (Test-Path -LiteralPath $Step.Created)) { Remove-SafePath -Path $Step.Created -Under @($InstallRoot) }
+    if ($Step.Old -and (Test-Path -LiteralPath $Step.Old)) { [IO.Directory]::Move($Step.Old, $Step.Home) }
 }
 
 function Complete-SetupFolderUpdate {
@@ -1408,6 +1677,37 @@ function Get-WtfDependency {
     $d
 }
 
+function Test-CertificateSubjectName {
+    <# True when a certificate subject's CN or O is exactly $Name: the same characters, case included (not merely a subject containing it). #>
+    param([AllowEmptyString()][string]$Subject, [Parameter(Mandatory)][string]$Name)
+    if (-not $Subject) { return $false }
+    $lines = try { (New-Object Security.Cryptography.X509Certificates.X500DistinguishedName $Subject).Decode([Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split "`r?`n" } catch { @() }
+    foreach ($l in $lines) {
+        if ($l -match '^\s*(CN|O)=(.*)$') {
+            $v = $Matches[2].Trim()
+            if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2) }
+            if ($v -ceq $Name) { return $true }
+        }
+    }
+    $false
+}
+
+function Test-CollectorSigner {
+    <#
+    True when a certificate is the project's own: its subject's CN or O is exactly -Publisher, and it carries -Eku,
+    the ID Azure Artifact Signing puts in every certificate of one certificate profile and in no other. The name
+    alone would not do: someone else with the same name can get a valid certificate too. The certificates
+    themselves change daily, so there is no thumbprint to compare.
+    #>
+    param($Certificate, [Parameter(Mandatory)][string]$Publisher, [Parameter(Mandatory)][string]$Eku)
+    if (-not $Certificate -or -not (Test-CertificateSubjectName -Subject "$($Certificate.Subject)" -Name $Publisher)) { return $false }
+    foreach ($x in $Certificate.Extensions) {
+        if ($x -isnot [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) { continue }
+        foreach ($o in $x.EnhancedKeyUsages) { if ($o.Value -ceq $Eku) { return $true } }
+    }
+    $false
+}
+
 function Test-FileSignature {
     <# Fails closed: the file must carry a valid Authenticode signature whose subject contains Publisher. #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Publisher)
@@ -1502,7 +1802,8 @@ function Read-WtfManifest {
 function New-WtfManifest {
     <# Builds the manifest object. Never pass secrets: only paths, names, versions and settings. #>
     param([string]$Mode = 'remote', [hashtable]$Paths, [object[]]$Services = @(), [object[]]$ScheduledTasks = @(), [string[]]$FirewallRules = @(),
-          [hashtable]$Dependencies = @{}, [string[]]$ManagedFiles = @(), [string]$DashboardUid, [hashtable]$Settings = @{}, $Previous)
+          [hashtable]$Dependencies = @{}, [string[]]$ManagedFiles = @(), [string]$DashboardUid, [hashtable]$Settings = @{}, $Previous,
+          [bool]$InstalledFromPackage)      # run from the Windows Installer package's folder: removing the package uninstalls it (msi/scripts)
     $now = [DateTime]::UtcNow.ToString('o')
     [ordered]@{
         schemaVersion  = $script:ManifestSchema
@@ -1519,6 +1820,7 @@ function New-WtfManifest {
         managedFiles   = @($ManagedFiles)
         dashboardUid   = $DashboardUid
         settings       = $Settings
+        installedFromPackage = $InstalledFromPackage
     }
 }
 
@@ -1607,6 +1909,16 @@ function Get-ServiceConfigPath {
     $null
 }
 
+function Get-WtfCollectorService {
+    <#
+    The registered collector services (Name, PathName), whatever an install named its service or its folders: the
+    default name, and any that runs a Telegraf config wintelefluxana generated.
+    #>
+    Get-CimInstance Win32_Service -ErrorAction Stop |
+        Where-Object { $_.Name -eq 'wintelefluxana-telegraf' -or (Test-WintelefluxanaConfig (Get-ServiceConfigPath $_.PathName)) } |
+        ForEach-Object { [pscustomobject]@{ Name = $_.Name; PathName = "$($_.PathName)" } }
+}
+
 function Test-WintelefluxanaConfig {
     <# True when a telegraf.conf was generated by wintelefluxana (header written by New-TelegrafConfig.ps1). #>
     param([string]$Path)
@@ -1615,10 +1927,10 @@ function Test-WintelefluxanaConfig {
     [bool]($head | Where-Object { $_ -match '^# telegraf\.conf generated by wintelefluxana' })
 }
 
-Export-ModuleMember -Function Get-WtfVersion, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
+Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-WtfPackage, Get-InstallConflict, Get-DefaultOutputDirectory, Get-DefaultReportDirectory, Initialize-InstallRoot, Set-SetupFolderAccess, Switch-SetupFolderToPackage, Test-PathOverlap, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Save-WtfDependency,
-    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
+    Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
-    Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Test-CertificateSubjectName, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
+    Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate

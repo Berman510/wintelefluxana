@@ -115,8 +115,10 @@ BeforeAll {
     }
     function Get-UnpinnedAction([string]$Text) {
         # Every "uses:" must name a full commit SHA with its version in a comment. Read from the raw lines: the comment matters.
+        # One exception: this repository's own reusable workflow signed-msi.yml, which GitHub takes from the same commit as the caller.
         foreach ($l in $Text.Replace("`r`n", "`n").Split("`n")) {
-            if ($l -match '^\s*(-\s+)?[''"]?uses[''"]?\s*:' -and $l -cnotmatch '^\s*(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$') { $l.Trim() }
+            if ($l -match '^\s*(-\s+)?[''"]?uses[''"]?\s*:' -and $l -cnotmatch '^\s*(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$' -and
+                $l -cnotmatch '^    uses: \./\.github/workflows/signed-msi\.yml$') { $l.Trim() }
         }
     }
 }
@@ -169,12 +171,22 @@ Describe 'Every workflow' {
         }
         @(Get-UnpinnedAction "      - uses: azure/login@$sha # v3.1.1") | Should -BeNullOrEmpty
     }
-    It '<Name> has no cloud identity unless it is the signing workflow' -ForEach $script:Workflows {
+    It 'takes only signed-msi.yml of this repository, called as a job, without a SHA' {
+        $own = './.github/workflows/signed-msi.yml'
+        @(Get-UnpinnedAction "    uses: $own") | Should -BeNullOrEmpty
+        foreach ($bad in "      - uses: $own", "    uses: $own@master", '    uses: ./.github/workflows/other.yml', '    uses: ./.github/workflows/../signed-msi.yml',
+            '    uses: ./.github/actions/signed-msi.yml', '    uses: Berman510/wintelefluxana/.github/workflows/signed-msi.yml@master') {
+            @(Get-UnpinnedAction $bad) | Should -HaveCount 1 -Because $bad
+        }
+    }
+    It '<Name> has no cloud identity unless it is a signing workflow' -ForEach $script:Workflows {
         $t = [IO.File]::ReadAllText($Path) -replace '(?m)(^|\s)#.*$', ''        # what it does, not what its comments say
-        if ($Name -eq 'sign-collector.yml') { $t | Should -Match 'release-signing'; return }
-        $t | Should -Not -Match '(?i)release-signing|azure/|vars\.AZURE_|aws-actions/|google-github-actions/|write-all|pull_request_target'
-        # GitHub's OIDC token: only the release's build provenance (Sigstore) uses it besides signing.
-        if ($Name -ne 'release.yml') { $t | Should -Not -Match 'id-token' }
+        $t | Should -Not -Match '(?i)aws-actions/|google-github-actions/|write-all|pull_request_target'
+        # The two that sign: the collector (this file) and the Windows Installer package (ReleaseSigning.Tests.ps1 holds its shape).
+        if ($Name -in 'sign-collector.yml', 'signed-msi.yml') { $t | Should -Match 'environment: release-signing'; return }
+        $t | Should -Not -Match '(?i)release-signing|azure/|vars\.AZURE_'
+        # GitHub's OIDC token: the release's build provenance (Sigstore), and the two callers of signed-msi.yml.
+        if ($Name -notin 'release.yml', 'signing-pilot.yml') { $t | Should -Not -Match 'id-token' }
     }
 }
 

@@ -909,6 +909,19 @@ Describe 'Collector staging: the checked copy is the installed copy (Copy-Collec
         $d = New-CollectorStagingDirectory -InstallRoot $root
         Test-AdminOnlyAcl -Path $d | Should -BeTrue
     }
+    It 'a first install makes the same install root with the collector as without: readable by Users, the staging folder closed (elevated runs)' {
+        if (-not (Test-WtfElevated)) { Set-ItResult -Skipped -Because 'needs an elevated run'; return }
+        $root = Join-Path $env:ProgramData ('wtf-root-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); $plain = "$root-1x"
+        try {
+            $d = New-CollectorStagingDirectory -InstallRoot $root
+            Initialize-InstallRoot -Path $root | Should -BeNullOrEmpty       # what install.ps1 does later: it changes nothing here
+            Initialize-InstallRoot -Path $plain | Should -BeNullOrEmpty
+            (Get-Acl -LiteralPath $root).Sddl | Should -Be (Get-Acl -LiteralPath $plain).Sddl
+            $list = { param($p) try { $null = [IO.Directory]::GetFileSystemEntries($p); 'listed' } catch { 'refused' } }
+            Invoke-AsStandardUser { & $list $root } | Should -Be 'listed' -Because 'the tray checks the folders above its own'
+            Invoke-AsStandardUser { & $list $d } | Should -Be 'refused'
+        } finally { foreach ($x in $root, $plain) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force } } }
+    }
 }
 
 Describe 'Collector folder transaction: reuse, install, replace, rollback and recovery' {
@@ -1358,6 +1371,106 @@ Describe 'Windows PowerShell module path when started from PowerShell 7' {
         Get-WindowsPowerShellModulePath -Path $p -PowerShellHome 'C:\Windows\System32\WindowsPowerShell\v1.0' |
             Should -Be 'C:\Users\u\Documents\WindowsPowerShell\Modules;C:\Program Files\WindowsPowerShell\Modules;C:\Tools\Modules;C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules'
         Get-WindowsPowerShellModulePath -Path '' -PowerShellHome 'C:\Windows\System32\WindowsPowerShell\v1.0' | Should -Be 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
+    }
+}
+
+Describe 'The setup folder as the signed-in user sees it' {
+    # The tray is not elevated and checks the folder before it starts anything from it (Find-TrayPathProblem). Up to 1.13.1
+    # an install from the ZIP or a checkout left the setup folder, and a new install root, closed to Users: the check
+    # failed, and with it Settings and Rescan, and with a closed root also Pause, benchmarks and exports.
+    # Under ProgramData, whose parents the tray accepts; read with a token without administrators (Invoke-AsStandardUser).
+    BeforeDiscovery { $script:isAdminD = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Tray.psm1') -Force
+        function Get-TrayAnswer([string]$Path) { Invoke-AsStandardUser { try { "$(Find-TrayPathProblem -Path $Path)" } catch { "cannot check: $($_.Exception.Message)" } } }
+        function Test-CanWrite([string]$Directory) { Invoke-AsStandardUser { try { [IO.File]::WriteAllText((Join-Path $Directory 'planted.ps1'), 'x'); $true } catch { $false } } }
+    }
+    BeforeEach {
+        $script:root = Join-Path $env:ProgramData ('wtf-root-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $script:src = New-TestDirectory 'wtf-src'
+        foreach ($f in 'install.ps1', 'VERSION') { [IO.File]::WriteAllText((Join-Path $src $f), '1.0.0') }
+        [void][IO.Directory]::CreateDirectory((Join-Path $src 'scripts')); [IO.File]::WriteAllText((Join-Path $src 'scripts\a.psm1'), 'new')
+    }
+    AfterEach { foreach ($d in $root, $src) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } } }
+    It 'the token it is read with is refused what only administrators may read (the check below means something; needs admin)' -Skip:(-not $isAdminD) {
+        New-ProtectedInstallDirectory -Path $root | Should -BeNullOrEmpty
+        Get-TrayAnswer $root | Should -BeLike 'cannot check:*'
+        Get-ChildItem -LiteralPath $root | Should -BeNullOrEmpty       # this process itself may
+    }
+    It 'after a first install from a download, the tray can check the setup folder and its own, and cannot change them (needs admin)' -Skip:(-not $isAdminD) {
+        # As install.ps1 does: the program folder (and the root above it), the tray's folder, the setup copy.
+        Initialize-InstallRoot -Path $root | Should -BeNullOrEmpty
+        New-ProtectedInstallDirectory -Path (Join-Path $root 'telegraf') | Should -BeNullOrEmpty
+        New-PublicReadDirectory -Path (Join-Path $root 'tray') | Should -BeNullOrEmpty
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        Get-TrayAnswer $s.Directory | Should -BeNullOrEmpty
+        Get-TrayAnswer (Join-Path $root 'tray') | Should -BeNullOrEmpty
+        foreach ($d in $root, $s.Directory, (Join-Path $s.Directory 'scripts')) { Test-CanWrite $d | Should -BeFalse -Because $d }
+        Get-TrayAnswer (Join-Path $root 'telegraf') | Should -BeLike 'cannot check:*' -Because 'the collector''s folder stays closed'
+    }
+    It 'an install 1.13.1 left closed is repaired by the next upgrade, run from <from> (needs admin)' -Skip:(-not $isAdminD) -TestCases @(
+        @{ from = 'the setup folder itself' }, @{ from = 'a new get.ps1 download in the setup folder (inherits from the closed root)' }, @{ from = 'a download elsewhere' }
+    ) {
+        # As 1.13.1 left it: the root and the setup copy with administrators only.
+        New-ProtectedInstallDirectory -Path (Join-Path $root 'telegraf') | Should -BeNullOrEmpty
+        New-PublicReadDirectory -Path (Join-Path $root 'tray') | Should -BeNullOrEmpty
+        $setup = Join-Path $root 'setup'
+        if ($from -notlike 'a new get.ps1*') { New-ProtectedInstallDirectory -Path $setup | Should -BeNullOrEmpty } else { [void][IO.Directory]::CreateDirectory($setup) }
+        Copy-Item (Join-Path $src '*') $setup -Recurse
+        if ($from -notlike 'a new get.ps1*') { Set-Acl -LiteralPath $setup -AclObject (New-AdminOnlySecurity -Directory) }
+        Get-TrayAnswer $setup | Should -Not -BeNullOrEmpty -Because 'that is the state being repaired'
+        Get-TrayAnswer (Join-Path $root 'tray') | Should -BeLike 'cannot check:*'
+        Initialize-InstallRoot -Path $root | Should -BeNullOrEmpty
+        $s = Update-SetupFolder -Source $(if ($from -eq 'a download elsewhere') { $src } else { $setup }) -InstallRoot $root
+        Complete-SetupFolderUpdate -Step $s -InstallRoot $root
+        Get-TrayAnswer $setup | Should -BeNullOrEmpty
+        Get-TrayAnswer (Join-Path $root 'tray') | Should -BeNullOrEmpty
+        foreach ($d in $root, $setup) { Test-CanWrite $d | Should -BeFalse -Because $d }
+        Get-TrayAnswer (Join-Path $root 'telegraf') | Should -BeLike 'cannot check:*'
+    }
+    It 'opening an existing install root opens nothing in it, and a root with other permissions is left as it is (needs admin)' -Skip:(-not $isAdminD) {
+        # -InstallDir D:\Tools\telegraf makes D:\Tools the root, with someone's own files in it.
+        New-ProtectedInstallDirectory -Path $root | Should -BeNullOrEmpty
+        [IO.File]::WriteAllText((Join-Path $root 'mine.txt'), 'private'); [void][IO.Directory]::CreateDirectory((Join-Path $root 'other'))
+        Initialize-InstallRoot -Path $root | Should -BeNullOrEmpty
+        Invoke-AsStandardUser { try { [IO.File]::ReadAllText((Join-Path $root 'mine.txt')) } catch { 'refused' } } | Should -Be 'refused'
+        Invoke-AsStandardUser { try { $null = [IO.Directory]::GetFiles((Join-Path $root 'other')); 'listed' } catch { 'refused' } } | Should -Be 'refused'
+        $null = & icacls.exe $root /grant '*S-1-5-19:(OI)(CI)R' /Q      # someone gave another account access: not the installer's permissions any more
+        $null = & icacls.exe $root /remove '*S-1-5-32-545' /Q
+        $was = (Get-Acl -LiteralPath $root).Sddl
+        Initialize-InstallRoot -Path $root | Should -BeNullOrEmpty
+        (Get-Acl -LiteralPath $root).Sddl | Should -Be $was
+    }
+    It 'passwords in deploy\...\.env and files someone added are neither copied nor opened, and the tray still accepts the folder (needs admin)' -Skip:(-not $isAdminD) {
+        foreach ($d in 'deploy\influxdb2', 'my-notes') { [void][IO.Directory]::CreateDirectory((Join-Path $src $d)) }
+        $private = 'deploy\influxdb2\.env', 'my-notes\a.txt', 'keys.txt'
+        foreach ($f in $private + 'deploy\influxdb2\.env.example') { [IO.File]::WriteAllText((Join-Path $src $f), 'PASSWORD=x') }
+        New-PublicReadDirectory -Path $root | Should -BeNullOrEmpty
+        $s = Update-SetupFolder -Source $src -InstallRoot $root
+        foreach ($f in $private) { Test-Path (Join-Path $s.Directory $f) | Should -BeFalse -Because "$f is not part of a release" }
+        Test-Path (Join-Path $s.Directory 'deploy\influxdb2\.env.example') | Should -BeTrue
+        # Already in a setup folder that was closed until now: they stay closed when it is opened.
+        $setup = $s.Directory
+        foreach ($f in $private) { [void][IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $setup $f))); [IO.File]::WriteAllText((Join-Path $setup $f), 'PASSWORD=x') }
+        New-ProtectedInstallDirectory -Path $setup | Should -BeNullOrEmpty
+        foreach ($i in @(Get-Item $setup) + @(Get-ChildItem $setup -Recurse -Force)) { Set-Acl -LiteralPath $i.FullName -AclObject (New-AdminOnlySecurity -Directory:$i.PSIsContainer) }
+        (Update-SetupFolder -Source $setup -InstallRoot $root).Changed | Should -BeFalse
+        Get-TrayAnswer $setup | Should -BeNullOrEmpty
+        foreach ($f in $private) {
+            Invoke-AsStandardUser { try { [IO.File]::ReadAllText((Join-Path $setup $f)) } catch { 'refused' } } | Should -Be 'refused' -Because $f
+            Test-Path (Join-Path $setup $f) | Should -BeTrue
+        }
+        Invoke-AsStandardUser { [IO.File]::ReadAllText((Join-Path $setup 'scripts\a.psm1')) } | Should -Be 'new'
+    }
+    It 'the list of what a setup folder is made of matches what a release contains' {
+        $build = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Repo 'tools\Build-Release.ps1'), [ref]$null, [ref]$null)
+        $list = $build.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$allow' }, $true)
+        $allow = @($list.Right.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object Value)
+        $allow.Count | Should -BeGreaterThan 5
+        $top = @(git -C $script:Repo ls-files | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count } |
+            ForEach-Object { ($_ -replace '^src/', '' -replace '^\.github/', '').Split('/')[0] }) + 'VERSION' | Sort-Object -Unique
+        $list = & (Get-Module Wtf.Common) { $script:PackageEntries }
+        ($list | Sort-Object) -join ' ' | Should -Be ($top -join ' ')
     }
 }
 

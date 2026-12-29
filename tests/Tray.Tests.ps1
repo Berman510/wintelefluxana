@@ -145,6 +145,104 @@ Describe 'Tray settings, links and versions' {
     }
 }
 
+Describe 'A package that is newer than the collector (setup not run yet)' {
+    BeforeAll {
+        $script:Pkg = New-TestDirectory 'wtf-pkg'
+        [void][IO.Directory]::CreateDirectory("$($script:Pkg)\msi"); Set-Content "$($script:Pkg)\msi\Open-Setup.ps1" 'x'
+        function New-Package([string]$Version, [string]$Folder = $script:Pkg) { [pscustomobject]@{ Version = $Version; InstallFolder = $Folder } }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:Pkg -Recurse -Force }
+    It 'is pending when the package is newer, with the script that opens its setup' {
+        $p = Get-TrayPendingSetup -InstalledVersion '1.14.0' -Package (New-Package '1.15.0' "$($script:Pkg)\")
+        $p.Version | Should -Be '1.15.0'
+        $p.Folder | Should -Be $script:Pkg
+        $p.OpenSetup | Should -Be "$($script:Pkg)\msi\Open-Setup.ps1"
+    }
+    It 'is not pending without a package, with the same or an older one, or when a version is not comparable' {
+        Get-TrayPendingSetup -InstalledVersion '1.14.0' -Package $null | Should -BeNullOrEmpty
+        foreach ($v in '1.14.0', '1.13.1', 'dev', '') { Get-TrayPendingSetup -InstalledVersion '1.14.0' -Package (New-Package $v) | Should -BeNullOrEmpty -Because "package '$v'" }
+        foreach ($v in $null, 'dev') { Get-TrayPendingSetup -InstalledVersion $v -Package (New-Package '1.15.0') | Should -BeNullOrEmpty -Because "installed '$v'" }
+    }
+    It 'offers nothing it could not open: no folder, a network folder, a quote in it, or no setup script there' {
+        foreach ($f in '', '\\server\share\wtfa', 'C:', 'C:\a"b', (Join-Path $script:Pkg 'missing')) {
+            Get-TrayPendingSetup -InstalledVersion '1.14.0' -Package (New-Package '1.15.0' $f) | Should -BeNullOrEmpty -Because "folder '$f'"
+        }
+    }
+    It 'sends nobody to the release page for a version whose package is already here' {
+        $p = [pscustomobject]@{ Version = '1.15.0' }
+        Get-TrayUpdateState -InstalledVersion 1.14.0 -Latest v1.15.0 -Pending $p | Should -Be 'Setup'
+        Get-TrayUpdateState -InstalledVersion 1.14.0 -Latest v1.14.0 -Pending $p | Should -Be 'Setup'
+        Get-TrayUpdateState -InstalledVersion 1.14.0 -Latest v1.16.0 -Pending $p | Should -Be 'Release'
+        Get-TrayUpdateState -InstalledVersion 1.14.0 -Latest v1.15.0 | Should -Be 'Release'
+        Get-TrayUpdateState -InstalledVersion 1.15.0 -Latest v1.15.0 | Should -Be 'Current'
+        Get-TrayUpdateState -InstalledVersion $null -Latest v1.15.0 -Pending $p | Should -Be 'Unknown'
+    }
+    It 'shows the menu item, says it once, takes back "Update available" for the same version, and clears after setup' {
+        # Start-Tray.ps1's own functions, with stand-ins for the window: the script itself needs a desktop and no elevation.
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1'), [ref]$null, [ref]$null)
+        $code = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Update-PendingSetup', 'Set-UpdateResult' }, $true) | ForEach-Object { $_.Extent.Text })
+        $code.Count | Should -Be 2
+        $r = & {
+            param($code, $folder, $module)
+            Import-Module $module
+            $script:settings = [pscustomobject]@{ Version = '1.14.0' }; $version = '1.14.0'
+            $script:found = $null; $script:quiet = $true; $script:pending = $null; $script:pendingSaid = $null; $script:ticks = 1; $script:updateUrl = $null
+            $balloons = New-Object Collections.Generic.List[string]
+            $notify = [pscustomobject]@{}; $notify | Add-Member ScriptMethod ShowBalloonTip { $balloons.Add("$($args[2])") }
+            $miFinish = [pscustomobject]@{ Text = ''; Visible = $false }; $miUpdate = [pscustomobject]@{ Text = 'Check for updates' }
+            function Test-Quiet { $script:quiet }
+            function Read-TrayState { [pscustomobject]@{ latest = 'v1.15.0' } }
+            function Show-Message { }
+            function Get-TrayPendingSetup { $script:found }
+            foreach ($c in $code) { . ([scriptblock]::Create($c)) }
+            $look = { "$($miFinish.Visible)|$($miUpdate.Text)|$([bool]$script:updateUrl)|$($balloons.Count)" }
+            Set-UpdateResult 'v1.15.0'; & $look
+            $script:found = [pscustomobject]@{ Version = '1.15.0'; Folder = $folder }
+            Update-PendingSetup; & $look                                 # during a game: the menu only
+            $script:quiet = $false; Update-PendingSetup; Update-PendingSetup; & $look
+            $miFinish.Text; $balloons[0]
+            $script:found = $null; Update-PendingSetup; & $look
+        } $code $script:Pkg (Join-Path $PSScriptRoot '..\src\scripts\Tray.psm1')
+        $r[0] | Should -Be 'False|Update available: 1.15.0 (open the release page)|True|0'
+        $r[1] | Should -Be 'True|Check for updates|False|0'
+        $r[2] | Should -Be 'True|Check for updates|False|1'
+        $r[3] | Should -Be 'Finish the update to 1.15.0...'
+        $r[4] | Should -BeLike 'Version 1.15.0 is on this PC, but not set up yet: collection still runs version 1.14.0.*'
+        $r[5] | Should -BeLike 'False|*|1'
+    }
+    It 'asks GitHub again before it announces a remembered update, which a newer release may have replaced' {
+        $file = Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $code = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Set-UpdateResult', 'Test-UpdateDue' }, $true) | ForEach-Object { $_.Extent.Text })
+        $start = @([IO.File]::ReadAllLines($file) | Where-Object { $_ -match '^if \(\$s0 ' })      # what the tray does with it at start
+        $code.Count | Should -Be 2; $start.Count | Should -Be 1
+        $r = & {
+            param($code, $start, $module)
+            Import-Module $module
+            $script:settings = [pscustomobject]@{ Version = '1.12.0' }; $script:pending = $null; $script:updateUrl = $null; $script:recheck = $false
+            $balloons = New-Object Collections.Generic.List[string]
+            $notify = [pscustomobject]@{}; $notify | Add-Member ScriptMethod ShowBalloonTip { $balloons.Add("$($args[2])") }
+            $miUpdate = [pscustomobject]@{ Text = 'Check for updates' }
+            function Test-Quiet { $false }
+            function Read-TrayState { [pscustomobject]@{ latest = 'v1.13.0'; lastCheckUtc = [DateTime]::UtcNow.AddMinutes(-30).ToString('o') } }
+            foreach ($c in $code) { . ([scriptblock]::Create($c)) }
+            $look = { "$($miUpdate.Text)|$($balloons.Count)|$(Test-UpdateDue)" }
+            $s0 = Read-TrayState; . ([scriptblock]::Create($start)); & $look
+            Set-UpdateResult 'v1.13.1'; & $look; $balloons[0]
+            $script:settings.Version = '1.13.0'; . ([scriptblock]::Create($start)); & $look      # nothing remembered to announce: the daily check is enough
+        } $code $start[0] (Join-Path $PSScriptRoot '..\src\scripts\Tray.psm1')
+        $r[0] | Should -Be 'Update available: 1.13.0 (open the release page)|0|True'
+        $r[1] | Should -Be 'Update available: 1.13.1 (open the release page)|1|False'
+        $r[2] | Should -BeLike 'Version 1.13.1 is available.*'
+        $r[3] | Should -BeLike '*|1|False'
+    }
+    It 'reads the registry key the package writes' {
+        $src = Join-Path $PSScriptRoot '..'
+        $key = 'SOFTWARE\wintelefluxana\Package'
+        foreach ($f in 'msi\Package.wxs', 'src\scripts\Wtf.Common.psm1', 'src\scripts\Tray.psm1') { [IO.File]::ReadAllText((Join-Path $src $f)).Contains($key) | Should -BeTrue -Because $f }
+    }
+}
+
 Describe 'The Settings launcher''s path check (Find-TrayPathProblem)' {
     It 'refuses a folder the user can change (their own TEMP), and one reached through a junction' {
         $d = New-TestDirectory 'wtf-tray'

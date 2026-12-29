@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A thin, per-machine x64 package. It owns its folder (C:\Program Files\wintelefluxana-setup: the release's files and
+  the msi\ scripts), its record in HKLM (read by Get-WtfPackage in src\scripts\Wtf.Common.psm1), one entry in Windows'
+  installed apps and one Start menu entry. The PowerShell installer stays the engine: it is not run by this package's
+  install, repair or upgrade, only by the person, through the setup wizard. Removing the package (not upgrading it)
+  runs uninstall.ps1 first when there is an install.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- UpgradeCode never changes. ProductCode is derived from the version (tools/Msi.psm1). The install folder's
+       Directory id has lower-case letters, so it is not a public property: nobody can choose another folder. -->
+  <Package Name="wintelefluxana" Manufacturer="wintelefluxana" Version="$(ProductVersion)" ProductCode="$(ProductCode)"
+           UpgradeCode="{F2930C99-528F-490B-9EB3-02D05D1E95F7}" Scope="perMachine" Language="1033" InstallerVersion="500">
+    <SummaryInformation Description="wintelefluxana $(ProductVersion) setup" />
+    <!-- The old version is removed first, inside the same transaction: a failure puts it back. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of wintelefluxana is already installed, and nothing was changed. To go back to version [ProductVersion], first uninstall wintelefluxana (the local history is kept)." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- The installed apps show our own entry (below), whose Uninstall button runs WTFA's uninstaller with its choices. -->
+    <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="SetupFolder" Name="wintelefluxana-setup" />
+    </StandardDirectory>
+    <!-- The Start menu of all users, by its place under ProgramData: Windows Installer's validation (ICE38, ICE43,
+         ICE57) takes ProgramMenuFolder for one user's profile and would want a per-user registry record for it. -->
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="CommonMicrosoft" Name="Microsoft">
+        <Directory Id="CommonWindows" Name="Windows">
+          <Directory Id="CommonStartMenu" Name="Start Menu">
+            <Directory Id="CommonPrograms" Name="Programs" />
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="System64Folder" />
+
+    <Feature Id="Main" Title="wintelefluxana" AllowAbsent="no">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="PackageRecord" />
+      <ComponentRef Id="InstalledAppsEntry" />
+      <ComponentRef Id="StartMenuEntry" />
+    </Feature>
+
+    <!-- The staged payload, one component per file, byte for byte (signed copies take the unsigned ones' place). -->
+    <ComponentGroup Id="Payload" Directory="SetupFolder">
+      <Files Include="$(PayloadDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="PackageRecord" Directory="SetupFolder" Guid="{92B80B8D-59C5-4AB4-9C0A-41B5F1B3F0A1}">
+      <RegistryKey Root="HKLM" Key="SOFTWARE\wintelefluxana\Package">
+        <RegistryValue Name="InstallFolder" Type="string" Value="[SetupFolder]" KeyPath="yes" />
+        <RegistryValue Name="Version" Type="string" Value="$(ProductVersion)" />
+        <RegistryValue Name="ProductCode" Type="string" Value="[ProductCode]" />
+      </RegistryKey>
+    </Component>
+
+    <Component Id="InstalledAppsEntry" Directory="SetupFolder" Guid="{4D0B7C4F-6E55-4E0E-8E43-2B6B1F3C9D52}">
+      <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\wintelefluxana">
+        <RegistryValue Name="DisplayName" Type="string" Value="wintelefluxana" KeyPath="yes" />
+        <RegistryValue Name="DisplayVersion" Type="string" Value="$(ProductVersion)" />
+        <RegistryValue Name="Publisher" Type="string" Value="wintelefluxana" />
+        <RegistryValue Name="InstallLocation" Type="string" Value="[SetupFolder]" />
+        <RegistryValue Name="URLInfoAbout" Type="string" Value="https://github.com/Berman510/wintelefluxana" />
+        <RegistryValue Name="UninstallString" Type="string" Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[SetupFolder]msi\Remove-Package.ps1&quot;" />
+        <RegistryValue Name="NoModify" Type="integer" Value="1" />
+        <RegistryValue Name="NoRepair" Type="integer" Value="1" />
+      </RegistryKey>
+    </Component>
+
+    <Component Id="StartMenuEntry" Directory="CommonPrograms" Guid="{B7E2A9D3-1F6C-4B48-9C77-5A0E4D8F2C16}">
+      <Shortcut Id="SetupShortcut" Name="wintelefluxana setup" Description="Set up, change or repair wintelefluxana"
+                Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe"
+                Arguments="-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[SetupFolder]msi\Open-Setup.ps1&quot;"
+                WorkingDirectory="System64Folder" />
+      <RegistryValue Root="HKLM" Key="SOFTWARE\wintelefluxana\Package" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- ================================================================ removing the package (not upgrading it) -->
+    <!-- WiX's WixQuietExec: no window, and the uninstaller's output goes to the Windows Installer log. A deferred
+         action gets its command line through the property of its own name, set just before. -->
+    <SetProperty Id="RemoveCollector" Before="RemoveCollector" Sequence="execute" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[SetupFolder]msi\Remove-Collector.ps1&quot;" />
+    <CustomAction Id="RemoveCollector" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <!-- Only a real uninstall: during an upgrade the old package is removed with UPGRADINGPRODUCTCODE set, and the
+           collector must stay. A repair sets no REMOVE. Before anything of the package is removed. -->
+      <Custom Action="RemoveCollector" Before="RemoveRegistryValues" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!-- ================================================================ the interface -->
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(LicenseRtf)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open wintelefluxana setup now" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <!-- Impersonated, from a button of the last page: Open-Setup.ps1 asks for administrator rights itself. -->
+    <CustomAction Id="OpenSetup" Directory="System64Folder" Return="asyncNoWait" Impersonate="yes"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[SetupFolder]msi\Open-Setup.ps1&quot;" />
+    <UI>
+      <!-- Dialogs exist only with the full interface; not offered in a SYSTEM session. -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenSetup"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND UILevel = 5 AND UserSID &lt;&gt; &quot;S-1-5-18&quot;" />
+    </UI>
+  </Package>
+</Wix>
