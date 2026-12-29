@@ -13,7 +13,7 @@ Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'HWiNFO.psm1')
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Tui.psm1')
-Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')   # Find-ReparsePointInPath
+Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')   # Find-ReparsePointInPath, Invoke-Winget
 
 $script:WingetId = 'REALiX.HWiNFO'
 $script:DownloadUrl = 'https://www.hwinfo.com/download/'
@@ -307,7 +307,7 @@ function Get-HwinfoAutostartMessage {
     "HWiNFO's Auto Start would not bring it back after a reboot: $why"
 }
 
-function Test-WingetAvailable { [bool](Get-Command winget.exe -ErrorAction SilentlyContinue) }
+function Test-WingetAvailable { [bool](Get-WingetPath) }
 
 function Get-HwinfoHealthState {
     <#
@@ -420,9 +420,7 @@ function Uninstall-HwinfoPackage {
 function Invoke-HwinfoWinget {
     <# Runs winget with its output on screen; returns the exit code. #>
     param([Parameter(Mandatory)][string[]]$Arguments)
-    $ErrorActionPreference = 'Continue'
-    & winget.exe @Arguments | Out-Host
-    [int]$LASTEXITCODE
+    Invoke-Winget -Arguments $Arguments
 }
 
 function Start-HwinfoProcess {

@@ -177,7 +177,8 @@ function Assert-State {
         Assert ($hidden.Count -eq 1 -and $hidden[0].Key -eq $code) "one Windows Installer product, $code; $seen"
         Assert (Test-Path $shortcut) 'no Start menu entry'
     } else {
-        Assert (-not (Test-Path $pkgDir)) "$pkgDir is still there: $((Get-ChildItem $pkgDir -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 5 -ExpandProperty FullName) -join ', ')"
+        # The listing only when the folder is there: for one that is not, -Recurse searches all of Program Files for its name (minutes).
+        if (Test-Path $pkgDir) { throw "$pkgDir is still there: $((Get-ChildItem $pkgDir -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 5 -ExpandProperty FullName) -join ', ')" }
         Assert (-not (Test-Path $pkgKey)) 'the package record is still there'
         Assert (-not $entries.Count) "installed apps should show nothing; $seen"
         Assert (-not (Test-Path $shortcut)) 'the Start menu entry is still there'

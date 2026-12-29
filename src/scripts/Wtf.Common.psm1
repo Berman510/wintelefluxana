@@ -909,6 +909,35 @@ function Test-SafeRemovalPath {
     $true
 }
 
+function Get-WingetPath {
+    <#
+    The full path of Windows' own winget.exe, or $null. Never the one PATH finds: that is an alias in a folder the
+    user can write to, and this is run elevated. Only the one in the App Installer package's folder, inside
+    Program Files\WindowsApps (which only Windows changes), validly signed by Microsoft.
+    #>
+    param([object[]]$Package = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue), [string]$AppsRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'))
+    foreach ($p in $Package | Sort-Object { [version]"$($_.Version)" } -Descending) {
+        if ("$($p.PackageFamilyName)" -cne 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -or -not $p.InstallLocation) { continue }
+        $dir = [IO.Path]::GetFullPath("$($p.InstallLocation)")
+        if ((Split-Path -Parent $dir) -ine $AppsRoot) { continue }
+        $exe = Join-Path $dir 'winget.exe'
+        if (-not [IO.File]::Exists($exe)) { continue }
+        $s = Get-AuthenticodeSignature -LiteralPath $exe
+        if ("$($s.Status)" -eq 'Valid' -and $s.SignerCertificate.Subject -cmatch '(^|, )O=Microsoft Corporation(,|$)') { return $exe }
+    }
+    $null
+}
+
+function Invoke-Winget {
+    <# Runs Windows' own winget (Get-WingetPath) with its output on screen; returns the exit code. #>
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $exe = Get-WingetPath
+    if (-not $exe) { throw 'WinGet (App Installer) is not available on this PC.' }
+    $ErrorActionPreference = 'Continue'
+    & $exe @Arguments | Out-Host
+    [int]$LASTEXITCODE
+}
+
 function Find-ReparsePointInPath {
     <#
     The first existing component of $Path (itself or an ancestor, below the drive root) that is a
@@ -1335,6 +1364,6 @@ function Test-WintelefluxanaConfig {
 
 Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-WtfPackage, Get-InstallConflict, Get-DefaultOutputDirectory, Get-DefaultReportDirectory, Initialize-InstallRoot, Set-SetupFolderAccess, Switch-SetupFolderToPackage, Test-PathOverlap, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
     Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
-    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
+    Test-SafeRemovalPath, Remove-SafePath, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile

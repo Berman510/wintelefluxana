@@ -77,7 +77,8 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
   `dependencies.json`.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
-- **lifecycle**: `tests/Invoke-Lifecycle.ps1` on the runner.
+- **lifecycle-parts**: `tests/Invoke-Lifecycle.ps1`, one job per `-Part`, at the same time. Each prints what its installer
+  runs spent their time on. **lifecycle** is the check branch protection requires: it passes only when all of them do.
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
   not uploaded and are published nowhere.
 - **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
