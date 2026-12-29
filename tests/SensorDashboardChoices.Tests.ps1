@@ -9,12 +9,24 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
     Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force
     $script:Runs = 0
+    # Making a dashboard is the slow part. The same readings, options and choices always give the same one (SensorDashboard.Tests.ps1,
+    # 'writes the same file every time'), so each profile and dashboard is made once, whichever test asks for it first.
+    $script:ProfileMade = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $script:BoardMade = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $script:SelectedOf = $null; $script:Selected = $null      # Get-Selected: the list of sensors it was asked about last, and what each query selects
 
     function New-Profile([object[]]$Readings, [bool]$NvidiaSmi = $false) {
-        $script:Runs++
-        $path = Join-Path $TestDrive "profile$($script:Runs).json"
-        New-SensorFixtureProfile -Path $path -Readings $Readings -NvidiaSmi $NvidiaSmi | Out-Null
-        $path
+        $key = "$NvidiaSmi " + (ConvertTo-Json -InputObject $Readings -Depth 5 -Compress)
+        if (-not $script:ProfileMade.ContainsKey($key)) {
+            $script:Runs++
+            $path = Join-Path $TestDrive "profile$($script:Runs).json"
+            New-SensorFixtureProfile -Path $path -Readings $Readings -NvidiaSmi $NvidiaSmi | Out-Null
+            $script:ProfileMade[$key] = @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
+        }
+        # Pester empties TestDrive after each Describe.
+        $made = $script:ProfileMade[$key]
+        if (-not [IO.File]::Exists($made.Path)) { [IO.File]::WriteAllText($made.Path, $made.Text) }
+        $made.Path
     }
     function New-ChoiceFile([hashtable]$Choice) {
         $script:Runs++
@@ -23,7 +35,11 @@ BeforeAll {
         $path
     }
     function New-Board([string[]]$ProfilePath, [hashtable]$Choice, [hashtable]$Options = @{}, [switch]$CaseDisplay) {
-        <# The dashboard with these choices (none: made without -ChoicesPath), and its catalog. #>
+        <# The dashboard with these choices (none: made without -ChoicesPath), and its catalog. Shared between tests: not to be changed. #>
+        $key = "$CaseDisplay", ($ProfilePath -join "`n"), "$($null -ne $Choice)"
+        foreach ($table in $Choice, $Options) { $key += '--'; if ($table) { foreach ($k in $table.Keys | Sort-Object) { $key += "$k="; $key += $table[$k] } } }
+        $key = $key -join "`n"
+        if ($script:BoardMade.ContainsKey($key)) { return $script:BoardMade[$key] }
         $script:Runs++
         $out = Join-Path $TestDrive "dashboard$($script:Runs).json"; $cat = Join-Path $TestDrive "catalog$($script:Runs).json"
         $more = $Options.Clone()
@@ -34,6 +50,7 @@ BeforeAll {
         $board = [pscustomobject]@{ Text = $text; Model = ($text | ConvertFrom-Json); CatalogText = $null; Catalog = $null; Panels = [ordered]@{} }
         if (-not $CaseDisplay) { $board.CatalogText = [IO.File]::ReadAllText($cat); $board.Catalog = $board.CatalogText | ConvertFrom-Json }
         foreach ($p in $board.Model.panels) { foreach ($q in @($p) + @($p.panels)) { if ($q -and $q.type -ne 'row') { $board.Panels["p$($q.id)"] = $q } } }
+        $script:BoardMade[$key] = $board
         $board
     }
     function Get-SensorList([string[]]$ProfilePath) {
@@ -42,26 +59,32 @@ BeforeAll {
             $p = [IO.File]::ReadAllText($path) | ConvertFrom-Json
             $all = @($p.Readings) + @(foreach ($k in $p.ProcessReadings) { New-SensorReading $k.component 'other[presentmon_synthetic_game_exe]' $k.reading $k.unit @{ process = 'synthetic-game.exe' } })
             foreach ($r in $all) {
-                $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-                foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = $r.$k }
-                foreach ($t in $r.tags.PSObject.Properties) { $tags[$t.Name] = $t.Value }
+                $tags = Get-SensorTagTable $r
                 $tags['$gpu'] = "$($tags['gpuIndex'])"      # the dropdown at this sensor's own GPU: what can be selected at all
                 [pscustomobject]@{ Id = (Get-SensorChoiceId -Reading $r); Tags = $tags; HasValue = $r.hasValue; Reading = $r }
             }
         }
     }
     function Get-Selected([string]$Query, [object[]]$Sensors) {
-        <# The ids a query selects, sorted, each once. #>
-        $ids = New-Object 'Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
-        foreach ($s in Read-SensorSelection $Query) { foreach ($r in $Sensors) { if ($s.Matches($r.Tags)) { $null = $ids.Add($r.Id) } } }
-        $ids
+        <# The ids a query selects, sorted, each once. A dashboard with choices has most queries of the one without: each is applied once. #>
+        if (-not [object]::ReferenceEquals($script:SelectedOf, $Sensors)) {
+            $script:SelectedOf = $Sensors; $script:Selected = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+            $script:SelectedTags = [Collections.Generic.Dictionary[string,string][]]@(foreach ($r in $Sensors) { $r.Tags })
+        }
+        if (-not $script:Selected.ContainsKey($Query)) {
+            $ids = New-Object 'Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
+            foreach ($s in Read-SensorSelection $Query) { foreach ($n in $s.Matching($script:SelectedTags)) { $null = $ids.Add($Sensors[$n].Id) } }
+            $script:Selected[$Query] = $ids
+        }
+        $script:Selected[$Query]
     }
     function Get-Series($Panel, [object[]]$Sensors) {
-        <# What a panel draws: per query its text without the filter and its name, and the sensors it selects. #>
+        <# What a panel draws: per query its text without the filter and its name, and the sensors it selects (also as one text). #>
         foreach ($t in $Panel.targets) {
             $parts = @(Read-SensorSelection $t.query)
             if (-not $parts.Count) { continue }
-            [pscustomobject]@{ Text = "$($parts[0].Rest) | $($t.alias)"; Ids = @(Get-Selected $t.query $Sensors) }
+            $ids = @(Get-Selected $t.query $Sensors)
+            [pscustomobject]@{ Text = "$($parts[0].Rest) | $($t.alias)"; Ids = $ids; IdText = $ids -join "`n" }
         }
     }
     function Get-ChoiceProblem($Full, $Board, [object[]]$Sensors, [hashtable]$Choice) {
@@ -76,6 +99,8 @@ BeforeAll {
         foreach ($p in $listed.Values) { $keyOf[$p.title] = $p.key }
         $shown = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         $silent = "$($Board.Panels['p3900'].options.content)"
+        $silentLines = $silent.Replace("`r`n", "`n") + "`n"
+        $hidden = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal); foreach ($k in $Choice.HiddenPanels) { $null = $hidden.Add($k) }
 
         foreach ($id in $Board.Panels.Keys) {
             $p = $Board.Panels[$id]
@@ -87,21 +112,23 @@ BeforeAll {
             if (-not $Full.Panels.Contains($id)) { if ($id -ne 'p3900') { "$id is new" }; continue }
             if ($p.title -cne $Full.Panels[$id].title) { "$id has another title" }
             $key = $keyOf[$p.title]
-            if ($key -and $Choice.HiddenPanels -ccontains $key) { "the hidden panel $key is there" }
+            if ($key -and $hidden.Contains($key)) { "the hidden panel $key is there" }
             # Every query without choices is still there with the same text and name and its other sensors. In 102 and 204 how
             # long a game ran can be counted from another reading; 108 can take the next reading for a hidden one.
             $before = @(Get-Series $Full.Panels[$id] $Sensors)
             foreach ($s in $before) {
-                $rest = @($s.Ids | Where-Object { -not $off.Contains($_) }) -join "`n"
+                $rest = @(foreach ($x in $s.Ids) { if (-not $off.Contains($x)) { $x } }) -join "`n"
                 if (-not $rest) { continue }
-                if (-not @($now | Where-Object { ($_.Text -ceq $s.Text -or $id -ceq 'p204') -and ($_.Ids -join "`n") -ceq $rest }).Count) { "$id lost sensors of: $($s.Text): $($rest -replace "`n", ', ')" }
+                $there = $false
+                foreach ($n in $now) { if ($n.IdText -ceq $rest -and ($n.Text -ceq $s.Text -or $id -ceq 'p204')) { $there = $true; break } }
+                if (-not $there) { "$id lost sensors of: $($s.Text): $($rest -replace "`n", ', ')" }
             }
             if ($id -cnotin 'p102', 'p108' -and $now.Count -gt $before.Count) { "$id has more queries than before" }
         }
         foreach ($id in $Full.Panels.Keys) {
             if ($Board.Panels.Contains($id) -or $id -ceq 'p3900') { continue }
             $p = $listed[$keyOf[$Full.Panels[$id].title]]
-            if ($Choice.HiddenPanels -ccontains $p.key) { continue }
+            if ($hidden.Contains($p.key)) { continue }
             $left = @($p.sensors | Where-Object { $_ -and -not $off.Contains($_) -and $value.Contains($_) })
             # The 1% low needs itself, and the difference between pins two of them.
             if ($id -ceq 'p102') { $left = @($left | Where-Object { $_ -clike '*1_low*' }) }
@@ -110,16 +137,17 @@ BeforeAll {
         # Every other sensor is somewhere: in a query, in the list of silent ones, or in a panel that is hidden.
         $hiddenPanel = @{}; foreach ($k in $Choice.HiddenPanels) { foreach ($x in $listed[$k].sensors) { $hiddenPanel[$x] = $k } }
         foreach ($s in $Sensors) {
-            $name = [regex]::Escape([regex]::Replace("$($s.Reading.sourceReadingName) ($($s.Reading.unit))", '[\\`*_\[\]<>|#~&]', { param($m) '\' + $m.Value }).Replace('$', [string][char]0xFF04))
-            $inList = $silent -cmatch ": $name(\r?`n|\z)"
             if ($off.Contains($s.Id)) { continue }
-            if (-not $shown.Contains($s.Id) -and -not $inList -and -not $hiddenPanel[$s.Id] -and $Choice.HiddenPanels -cnotcontains 'p3900') { "$($s.Id) is nowhere" }
+            # Named at the end of a line of that list.
+            $inList = $silent -and $silentLines.Contains(': ' + [regex]::Replace("$($s.Reading.sourceReadingName) ($($s.Reading.unit))", '[\\`*_\[\]<>|#~&]', '\$&').Replace('$', [string][char]0xFF04) + "`n")
+            if (-not $shown.Contains($s.Id) -and -not $inList -and -not $hiddenPanel[$s.Id] -and -not $hidden.Contains('p3900')) { "$($s.Id) is nowhere" }
             if ($s.HasValue -and $silent -and $shown.Contains($s.Id) -and $inList -and -not @($Sensors | Where-Object { $_.Id -cne $s.Id -and $_.Reading.sourceReadingName -ceq $s.Reading.sourceReadingName }).Count) { "$($s.Id) has a value and is listed as silent" }
         }
         # A sensor whose every panel is hidden does not turn up anywhere else.
+        $other = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)      # the sensors of the panels that are not hidden
+        foreach ($p in $listed.Values) { if (-not $hidden.Contains($p.key)) { foreach ($x in $p.sensors) { if ($x) { $null = $other.Add($x) } } } }
         foreach ($x in $hiddenPanel.Keys) {
-            $other = @($listed.Values | Where-Object { $_.sensors -ccontains $x -and $Choice.HiddenPanels -cnotcontains $_.key }).Count
-            if (-not $other -and $shown.Contains($x) -and $x -notmatch '(ppt|package|core)_power') { "$x is shown although its panel $($hiddenPanel[$x]) is hidden" }
+            if (-not $other.Contains($x) -and $shown.Contains($x) -and $x -notmatch '(ppt|package|core)_power') { "$x is shown although its panel $($hiddenPanel[$x]) is hidden" }
         }
         # The layout: no gaps or overlaps, and no row without panels.
         $rows = @($Board.Model.panels | Where-Object type -eq 'row')
@@ -128,16 +156,22 @@ BeforeAll {
             if (-not @($row.panels).Count -and ($i + 1 -ge $Board.Model.panels.Count -or $Board.Model.panels[$i + 1].type -eq 'row')) { "row '$($row.title)' is empty" }
         }
         foreach ($page in @(, @($Board.Model.panels)) + @($rows | Where-Object { @($_.panels).Count } | ForEach-Object { , @($_.panels) })) {
-            foreach ($line in $page | Group-Object { $_.gridPos.y }) { if (($line.Group | ForEach-Object { $_.gridPos.w } | Measure-Object -Sum).Sum -ne 24) { "the line at $($line.Name) is not 24 wide" } }
+            $width = [ordered]@{}; foreach ($p in $page) { $width["$($p.gridPos.y)"] += $p.gridPos.w }
+            foreach ($y in $width.Keys) { if ($width[$y] -ne 24) { "the line at $y is not 24 wide" } }
         }
+    }
+    function Get-UniqueText([string[]]$Text) {
+        <# Each text once, in the order they come. Not Select-Object -Unique, which compares each one with all before it. #>
+        $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        foreach ($t in $Text) { if ($seen.Add($t)) { $t } }
     }
     function New-RandomChoice([Random]$Random, [object[]]$Sensors, $Catalog) {
         <# Some sensors not collected, some hidden (single ones and whole devices), some panels hidden: from a few to nearly all. #>
-        $ids = @($Sensors | ForEach-Object { $_.Id } | Select-Object -Unique)
+        $ids = @(Get-UniqueText @(foreach ($s in $Sensors) { $s.Id }))
         $keys = @($Catalog.sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
         $share = @(0.02, 0.1, 0.3, 0.6, 0.9)[$Random.Next(5)]
         $panels = @(0, 0.05, 0.3)[$Random.Next(3)]
-        $devices = @($Sensors | ForEach-Object { $_.Reading.sensor } | Select-Object -Unique | Where-Object { $Random.NextDouble() -lt 0.1 })
+        $devices = @(Get-UniqueText @(foreach ($s in $Sensors) { $s.Reading.sensor }) | Where-Object { $Random.NextDouble() -lt 0.1 })
         @{  NotCollected  = [string[]]@($ids | Where-Object { $Random.NextDouble() -lt $share / 2 })
             HiddenSensors = [string[]](@($ids | Where-Object { $Random.NextDouble() -lt $share / 2 }) + @($Sensors | Where-Object { $devices -ccontains $_.Reading.sensor } | ForEach-Object { $_.Id }))
             HiddenPanels  = [string[]]@($keys | Where-Object { $Random.NextDouble() -lt $panels }) }

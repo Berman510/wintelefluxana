@@ -139,7 +139,9 @@ function Read-SensorSelection {
     <#
     Each part of an InfluxQL query that reads wtf_sensor, as an object that says which series its WHERE clause selects:
     Matches(tags), a dictionary of a reading's tags (component, sensor, reading and unit too; "$gpu" is what the GPU
-    dropdown is set to). Where is the clause, Rest the query without it. It throws for a clause it does not understand.
+    dropdown is set to), and Matching(list of them), the places in the list of all it selects; with a second argument, that
+    is what the GPU dropdown is set to for all of them.
+    Where is the clause, Rest the query without it. It throws for a clause it does not understand.
     #>
     param([Parameter(Mandatory)][string]$Query)
     if (-not ('Wtf.Tests.Selection' -as [type])) {
@@ -159,8 +161,16 @@ namespace Wtf.Tests
         Func<Dictionary<string, string>, bool> test;
         string s; int p;
         static readonly Dictionary<string, Regex> cache = new Dictionary<string, Regex>();
+        static readonly Dictionary<string, List<Selection>> known = new Dictionary<string, List<Selection>>();
 
+        // Read once per query text: the tests ask for the same queries again and again.
         public static List<Selection> Read(string query)
+        {
+            List<Selection> found;
+            lock (known) { if (!known.TryGetValue(query, out found)) known[query] = found = Parse(query); }
+            return found;
+        }
+        static List<Selection> Parse(string query)
         {
             var found = new List<Selection>();
             const string from = "FROM \"wtf_sensor\" WHERE ";
@@ -180,6 +190,19 @@ namespace Wtf.Tests
             return found;
         }
         public bool Matches(Dictionary<string, string> tags) { return test(tags); }
+        // The places of the matching ones in a list of tags.
+        public int[] Matching(Dictionary<string, string>[] all)
+        {
+            var hit = new List<int>();
+            for (int i = 0; i < all.Length; i++) if (test(all[i])) hit.Add(i);
+            return hit.ToArray();
+        }
+        // The same, with the GPU dropdown set to this one for all of them.
+        public int[] Matching(Dictionary<string, string>[] all, string gpu)
+        {
+            foreach (var tags in all) tags["$gpu"] = gpu;
+            return Matching(all);
+        }
 
         bool Take(string text)
         {
@@ -243,6 +266,12 @@ function Read-SensorQuery {
     tags. Test-SensorQueryMatch applies the filters to a reading, so a test can say which readings a query covers.
     #>
     param([Parameter(Mandatory)][string]$Query)
+    # Read once per query text: the tests ask for the same queries again and again.
+    if (-not $script:Queries.ContainsKey($Query)) { $script:Queries[$Query] = @(ConvertFrom-SensorQuery $Query) }
+    $script:Queries[$Query]
+}
+$script:Queries = New-Object 'Collections.Generic.Dictionary[string,object[]]' ([StringComparer]::Ordinal)
+function ConvertFrom-SensorQuery([string]$Query) {
     $value = '''(?:[^''\\]|\\.)*''|/(?:[^/\\]|\\.)*/'
     foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND| GROUP BY|$))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)(?! AND| GROUP BY|$)|$)")) {
         $filters = @(foreach ($f in [regex]::Matches($m.Groups['where'].Value, "(?:^| )""(?<key>\w+)"" (?<op>=~|!~|=|!=) (?<value>$value)")) {
@@ -259,12 +288,17 @@ function Get-SensorTag($Reading, [string]$Key) {
     $p = @($Reading.tags.PSObject.Properties | Where-Object { $_.Name -ceq $Key })
     if ($p.Count) { "$($p[0].Value)" } else { '' }
 }
+function Get-SensorTagTable($Reading) {
+    <# The tags InfluxDB has for a reading, component, sensor, reading and unit too: what Read-SensorSelection's objects match. #>
+    $tags = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($Reading.$k)" }
+    foreach ($p in $Reading.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+    , $tags
+}
 function Test-SensorQueryMatch($Part, $Reading, [string]$Gpu = '0') {
     # A dashboard with hidden sensors has conditions with OR (Get-HiddenFilter): the list of filters is not enough.
     if ($Part.Where.Contains(' OR ')) {
-        $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-        foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($Reading.$k)" }
-        foreach ($p in $Reading.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+        $tags = Get-SensorTagTable $Reading
         $tags['$gpu'] = $Gpu
         return @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($Part.Where)")[0].Matches($tags)
     }
@@ -320,4 +354,4 @@ function Get-FreeTcpPort {
 }
 
 Export-ModuleMember -Function New-FixtureTelemetry, Get-FreeTcpPort, New-SensorReading, New-SensorFixtureProfile, Get-HwinfoSensorReading, Get-HostileSensorReading,
-    Read-SensorSelection, Read-SensorQuery, Get-SensorTag, Test-SensorQueryMatch, New-SensorFixtureTelemetry
+    Read-SensorSelection, Read-SensorQuery, Get-SensorTag, Get-SensorTagTable, Test-SensorQueryMatch, New-SensorFixtureTelemetry

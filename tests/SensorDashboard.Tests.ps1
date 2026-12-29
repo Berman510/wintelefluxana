@@ -8,6 +8,10 @@ BeforeAll {
     $script:LhmProfile = Join-Path $Repo 'examples\sensor-profile-lhm.json'
     Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
     $script:Runs = 0
+    # Making a dashboard is the slow part, and one profile and set of options always gives the same one ('writes the same
+    # file every time'): it is made once and read again for each test that asks for it.
+    $script:Made = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $script:Pcs = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
 
     function New-Profile([object[]]$Readings, [bool]$NvidiaSmi = $false) {
         $script:Runs++
@@ -15,11 +19,16 @@ BeforeAll {
         New-SensorFixtureProfile -Path $path -Readings $Readings -NvidiaSmi $NvidiaSmi | Out-Null
         $path
     }
-    function Get-Dashboard([string[]]$ProfilePath, [hashtable]$Options = @{}, [switch]$CaseDisplay, [switch]$Text) {
-        $script:Runs++
-        $out = Join-Path $TestDrive "dashboard$($script:Runs).json"
-        & (Join-Path $script:Scripts $(if ($CaseDisplay) { 'New-CaseDisplayDashboard.ps1' } else { 'New-SensorDashboard.ps1' })) -ProfilePath $ProfilePath -OutFile $out @Options 6>$null | Out-Null
-        $json = [IO.File]::ReadAllText($out)
+    function Get-Dashboard([string[]]$ProfilePath, [hashtable]$Options = @{}, [switch]$CaseDisplay, [switch]$Text, [switch]$Again) {
+        <# A dashboard, as an object of the test's own. -Again: made again, also when there is one of these profiles and options. #>
+        $key = (@("$CaseDisplay") + $ProfilePath + @(foreach ($k in $Options.Keys | Sort-Object) { "$k=$($Options[$k] -join ',')" })) -join "`n"
+        if ($Again -or -not $script:Made.ContainsKey($key)) {
+            $script:Runs++
+            $out = Join-Path $TestDrive "dashboard$($script:Runs).json"
+            & (Join-Path $script:Scripts $(if ($CaseDisplay) { 'New-CaseDisplayDashboard.ps1' } else { 'New-SensorDashboard.ps1' })) -ProfilePath $ProfilePath -OutFile $out @Options 6>$null | Out-Null
+            $script:Made[$key] = [IO.File]::ReadAllText($out)
+        }
+        $json = $script:Made[$key]
         if ($Text) { $json } else { $json | ConvertFrom-Json }
     }
     function Get-Panel($Dashboard) {
@@ -36,6 +45,17 @@ BeforeAll {
         foreach ($k in $p.ProcessReadings) {
             New-SensorReading $k.component 'other[presentmon_synthetic_game_exe]' $k.reading $k.unit @{ process = 'synthetic-game.exe' }
         }
+    }
+    function Get-ProfilePc([string]$Path) {
+        <# The readings of a profile with what the check asks of each: the tags the database has for it, its identity, and the GPUs. #>
+        if (-not $script:Pcs.ContainsKey($Path)) {
+            $readings = @(Get-ProfileReading $Path)
+            $script:Pcs[$Path] = [pscustomobject]@{ Readings = $readings
+                Tags = [Collections.Generic.Dictionary[string,string][]]@(foreach ($r in $readings) { Get-SensorTagTable $r })
+                Identities = @(foreach ($r in $readings) { Get-Identity $r })
+                Gpus = @(@(foreach ($r in $readings) { Get-SensorTag $r 'gpuIndex' }) | Where-Object { $_ }) + '0' | Select-Object -Unique }
+        }
+        $script:Pcs[$Path]
     }
     function Get-Identity($r) { (@($r.component, $r.sensor, $r.reading, $r.unit) + @($r.tags.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" })) -join '|' }
 
@@ -77,7 +97,7 @@ BeforeAll {
         if ($all -match '\$__range') { 'a query uses $__range' }
         $hostFilter = '"host" =~ /^$host$/'      # also with -HostName: there $host is a constant
         $gpu = if (@($Dashboard.templating.list | Where-Object name -eq 'gpu').Count) { '\$\{gpu\}|' } else { '' }
-        $readings = @(foreach ($p in $ProfilePath) { , @(Get-ProfileReading $p) })
+        $pcs = @(foreach ($p in $ProfilePath) { Get-ProfilePc $p })
         $covered = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach ($p in @($panels | Where-Object { $_.PSObject.Properties['targets'] })) {
             foreach ($t in $p.targets) {
@@ -97,17 +117,26 @@ BeforeAll {
                     $games = @($s.Filters | Where-Object Key -ceq 'process').Count
                     if ($games -and @($s.Filters | Where-Object Key -ceq 'sensor').Count) { "${where}: games selected by their sensor" }
                     $any = $false; $value = $false
-                    foreach ($pc in $readings) {
-                        foreach ($index in @($pc | ForEach-Object { Get-SensorTag $_ 'gpuIndex' } | Where-Object { $_ }) + '0' | Select-Object -Unique) {
-                            $hit = @($pc | Where-Object { Test-SensorQueryMatch $s $_ $index })
-                            foreach ($r in $hit) { $null = $covered.Add((Get-Identity $r)); $any = $true; if ($r.hasValue) { $value = $true } }
+                    # The query is applied by compiled code (Read-SensorSelection): every query to every reading, for each GPU.
+                    $selection = @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($s.Where)")[0]
+                    foreach ($pc in $pcs) {
+                        foreach ($index in $pc.Gpus) {
+                            $series = [ordered]@{}      # the tags the query groups by -> the places of the readings in that series
+                            foreach ($n in $selection.Matching($pc.Tags, $index)) {
+                                $null = $covered.Add($pc.Identities[$n]); $any = $true; if ($pc.Readings[$n].hasValue) { $value = $true }
+                                $tags = $pc.Tags[$n]
+                                $name = @(foreach ($k in $s.GroupBy) { if ($tags.ContainsKey($k)) { $tags[$k] } else { '' } }) -join "`n"
+                                if ($series.Contains($name)) { $series[$name] += $n } else { $series[$name] = @($n) }
+                            }
                             # One series, one quantity: a series over time is one reading; one value may be the highest or lowest of several.
-                            foreach ($g in ($hit | Group-Object { $r = $_; @($s.GroupBy | ForEach-Object { Get-SensorTag $r $_ }) -join "`n" } | Where-Object Count -gt 1)) {
+                            foreach ($places in $series.Values) {
+                                if ($places.Count -le 1) { continue }
+                                $same = @(foreach ($n in $places) { $pc.Identities[$n] })
                                 $extreme = $s.Select -cmatch '^(max|min)\("value"\)(?! -)' -and $q -notmatch 'GROUP BY time'
                                 $spread = $s.Select -cmatch '^max\("value"\) - min\("value"\)'
                                 # An alarm HWiNFO lists twice under one name: on when either is.
-                                $alarm = $p.type -ceq 'state-timeline' -and $s.Select -cmatch '^max\("value"\)' -and @($g.Group | ForEach-Object { (Get-Identity $_) -replace '\|hwinfoReading=[^|]*', '' } | Select-Object -Unique).Count -eq 1
-                                if (-not $extreme -and -not $spread -and -not $alarm) { "${where}: one series mixes $(@($g.Group | Select-Object -First 3 | ForEach-Object { Get-Identity $_ }) -join ' and '): $q" }
+                                $alarm = $p.type -ceq 'state-timeline' -and $s.Select -cmatch '^max\("value"\)' -and @($same -replace '\|hwinfoReading=[^|]*', '' | Select-Object -Unique).Count -eq 1
+                                if (-not $extreme -and -not $spread -and -not $alarm) { "${where}: one series mixes $(@($same | Select-Object -First 3) -join ' and '): $q" }
                             }
                         }
                     }
@@ -127,10 +156,10 @@ BeforeAll {
         # Every reading is reachable: in a query, or named in the list of sensors without a value.
         $list = @($panels | Where-Object id -eq 3900 | ForEach-Object { $_.options.content }) -join ''
         $silent = 0
-        foreach ($pc in $readings) {
-            foreach ($r in $pc) {
-                if ($covered.Contains((Get-Identity $r))) { continue }
-                if ($r.hasValue) { "no panel shows $(Get-Identity $r)" } else { $silent++ }
+        foreach ($pc in $pcs) {
+            for ($n = 0; $n -lt $pc.Readings.Count; $n++) {
+                if ($covered.Contains($pc.Identities[$n])) { continue }
+                if ($pc.Readings[$n].hasValue) { "no panel shows $($pc.Identities[$n])" } else { $silent++ }
             }
         }
         if ($silent -and -not $list) { "$silent readings without a value are not listed" }
@@ -148,6 +177,7 @@ BeforeAll {
             New-SensorReading gpu "gpu[$Index]" $r[0] $r[1] @{ gpuIndex = $Index; gpuKind = $Kind } $Name $r[0]
         }
     }
+    $script:HwinfoProfile = New-Profile @(Get-HwinfoSensorReading) $true      # HWiNFO, a WireView, games and an NVIDIA card
 }
 
 Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
@@ -184,7 +214,7 @@ Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
         @($row.panels).Count | Should -BeGreaterThan 10
     }
     It 'writes the same file every time' {
-        (Get-Dashboard $LhmProfile -Text) -ceq (Get-Dashboard $LhmProfile -Text) | Should -BeTrue
+        (Get-Dashboard $LhmProfile -Text) -ceq (Get-Dashboard $LhmProfile -Text -Again) | Should -BeTrue
     }
     It 'offers the datasource, the PC and the GPU, whose value is its index' {
         @($Lhm.templating.list | ForEach-Object name) | Should -Be @('ds', 'host', 'gpu')
@@ -304,7 +334,7 @@ Describe 'New-SensorDashboard: other hardware' {
         @(@($d.panels)[-1].panels | ForEach-Object title) | Should -Contain 'Other device: temperatures'
     }
     It 'is right for a PC with HWiNFO as its source: games, WireView and limits' {
-        $path = New-Profile @(Get-HwinfoSensorReading) $true
+        $path = $HwinfoProfile
         $d = Get-Dashboard $path
         @(Get-DashboardProblem $d $path) -join "`n" | Should -BeNullOrEmpty
         $ids = Get-PanelId $d
@@ -345,14 +375,13 @@ Describe 'New-SensorDashboard: other hardware' {
         & $names 'CPU: voltages' | Should -Be @('CPU core VID core 0', 'CPU core VID core 1') -Because 'every core has its own name for it at the source'
     }
     It 'draws a state until the next reading, not only at the moment of each, and leaves real gaps empty' {
-        $d = Get-Dashboard (New-Profile @(Get-HwinfoSensorReading) $true)
+        $d = Get-Dashboard $HwinfoProfile
         $states = @(Get-Panel $d | Where-Object type -eq 'state-timeline'); $states.Count | Should -BeGreaterThan 2
         $line = @(Get-Panel $d | Where-Object type -eq 'timeseries')[0].fieldConfig.defaults.custom.spanNulls
         foreach ($p in $states) { $p.fieldConfig.defaults.custom.spanNulls | Should -Be $line }
     }
     It 'shows games by the process tag, without background programs, never by the per-process sensor' {
-        $path = New-Profile @(Get-HwinfoSensorReading) $true
-        $queries = @(Get-PanelQuery (Get-Dashboard $path) | Where-Object { $_ -match '"process"' })
+        $queries = @(Get-PanelQuery (Get-Dashboard $HwinfoProfile) | Where-Object { $_ -match '"process"' })
         $queries.Count | Should -BeGreaterThan 8
         foreach ($q in $queries) {
             $q | Should -Not -Match 'presentmon'

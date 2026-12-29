@@ -310,8 +310,9 @@ function Get-ReadingProblem($p) {
         $r = $readings[$i]
         $at = "readings[$i]"
         if ($r -isnot [Management.Automation.PSCustomObject]) { "$at is not a reading"; continue }
-        if (Test-Text $r.metricKey) { $at += " ($($r.metricKey))" }
-        foreach ($k in 'metricKey', 'sensor', 'reading', 'sourceSensorName') {
+        $named = Test-Text $r.metricKey
+        if ($named) { $at += " ($($r.metricKey))" } else { "$at`: metricKey is missing, empty or has control characters" }
+        foreach ($k in 'sensor', 'reading', 'sourceSensorName') {
             if (-not (Test-Text $r.$k)) { "$at`: $k is missing, empty or has control characters" }
         }
         # HWiNFO can list a reading with an empty name.
@@ -327,13 +328,13 @@ function Get-ReadingProblem($p) {
             if ("$(Get-TagValue $r 'gpuIndex')" -notmatch '^\d{1,4}\z') { "$at`: a GPU reading needs a numeric tag gpuIndex" }
             if (@('discrete', 'integrated') -cnotcontains (Get-TagValue $r 'gpuKind')) { "$at`: a GPU reading needs a tag gpuKind, discrete or integrated" }
         }
-        if (Test-Text $r.metricKey) {
+        if ($named) {
             if ($keys.ContainsKey($r.metricKey)) { "$at`: metricKey is listed twice (also readings[$($keys[$r.metricKey])])"; continue }
             $keys[$r.metricKey] = $i
         }
-        $names = [string[]]@($r.tags.PSObject.Properties | ForEach-Object Name)
+        $names = [string[]]@(foreach ($t in $r.tags.PSObject.Properties) { $t.Name })
         [Array]::Sort($names, [StringComparer]::Ordinal)
-        $id = (@((Get-KindKey $r)) + @($names | ForEach-Object { "$_=$($r.tags.$_)" })) -join "`n"
+        $id = (@((Get-KindKey $r)) + @(foreach ($t in $names) { "$t=$($r.tags.$t)" })) -join "`n"
         if ($series.ContainsKey($id)) { "$at`: the same series as readings[$($series[$id])] under another metricKey" } else { $series[$id] = $i }
     }
 }
