@@ -508,6 +508,29 @@ Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
         $bad = New-TestCollectorPackage -Dir (Join-Path $TestDrive 'bad'); [IO.File]::WriteAllText("$bad\Wtf.Collector.exe", 'exe xx')
         { & $buildRelease -Version 1.13.0 -OutDir (Join-Path $TestDrive 'v') -CollectorDir $bad 3>$null 6>$null } | Should -Throw '*Not adding the collector*does not match its SHA-256*'
     }
+    It 'New-TestPackage.ps1 makes an unpacked setup folder of them that says what it is, and replaces only its own' {
+        $version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\VERSION')).Trim()
+        $mine = @{}
+        foreach ($k in 'app', 'collector') {
+            $mine[$k] = New-TestCollectorPackage -Dir (Join-Path $TestDrive "t-$k") -Kind $k
+            $mf = Join-Path $mine[$k] "$k-manifest.json"; $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json; $m.version = $version
+            [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+        }
+        $o = Join-Path $TestDrive 'tp'; $new = Join-Path $PSScriptRoot '..\tools\New-TestPackage.ps1'; $t = Join-Path $o "test-$version"
+        $run = { & $new -OutDir $o -AppPackage $mine.app -CollectorPackage $mine.collector 3>$null 6>$null | Out-Null }
+        [void][IO.Directory]::CreateDirectory($t); [IO.File]::WriteAllText("$t\mine.txt", 'keep')
+        $run | Should -Throw '*is not a test folder of this script*'
+        "$t\mine.txt" | Should -Exist
+        Remove-Item -LiteralPath $t -Recurse
+        & $run
+        [IO.File]::ReadAllText("$t\DEVELOPMENT-BUILD.txt") | Should -Match "^DEVELOPMENT BUILD - for testing only(.|\n)*Version:  $([regex]::Escape($version)) (.|\n)*not signed"
+        foreach ($f in 'install.ps1', 'scripts\Invoke-Setup.ps1', 'VERSION', 'docs\installation.md') { "$t\$f" | Should -Exist }
+        foreach ($k in 'app', 'collector') { (Confirm-CollectorPackage -Path "$t\$k" -Kind $k -AllowUntrusted).Trust | Should -Be 'untrusted' }
+        [IO.File]::WriteAllText("$t\left.txt", 'x')
+        & $run
+        "$t\left.txt" | Should -Not -Exist
+        @(Get-ChildItem -LiteralPath $o | ForEach-Object Name) | Should -Be @("test-$version") -Because 'nothing it worked with stays'
+    }
 }
 
 Describe 'Release SBOM (CycloneDX 1.5)' {
@@ -655,6 +678,32 @@ exit 7
             $a = Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json
             $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
             $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'without options it opens the setup window of a release that has the app, and waits for it; with options, or without the app, the console installer runs (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $null = New-FakeRelease $fake
+        # The app's stand-in writes down how it was started, next to itself.
+        $app = Join-Path $fake 'pkg\wintelefluxana\app'; [void][IO.Directory]::CreateDirectory($app)
+        [IO.File]::WriteAllText("$fake\app.cs", 'using System; using System.IO; static class P { static int Main(string[] a) { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "started.txt"), string.Join(" ", a) + "|" + Environment.CurrentDirectory); return 3; } }')
+        $null = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe "/out:$app\wintelefluxana.exe" "$fake\app.cs"
+        Remove-Item "$fake\wintelefluxana-9.9.9.zip*"
+        Compress-Archive -Path (Join-Path $fake 'pkg\wintelefluxana') -DestinationPath "$fake\wintelefluxana-9.9.9.zip"
+        [IO.File]::WriteAllText("$fake\wintelefluxana-9.9.9.zip.sha256", (Get-FileHash "$fake\wintelefluxana-9.9.9.zip" -Algorithm SHA256).Hash.ToLower())
+        $u = ([uri]$fake).AbsoluteUri
+        $getSrc | Should -Match ([regex]::Escape('[Environment]::UserInteractive -and'))
+        $prot = New-AdminOnlyDirectory
+        try {
+            $run = { param([bool]$Someone, [object[]]$More = @()) & ([scriptblock]::Create($getSrc.Replace('[Environment]::UserInteractive', "`$$Someone"))) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" @More 3>$null 6>$null }
+            & $run $true
+            $LASTEXITCODE | Should -Be 3
+            [IO.File]::ReadAllText("$prot\setup\app\started.txt") | Should -Be "setup|$([Environment]::GetFolderPath('System'))"
+            Test-Path "$prot\setup\args.json" | Should -BeFalse
+            foreach ($case in @{ Someone = $true; More = @('-Local') }, @{ Someone = $false; More = @() }) {
+                & $run $case.Someone $case.More
+                $LASTEXITCODE | Should -Be 7
+                Test-Path "$prot\setup\app\started.txt" | Should -BeFalse
+                (Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json).Local | Should -Be ([bool]$case.More.Count)
+            }
         } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
     }
     It 'names a mistyped option with the closest one, runs nothing, and never takes it as -Version (needs admin)' -Skip:(-not $isAdminDiscovery) {

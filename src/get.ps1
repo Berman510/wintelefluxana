@@ -19,7 +19,8 @@ no folder on the way may be a link or junction, and the extracted files are chec
 An earlier copy there is replaced only if it is one of ours with no links in it; it is moved aside
 first and put back if the new one cannot be moved in. Then install.ps1 (or uninstall.ps1 with
 -Uninstall) runs in a new Windows PowerShell process (from the Windows folder, not from PATH) with
-the options given here, in this window. The setup folder stays, so .\install.ps1 -Upgrade, the
+the options given here, in this window. Without options, a release that has the app (2.0) opens its
+setup window instead. The setup folder stays, so .\install.ps1 -Upgrade, the
 scripts and the uninstaller remain available.
 
 This file does not verify the release's build attestation: see docs/security.md to check a
@@ -293,10 +294,24 @@ works. Everything else stops before anything is downloaded.
         # An error before the script runs (an option it cannot take) ends with exit code 1, not 0.
         $cmd = "trap { Write-Host (`$_ | Out-String) -ForegroundColor Red; exit 1 }; `$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath '$($Destination.Replace("'", "''"))'; & '$($entry.Replace("'", "''"))' $($parts -join ' '); exit `$LASTEXITCODE"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-        # Windows PowerShell from the Windows folder (not whatever powershell.exe PATH finds first).
-        $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-        & $winPs -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
-        $code = $LASTEXITCODE
+        # Nothing chosen, and somebody at the screen: the setup window of a release that has the app asks the questions.
+        # Its files came in the checked ZIP and were checked above like the installer's.
+        $app = Join-Path $Destination 'app\wintelefluxana.exe'; $window = $null
+        if (-not $Uninstall -and -not $InstallerArguments.Count -and [Environment]::UserInteractive -and [IO.File]::Exists($app)) {
+            try { $window = Start-Process -FilePath $app -ArgumentList 'setup' -WorkingDirectory ([Environment]::GetFolderPath('System')) -PassThru }
+            catch { Write-Warning "The setup window did not open ($($_.Exception.Message)): setup asks its questions here instead." }
+        }
+        if ($window) {
+            Write-Host 'Setup goes on in its own window.' -ForegroundColor Green
+            # Not Start-Process -Wait: that also waits for HWiNFO, or anything else setup starts and leaves running.
+            $null = $window.Handle; $window.WaitForExit()
+            $code = $window.ExitCode; $global:LASTEXITCODE = $code; $entry = $app
+        } else {
+            # Windows PowerShell from the Windows folder (not whatever powershell.exe PATH finds first).
+            $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+            & $winPs -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded
+            $code = $LASTEXITCODE
+        }
         if ($Uninstall -and $code -eq 3) {
             Write-Host "Cancelled: nothing was removed. The uninstaller is in $Destination." -ForegroundColor DarkGray
         } elseif ($Uninstall -and $code -eq 0 -and (Test-Path -LiteralPath $manifestFile)) {
