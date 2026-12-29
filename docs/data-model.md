@@ -278,7 +278,7 @@ so a time range across the upgrade has no gap.
   SELECT min("v") FROM
     (SELECT "value" AS "v" FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "component" = 'board' AND "sensor" = 'board' AND "reading" = 'board_voltage' AND "unit" = 'volt'
-       AND "rail" = '12v' AND "hwinfoReading" = ''),
+       AND "rail" = '12v' AND ("hwinfoReading" = '' OR "source" = 'lhm')),
     (SELECT "volt" AS "v" FROM "hwinfo" WHERE $timeFilter AND "host" =~ /^$host$/
        AND "sensorName" = '<board> (Nuvoton NCT6701D)' AND "readingName" = '+12V')
   WHERE $timeFilter GROUP BY time($__interval) fill(null)
@@ -287,7 +287,10 @@ so a time range across the upgrade has no gap.
   A 2.0 value is converted back into the 1.x unit (`("value" - offset) / factor`), so panels,
   thresholds and legends stay as they were. Every identity tag is constrained (component, sensor,
   reading, unit, the row's instance tags), so no other series is blended in; `"hwinfoReading" = ''`
-  leaves out a second reading HWiNFO lists under the same name. When two 1.x readings map to one 2.0
+  leaves out a second reading HWiNFO lists under the same name. In InfluxDB 3 a condition on a tag that no PC in the
+  database ever sent matches nothing, so the query also takes every LibreHardwareMonitor reading: that source never
+  sends this tag. One case is left: on InfluxDB 3, an HWiNFO PC's 2.0 half stays empty while no PC in the database has
+  such a second reading. When two 1.x readings map to one 2.0
   series (a reading HWiNFO renamed), that series is read once per query, not counted twice. A map is
   checked before use (known fields, components and units, finite numbers, tag keys of letters,
   digits and `_`, no 1.x reading twice); a map that fails is refused with the reasons.
@@ -321,7 +324,8 @@ so a time range across the upgrade has no gap.
     shows while remaining life shows the latest value.
   - **Freshness and gaps** read the collector's `wtf_collector_health`.
 
-Benchmark results, incident reports and the diagnostics export read both measurements as well. The
+Benchmark results, incident reports and the diagnostics export read both measurements as well. Benchmarks and incident
+reports group by `hwinfoReading` and leave out the second readings themselves, so they work on every InfluxDB. The
 All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read `wtf_sensor` and
 `wtf_collector_health` next to `hwinfo`, for every PC on the server. The case display of an upgraded
 PC is the 2.0 one, made from its 2.0 profile. A transition dashboard reads the PC's 1.x names, so it

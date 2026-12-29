@@ -42,6 +42,7 @@ param(
     [ValidateRange(0, 600)][int]$DelaySeconds = 0,   # time to switch to the game before the session starts
     [ValidateRange(-1, 15)][int]$Gpu = -1,             # GPU index for the telemetry summary (default: the busiest, flagged if ambiguous)
     [ValidateRange(0.1, 600)][double]$HwinfoIntervalSec, # 1.x: HWiNFO polling interval (default: from the install, else 1 s)
+    [ValidateRange(0.1, 3600)][double]$SensorIntervalSec, # 2.0: how often the PC's sensors are collected (default: -Interval of the install, else 10 s)
     [switch]$NoInflux,                      # local session only
     [string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
     [string]$Username, [securestring]$Password, [securestring]$Token
@@ -105,9 +106,11 @@ if (-not $HwinfoIntervalSec) {
 }
 
 # 2.0: the collector writes one sample per Telegraf interval, so that is the interval of its data.
-$sensorIntervalSec = 10
-try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.PSObject.Properties['sensorSource'] -and $mf.settings.sensorSource -and $mf.settings.interval) { $sensorIntervalSec = ConvertTo-IntervalSeconds $mf.settings.interval } }
-catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
+if (-not $SensorIntervalSec) {
+    $SensorIntervalSec = 10
+    try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.PSObject.Properties['sensorSource'] -and $mf.settings.sensorSource -and $mf.settings.interval) { $SensorIntervalSec = ConvertTo-IntervalSeconds $mf.settings.interval } }
+    catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
+}
 
 $start = Get-Date
 $id = New-BenchmarkSessionId -Name $Name -Start $start
@@ -116,7 +119,7 @@ $session = [ordered]@{
     game = $(if ($Game) { $Game -replace '\.exe$', '' } else { $null }); status = 'running'
     start = $start.ToUniversalTime().ToString('o'); end = $null
     capture = $null; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false
-    gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource; sensorIntervalSec = $sensorIntervalSec
+    gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource; sensorIntervalSec = $SensorIntervalSec
 }
 $null = Save-BenchmarkSession -Session $session
 if ($PresentMonPath) {

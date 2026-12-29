@@ -365,11 +365,20 @@ function Get-WtfReadingFilter {
     <#
     The WHERE clause of one 2.0 quantity (wtf_sensor, docs/data-model.md): the window and PC ($Where), one component,
     the reading names (a regex, matched whole), the one unit they are in, and any more conditions. A second reading
-    HWiNFO lists under the same name is a series of its own (tag hwinfoReading) and is not counted again.
+    HWiNFO lists under the same name is a series of its own (tag hwinfoReading): group by that tag as well and drop
+    those series with Select-WtfFirstReading. A condition on the tag would not do: in InfluxDB 3 a table has a column
+    per tag it ever held, and a condition on one it lacks (LibreHardwareMonitor never writes this tag) matches nothing.
     #>
     param([Parameter(Mandatory)][string]$Where, [Parameter(Mandatory)][string]$Component, [Parameter(Mandatory)][string]$Reading,
           [Parameter(Mandatory)][string]$Unit, [string]$More)
-    "$Where AND ""component"" = '$Component' AND ""reading"" =~ /^($Reading)$/ AND ""unit"" = '$Unit' AND ""hwinfoReading"" = ''$(if ($More) { " AND $More" })"
+    "$Where AND ""component"" = '$Component' AND ""reading"" =~ /^($Reading)$/ AND ""unit"" = '$Unit'$(if ($More) { " AND $More" })"
+}
+
+function Select-WtfFirstReading($Result) {
+    <# A 2.0 query result grouped by "hwinfoReading" without the second readings of a name (Get-WtfReadingFilter), so each reading counts once. #>
+    if ($null -eq $Result -or -not $Result.PSObject.Properties['series']) { return $Result }
+    [pscustomobject]@{ series = @($Result.series | Where-Object {
+                $_ -and -not ($_.PSObject.Properties['tags'] -and $_.tags -and $_.tags.PSObject.Properties['hwinfoReading'] -and $_.tags.hwinfoReading) }) }
 }
 
 function Get-WtfMergedValue {
@@ -381,13 +390,13 @@ function Get-WtfMergedValue {
     param([Parameter(Mandatory)][ValidateSet('max', 'min', 'mean')][string]$Aggregate, [Parameter(Mandatory)][string]$LegacyField,
           [Parameter(Mandatory)][string]$LegacyWhere, [Parameter(Mandatory)][string]$SensorWhere, [Parameter(Mandatory)][scriptblock]$Run)
     $a = Get-FirstQueryValue (& $Run "SELECT $Aggregate(""$LegacyField"") FROM ""hwinfo"" WHERE $LegacyWhere")
-    $b = Get-FirstQueryValue (& $Run "SELECT $Aggregate(""value"") FROM ""wtf_sensor"" WHERE $SensorWhere")
+    $b = Get-FirstQueryValue (Select-WtfFirstReading (& $Run "SELECT $Aggregate(""value"") FROM ""wtf_sensor"" WHERE $SensorWhere GROUP BY ""hwinfoReading"""))
     if ($null -eq $a) { return $b }
     if ($null -eq $b) { return $a }
     if ($Aggregate -eq 'max') { return [math]::Max([double]$a, [double]$b) }
     if ($Aggregate -eq 'min') { return [math]::Min([double]$a, [double]$b) }
     $na = Get-FirstQueryValue (& $Run "SELECT count(""$LegacyField"") FROM ""hwinfo"" WHERE $LegacyWhere")
-    $nb = Get-FirstQueryValue (& $Run "SELECT count(""value"") FROM ""wtf_sensor"" WHERE $SensorWhere")
+    $nb = Get-FirstQueryValue (Select-WtfFirstReading (& $Run "SELECT count(""value"") FROM ""wtf_sensor"" WHERE $SensorWhere GROUP BY ""hwinfoReading"""))
     if (-not $na -or -not $nb) { return $null }      # counting failed: no mean rather than a wrong one
     ([double]$a * [double]$na + [double]$b * [double]$nb) / ([double]$na + [double]$nb)
 }
@@ -410,7 +419,7 @@ function Get-WtfSampledApp {
     $r = & $Run "SELECT mean(""other""), count(""other"") FROM ""hwinfo"" WHERE $Where AND ""sensorName"" =~ /^PresentMon \[.+\.exe\]$/ AND ""readingName"" = 'Framerate Presented (avg)' GROUP BY ""sensorName"""
     foreach ($row in @(ConvertFrom-InfluxSeries $r)) { if ("$($row.sensorName)" -match '^PresentMon \[(.+)\.exe\]$') { & $add $Matches[1] $row.count $row.mean $null } }
     $f = Get-WtfReadingFilter -Where $Where -Component other -Reading 'framerate_presented_avg' -Unit fps -More '"process" =~ /\.exe$/'
-    $r = & $Run "SELECT mean(""value""), count(""value"") FROM ""wtf_sensor"" WHERE $f GROUP BY ""process"""
+    $r = Select-WtfFirstReading (& $Run "SELECT mean(""value""), count(""value"") FROM ""wtf_sensor"" WHERE $f GROUP BY ""process"", ""hwinfoReading""")
     foreach ($row in @(ConvertFrom-InfluxSeries $r)) { if ("$($row.process)" -match '^(.+)\.exe$') { & $add $Matches[1] $row.count $row.mean "$($row.process)" } }
     @($apps.Values)
 }
@@ -445,7 +454,7 @@ function Get-BenchmarkTelemetry {
         if ("$($row.sensorName)" -match '\[#(\d+)\]' -and $null -ne $row.mean) { $i = [int]$Matches[1]; if (-not $loads.ContainsKey($i) -or [double]$row.mean -gt $loads[$i]) { $loads[$i] = [double]$row.mean } }
     }
     $f = Get-WtfReadingFilter -Where $w -Component gpu -Reading 'gpu_core_usage|gpu_d3d_usage' -Unit percent
-    $r = & $query 'gpu_selection' "SELECT mean(""value"") FROM ""wtf_sensor"" WHERE $f GROUP BY ""gpuIndex"""
+    $r = Select-WtfFirstReading (& $query 'gpu_selection' "SELECT mean(""value"") FROM ""wtf_sensor"" WHERE $f GROUP BY ""gpuIndex"", ""hwinfoReading""")
     foreach ($row in @(ConvertFrom-InfluxSeries $r)) {
         if ("$($row.gpuIndex)" -match '^\d+$' -and $null -ne $row.mean) { $i = [int]$row.gpuIndex; if (-not $loads.ContainsKey($i) -or [double]$row.mean -gt $loads[$i]) { $loads[$i] = [double]$row.mean } }
     }
@@ -499,13 +508,16 @@ function Get-BenchmarkTelemetry {
             @{ Name = 'memory_load'; Q = "SELECT ""other"" FROM ""hwinfo"" WHERE $w AND ""sensorName"" =~ /^System: / AND ""readingName"" = 'Physical Memory Load'"
                S = (& $sf system system_memory_load percent '') })) {
         $old = @(ConvertTo-SampleTime (& $query "coverage_$($ref.Name)" $ref.Q))
-        $r = & $query "coverage_$($ref.Name)" "SELECT ""value"" FROM ""wtf_sensor"" WHERE $($ref.S) GROUP BY ""source"""
+        $r = Select-WtfFirstReading (& $query "coverage_$($ref.Name)" "SELECT ""value"" FROM ""wtf_sensor"" WHERE $($ref.S) GROUP BY ""source"", ""hwinfoReading""")
         $new = @(ConvertTo-SampleTime $r)
         $times = @($old) + @($new)
         if ($times.Count) {
+            # Telegraf can ask more often than HWiNFO polls: a gather that finds the table it already wrote writes no
+            # sample (state "repeated"), and is no gap.
+            $same = @(if ($new.Count) { ConvertTo-SampleTime (& $query "coverage_$($ref.Name)" "SELECT ""readings"" FROM ""wtf_collector_health"" WHERE $w AND ""state"" = 'repeated'") })
             # Both: the window spans the upgrade. The longer interval then, so neither half counts as missing.
             $iv = [double](@(@(if ($old.Count) { $IntervalSec }) + @(if ($new.Count) { $SensorIntervalSec })) | Measure-Object -Maximum).Maximum
-            $cov = Get-TelemetryCoverage -SampleTimes $times -Start $Start -End $End -IntervalSec $iv
+            $cov = Get-TelemetryCoverage -SampleTimes (@($times) + @($same)) -Start $Start -End $End -IntervalSec $iv
             if ($cov) { foreach ($k in $cov.Keys) { $out[$k] = $cov[$k] }; $out['samples'] = $times.Count; $out['coverage_source'] = $ref.Name; $out['interval_s'] = $iv }
             $legacyData = [bool]$old.Count
             $sources = @(ConvertFrom-InfluxSeries $r | ForEach-Object { "$($_.source)" } | Select-Object -Unique)
@@ -513,7 +525,7 @@ function Get-BenchmarkTelemetry {
         }
     }
     if (-not $apps.Count -and -not $legacyData -and $sources.Count -eq 1 -and $sources[0] -eq 'lhm') {
-        $out['sampled_fps_note'] = 'No sampled FPS: LibreHardwareMonitor reports no game FPS. Exact FPS needs frame capture.'
+        $out['sampled_fps_note'] = 'No sampled FPS: LibreHardwareMonitor reports no game FPS.'
     }
     if ($failed.Count) { $out['telemetry_failed'] = ($failed -join ',') }
     $out
@@ -570,5 +582,5 @@ function Compare-BenchmarkResult {
 }
 
 Export-ModuleMember -Function Get-BenchmarkStoreRoot, ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
-    Get-BenchmarkSession, Get-BenchmarkTelemetry, Get-WtfReadingFilter, Get-WtfMergedValue, Get-WtfSampledApp, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
+    Get-BenchmarkSession, Get-BenchmarkTelemetry, Get-WtfReadingFilter, Select-WtfFirstReading, Get-WtfMergedValue, Get-WtfSampledApp, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess

@@ -98,9 +98,10 @@ function Add-Coverage([string]$name, [double]$iv, [datetime[]]$times) {
 }
 $b = Get-Bucket 'coverage Windows (Telegraf)' $IntervalSeconds "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE $win GROUP BY time(__IV__) fill(none)"
 if ($b) { Add-Coverage 'Windows (Telegraf)' $IntervalSeconds $b.Times } else { $coverageDetail.Add('Windows (Telegraf): unknown (query failed)') }
-# The sensors: 1.x data (hwinfo, at HWiNFO's interval) and 2.0 data (the collector's own report, at Telegraf's).
+# The sensors: 1.x data (hwinfo, at HWiNFO's interval) and 2.0 data (the collector's own report, at Telegraf's). A gather
+# that wrote nothing because HWiNFO had not polled again (state "repeated") is no gap.
 $legacy = Get-Bucket 'coverage HWiNFO' $HwinfoIntervalSeconds "SELECT count(""temp"") FROM ""hwinfo"" WHERE $win AND ""sensorName"" =~ /^CPU \[#0\]: / AND ""readingName"" =~ /^CPU \(Tctl\/Tdie\)$|^CPU Package$/ GROUP BY time(__IV__) fill(none)"
-$sensors = Get-Bucket 'coverage sensors (2.0)' $IntervalSeconds "SELECT count(""written"") FROM ""wtf_collector_health"" WHERE $win AND ""written"" > 0 GROUP BY time(__IV__), ""source"" fill(none)"
+$sensors = Get-Bucket 'coverage sensors (2.0)' $IntervalSeconds "SELECT count(""written"") FROM ""wtf_collector_health"" WHERE $win AND (""written"" > 0 OR ""state"" = 'repeated') GROUP BY time(__IV__), ""source"" fill(none)"
 $sensorSources = @(if ($sensors) { $sensors.Sources })
 if (-not $legacy -or -not $sensors) { $coverageDetail.Add('Sensors: unknown (query failed)') }
 elseif ($legacy.Times.Count -and $sensors.Times.Count) {
@@ -149,7 +150,7 @@ function Read-GpuValue([string]$key, [string]$q, [string]$q2, [switch]$Lowest) {
     foreach ($s in @(if ($r) { $r.series })) {
         if ($s -and $null -ne $s.values[0][1]) { $found.Add(@{ V = $s.values[0][1]; S = ("$($s.tags.sensorName)" -replace ':\s*$', '') }) }
     }
-    $r = Q $key "$q2 GROUP BY ""gpuIndex"", ""gpuKind"""
+    $r = Select-WtfFirstReading (Q $key "$q2 GROUP BY ""gpuIndex"", ""gpuKind"", ""hwinfoReading""")
     foreach ($s in @(if ($r) { $r.series })) {
         if (-not $s -or $null -eq $s.values[0][1]) { continue }
         $kind = "$($s.tags.gpuKind)"
@@ -183,7 +184,7 @@ $more = [ordered]@{
     cpu_throttle_pct   = @('mean', 'other', "$cpu AND ""readingName"" =~ /^Thermal Throttling \(HTC\)$|^Core Thermal Throttling$|^Package\/Ring Thermal Throttling$/",    # Intel: package/ring flag (per-core flags are in the dashboard)
                            (S2 cpu 'thermal_throttling_htc|core_thermal_throttling|package_ring_thermal_throttling' count $cpu2), 100)
     wireview_pin_max_a = @('max', 'current', """sensorName"" =~ /(?i)wireview/ AND ""readingName"" =~ /(?i)pin/",
-                           "$win AND ""component"" =~ /^(other|addon)$/ AND ""sensor"" =~ /(?i)wireview/ AND ""reading"" =~ /^pin_\d+_current$/ AND ""unit"" = 'ampere' AND ""hwinfoReading"" = ''", 1)
+                           "$win AND ""component"" =~ /^(other|addon)$/ AND ""sensor"" =~ /(?i)wireview/ AND ""reading"" =~ /^pin_\d+_current$/ AND ""unit"" = 'ampere'", 1)
 }
 foreach ($k in $more.Keys) {
     $d = $more[$k]

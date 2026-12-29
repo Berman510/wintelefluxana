@@ -766,7 +766,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         foreach ($x in $tq | Where-Object { $_.T.query -notmatch '"process"' }) {
             $q = $x.T.query
             ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be ([regex]::Matches($q, 'FROM "hwinfo"')).Count -Because $q
-            $q | Should -Match '"hwinfoReading" = '''''
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
             $join = @($x.P.transformations | Where-Object { $_.id -eq 'joinByField' -and $_.filter.options -eq $x.T.refId })
             $calc = @($x.P.transformations | Where-Object { $_.id -eq 'calculateField' -and $_.filter.options -eq "/^joinByField-$($x.T.refId)-/" })
             $join.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
@@ -848,7 +848,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
             $subs.Count | Should -BeGreaterThan 0 -Because $q
             if ($q -match '"process"') {
                 # PresentMon: a stored series' sensor carries the process name (docs/data-model.md).
-                foreach ($sub in $subs) { $sub | Should -Match '"component" = ''other'' AND "reading" = ''[a-z0-9_]+'' AND "unit" = ''(fps|ms)'' AND "hwinfoReading" = ''''' -Because $sub }
+                foreach ($sub in $subs) { $sub | Should -Match '"component" = ''other'' AND "reading" = ''[a-z0-9_]+'' AND "unit" = ''(fps|ms)'' AND \("hwinfoReading" = '''' OR "source" = ''lhm''' -Because $sub }
                 $q | Should -Match ([regex]::Escape('"process" =~ /\.exe$/ AND "process" !~ /^(dwm|'))
                 continue
             }
@@ -931,7 +931,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
             $q | Should -Match 'gpu_pcie_lane_errors'
             $q | Should -Match ([regex]::Escape('"gpuIndex" = ''${gpu}'' GROUP BY time($__interval), "reading", "lane")'))
             $q | Should -Match ([regex]::Escape('non_negative_difference(max("other")) AS "d" FROM "hwinfo"'))
-            $q | Should -Match '"hwinfoReading" = '''''
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
         }
         It 'reads the pin spread within 10 s of each measurement' {
             $q = @(Get-Queries (Get-Panel $script:HPanels 362))[0]

@@ -315,8 +315,32 @@ Describe 'Benchmark telemetry on 2.0 data (wtf_sensor)' {
         $t['coverage_pct'] | Should -Be 100; $t['interval_s'] | Should -Be 10; $t['samples'] | Should -Be 10
         $t.Contains('sampled_fps_note') | Should -BeFalse
         # Each 2.0 query names its component and unit, and the second reading HWiNFO lists under a name is not counted again.
-        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"wtf_sensor"*' -and ($Query -notlike '*"component" = *' -or $Query -notlike '*"unit" = *' -or $Query -notlike '*"hwinfoReading" = ''''*') } -Times 0 -Exactly
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"wtf_sensor"*' -and ($Query -notlike '*"component" = *' -or $Query -notlike '*"unit" = *' -or $Query -notlike '*GROUP BY *"hwinfoReading"') } -Times 0 -Exactly
+        # InfluxDB 3 answers nothing to a condition on a tag the table never held.
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -match '"hwinfoReading" (=|!)' } -Times 0 -Exactly
         Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"component" = ''gpu''*gpu_temperature*"gpuIndex" = ''1''*' } -Times 2 -Exactly
+    }
+    It 'leaves out a second reading HWiNFO lists under the same name, whichever comes first' {
+        $two = { param([string]$agg, $first, $second) @((New-FakeSeries @('time', $agg) @(, @((& $At 0), $second)) @{ hwinfoReading = '0000beef' }), (New-FakeSeries @('time', $agg) @(, @((& $At 0), $first)) @{ hwinfoReading = '' })) }
+        $game = { param($id, $fps) New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), $fps, 50)) @{ process = 'Game.exe'; hwinfoReading = $id } }
+        $script:rules = @(
+            , @('^SELECT max\("value"\) FROM "wtf_sensor".*gpu_temperature', (& $two 'max' 71 999))
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', @((& $game '0000beef' 999), (& $game '' 120)))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2
+        $t['gpu_temp_max_c'] | Should -Be 71
+        $t['sampled_fps_avg'] | Should -Be 120
+    }
+    It 'counts a collection that found the same HWiNFO table as covered, not as a gap' {
+        $script:rules = @(
+            , @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(0..49 | ForEach-Object { , @((& $At ($_ * 2)), 50) }) @{ source = 'hwinfo' }))
+            , @('^SELECT "readings" FROM "wtf_collector_health".*"state" = ''repeated''', (New-FakeSeries @('time', 'readings') @(0..49 | ForEach-Object { , @((& $At ($_ * 2 + 1)), 400) })))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 1
+        $t['coverage_pct'] | Should -Be 100
+        $t['samples'] | Should -Be 50
     }
     It 'says plainly that a LibreHardwareMonitor PC has no game FPS' {
         $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'lhm' })))
@@ -724,8 +748,9 @@ Describe 'Incident report on 2.0 data' {
         $w = 'FROM "wtf_sensor".*"reading" =~ /\^\('
         $rules = @(
             , $script:Win
-            , @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health 'hwinfo'))
-            , @(('^SELECT max\("value"\) ' + $w + 'gpu_temperature\)\$/.*GROUP BY "gpuIndex", "gpuKind"'), @((& $One 71 @{ gpuIndex = '0'; gpuKind = 'discrete' }), (& $One 45 @{ gpuIndex = '1'; gpuKind = 'integrated' })))
+            # A gather that found the same HWiNFO table counts as covered; a second reading under one name (hwinfoReading) is left out.
+            , @('^SELECT count\("written"\) FROM "wtf_collector_health".*\("written" > 0 OR "state" = ''repeated''\)', (& $Health 'hwinfo'))
+            , @(('^SELECT max\("value"\) ' + $w + 'gpu_temperature\)\$/.*GROUP BY "gpuIndex", "gpuKind", "hwinfoReading"'), @((& $One 999 @{ gpuIndex = '0'; gpuKind = 'discrete'; hwinfoReading = '0000beef' }), (& $One 71 @{ gpuIndex = '0'; gpuKind = 'discrete' }), (& $One 45 @{ gpuIndex = '1'; gpuKind = 'integrated' })))
             , @(('^SELECT max\("value"\) ' + $w + 'gpu_power\|total_board_power_tbp_power\|gpu_asic_power\)\$/.*GROUP BY'), (& $One 450 @{ gpuIndex = '0'; gpuKind = 'discrete' }))
             , @(('^SELECT max\("value"\) ' + $w + 'cpu_package_temperature\)'), (& $One 66.4 $null))
             , @(('^SELECT min\("value"\) ' + $w + 'board_voltage\).*"rail" = ''12v'''), (& $One 11.2 $null))

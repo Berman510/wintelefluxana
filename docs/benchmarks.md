@@ -191,7 +191,8 @@ applications that were presenting.
 **Coverage.** `coverage_pct` is the share of polling intervals in the window that hold at
 least one sample. For 1.x data it is HWiNFO's interval recorded at start: `-HwinfoIntervalSec`, else the installed
 `-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. For 2.0 data it is the collection
-interval (`-Interval`, 10 s by default), one sample each. Counting by interval
+interval, one sample each: `-SensorIntervalSec`, else the installed `-Interval` (readable when run elevated), else
+10 s. A collection that finds HWiNFO has not polled again is no gap. Counting by interval
 means duplicate samples cannot hide a gap. `largest_gap_s` shows the longest stretch without data,
 for example a collector restart. Below 90%, the session is flagged, because its averages may be
 misleading. CPU temperature is the reference reading, so integrated-GPU-only PCs and GPUs without

@@ -218,6 +218,31 @@ function Get-TransitionWanted([string]$query) {
     if ($query -match 'non_negative_difference|AS "spread"') { return 0.0 }
     Get-TransitionConstant $query
 }
+function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End, [string]$OutDir) {
+    <#
+    A database only LibreHardwareMonitor PCs write to: no reading ever had the tag hwinfoReading, and in InfluxDB 3 a
+    condition on a tag its table never held matches nothing. Returns what is wrong with the scripts' and the transition
+    dashboard's answers, and in the last place how many transition queries were checked.
+    #>
+    $pc = @($sensorPcs | Where-Object Host -eq 'IT-LHM-PC')[0]
+    & (Join-Path $repo 'src\scripts\Get-IncidentReport.ps1') -Start $End.AddMinutes(-8) -End $End -HostName $pc.Host -OutDir $OutDir -IntervalSeconds 10 @ConnArgs 6>$null | Out-Null
+    $j = Get-ChildItem $OutDir -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($k in 'cpu_temp_max_c', 'gpu_temp_max_c', 'gpu_power_max_w', 'commit_max_pct') { if (-not $j.metrics.PSObject.Properties[$k]) { "incident report: no $k" } }
+    $t = Get-BenchmarkTelemetry -Connection $Connection -HostName $pc.Host -Start $End.AddMinutes(-8) -End $End -SensorIntervalSec 10 -Gpu 0
+    foreach ($k in 'cpu_temp_max_c', 'gpu_temp_max_c', 'gpu_power_avg_w', 'ram_used_max_pct', 'coverage_pct', 'sampled_fps_note') { if (-not $t.Contains($k)) { "benchmark: no $k" } }
+    $tf = "time >= '$($End.AddMinutes(-9).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))' AND time <= '$($End.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))'"
+    $n = 0; $only = ' AND ' + (Get-FirstReadingFilter)
+    foreach ($q in @($transPanels | ForEach-Object { $_.targets } | ForEach-Object { $_.query } | Where-Object { $_ -match '"wtf_sensor"' } | Select-Object -Unique)) {
+        $q = $q.Replace('/^$host$/', "/^$($pc.Host)$/").Replace('${gpu:regex}', '0').Replace('${gpu}', '0')
+        $parts = @(Read-SensorQuery $q.Replace($only, ''))
+        if (-not @($pc.Readings | Where-Object { $_.hasValue } | Where-Object { $r = $_; @($parts | Where-Object { Test-SensorQueryMatch $_ $r '0' }).Count }).Count) { continue }
+        $n++
+        $r = Invoke-WtfQuery -Connection $Connection -Query $q.Replace('$timeFilter', $tf).Replace('$__interval', '30s')
+        if (-not ($r.PSObject.Properties['series'] -and $r.series)) { "no data: $q" }
+    }
+    if ($n -lt 10) { "only $n transition queries match a LibreHardwareMonitor reading" }
+    $n
+}
 function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
 
 # ------------------------------------------------------------------ 2.0 dashboards (a database that never held 1.x data)
@@ -660,6 +685,22 @@ foreach ($v in $Versions) {
         }
         $said -join '; '
     }
+    $null = Test-Step "InfluxDB $v.x: a database with LibreHardwareMonitor PCs only" -If $sensorDbUp -Body {
+        $lhmDb = 'pcmetricslhm'
+        New-ItDatabase $v $url $token $lhmDb
+        $c = $conn.PSObject.Copy(); $c.Database = $lhmDb
+        Write-FixtureLine -Connection $c -Lines @($script:sl20 | Where-Object { $_ -match '[ ,]host=IT-LHM-PC[, ]' })
+        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        $cArgs = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $lhmDb }
+        if ($org) { $cArgs.Organization = $org }
+        if ($sec) { $cArgs.Token = $sec }
+        $bad = @(Test-LhmOnlyDatabase $c $cArgs $script:end20 (Join-Path $WorkDir "incidentlhm-$v"))
+        $n = $bad[-1]; $bad = @($bad | Select-Object -SkipLast 1)
+        # InfluxDB 3 Core holds five databases, and the mixes below need theirs.
+        if ($v -eq '3') { $null = Invoke-RestMethod -Method Delete -Uri "$url/api/v3/configure/database?db=$lhmDb" -Headers @{ Authorization = "Bearer $token" } }
+        Assert (-not $bad.Count) ("$($bad.Count) problems: " + (($bad | Select-Object -First 5) -join ' | '))
+        "incident report, benchmark and $n transition queries have the readings"
+    }
     $null = Test-Step "InfluxDB $v.x: the export's CSVs of 2.0 data, with a tag called name" -If $sensorDbUp -Body {
         # The export itself needs administrator rights (the step below); each measurement's CSV does not.
         $plan = Get-DiagnosticsPlan -Start $script:end20.AddMinutes(-9) -End $script:end20
@@ -863,7 +904,7 @@ foreach ($v in $Versions) {
                 Assert ($all -notmatch 'IT-HWINFO-PC') '2.0: not shareable (host name)'
             }
             # Limits: cut short, said so, and the time it reaches.
-            $r = &(Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-10) -End $end -HostName $hostName -RowLimit 100 -DataRoot $diagRoot @common 6>$null 3>$null
+            $r = & (Join-Path $repo 'src\scripts\Export-Diagnostics.ps1') -Start $end.AddMinutes(-10) -End $end -HostName $hostName -RowLimit 100 -DataRoot $diagRoot @common 6>$null 3>$null
             $r = @($r | Where-Object { $_ -and $_.PSObject.Properties['Path'] })[-1]
             $hw = @($r.Measurements | Where-Object name -eq 'hwinfo')[0]
             Assert ($hw.status -eq 'truncated' -and $hw.rows -eq 100 -and $hw.rowLimitReached -and $hw.lastTime) "row limit: hwinfo $($hw.status), $($hw.rows) rows"

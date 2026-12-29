@@ -116,7 +116,7 @@ function TEach([string]$agg, [string]$field, $sel, [string]$rx) {
 # PresentMon in 2.0 (HWiNFO only): a stored series' sensor carries the process name, so queries select by component,
 # reading, unit and process. The 1.x names are 'PresentMon [<process>]'.
 $GAME20 = '"process" =~ /\.exe$/ AND "process" !~ /^(' + $EXC + ')\.exe$/'
-function GW([string]$reading, [string]$unit) { "$TF AND ""component"" = 'other' AND ""reading"" = '$reading' AND ""unit"" = '$unit' AND ""hwinfoReading"" = '' AND $GAME20" }
+function GW([string]$reading, [string]$unit) { "$TF AND ""component"" = 'other' AND ""reading"" = '$reading' AND ""unit"" = '$unit' AND $(Get-FirstReadingFilter) AND $GAME20" }
 $NOTE_GAMES = ''
 if ($TRANSITION) {
     $NOTE_GAMES = ' Across the upgrade from 1.x a game appears once for its 1.x data and once for its 2.0 data. Game FPS comes from HWiNFO''s PresentMon sensor: with LibreHardwareMonitor as the sensor source there is none after the upgrade, and only 1.x data shows.'
@@ -370,7 +370,7 @@ if ($TRANSITION -and (Get-DashboardPanels)['p307']) {
 # The 2.0 series of the map rows of one component, sensor and unit, as an InfluxQL filter.
 function Get-TransitionRowFilter([object[]]$rows, [string]$sensor) {
     $names = @($rows | ForEach-Object { [regex]::Escape($_.reading).Replace('/', '\/') } | Select-Object -Unique) -join '|'
-    """component"" = $(ConvertTo-InfluxText $rows[0].component) AND ""sensor"" = $sensor AND ""unit"" = $(ConvertTo-InfluxText $rows[0].unit) AND ""reading"" =~ /^($names)`$/ AND ""hwinfoReading"" = ''"
+    """component"" = $(ConvertTo-InfluxText $rows[0].component) AND ""sensor"" = $sensor AND ""unit"" = $(ConvertTo-InfluxText $rows[0].unit) AND ""reading"" =~ /^($names)`$/ AND $(Get-FirstReadingFilter)"
 }
 # A query over the two measurements written by hand: its panel joins their two lines, as it does HQ's.
 function New-TransitionText([string]$query, [string]$alias) {
