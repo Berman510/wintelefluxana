@@ -133,6 +133,11 @@ function Get-TransitionRow($sel, [string]$rnRegex, [string]$field) {
     <# The PC's 1.x readings a selector and reading regex match, with their 2.0 identity (rows with no unit conversion left out). #>
     @($script:Ctx.Transition | Where-Object { $_.sensorName -match $sel.Rx -and $_.readingName -match $rnRegex -and $_.field -eq $field -and [double]$_.factor -ne 0 })
 }
+# A second reading HWiNFO lists under the same name has its own series (tag hwinfoReading) and is left out. "source" is
+# asked too: in InfluxDB 3 a condition on a tag the table never held matches nothing, and LibreHardwareMonitor never
+# writes this one.
+$script:FirstReading = '("hwinfoReading" = '''' OR "source" = ''lhm'')'
+function Get-FirstReadingFilter { $script:FirstReading }
 function Get-TransitionSubquery($row, [string]$field, $sel) {
     $tf = $script:Ctx.TF
     # Back into the 1.x unit: 2.0 = 1.x * factor + offset.
@@ -145,10 +150,10 @@ function Get-TransitionSubquery($row, [string]$field, $sel) {
         ('"reading" = ' + (ConvertTo-InfluxText $row.reading)), ('"unit" = ' + (ConvertTo-InfluxText $row.unit)))
     $keys = @(if ($row.tags) { $row.tags.PSObject.Properties.Name | Sort-Object })
     foreach ($k in $keys) { $w += ('"' + $k + '" = ' + (ConvertTo-InfluxText $row.tags.$k)) }
-    # The GPU picked in the dropdown (in transition mode its value is the GPU's index, the n of 1.x "GPU [#n]").
-    if ($keys -contains 'gpuIndex') { $w += '"gpuIndex" = ''${gpu}''' }
-    # A second reading HWiNFO lists under the same name has its own series (tag hwinfoReading).
-    $w += '"hwinfoReading" = '''''
+    # The GPU picked in the dropdown (in transition mode its value is the GPU's index, the n of 1.x "GPU [#n]"), for
+    # a selector that follows the dropdown: a panel of every GPU's readings (fans) keeps them all, as in 1.x.
+    if ($keys -contains 'gpuIndex' -and $sel.Influx.Contains('${gpu')) { $w += '"gpuIndex" = ''${gpu}''' }
+    $w += $script:FirstReading
     '(SELECT ' + $v + ' AS "v" FROM "wtf_sensor" WHERE ' + $tf + ' AND ' + ($w -join ' AND ') + ')'
     '(SELECT "' + $field + '" AS "v" FROM "hwinfo" WHERE ' + $tf + ' AND ' + $sel.Influx + ' AND "sensorName" = ' + (ConvertTo-InfluxText $row.sensorName) +
         ' AND "readingName" = ' + (ConvertTo-InfluxText $row.readingName) + ')'
@@ -384,5 +389,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

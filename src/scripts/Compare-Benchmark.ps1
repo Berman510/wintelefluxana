@@ -6,7 +6,9 @@ got better or worse, and what was different in the PC's configuration.
 .DESCRIPTION
 Differences smaller than -NoisePct (default 2%) are reported as "same (within noise)": run-to-run
 variation of a game benchmark is usually a few percent, so repeat each run 2-3 times before
-concluding anything. Comparing exact (PresentMon) with sampled (HWiNFO) FPS is flagged.
+concluding anything. Comparing exact (PresentMon) with sampled (HWiNFO) FPS is flagged, and so is a session with no
+FPS at all (a PC on LibreHardwareMonitor without frame capture). Sessions recorded with 1.x data and with 2.0 data
+compare like any two.
 
 .EXAMPLE
 .\scripts\Compare-Benchmark.ps1 -Baseline 20261201-2030 -Candidate latest
@@ -54,7 +56,7 @@ if ($OutFile) {
     Write-Host "Comparison written to $full"
     return
 }
-$appOf = { param($s) $a = if ($s.results.PSObject.Properties['app']) { "$($s.results.app).exe" } else { 'application not recorded' }; "$a, $(if ($s.results.exact) { 'exact' } else { 'sampled' })" }
+$appOf = { param($s) $a = if ($s.results.PSObject.Properties['app']) { "$($s.results.app).exe" } else { 'application not recorded' }; "$a, $(if ($s.results.exact) { 'exact' } elseif ($s.results.PSObject.Properties['sampled_fps_avg']) { 'sampled' } else { 'no FPS' })" }
 Write-Host ''; Write-Host "Baseline : $($b.id)  $($b.name)$(if ($b.notes) { "  ($($b.notes))" })  [$(& $appOf $b)]" -ForegroundColor Cyan
 Write-Host "Candidate: $($c.id)  $($c.name)$(if ($c.notes) { "  ($($c.notes))" })  [$(& $appOf $c)]" -ForegroundColor Cyan
 foreach ($w in $warnings) { Write-Warning $w }

@@ -12,6 +12,9 @@ What it cannot know from InfluxDB: the Windows version, and whether a reading ex
 PC has not reported in the window. Telegraf configs must still be generated on each PC itself
 (install.ps1 / Get-HardwareProfile.ps1), from live HWiNFO data.
 
+This is for 1.x data only (measurement hwinfo). A 2.0 PC (wtf_sensor) makes its own 2.0 profile
+(hardware-profile.json, written by its install and by rescan-hardware.ps1); it is named and skipped.
+
 Credentials: InfluxQL read access is enough (-Username/-Password for 1.x, -Token for 2.x/3.x).
 TLS certificate validation is never disabled.
 
@@ -47,6 +50,7 @@ if ($Username -and -not $Password) {
     if ([Console]::IsInputRedirected) { throw "-Password is required for user '$Username' when there is no interactive console." }
     $Password = Read-Host "InfluxDB password for '$Username'" -AsSecureString
 }
+$fromItsOwnInstall = 'sends 2.0 sensor data (wtf_sensor): its 2.0 profile is the hardware-profile.json its own install writes (rescan-hardware.ps1 renews it). This script builds 1.x profiles from HWiNFO data only.'
 $h = if ($Token) { New-InfluxHeaders -Major 2 -Token (ConvertFrom-SecureStringPlain $Token) }
      else { New-InfluxHeaders -Major 1 -Username $Username -Password (ConvertFrom-SecureStringPlain $Password) }
 function Invoke-Q([string]$q) { Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Query $q -Headers $h }
@@ -56,7 +60,11 @@ function Get-HostProfile([string]$name) {
     $hq = ConvertTo-InfluxString $name
     $win = "time > now() - $($Minutes)m"
     $res = Invoke-Q "SELECT last(*) FROM ""hwinfo"" WHERE ""host"" = '$hq' AND $win GROUP BY ""sensorName"", ""readingName"", ""unit"""
-    if (-not $res.series) { throw "No HWiNFO data for host '$name' in the last $Minutes minutes (is that PC on, with HWiNFO running?)." }
+    if (-not $res.PSObject.Properties['series'] -or -not $res.series) {
+        $new = Invoke-Q "SELECT last(""value"") FROM ""wtf_sensor"" WHERE ""host"" = '$hq' AND $win"
+        if ($new.PSObject.Properties['series'] -and $new.series) { throw "Host '$name' $fromItsOwnInstall" }
+        throw "No HWiNFO data for host '$name' in the last $Minutes minutes (is that PC on, with HWiNFO running?)."
+    }
     $readings = foreach ($s in $res.series) {
         if (-not $s.tags.sensorName) { continue }     # rows from other/older collectors without HWiNFO tags
         $v = $s.values[0]; $field = 'none'
@@ -85,7 +93,11 @@ function Save-Profile($p, [string]$path) {
 
 if ($AllHosts) {
     $tv = Invoke-Q "SHOW TAG VALUES FROM ""hwinfo"" WITH KEY = ""host"" WHERE time > now() - $($Minutes)m"
-    $hosts = @($tv.series | ForEach-Object { $_.values } | ForEach-Object { $_[1] } | Where-Object { $_ } | Select-Object -Unique)
+    $hosts = @(if ($tv.PSObject.Properties['series']) { $tv.series | ForEach-Object { $_.values } | ForEach-Object { $_[1] } | Where-Object { $_ } | Select-Object -Unique })
+    $tv2 = Invoke-Q "SHOW TAG VALUES FROM ""wtf_sensor"" WITH KEY = ""host"" WHERE time > now() - $($Minutes)m"
+    foreach ($n in @(if ($tv2.PSObject.Properties['series']) { $tv2.series | ForEach-Object { $_.values } | ForEach-Object { $_[1] } | Where-Object { $_ -and $hosts -notcontains $_ } | Select-Object -Unique })) {
+        Write-Warning "Skipped ${n}: it $fromItsOwnInstall"
+    }
     if (-not $hosts.Count) { throw "No host sent HWiNFO data in the last $Minutes minutes." }
     $failures = 0
     foreach ($n in $hosts) {

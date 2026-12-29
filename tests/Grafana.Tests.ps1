@@ -762,10 +762,11 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
     It 'reads both measurements in every sensor query, each joined into one line named as in 1.x' {
         $tq = @($script:TPanels | ForEach-Object { $p = $_; @($p.targets) | Where-Object { $_.query -match '"wtf_sensor"' } | ForEach-Object { [pscustomobject]@{ P = $p; T = $_ } } })
         $tq.Count | Should -BeGreaterThan 80
-        foreach ($x in $tq) {
+        # PresentMon is selected by process, not by sensor, so its two generations are two queries of one panel (below).
+        foreach ($x in $tq | Where-Object { $_.T.query -notmatch '"process"' }) {
             $q = $x.T.query
             ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be ([regex]::Matches($q, 'FROM "hwinfo"')).Count -Because $q
-            $q | Should -Match '"hwinfoReading" = '''''
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
             $join = @($x.P.transformations | Where-Object { $_.id -eq 'joinByField' -and $_.filter.options -eq $x.T.refId })
             $calc = @($x.P.transformations | Where-Object { $_.id -eq 'calculateField' -and $_.filter.options -eq "/^joinByField-$($x.T.refId)-/" })
             $join.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
@@ -845,6 +846,12 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         foreach ($q in $qs) {
             $subs = @([regex]::Matches($q, 'FROM "wtf_sensor" WHERE [^)]*') | ForEach-Object Value)
             $subs.Count | Should -BeGreaterThan 0 -Because $q
+            if ($q -match '"process"') {
+                # PresentMon: a stored series' sensor carries the process name (docs/data-model.md).
+                foreach ($sub in $subs) { $sub | Should -Match '"component" = ''other'' AND "reading" = ''[a-z0-9_]+'' AND "unit" = ''(fps|ms)'' AND \("hwinfoReading" = '''' OR "source" = ''lhm''' -Because $sub }
+                $q | Should -Match ([regex]::Escape('"process" =~ /\.exe$/ AND "process" !~ /^(dwm|'))
+                continue
+            }
             foreach ($sub in $subs) {
                 $sub | Should -Match '"component" = ''[a-z]+'' AND "sensor" = ' -Because $sub
                 $sub | Should -Match ' AND "unit" = ''[a-z_]+''' -Because $sub
@@ -865,6 +872,127 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
         $rows = @([pscustomobject]$c, [pscustomobject]$d) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
         $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
         ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 2
+    }
+    Context 'the queries written by hand' {
+        BeforeAll {
+            # The reference map plus a WireView and a GPU fan, so every hand-written query has readings to read.
+            $map = Get-Content -LiteralPath $script:RefMap -Raw | ConvertFrom-Json
+            function New-MapRow([string]$Sensor, [string]$Reading, [string]$Field, [string]$Component, [string]$Id, [string]$Name, [string]$Unit, [hashtable]$Tags = @{}) {
+                [pscustomobject][ordered]@{ sensorName = $Sensor; readingName = $Reading; field = $Field; factor = 1; offset = 0; component = $Component; sensor = $Id
+                    reading = $Name; unit = $Unit; tags = [pscustomobject]$Tags; metricKey = "$Id|$Name" }
+            }
+            $map.entries = @($map.entries) + @(
+                1..2 | ForEach-Object { New-MapRow 'Thermal Grizzly WireView Pro II' "Pin $_ Current" 'current' 'other' 'other[wireview]' "pin_${_}_current" 'ampere' }
+                New-MapRow 'dGPU [#0]: Test GPU' 'GPU Fan1' 'fan' 'gpu' 'gpu[0]' 'gpu_fan1' 'rpm' @{ gpuIndex = '0' })
+            [IO.File]::WriteAllText("$script:TDir\h.json", ($map | ConvertTo-Json -Depth 6))
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\h-out.json" -HostName 'PC' -TransitionMapPath "$script:TDir\h.json" -WireView -PresentMon 6>$null | Out-Null
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\n-out.json" -HostName 'PC' -NoPrune -WireView -PresentMon 6>$null | Out-Null
+            $script:HPanels = Get-TestPanel "$script:TDir\h-out.json"
+            $script:NPanels = Get-TestPanel "$script:TDir\n-out.json"
+            function Get-Panel([object[]]$Panels, [int]$Id) { @($Panels | Where-Object id -eq $Id)[0] }
+            function Get-Queries([object]$Panel) { @($Panel.targets | ForEach-Object query) }
+        }
+        It 'leaves no panel reading 1.x data only' {
+            @($script:HPanels | ForEach-Object { if ($_.PSObject.Properties['transformations']) { $_.transformations } } | Where-Object { -not $_.id }).Count | Should -Be 0
+            $lonely = @($script:HPanels | Where-Object { $_.PSObject.Properties['targets'] } | Where-Object {
+                    $q = @(Get-Queries $_)
+                    @($q | Where-Object { $_ -match 'FROM "hwinfo"' }).Count -and -not @($q | Where-Object { $_ -match 'FROM "(wtf_sensor|wtf_collector_health)"' }).Count })
+            ($lonely | ForEach-Object { "$($_.id) $($_.title)" }) -join ', ' | Should -BeNullOrEmpty
+            @($script:NPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match 'wtf_(sensor|collector_health)' }).Count | Should -Be 0
+        }
+        It 'reads the share of time throttled as lines the panel averages, as fractions of 1' {
+            $p = Get-Panel $script:HPanels 110
+            @($p.targets).Count | Should -BeGreaterThan 3
+            foreach ($q in Get-Queries $p) {
+                $q | Should -Match '^SELECT (mean|max)\("v"\) FROM \(SELECT "value" AS "v" FROM "wtf_sensor"'
+                $q | Should -Match ' GROUP BY time\(\$__interval\) fill\(null\)$'
+                $q | Should -Not -Match '\*\s*100'
+            }
+            $p.fieldConfig.defaults.unit | Should -Be 'percentunit'
+            $p.fieldConfig.defaults.max | Should -Be 1
+            $p.options.reduceOptions.calcs | Should -Be @('mean')
+            @($p.transformations | Where-Object id -eq 'calculateField').Count | Should -Be @($p.targets).Count
+            $n = Get-Panel $script:NPanels 110
+            $n.fieldConfig.defaults.unit | Should -Be 'percent'
+            $n.options.reduceOptions.calcs | Should -Be @('lastNotNull')
+            @(Get-Queries $n)[0] | Should -Match '^SELECT mean\("other"\)\*100 FROM "hwinfo"'
+        }
+        It 'keeps the flag that is always on readable as normal' {
+            $p = Get-Panel $script:HPanels 307
+            $o = @($p.fieldConfig.overrides | Where-Object { $_.matcher.options -eq 'Reliability Voltage (normal)' })
+            $o.Count | Should -Be 1
+            $mapping = ($o[0].properties | Where-Object id -eq 'mappings').value
+            $mapping[0].options.'1'.text | Should -Be 'normal (always on)'
+            (Get-Queries $p) -join "`n" | Should -Not -Match '\*\s*2\b'
+        }
+        It 'counts the picked GPU''s PCIe error counters in both measurements, each lane on its own' {
+            $q = @(Get-Queries (Get-Panel $script:HPanels 308) | Where-Object { $_ -match '"d"' })[0]
+            $q | Should -Match ([regex]::Escape('FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/ AND "component" = ''gpu'' AND "sensor" = ''gpu[${gpu}]'' AND "unit" = ''none'''))
+            $q | Should -Match 'gpu_pcie_lane_errors'
+            $q | Should -Match ([regex]::Escape('"gpuIndex" = ''${gpu}'' GROUP BY time($__interval), "reading", "lane")'))
+            $q | Should -Match ([regex]::Escape('non_negative_difference(max("other")) AS "d" FROM "hwinfo"'))
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
+        }
+        It 'reads the pin spread within 10 s of each measurement' {
+            $q = @(Get-Queries (Get-Panel $script:HPanels 362))[0]
+            $q | Should -Match ([regex]::Escape('SELECT max("value") - min("value") AS "spread" FROM "wtf_sensor"'))
+            $q | Should -Match ([regex]::Escape('"sensor" = ''other[wireview]'' AND "unit" = ''ampere'' AND "reading" =~ /^(pin_1_current|pin_2_current)$/'))
+            $q | Should -Match ([regex]::Escape('SELECT max("current") - min("current") AS "spread" FROM "hwinfo"'))
+            ([regex]::Matches($q, 'GROUP BY time\(10s\)')).Count | Should -Be 2
+        }
+        It 'keeps every GPU in a panel that does not follow the GPU dropdown' {
+            $fan = @(Get-Queries (Get-Panel $script:HPanels 605) | Where-Object { $_ -match 'gpu_fan1' })
+            $fan.Count | Should -Be 1
+            $fan[0] | Should -Match ([regex]::Escape('"gpuIndex" = ''0'''))
+            $fan[0] | Should -Not -Match '\$\{gpu\}'
+        }
+        It 'shows a failure flag from either measurement and the latest life left, in panels of their own' {
+            $life = Get-Panel $script:HPanels 703; $flags = Get-Panel $script:HPanels 704
+            $life.options.reduceOptions.calcs | Should -Be @('lastNotNull')
+            $flags.options.reduceOptions.calcs | Should -Be @('max')
+            (Get-Queries $life) -join "`n" | Should -Match 'drive_remaining_life'
+            (Get-Queries $life) -join "`n" | Should -Not -Match 'drive_failure'
+            (Get-Queries $flags) -join "`n" | Should -Match 'drive_failure'
+            foreach ($q in @(Get-Queries $life) + @(Get-Queries $flags)) { $q | Should -Match '"driveId" = ''C:''' }
+            Get-Panel $script:NPanels 704 | Should -BeNullOrEmpty
+            (Get-Panel $script:NPanels 703).gridPos.w | Should -Be 8
+        }
+        It 'shows the games of 1.x and 2.0 data, selected by process, and says which source has no FPS' {
+            foreach ($id in 101, 102, 204) {
+                $p = Get-Panel $script:HPanels $id
+                $two = @(Get-Queries $p | Where-Object { $_ -match '"wtf_sensor"' })
+                $two.Count | Should -BeGreaterThan 0 -Because "panel $id"
+                @(Get-Queries $p | Where-Object { $_ -match '"hwinfo"' }).Count | Should -Be $two.Count -Because "panel $id"
+                # The 2.0 rows name their game in the 1.x column, so the frames merge into one table.
+                foreach ($q in $two) { $q | Should -Match '^SELECT .*, "process" AS "sensorName" FROM \(SELECT ' }
+                $p.transformations[0].id | Should -Be 'merge'
+                $p.description | Should -Match 'LibreHardwareMonitor as the sensor source there is none'
+            }
+            $name = (Get-Panel $script:HPanels 101).transformations[-1].options.regex
+            foreach ($n in 'PresentMon [My Game.exe]', 'My Game.exe') { [regex]::Replace($n, $name, '$1') | Should -BeExactly 'My Game' }
+            # Time played decides the game, so a 1 s 1.x sample does not outweigh a 10 s 2.0 one.
+            (Get-Queries (Get-Panel $script:HPanels 101)) -join "`n" | Should -Match ([regex]::Escape('count("other") * 1 AS "samples"'))
+            (Get-Queries (Get-Panel $script:HPanels 101)) -join "`n" | Should -Match ([regex]::Escape('count("value") * 10 AS "samples" FROM "wtf_sensor"'))
+            foreach ($id in 201, 202, 203) {
+                $p = Get-Panel $script:HPanels $id
+                $two = @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' })
+                $two.Count | Should -BeGreaterThan 2
+                foreach ($t in $two) {
+                    $t.alias | Should -Match '^PresentMon \[\$tag_process\] '
+                    $t.query | Should -Match ([regex]::Escape('GROUP BY time($__interval), "process" fill(null)'))
+                }
+                $p.fieldConfig.defaults.color.mode | Should -Be 'palette-classic-by-name'
+                $p.PSObject.Properties['transformations'] | Should -BeNullOrEmpty
+            }
+            (Get-Panel $script:HPanels 201).targets[1].alias | Should -BeExactly 'PresentMon [$tag_process] Framerate Presented (avg)'
+        }
+        It 'reads the collector''s own health for freshness and gaps' {
+            @(Get-Queries (Get-Panel $script:HPanels 1001))[0] | Should -Match ([regex]::Escape('SELECT sum("written") FROM "wtf_collector_health"'))
+            $gaps = Get-Panel $script:HPanels 1008
+            @($gaps.targets).Count | Should -Be 2
+            (Get-Queries $gaps) -join "`n" | Should -Match 'FROM "wtf_collector_health"'
+            $gaps.transformations[1].options.reduce.reducer | Should -Be 'sum'
+        }
     }
     It 'names queries past Z as AA, AB (a panel with a query per core)' {
         Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
