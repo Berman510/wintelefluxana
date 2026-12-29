@@ -100,13 +100,13 @@ internal sealed record TrayView
         },
         Sensors = m switch
         {
-            { SettingsError: not null } => new("HWiNFO: unknown"),
+            { SettingsError: not null } or { HealthError: not null } => new($"{m.Health?.SensorName ?? "HWiNFO"}: unknown"),
             { Health: { } h } => Line(h.SensorName, h.Sensors),
             _ => new(m.Settings?.SensorSource == "lhm" ? "Sensors: checking..." : "HWiNFO: checking..."),
         },
         InfluxDb = m switch
         {
-            { SettingsError: not null } => new("InfluxDB: unknown"),
+            { SettingsError: not null } or { HealthError: not null } => new("InfluxDB: unknown"),
             { Health: { } h } => Line("InfluxDB", h.InfluxDb),
             _ => new("InfluxDB: checking..."),
         },
@@ -149,6 +149,11 @@ internal sealed record TrayView
         if (m.SettingsError is not null)
         {
             return "wintelefluxana: settings unreadable";
+        }
+
+        if (m.HealthError is not null)
+        {
+            return "wintelefluxana: status could not be read";
         }
 
         if (m.Health is not { } h)

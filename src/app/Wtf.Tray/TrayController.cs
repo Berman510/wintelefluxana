@@ -1,5 +1,3 @@
-using System.ComponentModel;
-
 namespace Wtf.Tray;
 
 internal enum Severity
@@ -107,7 +105,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
     TrayModel model = new();
     DateTime settingsWritten;
     int ticks, misnamedSaid;
-    bool checkingHealth, checkingFrames, checkingUpdate, checkingActions, askAgain;
+    bool checkingHealth, healthAgain, checkingFrames, checkingUpdate, answerUpdate, askAgain;
     HealthState? lastOverall;
     FrameState frames = FrameState.None;
     string? pendingSaid;
@@ -183,25 +181,13 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         }
     }
 
-    /// <summary>Every <see cref="ActionPeriod"/> while <see cref="Waiting"/>.</summary>
+    /// <summary>Every <see cref="ActionPeriod"/> while <see cref="Waiting"/>, also while a message about an earlier action is
+    /// still open: each is taken off the list before anything is said about it, so it is said once.</summary>
     public async Task CheckActionsAsync()
     {
-        if (checkingActions)
-        {
-            return;      // a message about an earlier one is still open
-        }
-
-        checkingActions = true;
-        try
-        {
-            await CompleteCollectionAsync();
-            await CompleteBenchmarkAsync();
-            await CompleteExportAsync();
-        }
-        finally
-        {
-            checkingActions = false;
-        }
+        await CompleteCollectionAsync();
+        await CompleteBenchmarkAsync();
+        await CompleteExportAsync();
     }
 
     /// <summary>The menu opens: the elapsed time of a benchmark at once, what is on disk a moment later.</summary>
@@ -246,12 +232,35 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     async Task UpdateHealthAsync()
     {
-        if (checkingHealth || Model.Settings is not { } settings)
+        if (checkingHealth)
         {
+            healthAgain = true;      // that look may have begun before what this one is about, such as a pause
             return;
         }
 
         checkingHealth = true;
+        try
+        {
+            do
+            {
+                healthAgain = false;
+                await LookAtHealthAsync();
+            }
+            while (healthAgain);
+        }
+        finally
+        {
+            checkingHealth = false;
+        }
+    }
+
+    async Task LookAtHealthAsync()
+    {
+        if (Model.Settings is not { } settings)
+        {
+            return;
+        }
+
         try
         {
             var problem = frames.Problem;
@@ -273,13 +282,10 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             AnnounceHealth(health);
             lastOverall = health.Overall;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            // Whatever it is, it is said: the last known state must not stay on the menu as if it were now.
             Model = model with { HealthError = ex.Message };
-        }
-        finally
-        {
-            checkingHealth = false;
         }
     }
 
@@ -365,6 +371,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     async Task CheckForUpdateAsync(bool manual)
     {
+        answerUpdate |= manual;      // also when a check of the tray's own is under way: its answer is then said
         if (checkingUpdate)
         {
             return;
@@ -386,7 +393,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             }
 
             memory.SaveCheck(latest, platform.Now);
-            ShowUpdate(latest, manual, remembered: false);
+            ShowUpdate(latest, answerUpdate, remembered: false);
         }
         catch (OperationCanceledException) when (exit.IsCancellationRequested)
         {
@@ -394,14 +401,14 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or IOException or System.Text.Json.JsonException)
         {
-            if (manual)
+            if (answerUpdate)
             {
                 ui.Message(ex is OperationCanceledException ? "Could not check for updates (no answer from GitHub)." : $"Could not check for updates: {ex.Message}", Severity.Warning);
             }
         }
         finally
         {
-            checkingUpdate = false;
+            checkingUpdate = answerUpdate = false;
         }
     }
 
@@ -453,7 +460,17 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
     async Task UpdatePendingAsync()
     {
         var installed = Model.Settings?.Version;
-        var pending = await platform.Slow(() => PendingSetup.Find(installed, platform.InstalledPackage));
+        var pending = await platform.Slow(() =>
+        {
+            try
+            {
+                return PendingSetup.Find(installed, platform.InstalledPackage);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return null;      // not known: nothing to offer
+            }
+        });
         var before = Model.Pending;
         if (pending != before)
         {

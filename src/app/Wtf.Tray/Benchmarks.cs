@@ -96,7 +96,7 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
     {
         RunningBenchmark? running = null;
         string? last = null;
-        var folders = roots.Where(Directory.Exists).SelectMany(Directory.GetDirectories).OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(maxSessions);
+        var folders = roots.SelectMany(Folders).OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(maxSessions);
         foreach (var folder in folders)
         {
             try
@@ -136,6 +136,18 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
         }
 
         return new BenchmarkState(running, running is not null && bootTime > running.Start, last);
+    }
+
+    static string[] Folders(string root)
+    {
+        try
+        {
+            return Directory.Exists(root) ? Directory.GetDirectories(root) : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];      // the other place may have some
+        }
     }
 
     /// <summary>"completed: Name - 142 fps average (sampled), GPU 68 C max".</summary>

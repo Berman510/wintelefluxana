@@ -10,7 +10,8 @@ using Wtf.Core;
 namespace Wtf.Tray;
 
 /// <summary>This PC, for real.</summary>
-internal sealed class WindowsPlatform : ITrayPlatform, IDisposable
+/// <param name="web">What answers the update check; Windows' own network when null.</param>
+internal sealed class WindowsPlatform(HttpMessageHandler? web = null) : ITrayPlatform, IDisposable
 {
     const string LatestRelease = "https://api.github.com/repos/Berman510/wintelefluxana/releases/latest";
     const int UserCancelled = 1223;      // ERROR_CANCELLED: the UAC prompt was answered with No
@@ -21,7 +22,14 @@ internal sealed class WindowsPlatform : ITrayPlatform, IDisposable
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO",
     ];
 
-    HttpClient? http;
+    // Made on the first check, on whichever thread that is: one that was given up may still be under way.
+    readonly Lazy<HttpClient> http = new(() =>
+    {
+        var client = new HttpClient(web ?? new SocketsHttpHandler()) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("wintelefluxana-tray", null));
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return client;
+    });
 
     public DateTimeOffset Now => DateTimeOffset.UtcNow;
 
@@ -177,20 +185,22 @@ internal sealed class WindowsPlatform : ITrayPlatform, IDisposable
         public void Dispose() => process.Dispose();
     }
 
-    public async Task<string> LatestReleaseAsync(CancellationToken cancel)
-    {
-        if (http is null)
-        {
-            http = new HttpClient { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-            http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("wintelefluxana-tray", null));
-            http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        }
+    /// <summary>Off the caller's thread: finding a proxy can take seconds before the request itself starts.</summary>
+    public Task<string> LatestReleaseAsync(CancellationToken cancel) => Task.Run(() => AskAsync(cancel), cancel).WaitAsync(cancel);
 
-        using var json = JsonDocument.Parse(await http.GetStringAsync(new Uri(LatestRelease), cancel));
+    async Task<string> AskAsync(CancellationToken cancel)
+    {
+        using var json = JsonDocument.Parse(await http.Value.GetStringAsync(new Uri(LatestRelease), cancel));
         return JsonText.Text(json.RootElement, "tag_name");
     }
 
-    public void Dispose() => http?.Dispose();
+    public void Dispose()
+    {
+        if (http.IsValueCreated)
+        {
+            http.Value.Dispose();
+        }
+    }
 
     static string CurrentSid()
     {

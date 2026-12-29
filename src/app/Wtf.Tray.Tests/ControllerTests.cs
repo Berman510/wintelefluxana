@@ -79,6 +79,29 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Says_that_the_status_cannot_be_read_whatever_the_reason_and_shows_nothing_old_as_current()
+    {
+        await tray.StartAsync();
+        pc.Fails = new InvalidOperationException("odd");
+        await Later();
+        Assert.Equal(("Status could not be read: odd", "HWiNFO: unknown", "InfluxDB: unknown"), (ui.View.Collector.Text, ui.View.Sensors.Text, ui.View.InfluxDb.Text));
+        Assert.Equal((HealthState.Unknown, "wintelefluxana: status could not be read"), (ui.View.Icon, ui.View.Tooltip));
+        pc.Fails = null;
+        await Later();
+        Assert.Equal((HealthState.Healthy, "Collector: healthy - running"), (ui.View.Icon, ui.View.Collector.Text));
+    }
+
+    [Fact]
+    public async Task Shows_health_when_the_package_cannot_be_looked_up()
+    {
+        pc.PackageFails = new System.Security.SecurityException("no access");
+        await tray.StartAsync();
+        Assert.Equal((HealthState.Healthy, false), (ui.View.Icon, ui.View.Finish.Visible));
+        await Later(8);
+        Assert.Equal(1, pc.UpdateChecks);
+    }
+
+    [Fact]
     public async Task Is_quiet_during_a_game()
     {
         await tray.StartAsync();
@@ -181,6 +204,65 @@ public sealed class ControllerTests : IDisposable
         pc.Latest = "v1.14.0";
         await tray.UpdateItemAsync();
         Assert.Equal("You have the latest version (1.14.0).", ui.Messages[^1]);
+    }
+
+    [Fact]
+    public async Task Answers_when_asked_during_a_check_of_its_own()
+    {
+        await tray.StartAsync();
+        await Later(7);
+        pc.Answer = new TaskCompletionSource<string>();
+        var own = Later();
+        Assert.Equal(1, pc.UpdateChecks);
+        await tray.UpdateItemAsync();
+        pc.Answer.SetResult("v1.14.0");
+        await own;
+        Assert.Equal((1, "You have the latest version (1.14.0)."), (pc.UpdateChecks, Assert.Single(ui.Messages)));
+        pc.Answer = null;
+        pc.Now += TimeSpan.FromDays(1);
+        await Later(40);
+        Assert.Equal(2, pc.UpdateChecks);
+        Assert.Single(ui.Messages);      // its own checks stay silent
+    }
+
+    [Fact]
+    public async Task Notices_that_an_action_ended_while_a_message_about_another_is_open()
+    {
+        Session("running", pc.Now);
+        await tray.StartAsync();
+        await tray.CancelBenchmarkAsync();
+        await tray.OpenSettingsAsync();
+        pc.Programs[0].Exit(1);
+        Session("aborted", pc.Now);
+        await Later();
+        await tray.PauseOrResumeAsync();
+        pc.Programs[2].Exit(1);
+        ui.OnMessage = () =>
+        {
+            // The pause's message is open, and the timer goes on.
+            ui.OnMessage = null;
+            Assert.True(tray.Waiting);
+            Assert.True(tray.CheckActionsAsync().IsCompletedSuccessfully);
+            Assert.False(tray.Waiting);
+        };
+        await tray.CheckActionsAsync();
+        Assert.Equal(["Pause did not complete (exit code 1)", "The benchmark did not stop (exit code 1)"], ui.Messages.Select(m => m.Split('.')[0]));
+    }
+
+    [Fact]
+    public async Task Shows_a_pause_that_ended_during_an_earlier_look()
+    {
+        await tray.StartAsync();
+        await tray.PauseOrResumeAsync();
+        pc.Hold = new TaskCompletionSource();
+        var look = Later();      // sees the service running, and is slow
+        pc.Service = "Stopped";
+        folder.Write(@"data\status\collection.json", JsonSerializer.Serialize(new { state = "paused", pausedAt = pc.Now.UtcDateTime.ToString("o") }));
+        pc.Programs[0].Exit(0);
+        var done = tray.CheckActionsAsync();
+        pc.Hold.SetResult();
+        await Task.WhenAll(look, done);
+        Assert.Equal((new TrayItem("Resume collection..."), HealthState.Paused), (ui.View.Pause, ui.View.Icon));
     }
 
     [Fact]
@@ -419,7 +501,13 @@ public sealed class ControllerTests : IDisposable
 
         public void Balloon(int milliseconds, string title, string text, Severity severity) => Balloons.Add(text);
 
-        public void Message(string text, Severity severity) => Messages.Add(text);
+        public Action? OnMessage { get; set; }
+
+        public void Message(string text, Severity severity)
+        {
+            Messages.Add(text);
+            OnMessage?.Invoke();
+        }
 
         public bool Ask(string text, bool yesNo)
         {
@@ -461,7 +549,15 @@ internal sealed class Pc : ITrayPlatform
     public string Service { get; set; } = TrayHealth.ServiceRunning;
     public bool PawnIoInstalled => false;
     public PackageRecord? Package { get; set; }
-    public PackageRecord? InstalledPackage => Package;
+    public Exception? PackageFails { get; set; }
+    public PackageRecord? InstalledPackage => PackageFails is null ? Package : throw PackageFails;
+    public Exception? Fails { get; set; }
+
+    /// <summary>GitHub's answer, when the test gives it later.</summary>
+    public TaskCompletionSource<string>? Answer { get; set; }
+
+    /// <summary>Slow work that has its result, but takes until the test ends this.</summary>
+    public TaskCompletionSource? Hold { get; set; }
     public string? PathProblem { get; set; }
     public IReadOnlyList<CrashEvent> Crashes { get; set; } = [];
     public bool Cancel { get; set; }
@@ -479,7 +575,11 @@ internal sealed class Pc : ITrayPlatform
 
     public bool IsRunning(int processId, string name) => GameRuns;
 
-    public string ServiceState(string name) => Service;
+    public string ServiceState(string name)
+    {
+        LookedOn.Add(Environment.CurrentManagedThreadId);
+        return Fails is null ? Service : throw Fails;
+    }
 
     public string? FindPathProblem(string folder) => PathProblem;
 
@@ -502,10 +602,30 @@ internal sealed class Pc : ITrayPlatform
     public Task<string> LatestReleaseAsync(CancellationToken cancel)
     {
         UpdateChecks++;
-        return Latest is null ? throw new HttpRequestException("no network") : Task.FromResult(Latest);
+        return Answer is not null ? Answer.Task : Latest is null ? throw new HttpRequestException("no network") : Task.FromResult(Latest);
     }
 
-    public Task<T> Slow<T>(Func<T> work) => Task.FromResult(work());
+    /// <summary>Do slow work on other threads, as the real one does.</summary>
+    public bool Threads { get; set; }
+
+    /// <summary>The threads the service was looked up on.</summary>
+    public System.Collections.Concurrent.ConcurrentBag<int> LookedOn { get; } = [];
+
+    public async Task<T> Slow<T>(Func<T> work)
+    {
+        if (Threads)
+        {
+            return await Task.Run(work);
+        }
+
+        var result = work();
+        if (Hold is { Task.IsCompleted: false } hold)
+        {
+            await hold.Task;
+        }
+
+        return result;
+    }
 
     public sealed class Program : IStartedProgram
     {

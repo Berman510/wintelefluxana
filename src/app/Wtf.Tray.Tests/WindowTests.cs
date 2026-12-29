@@ -221,6 +221,33 @@ public class WindowTests
     }
 
     [Fact]
+    public void Looks_at_health_on_another_thread_and_shows_it_through_the_message_loop() => OnUiThread(() =>
+    {
+        using var d = new TemporaryFolder();
+        var pc = new Pc { Threads = true };
+        var t = pc.Now.ToUnixTimeSeconds() - 1;
+        var status = d.Write(@"data\status\collector.json", Records.Lines([.. Records.Interval2(t - 10), .. Records.Interval2(t)]));
+        d.Write(@"tray\tray.json", JsonSerializer.Serialize(new { version = "2.0.0", statusFile = status, sensorSource = "hwinfo" }));
+        using var app = new TrayApp(TrayPaths.Under(d.Path), pc, visible: false);
+        var (until, shown) = (DateTime.UtcNow.AddSeconds(20), "");
+        using var look = new System.Windows.Forms.Timer { Interval = 20 };
+        look.Tick += (_, _) =>
+        {
+            shown = app.Tooltip;
+            if (shown.Contains("healthy", StringComparison.Ordinal) || DateTime.UtcNow > until)
+            {
+                ((ITrayUi)app).Exit();
+            }
+        };
+        look.Start();
+        app.Start();
+        Application.Run(app);
+        Assert.Equal("wintelefluxana\nCollector: healthy\nHWiNFO: healthy\nInfluxDB: healthy", shown);
+        Assert.NotEmpty(pc.LookedOn);
+        Assert.DoesNotContain(Environment.CurrentManagedThreadId, pc.LookedOn);
+    });
+
+    [Fact]
     public void Gives_everything_back_when_it_ends() => OnUiThread(() =>
     {
         using var d = new TemporaryFolder();
@@ -248,6 +275,39 @@ public class WindowTests
 
 public class WindowsPlatformTests
 {
+    /// <summary>Answers instead of GitHub, after blocking the thread that asks (as looking for a proxy does).</summary>
+    sealed class Web : HttpMessageHandler
+    {
+        public HttpRequestMessage? Asked { get; private set; }
+
+        public ManualResetEventSlim Go { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Asked = request;
+            Go.Wait(TimeSpan.FromSeconds(20), CancellationToken.None);
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("""{ "tag_name": "v1.15.0", "html_url": "https://example.invalid/" }""") });
+        }
+    }
+
+    [Fact]
+    public async Task Asks_GitHub_for_the_newest_release_without_holding_up_the_caller()
+    {
+        using var web = new Web();
+        using var platform = new WindowsPlatform(web);
+        var asked = platform.LatestReleaseAsync(CancellationToken.None);
+        Assert.False(asked.IsCompleted);      // back at once, though the request is stuck
+        using (var given = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => platform.LatestReleaseAsync(given.Token));
+        }
+
+        web.Go.Set();
+        Assert.Equal("v1.15.0", await asked);
+        Assert.Equal("https://api.github.com/repos/Berman510/wintelefluxana/releases/latest", web.Asked!.RequestUri!.AbsoluteUri);
+        Assert.Equal("wintelefluxana-tray", web.Asked.Headers.UserAgent.ToString());
+    }
+
     [Fact]
     public void Reads_services_the_start_time_and_the_account_from_Windows()
     {

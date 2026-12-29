@@ -79,6 +79,22 @@ public class BenchmarkTests : IDisposable
     }
 
     [Fact]
+    public void A_place_that_cannot_be_listed_does_not_hide_the_other()
+    {
+        Session("profile", "20261209-120000-b", "running", "2026-12-09T12:00:00Z");
+        // A junction to a folder that is gone: it exists, and listing it fails.
+        using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{folder["store"]}\" \"{folder["gone"]}\"") { CreateNoWindow = true, RedirectStandardOutput = true })!)
+        {
+            p.WaitForExit();
+        }
+
+        Assert.True(Directory.Exists(folder["store"]));
+        Assert.ThrowsAny<IOException>(() => Directory.GetDirectories(folder["store"]));
+        Assert.Equal("20261209-120000-b", BenchmarkState.Read([folder["store"], folder["profile"]], Morning).Running!.Id);
+        Directory.Delete(folder["store"]);
+    }
+
+    [Fact]
     public void Skips_unreadable_and_oversized_records()
     {
         Session("b", "20261209-100000-a", "completed", "2026-12-09T10:00:00Z", new { fps_avg = 200, fps_1pct_low = 150 });

@@ -15,6 +15,9 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
     readonly Timer actions = new() { Interval = (int)TrayController.ActionPeriod.TotalMilliseconds };
     bool disposed;
 
+    /// <summary>The tooltip as Windows has it now (tests).</summary>
+    internal string Tooltip => notify.Text;
+
     /// <param name="visible">Whether the icon is really put in the notification area (not in tests).</param>
     public TrayApp(TrayPaths paths, ITrayPlatform platform, bool visible = true)
     {
