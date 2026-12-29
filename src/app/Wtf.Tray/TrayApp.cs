@@ -57,6 +57,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
             case TrayCommand.PauseOrResume: return controller.PauseOrResumeAsync();
             case TrayCommand.Benchmark: return controller.BenchmarkItemAsync();
             case TrayCommand.CancelBenchmark: return controller.CancelBenchmarkAsync();
+            case TrayCommand.ChangeGame: return controller.ChangeGameAsync();
             case TrayCommand.ExportLast30Minutes: return controller.ExportLast30MinutesAsync();
             case TrayCommand.ExportCustomRange: return controller.ExportCustomRangeAsync();
             case TrayCommand.OpenExports: return controller.OpenExportsAsync();
@@ -132,6 +133,12 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
             StartAnyway = text => MessageBox.Show(text, Product, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes,
         };
         return dialog.ShowDialog() == DialogResult.OK ? dialog.Request : null;
+    }
+
+    string? ITrayUi.AskGame(BenchmarkChoice choice)
+    {
+        using var dialog = new ChooseGameDialog(choice) { Warn = Warn };
+        return dialog.ShowDialog() == DialogResult.OK ? dialog.App : null;
     }
 
     ExportRequest? ITrayUi.AskExport(ExportQuestion question)

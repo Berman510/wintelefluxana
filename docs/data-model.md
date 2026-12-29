@@ -341,6 +341,26 @@ PC is the 2.0 one, made from its 2.0 profile. A transition dashboard reads the P
 is a bridge: once a PC has no 1.x data left in the range anyone looks at, it should get a 2.0
 dashboard without the 1.x subqueries, before its 1.x retention runs out.
 
+### A benchmark's result
+
+A finished session is one `wtf_benchmark` point (tags `host`, `benchmark`, `session`, `status`; its time is the session's end)
+and one `wtf_benchmark_span`. Besides the FPS and the telemetry, its fields say what they are about:
+
+| Field | |
+|---|---|
+| `app`, `app_source` | the measured program, and how it was chosen: `named`, `capture`, `chosen` or `sampled` ([which one](benchmarks.md#which-program-is-measured)) |
+| `telemetry_window` | `drawing`: temperatures, power, clocks, load and the coverage are of the time that program was drawing; `session`, or no such field in older results: of the whole session |
+| `telemetry_window_s`, `window_idle_s` | the length of that time, and the seconds without frames in it (gaps over 10 s) |
+| `start_ms`, `session_duration_s` | the whole session's, always |
+
+Measuring another program of the session afterwards replaces the point: same tags, same time. On InfluxDB 3, which cannot delete
+rows, a field that only the earlier result had is 0, `false` or empty. Counts (`frames`, `stutters`, `samples`, ...) are integers and every
+other number is a float, also when a stored result is sent again.
+
+`session.json` has the same results, and next to them `window` (the measured time in UTC) and `candidates` (the recorded
+programs: name, frames, seconds, average FPS). These two are for showing only: what a program did is always read from the
+capture itself.
+
 ## Changing the schema
 
 A new instance tag, unit or component is a change to this contract: update this page, the mapping,

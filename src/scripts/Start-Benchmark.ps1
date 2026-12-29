@@ -11,9 +11,11 @@ then compare the sessions with Compare-Benchmark.ps1.
   its sensors with LibreHardwareMonitor has no game FPS without frame capture.
 - Exact values: with frame capture installed (install.ps1 -FrameCapture), every frame is captured by the
   installed Intel PresentMon console app; -PresentMonPath names another copy (Intel's signed PresentMon
-  2.x console app, https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. With -Game
-  only that game is captured; without it, every process except desktop apps, browsers and launchers,
-  and the game is the application with the most frames. Capturing needs administrator rights (the tray
+  2.x console app, https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. Every process is
+  captured, except desktop apps, browsers and launchers (unless -Game names one). The game is the one -Game names, or
+  the application with the most frames: without -Game, a test that opens its own program later, as 3DMark's do, is
+  found by itself. When the named program is only what started the test, the test is measured, and the results
+  say so. After the run, Stop-Benchmark.ps1 -App <name> measures another recorded program. Capturing needs administrator rights (the tray
   runs benchmarks elevated).
 - The program runs from, and the capture is written to, an admin-only folder of this session:
   %ProgramData%\wintelefluxana\captures\<session id> (the newest 10 are kept). Capture stops after
@@ -33,7 +35,7 @@ Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to I
 param(
     [Parameter(Mandatory)][ValidateLength(1, 100)][string]$Name,
     [string]$Notes = '',
-    [string]$Game,                          # process name (with or without .exe), or its window's title
+    [string]$Game,                          # process name (with or without .exe), or its window's title; leave it out to detect the game
     [string]$PresentMonPath,                # default: the copy installed with -FrameCapture, if any
     [switch]$NoCapture,                     # no frame capture even if one is installed
     [ValidateRange(1, 720)][int]$MaxCaptureMinutes = 120,   # frame capture of a session without -DurationSeconds stops after this
@@ -94,6 +96,7 @@ if ($DelaySeconds) { Write-Host "Starting in $DelaySeconds s: switch to the game
 if ($Game) {
     $found = Resolve-TrayBenchmarkGame -Game $Game
     if ($found) { if ($found -ne ($Game -replace '\.exe$', '')) { Write-Host "'$Game' is running as $found." }; $Game = $found }
+    elseif ($PresentMonPath) { Write-Host "No program named '$Game' is running yet: if it does not draw, the program that draws the most frames is measured." }
     else { Write-Warning "No program named '$Game' is running: this session has FPS only if it starts now. -Game is the program's name (Task Manager > Details), often not the game's title." }
 }
 
@@ -128,14 +131,13 @@ if ($PresentMonPath) {
         $cap = New-BenchmarkCapture -Id $id -SourcePath $PresentMonPath
         $info = Get-PresentMonInfo -Path $cap.Exe
         if (-not $info.Supported) { throw "PresentMon is not usable: $($info.Problem)" }
-        $who = if ($session.game) { @('--process_name', "$($session.game).exe") } else { Get-PresentMonExcludeArgument -Name (Get-DefaultPresentMonExclude) }
-        $pmArgs = @($who) + @('--output_file', $cap.Csv, '--session_name', $cap.SessionName, '--stop_existing_session', '--no_console_stats',
-            '--timed', "$captureSeconds", '--terminate_after_timed')
+        $pmArgs = Get-PresentMonCaptureArgument -Capture $cap -Exclude (Get-DefaultPresentMonExclude) -Game $session.game -Seconds $captureSeconds
+        $clock = Get-CaptureClock
         # One quoted command line: Start-Process would join the arguments unquoted ("NVIDIA App.exe", paths with spaces).
         $p = Start-Process -FilePath $cap.Exe -ArgumentList ((@($pmArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
         # The process id and start time identify it later (Stop-Benchmark never kills a reused id); where the
         # program and capture are follows from the session id, so nothing here is a path.
-        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
+        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); clock = $clock; game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
         Save-BenchmarkCaptureRecord -Capture $cap -Record $rec       # the authority for Stop-Benchmark.ps1, in the admin-only folder
         # The watcher ends the capture before it fills the disk (size budget, free space); it exits with PresentMon.
         $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'

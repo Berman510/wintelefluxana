@@ -16,7 +16,7 @@ $script:Publisher = 'Intel Corporation'
 # The console app's file names: PresentMon-<version>-x64.exe on GitHub, presentmon.exe as WinGet's command.
 $script:NamePattern = '^PresentMon(-\d+(\.\d+)*-x64)?\.exe$'
 # What Start-/Stop-Benchmark.ps1 pass; PresentMon 2.x has all of them (checked with 2.6.1).
-$script:RequiredOptions = @('--process_name', '--exclude', '--output_file', '--session_name', '--stop_existing_session',
+$script:RequiredOptions = @('--exclude', '--qpc_time', '--output_file', '--session_name', '--stop_existing_session',
     '--terminate_existing_session', '--no_console_stats', '--timed', '--terminate_after_timed')
 $script:SupportedMajor = 2
 $script:KeepCaptures = 10
@@ -107,9 +107,15 @@ function Get-PresentMonInfo {
 }
 
 function Get-PresentMonExcludeArgument {
-    <# --exclude for each desktop app, browser and launcher (names from Get-DefaultPresentMonExclude, regex-escaped), for a capture of every process. #>
-    param([string[]]$Name = @())
-    @(foreach ($n in $Name) { if ($n) { '--exclude'; ($n -replace '\\(.)', '$1') + '.exe' } })
+    <#
+    --exclude for each desktop app, browser and launcher (names from Get-DefaultPresentMonExclude, regex-escaped), for a
+    capture of every process. -Keep: the program the benchmark was started for is captured even if it is one of them.
+    #>
+    param([string[]]$Name = @(), [string]$Keep)
+    @(foreach ($n in $Name) {
+            $plain = $n -replace '\\(.)', '$1'
+            if ($plain -and $plain -ine ($Keep -replace '\.exe$', '')) { '--exclude'; "$plain.exe" }
+        })
 }
 
 function Find-PresentMonConsole {
@@ -294,10 +300,52 @@ function Get-BenchmarkCapture {
         SessionName = "wtf_$($Id -replace '-', '_')" }
 }
 
+function Get-PresentMonCaptureArgument {
+    <#
+    What a benchmark's PresentMon is started with ($Capture: Get-BenchmarkCapture). Every process is captured, except the
+    names in -Exclude (Get-DefaultPresentMonExclude), also when a game is named: it may only be what starts the test
+    (3DMark), and what is not captured is lost. The named one is captured even if it is one of those names.
+    #>
+    param([Parameter(Mandatory)]$Capture, [string[]]$Exclude = @(), [string]$Game, [Parameter(Mandatory)][int]$Seconds)
+    @(Get-PresentMonExcludeArgument -Name $Exclude -Keep $Game) + @('--output_file', $Capture.Csv, '--session_name', $Capture.SessionName, '--stop_existing_session',
+        '--no_console_stats', '--qpc_time', '--timed', "$Seconds", '--terminate_after_timed')
+}
+
+function Get-CaptureClock {
+    <#
+    The performance counter and the time, read together: with --qpc_time PresentMon writes the counter for every frame, and
+    this pair turns it into a time (Get-CaptureWindow), however long PresentMon took to start.
+    #>
+    $utc = [DateTime]::UtcNow; $qpc = [Diagnostics.Stopwatch]::GetTimestamp()
+    [ordered]@{ utc = $utc.ToString('o'); qpc = $qpc; frequency = [Diagnostics.Stopwatch]::Frequency }
+}
+
+function Save-BenchmarkCaptureEnd {
+    <#
+    Notes in the capture folder how the session ended: its tags and times as InfluxDB has them, and why the capture ended
+    before it did ($EndedBy, or ''). Measuring another program later (Stop-Benchmark.ps1 -App) replaces that result, and takes
+    these from here: the session file can be changed by the user. Only for a folder that has been checked.
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Status, [Parameter(Mandatory)][datetime]$Start,
+        [Parameter(Mandatory)][datetime]$End, $RestartedAt, [AllowEmptyString()][string]$EndedBy)
+    $o = [ordered]@{ id = $Session.id; name = $Session.name; host = $Session.host; status = $Status; start = $Start.ToUniversalTime().ToString('o'); end = $End.ToUniversalTime().ToString('o')
+        restartedAt = "$(if ($RestartedAt) { ([datetime]$RestartedAt).ToUniversalTime().ToString('o') })"; endedBy = $EndedBy }
+    Write-Utf8File -Path (Join-Path $Capture.Directory 'ended.json') -Content ($o | ConvertTo-Json)
+}
+
+function Read-BenchmarkCaptureEnd {
+    <# What Save-BenchmarkCaptureEnd noted, or nothing (a session stopped by an earlier version). Only for a folder that has been checked. #>
+    param([Parameter(Mandatory)]$Capture)
+    $f = Join-Path $Capture.Directory 'ended.json'
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return }
+    $o = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($o.id -and $o.status -and $o.start -and $o.end) { $o }
+}
+
 function Save-BenchmarkCaptureRecord {
     <#
-    The capture's own record, in its admin-only folder: the process id and start time of PresentMon,
-    the game it captured, its version and limit. Stop-Benchmark.ps1 trusts this record, not the session
+    The capture's own record, in its admin-only folder: the process id and start time of PresentMon, what its clock
+    means (Get-CaptureClock), the game the session was started for, its version and limit. Stop-Benchmark.ps1 trusts this record, not the session
     file in the user's profile (which the user's account, or anything running as it, can change).
     #>
     param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)][System.Collections.IDictionary]$Record)
@@ -433,4 +481,4 @@ function Get-CaptureFreeSpaceProblem {
 Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
     Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
     Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Remove-OldBenchmarkCapture, Get-CaptureStopReason, Stop-BenchmarkCaptureProcess,
-    Invoke-BenchmarkCaptureWatch, Read-BenchmarkCaptureStop, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord
+    Invoke-BenchmarkCaptureWatch, Read-BenchmarkCaptureStop, Get-PresentMonCaptureArgument, Get-CaptureClock, Save-BenchmarkCaptureEnd, Read-BenchmarkCaptureEnd, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

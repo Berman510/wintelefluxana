@@ -708,7 +708,11 @@ try {
             Assert ($r.exact -and $r.app -eq 'wtf-frames' -and $r.app_source -eq 'capture' -and -not $r.app_ambiguous) "exact $($r.exact), app '$($r.app)' ($($r.app_source)), ambiguous $($r.app_ambiguous); notes: $($r.notes)"
             Assert ([int]$r.frames -eq 1000 -and [double]$r.fps_avg -eq 100 -and [double]$r.frametime_p99_ms -eq 10 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), p99 $($r.frametime_p99_ms), complete $($r.capture_complete)"
             Assert ("$($r.notes)" -match 'busiest \(1000 of 1200 frames\)') "no note about the second stream: $($r.notes)"
-            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS'
+            # Afterwards, another recorded program: measured from the same capture, in place of the first result.
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $s.id -App otherapp -NoInflux *>&1
+            $again = Get-BenchmarkSession -Id $s.id; $r = $again.results
+            Assert ($again.status -eq 'completed' -and $r.app -eq 'otherapp' -and $r.app_source -eq 'chosen' -and [int]$r.frames -eq 150) "other program: $($again.status), app '$($r.app)' ($($r.app_source)), frames $($r.frames)"
+            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS; otherapp measured afterwards'
 
             # The storage budget: a capture whose CSV passes -MaxCaptureMB is ended by its watcher, and the results say so.
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle budget $(Get-Random)" -MaxCaptureMB 10 -NoInflux *>&1

@@ -341,6 +341,6 @@ scripts replaces drive serial numbers and computer names, for sharing.
 | `win_eventlog` | Event Log subscription | `Source`, `EventID`, `Level`, `LevelText`, `Channel`, `host` | `Message`, `Data_*` |
 | `nvidia_smi` | nvidia-smi (NVIDIA only) | `name`, `index`, `uuid`, `pstate`, ... | clocks, power and `power_limit`, temps and `temperature_slow_threshold`, `memory_total`, PCIe link, `driver_version`, ... |
 | `wtf_annotation` | `Add-Annotation.ps1`, `Watch-ConfigChanges.ps1` | `host`, `kind`, `category` | `title`, `text` |
-| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `status` | `text`, session values |
+| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `session`, `status` | `text`, [session values](data-model.md#a-benchmarks-result) |
 | `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | | |
 | `win_services` | service state | `service_name` | `state`, `startup_mode` |

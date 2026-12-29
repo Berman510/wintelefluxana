@@ -475,7 +475,7 @@ function Show-BenchmarkDialog {
     $delay.Value = if ($st -and $null -ne $st.benchDelay) { [math]::Min(600, [int]$st.benchDelay) } else { 10 }
     $notes = New-Object Windows.Forms.TextBox; $notes.Width = 260; $notes.MaxLength = 500
     & $row 'Name' $name 'same name before and after a change, to compare'
-    & $row 'Game' $game 'its program, from the list (optional): FPS comes from it'
+    & $row 'Game' $game 'leave it empty to detect it (also one that opens later), or pick its program'
     & $row 'Length (s)' $len '0 = until you stop it from this menu'
     & $row 'Delay (s)' $delay 'time to switch to the game first'
     & $row 'Notes' $notes 'optional, e.g. driver version or setting changed'
@@ -493,8 +493,10 @@ function Show-BenchmarkDialog {
         if (-not $script:benchReq.game) { return }
         $found = Resolve-TrayBenchmarkGame -Game $script:benchReq.game
         if ($found) { $script:benchReq.game = $found; return }
+        # With frame capture every program is recorded: when this one does not draw, the one that did is measured.
+        if ([IO.Directory]::Exists((Join-Path (Split-Path -Parent $PSScriptRoot) 'presentmon'))) { return }
         $go = [Windows.Forms.MessageBox]::Show(("No program named '$($script:benchReq.game)' is running. This is the program's name, which is often not the game's title: " +
-            "start the game and pick it from the list.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
+            "start the game and pick it from the list, or leave Game empty to detect it.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
         if ($go -ne 'Yes') { $e.Cancel = $true }
     })
     try { $res = $f.ShowDialog() } finally { $f.Dispose() }

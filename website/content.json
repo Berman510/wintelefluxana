@@ -336,7 +336,7 @@
     {
       "id": "benchmark",
       "label": "Start benchmark...",
-      "what": "Starts a benchmark session; the same item stops it."
+      "what": "Starts a benchmark session and finds the game by itself, also one that opens later; the same item stops it."
     },
     {
       "id": "export",

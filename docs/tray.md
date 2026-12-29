@@ -102,7 +102,7 @@ leave the full-screen game. Restart HWiNFO: from then on the game has its own na
 wrong one.
 
 The menu also has **Open dashboard**, **Open case display** (its [kiosk link](dashboard.md#kiosk-mode-setup) when the installer made one, also for a Grafana server; otherwise the local case display), **Pause collection** /
-**Resume collection**, **Start benchmark** / **Stop benchmark**, **Export diagnostics**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
+**Resume collection**, **Start benchmark** / **Stop benchmark**, **Change the game of the last benchmark** (when there is a choice), **Export diagnostics**, **Check for updates**, **Settings...**, **Rescan hardware...** and **Exit**. Double-click
 opens the dashboard. Hovering shows the three lines.
 
 **Rescan hardware...** is for after you add, remove or change hardware (a GPU, a WireView Pro II,
@@ -149,7 +149,7 @@ and `-Action Resume`.
 | Field | What for |
 |---|---|
 | **Name** | use the same name before and after a change, to [compare](benchmarks.md#listing-and-comparing) the runs |
-| **Game** | its process name (listed from open windows, optional): sampled FPS comes from it. Its program's name, not its title; a window title typed in full is recognised, and the tray asks before it starts for a program that is not running |
+| **Game** | **Detect automatically** (the default) finds the game by the frames it draws, also a game or test that opens later, as [in 3DMark](benchmarks.md#3dmark-and-other-tests-that-open-their-own-program). Or pick an open program from the list, or type a name: the program's name, not the game's title (a window title typed in full is recognised). The program of the last benchmark is chosen again while it is running. Without [frame capture](benchmarks.md#setting-up-frame-capture) the tray asks before it starts for a program that is not running, because that one has FPS only if it starts in time |
 | **Length** | seconds; 0 runs until you choose **Stop benchmark** |
 | **Delay** | seconds to switch to the game before the session starts |
 | **Notes** | what is being tested, for example a driver version |
@@ -167,7 +167,16 @@ the session is for the account whose tray started it.
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
 marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
 itself. When it ends, a notification shows the result line (FPS, GPU temperature, length), unless a
-game is full screen. The session appears on the dashboard as a purple region, and its results in
+game is full screen.
+
+**Which one was the game?** With frame capture every program's frames are recorded. When more than one drew for a while, the
+tray shows them after the benchmark, with their frames, for how long they drew and their average FPS, once nothing fills the screen any more. The
+[likely one](benchmarks.md#which-program-is-measured) is measured already: **Keep this result**, or closing the window,
+needs nothing more. If you pick another one, Windows asks for administrator rights once more, and its result replaces the
+session's. **Change the game of the last benchmark...** in the menu shows the same choice again. The choice is in the compiled
+tray; the PowerShell tray shows the result, and `Stop-Benchmark.ps1 -App` changes it.
+
+The session appears on the dashboard as a purple region, and its results in
 `Get-Benchmark.ps1` / `Compare-Benchmark.ps1`.
 
 **Restarts and crashes:** the session is a file in `%LOCALAPPDATA%\wintelefluxana\benchmarks`
@@ -181,7 +190,7 @@ it normally.
 You cannot start a benchmark while collection is paused, or pause collection while a benchmark
 runs: the session would have no data. With [frame capture](benchmarks.md#setting-up-frame-capture)
 set up (`-FrameCapture`), sessions from the tray capture every frame too (the tray runs them
-elevated); name the game process for the most reliable result.
+elevated), and the temperatures, power and load are those of the time the game was drawing.
 
 ## Exporting diagnostics
 
@@ -363,6 +372,7 @@ instead: tabs with every setting at once, after the same check and with one UAC 
 | Finish the update | **wintelefluxana setup** in the Start menu |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
+| Change the game of the last benchmark | `Stop-Benchmark.ps1 -Id latest -App <program>` from an elevated PowerShell |
 | Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 | Rescan hardware | `.\rescan-hardware.ps1` from an elevated PowerShell in the setup folder |
 | Export diagnostics | `.\scripts\Export-Diagnostics.ps1 -Start ... -End ...` (add `-Privacy Full` for everything) from an elevated PowerShell in the setup folder |
