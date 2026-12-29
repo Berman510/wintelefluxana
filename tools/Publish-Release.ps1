@@ -174,9 +174,12 @@ if (-not $SkipCiArtifactCheck -and -not $PreparedDir) {
 function Save-GitHubFile([string]$Resource, [string]$Path) {
     # A release asset or an artifact's ZIP, through the API (works for drafts too): the bytes are what matter.
     # (.NET Framework drops the Authorization header on the redirect to the storage host.)
+    # GitHub wants another Accept header for each: with the asset's, an artifact is refused (415); with the artifact's, an
+    # asset comes as its JSON description.
+    $accept = if ($Resource -like 'releases/assets/*') { 'application/octet-stream' } else { 'application/vnd.github+json' }
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/$Resource" -OutFile $Path `
-        -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'User-Agent' = 'wintelefluxana-release' }
+        -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = $accept; 'User-Agent' = 'wintelefluxana-release' }
 }
 function Get-RemoteState {
     $r = @($list | Where-Object { $_.tag_name -eq $tag })
