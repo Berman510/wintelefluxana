@@ -473,7 +473,7 @@ function New-DiagnosticsReadme {
     $l.Add("Resolution: $(if ($Plan.IntervalSeconds) { "sensor readings (hwinfo, wtf_sensor): the mean and the max per $($Plan.IntervalSeconds) seconds (columns mean_<field>, max_<field>); everything else as recorded" } else { 'every sample as collected' })")
     if ($Mode -eq 'Shareable') {
         $l.Add('Privacy: SHAREABLE. Kept: hardware telemetry (sensor and reading names, GPU model, driver versions, counters),')
-        $l.Add('  Windows event sources, IDs and levels, marker kinds and times, game process names in HWiNFO''s PresentMon readings.')
+        $l.Add('  Windows event sources, IDs and levels, marker kinds and times, game process names in the PresentMon readings.')
         $l.Add('  Left out: the PC, user and domain names, event messages and data, notes and annotation text, benchmark names,')
         $l.Add('  2.0 network adapter names (the adapters are numbered), GPU UUIDs and serial numbers, drive serial numbers')
         $l.Add('  (also inside HWiNFO drive names). The finished file was')

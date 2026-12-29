@@ -97,7 +97,7 @@ When the sensor source gives game readings (HWiNFO with its PresentMon support o
 - CPU Busy, GPU Busy and wait-time analysis to help distinguish CPU-bound, GPU-bound and pacing-related performance issues.
 - Correlation with CPU/GPU clocks, utilization, temperatures, power, memory pressure and other telemetry on the same historical time range.
 - Exclusion of common desktop processes, browsers and launchers from game statistics; customizable process exclusions.
-- Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed.
+- Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed. With LibreHardwareMonitor the game readings and their panels are on by default, and `-PresentMon:$false` turns them off.
 
 ![Gaming row: games in the range with FPS and 1% low, FPS and frame time per game, CPU-bound vs GPU-bound](images/gaming.png)
 

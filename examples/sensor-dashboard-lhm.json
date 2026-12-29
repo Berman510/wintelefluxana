@@ -255,6 +255,278 @@
                                    }
                    },
                    {
+                       "id":  101,
+                       "type":  "stat",
+                       "title":  "Game FPS (sampled)",
+                       "description":  "Average of the framerate samples (PresentMon) over the selected range, for the game played longest in it (named under the value; every game is in \"Games in this range\"). Desktop apps (dwm, browsers, launchers...) are excluded; if a non-game app shows up here, add it to PresentMon.Exclude in hardware-profile.json and regenerate.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "query":  "SELECT mean(\"value\") AS \"fps\", count(\"value\") AS \"samples\" FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_avg\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY \"process\"",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "suffix: FPS",
+                                                            "noValue":  "no game",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  30
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  60
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "value_and_name",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "transformations":  [
+                                               {
+                                                   "id":  "merge",
+                                                   "options":  {
+
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "sortBy",
+                                                   "options":  {
+                                                                   "sort":  [
+                                                                                {
+                                                                                    "field":  "samples",
+                                                                                    "desc":  true
+                                                                                }
+                                                                            ]
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "limit",
+                                                   "options":  {
+                                                                   "limitField":  1
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "rowsToFields",
+                                                   "options":  {
+                                                                   "mappings":  [
+                                                                                    {
+                                                                                        "fieldName":  "process",
+                                                                                        "handlerKey":  "field.name"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "fps",
+                                                                                        "handlerKey":  "field.value"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "samples",
+                                                                                        "handlerKey":  "__ignore"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "Time",
+                                                                                        "handlerKey":  "__ignore"
+                                                                                    }
+                                                                                ]
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "renameByRegex",
+                                                   "options":  {
+                                                                   "regex":  "^(.+)\\.exe$",
+                                                                   "renamePattern":  "$1"
+                                                               }
+                                               }
+                                           ],
+                       "gridPos":  {
+                                       "h":  4,
+                                       "w":  4,
+                                       "x":  0,
+                                       "y":  2
+                                   }
+                   },
+                   {
+                       "id":  102,
+                       "type":  "stat",
+                       "title":  "1% low FPS (sampled)",
+                       "description":  "Average of the sampled 1%-low framerate (each sample covers the last few seconds), for the game played longest in the range. It approximates, but is NOT, the true 1% low of the whole range (that needs every frame: a benchmark session with frame capture gives exact session values). A big gap to the average FPS means stutter.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "query":  "SELECT count(\"value\") AS \"samples\" FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_avg\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY \"process\"",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "query":  "SELECT mean(\"value\") AS \"fps\" FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_1_low\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY \"process\"",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "suffix: FPS",
+                                                            "noValue":  "no game",
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "red",
+                                                                                                 "value":  null
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "orange",
+                                                                                                 "value":  30
+                                                                                             },
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  60
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "thresholds"
+                                                                      },
+                                                            "mappings":  [
+
+                                                                         ]
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "reduceOptions":  {
+                                                             "values":  false,
+                                                             "calcs":  [
+                                                                           "lastNotNull"
+                                                                       ],
+                                                             "fields":  ""
+                                                         },
+                                       "orientation":  "auto",
+                                       "textMode":  "value_and_name",
+                                       "wideLayout":  true,
+                                       "colorMode":  "value",
+                                       "graphMode":  "none",
+                                       "justifyMode":  "auto",
+                                       "showPercentChange":  false
+                                   },
+                       "transformations":  [
+                                               {
+                                                   "id":  "merge",
+                                                   "options":  {
+
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "sortBy",
+                                                   "options":  {
+                                                                   "sort":  [
+                                                                                {
+                                                                                    "field":  "samples",
+                                                                                    "desc":  true
+                                                                                }
+                                                                            ]
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "limit",
+                                                   "options":  {
+                                                                   "limitField":  1
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "rowsToFields",
+                                                   "options":  {
+                                                                   "mappings":  [
+                                                                                    {
+                                                                                        "fieldName":  "process",
+                                                                                        "handlerKey":  "field.name"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "fps",
+                                                                                        "handlerKey":  "field.value"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "samples",
+                                                                                        "handlerKey":  "__ignore"
+                                                                                    },
+                                                                                    {
+                                                                                        "fieldName":  "Time",
+                                                                                        "handlerKey":  "__ignore"
+                                                                                    }
+                                                                                ]
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "renameByRegex",
+                                                   "options":  {
+                                                                   "regex":  "^(.+)\\.exe$",
+                                                                   "renamePattern":  "$1"
+                                                               }
+                                               }
+                                           ],
+                       "gridPos":  {
+                                       "h":  4,
+                                       "w":  4,
+                                       "x":  4,
+                                       "y":  2
+                                   }
+                   },
+                   {
                        "id":  103,
                        "type":  "stat",
                        "title":  "GPU driver faults",
@@ -322,8 +594,8 @@
                                    },
                        "gridPos":  {
                                        "h":  4,
-                                       "w":  6,
-                                       "x":  0,
+                                       "w":  4,
+                                       "x":  8,
                                        "y":  2
                                    }
                    },
@@ -395,8 +667,8 @@
                                    },
                        "gridPos":  {
                                        "h":  4,
-                                       "w":  6,
-                                       "x":  6,
+                                       "w":  4,
+                                       "x":  12,
                                        "y":  2
                                    }
                    },
@@ -468,8 +740,8 @@
                                    },
                        "gridPos":  {
                                        "h":  4,
-                                       "w":  6,
-                                       "x":  12,
+                                       "w":  4,
+                                       "x":  16,
                                        "y":  2
                                    }
                    },
@@ -571,8 +843,8 @@
                                    },
                        "gridPos":  {
                                        "h":  4,
-                                       "w":  6,
-                                       "x":  18,
+                                       "w":  4,
+                                       "x":  20,
                                        "y":  2
                                    }
                    },
@@ -2105,7 +2377,7 @@
                    {
                        "id":  904,
                        "type":  "row",
-                       "title":  "GPU",
+                       "title":  "Gaming - frame rate, frame time, CPU vs GPU bound",
                        "collapsed":  false,
                        "panels":  [
 
@@ -2115,6 +2387,647 @@
                                        "w":  24,
                                        "x":  0,
                                        "y":  34
+                                   }
+                   },
+                   {
+                       "id":  204,
+                       "type":  "table",
+                       "title":  "Games in this range",
+                       "description":  "Every game PresentMon saw in the selected range, played longest first: time played (an estimate: the number of samples times the collection interval, 10 s; gaps in the data count as not played), and the average of its sampled average and 1%-low FPS. Desktop apps, browsers and launchers are left out.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "query":  "SELECT count(\"value\") * 10 / 60 AS \"Played (est. min)\", mean(\"value\") AS \"FPS avg\" FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_avg\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY \"process\"",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "query":  "SELECT mean(\"value\") AS \"1% low FPS\" FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_1_low\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY \"process\"",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "table"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "custom":  {
+                                                                           "align":  "auto",
+                                                                           "cellOptions":  {
+                                                                                               "type":  "auto"
+                                                                                           },
+                                                                           "inspect":  true
+                                                                       }
+                                                        },
+                                           "overrides":  [
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "process"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "displayName",
+                                                                                        "value":  "Game"
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "mappings",
+                                                                                        "value":  [
+                                                                                                      {
+                                                                                                          "type":  "regex",
+                                                                                                          "options":  {
+                                                                                                                          "pattern":  "^(.+)\\.exe$",
+                                                                                                                          "result":  {
+                                                                                                                                         "text":  "$1",
+                                                                                                                                         "index":  0
+                                                                                                                                     }
+                                                                                                                      }
+                                                                                                      }
+                                                                                                  ]
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "Played (est. min)"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "decimals",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "unit",
+                                                                                        "value":  "suffix: min"
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "FPS avg"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "thresholds"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.cellOptions",
+                                                                                        "value":  {
+                                                                                                      "type":  "color-text"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "decimals",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "thresholds",
+                                                                                        "value":  {
+                                                                                                      "mode":  "absolute",
+                                                                                                      "steps":  [
+                                                                                                                    {
+                                                                                                                        "color":  "red",
+                                                                                                                        "value":  null
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "orange",
+                                                                                                                        "value":  30
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "green",
+                                                                                                                        "value":  60
+                                                                                                                    }
+                                                                                                                ]
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "unit",
+                                                                                        "value":  "suffix: FPS"
+                                                                                    }
+                                                                                ]
+                                                             },
+                                                             {
+                                                                 "matcher":  {
+                                                                                 "id":  "byName",
+                                                                                 "options":  "1% low FPS"
+                                                                             },
+                                                                 "properties":  [
+                                                                                    {
+                                                                                        "id":  "color",
+                                                                                        "value":  {
+                                                                                                      "mode":  "thresholds"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "custom.cellOptions",
+                                                                                        "value":  {
+                                                                                                      "type":  "color-text"
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "decimals",
+                                                                                        "value":  0
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "thresholds",
+                                                                                        "value":  {
+                                                                                                      "mode":  "absolute",
+                                                                                                      "steps":  [
+                                                                                                                    {
+                                                                                                                        "color":  "red",
+                                                                                                                        "value":  null
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "orange",
+                                                                                                                        "value":  30
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                        "color":  "green",
+                                                                                                                        "value":  60
+                                                                                                                    }
+                                                                                                                ]
+                                                                                                  }
+                                                                                    },
+                                                                                    {
+                                                                                        "id":  "unit",
+                                                                                        "value":  "suffix: FPS"
+                                                                                    }
+                                                                                ]
+                                                             }
+                                                         ]
+                                       },
+                       "options":  {
+                                       "showHeader":  true,
+                                       "cellHeight":  "sm",
+                                       "footer":  {
+                                                      "show":  false
+                                                  }
+                                   },
+                       "transformations":  [
+                                               {
+                                                   "id":  "merge",
+                                                   "options":  {
+
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "organize",
+                                                   "options":  {
+                                                                   "excludeByName":  {
+                                                                                         "Time":  true
+                                                                                     },
+                                                                   "indexByName":  {
+                                                                                       "process":  0,
+                                                                                       "Played (est. min)":  1,
+                                                                                       "FPS avg":  2,
+                                                                                       "1% low FPS":  3
+                                                                                   }
+                                                               }
+                                               },
+                                               {
+                                                   "id":  "sortBy",
+                                                   "options":  {
+                                                                   "sort":  [
+                                                                                {
+                                                                                    "field":  "Played (est. min)",
+                                                                                    "desc":  true
+                                                                                }
+                                                                            ]
+                                                               }
+                                               }
+                                           ],
+                       "gridPos":  {
+                                       "h":  6,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  35
+                                   }
+                   },
+                   {
+                       "id":  201,
+                       "type":  "timeseries",
+                       "title":  "FPS (per game, sampled)",
+                       "description":  "Framerate per game (PresentMon; each point is a value over the game\u0027s recent frames). Presented = frames the game rendered; Displayed = frames actually shown (differs with frame generation/VRR). The 1%/0.1% lows here cover a few seconds each, they are not session-wide percentiles. Gaps = the game was not presenting frames (loading, minimised, hung, crashed) - compare with the red event markers.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_process Presented (avg)",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_avg\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "$tag_process Presented (1% low)",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_1_low\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "$tag_process Presented (0.1% low)",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_presented_0_1_low\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "D",
+                                           "alias":  "$tag_process Displayed (avg)",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027framerate_displayed_avg\u0027 AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "suffix: FPS",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "auto",
+                                                                           "spanNulls":  30000,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  9,
+                                       "w":  12,
+                                       "x":  0,
+                                       "y":  41
+                                   }
+                   },
+                   {
+                       "id":  202,
+                       "type":  "timeseries",
+                       "title":  "Frame time \u0026 pacing (per game, worst per interval)",
+                       "description":  "Frame time in ms (lower is better). Avg = typical frame, 99% = the slow frames you feel as stutter, Animation Error = pacing irregularity. Uses the worst sample per interval so spikes are not averaged away; short single-frame hitches can still be smoothed out.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_process Frame time (avg)",
+                                           "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027frame_time_presented_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "$tag_process Frame time (99%)",
+                                           "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027frame_time_presented_99\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "$tag_process Animation error (avg)",
+                                           "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027animation_error_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "ms",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  10,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "auto",
+                                                                           "spanNulls":  30000,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  9,
+                                       "w":  12,
+                                       "x":  12,
+                                       "y":  41
+                                   }
+                   },
+                   {
+                       "id":  203,
+                       "type":  "timeseries",
+                       "title":  "CPU-bound vs GPU-bound (per game)",
+                       "description":  "PresentMon per-frame timings (averaged). GPU Busy close to the frame time = GPU-bound. CPU Busy close to the frame time with GPU Busy well below (GPU Wait rising) = CPU-bound. A CPU Busy spike with flat GPU Busy = CPU/shader-compile/streaming stutter.",
+                       "datasource":  {
+                                          "type":  "influxdb",
+                                          "uid":  "${ds}"
+                                      },
+                       "targets":  [
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "A",
+                                           "alias":  "$tag_process CPU Busy",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027cpu_busy_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "B",
+                                           "alias":  "$tag_process GPU Busy",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027gpu_busy_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "C",
+                                           "alias":  "$tag_process CPU Wait",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027cpu_wait_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "D",
+                                           "alias":  "$tag_process GPU Wait",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027gpu_wait_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       },
+                                       {
+                                           "datasource":  {
+                                                              "type":  "influxdb",
+                                                              "uid":  "${ds}"
+                                                          },
+                                           "refId":  "E",
+                                           "alias":  "$tag_process Frame time",
+                                           "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" = \u0027frame_time_presented_avg\u0027 AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\" fill(null)",
+                                           "rawQuery":  true,
+                                           "resultFormat":  "time_series"
+                                       }
+                                   ],
+                       "fieldConfig":  {
+                                           "defaults":  {
+                                                            "unit":  "ms",
+                                                            "min":  0,
+                                                            "thresholds":  {
+                                                                               "mode":  "absolute",
+                                                                               "steps":  [
+                                                                                             {
+                                                                                                 "color":  "green",
+                                                                                                 "value":  null
+                                                                                             }
+                                                                                         ]
+                                                                           },
+                                                            "color":  {
+                                                                          "mode":  "palette-classic"
+                                                                      },
+                                                            "custom":  {
+                                                                           "axisBorderShow":  false,
+                                                                           "axisCenteredZero":  false,
+                                                                           "axisColorMode":  "text",
+                                                                           "axisLabel":  "",
+                                                                           "axisPlacement":  "auto",
+                                                                           "barAlignment":  0,
+                                                                           "drawStyle":  "line",
+                                                                           "fillOpacity":  0,
+                                                                           "gradientMode":  "none",
+                                                                           "hideFrom":  {
+                                                                                            "legend":  false,
+                                                                                            "tooltip":  false,
+                                                                                            "viz":  false
+                                                                                        },
+                                                                           "insertNulls":  false,
+                                                                           "lineInterpolation":  "linear",
+                                                                           "lineWidth":  2,
+                                                                           "pointSize":  4,
+                                                                           "scaleDistribution":  {
+                                                                                                     "type":  "linear"
+                                                                                                 },
+                                                                           "showPoints":  "auto",
+                                                                           "spanNulls":  30000,
+                                                                           "stacking":  {
+                                                                                            "group":  "A",
+                                                                                            "mode":  "none"
+                                                                                        },
+                                                                           "thresholdsStyle":  {
+                                                                                                   "mode":  "off"
+                                                                                               }
+                                                                       }
+                                                        },
+                                           "overrides":  [
+
+                                                         ]
+                                       },
+                       "options":  {
+                                       "legend":  {
+                                                      "calcs":  [
+                                                                    "lastNotNull",
+                                                                    "min",
+                                                                    "mean",
+                                                                    "max"
+                                                                ],
+                                                      "displayMode":  "table",
+                                                      "placement":  "bottom",
+                                                      "showLegend":  true
+                                                  },
+                                       "tooltip":  {
+                                                       "mode":  "multi",
+                                                       "sort":  "desc"
+                                                   }
+                                   },
+                       "gridPos":  {
+                                       "h":  8,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  50
+                                   }
+                   },
+                   {
+                       "id":  905,
+                       "type":  "row",
+                       "title":  "GPU",
+                       "collapsed":  false,
+                       "panels":  [
+
+                                  ],
+                       "gridPos":  {
+                                       "h":  1,
+                                       "w":  24,
+                                       "x":  0,
+                                       "y":  58
                                    }
                    },
                    {
@@ -2274,7 +3187,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  35
+                                       "y":  59
                                    }
                    },
                    {
@@ -2471,7 +3384,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  35
+                                       "y":  59
                                    }
                    },
                    {
@@ -2629,7 +3542,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  43
+                                       "y":  67
                                    }
                    },
                    {
@@ -2762,7 +3675,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  43
+                                       "y":  67
                                    }
                    },
                    {
@@ -2911,7 +3824,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  51
+                                       "y":  75
                                    }
                    },
                    {
@@ -3021,11 +3934,11 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  51
+                                       "y":  75
                                    }
                    },
                    {
-                       "id":  905,
+                       "id":  906,
                        "type":  "row",
                        "title":  "GPU power connector (WireView)",
                        "collapsed":  false,
@@ -3036,7 +3949,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  59
+                                       "y":  83
                                    }
                    },
                    {
@@ -3214,7 +4127,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  60
+                                       "y":  84
                                    }
                    },
                    {
@@ -3321,7 +4234,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  60
+                                       "y":  84
                                    }
                    },
                    {
@@ -3446,7 +4359,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  68
+                                       "y":  92
                                    }
                    },
                    {
@@ -3600,7 +4513,7 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  68
+                                       "y":  92
                                    }
                    },
                    {
@@ -3777,11 +4690,11 @@
                                        "h":  8,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  68
+                                       "y":  92
                                    }
                    },
                    {
-                       "id":  906,
+                       "id":  907,
                        "type":  "row",
                        "title":  "CPU",
                        "collapsed":  false,
@@ -3792,7 +4705,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  76
+                                       "y":  100
                                    }
                    },
                    {
@@ -3910,7 +4823,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  77
+                                       "y":  101
                                    }
                    },
                    {
@@ -4009,7 +4922,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  77
+                                       "y":  101
                                    }
                    },
                    {
@@ -4120,7 +5033,7 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  85
+                                       "y":  109
                                    }
                    },
                    {
@@ -4258,11 +5171,11 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  93
+                                       "y":  117
                                    }
                    },
                    {
-                       "id":  907,
+                       "id":  908,
                        "type":  "row",
                        "title":  "System memory \u0026 DRAM",
                        "collapsed":  false,
@@ -4273,7 +5186,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  101
+                                       "y":  125
                                    }
                    },
                    {
@@ -4392,7 +5305,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  102
+                                       "y":  126
                                    }
                    },
                    {
@@ -4531,7 +5444,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  102
+                                       "y":  126
                                    }
                    },
                    {
@@ -4638,11 +5551,11 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  110
+                                       "y":  134
                                    }
                    },
                    {
-                       "id":  908,
+                       "id":  909,
                        "type":  "row",
                        "title":  "Power delivery, motherboard \u0026 cooling",
                        "collapsed":  false,
@@ -4653,7 +5566,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  118
+                                       "y":  142
                                    }
                    },
                    {
@@ -4774,7 +5687,7 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  119
+                                       "y":  143
                                    }
                    },
                    {
@@ -4907,7 +5820,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  127
+                                       "y":  151
                                    }
                    },
                    {
@@ -5085,7 +5998,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  127
+                                       "y":  151
                                    }
                    },
                    {
@@ -5397,7 +6310,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  135
+                                       "y":  159
                                    }
                    },
                    {
@@ -5591,11 +6504,11 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  135
+                                       "y":  159
                                    }
                    },
                    {
-                       "id":  909,
+                       "id":  910,
                        "type":  "row",
                        "title":  "Storage",
                        "collapsed":  false,
@@ -5606,7 +6519,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  143
+                                       "y":  167
                                    }
                    },
                    {
@@ -5748,7 +6661,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  0,
-                                       "y":  144
+                                       "y":  168
                                    }
                    },
                    {
@@ -5858,7 +6771,7 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  8,
-                                       "y":  144
+                                       "y":  168
                                    }
                    },
                    {
@@ -6024,11 +6937,11 @@
                                        "h":  7,
                                        "w":  8,
                                        "x":  16,
-                                       "y":  144
+                                       "y":  168
                                    }
                    },
                    {
-                       "id":  910,
+                       "id":  911,
                        "type":  "row",
                        "title":  "Other devices",
                        "collapsed":  false,
@@ -6039,7 +6952,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  151
+                                       "y":  175
                                    }
                    },
                    {
@@ -6232,7 +7145,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  0,
-                                       "y":  152
+                                       "y":  176
                                    }
                    },
                    {
@@ -6437,7 +7350,7 @@
                                        "h":  8,
                                        "w":  12,
                                        "x":  12,
-                                       "y":  152
+                                       "y":  176
                                    }
                    },
                    {
@@ -6630,11 +7543,11 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  160
+                                       "y":  184
                                    }
                    },
                    {
-                       "id":  911,
+                       "id":  912,
                        "type":  "row",
                        "title":  "Network - was it lag or the PC?",
                        "collapsed":  false,
@@ -6645,7 +7558,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  168
+                                       "y":  192
                                    }
                    },
                    {
@@ -6765,7 +7678,7 @@
                                        "h":  8,
                                        "w":  18,
                                        "x":  0,
-                                       "y":  169
+                                       "y":  193
                                    }
                    },
                    {
@@ -6845,7 +7758,7 @@
                                        "h":  8,
                                        "w":  6,
                                        "x":  18,
-                                       "y":  169
+                                       "y":  193
                                    }
                    },
                    {
@@ -6959,7 +7872,7 @@
                                        "h":  6,
                                        "w":  18,
                                        "x":  0,
-                                       "y":  177
+                                       "y":  201
                                    }
                    },
                    {
@@ -7032,11 +7945,11 @@
                                        "h":  6,
                                        "w":  6,
                                        "x":  18,
-                                       "y":  177
+                                       "y":  201
                                    }
                    },
                    {
-                       "id":  912,
+                       "id":  913,
                        "type":  "row",
                        "title":  "Windows Event Log \u0026 configuration changes",
                        "collapsed":  false,
@@ -7047,7 +7960,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  183
+                                       "y":  207
                                    }
                    },
                    {
@@ -7174,7 +8087,7 @@
                                        "h":  11,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  184
+                                       "y":  208
                                    }
                    },
                    {
@@ -7223,11 +8136,11 @@
                                        "h":  7,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  195
+                                       "y":  219
                                    }
                    },
                    {
-                       "id":  913,
+                       "id":  914,
                        "type":  "row",
                        "title":  "Benchmark sessions",
                        "collapsed":  false,
@@ -7238,7 +8151,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  202
+                                       "y":  226
                                    }
                    },
                    {
@@ -7494,11 +8407,11 @@
                                        "h":  8,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  203
+                                       "y":  227
                                    }
                    },
                    {
-                       "id":  914,
+                       "id":  915,
                        "type":  "row",
                        "title":  "All other sensors, by part and unit",
                        "collapsed":  true,
@@ -7693,7 +8606,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  212
+                                                          "y":  236
                                                       }
                                       },
                                       {
@@ -7921,7 +8834,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  212
+                                                          "y":  236
                                                       }
                                       },
                                       {
@@ -8233,7 +9146,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  220
+                                                          "y":  244
                                                       }
                                       },
                                       {
@@ -8426,7 +9339,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  220
+                                                          "y":  244
                                                       }
                                       },
                                       {
@@ -8882,7 +9795,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  228
+                                                          "y":  252
                                                       }
                                       },
                                       {
@@ -9051,7 +9964,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  228
+                                                          "y":  252
                                                       }
                                       },
                                       {
@@ -9160,7 +10073,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  236
+                                                          "y":  260
                                                       }
                                       },
                                       {
@@ -9377,7 +10290,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  236
+                                                          "y":  260
                                                       }
                                       },
                                       {
@@ -9594,7 +10507,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  244
+                                                          "y":  268
                                                       }
                                       },
                                       {
@@ -9715,7 +10628,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  244
+                                                          "y":  268
                                                       }
                                       },
                                       {
@@ -10148,7 +11061,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  252
+                                                          "y":  276
                                                       }
                                       },
                                       {
@@ -10269,7 +11182,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  252
+                                                          "y":  276
                                                       }
                                       },
                                       {
@@ -10449,7 +11362,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  260
+                                                          "y":  284
                                                       }
                                       },
                                       {
@@ -10605,7 +11518,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  260
+                                                          "y":  284
                                                       }
                                       },
                                       {
@@ -10726,7 +11639,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  268
+                                                          "y":  292
                                                       }
                                       },
                                       {
@@ -10847,7 +11760,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  268
+                                                          "y":  292
                                                       }
                                       },
                                       {
@@ -10968,7 +11881,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  276
+                                                          "y":  300
                                                       }
                                       },
                                       {
@@ -11101,7 +12014,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  276
+                                                          "y":  300
                                                       }
                                       },
                                       {
@@ -11270,7 +12183,7 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  0,
-                                                          "y":  284
+                                                          "y":  308
                                                       }
                                       },
                                       {
@@ -11439,7 +12352,203 @@
                                                           "h":  8,
                                                           "w":  12,
                                                           "x":  12,
-                                                          "y":  284
+                                                          "y":  308
+                                                      }
+                                      },
+                                      {
+                                          "id":  3021,
+                                          "type":  "timeseries",
+                                          "title":  "Games: other frame rates",
+                                          "description":  "PresentMon readings without a panel of their own (mean per interval), per game.",
+                                          "datasource":  {
+                                                             "type":  "influxdb",
+                                                             "uid":  "${ds}"
+                                                         },
+                                          "targets":  [
+                                                          {
+                                                              "datasource":  {
+                                                                                 "type":  "influxdb",
+                                                                                 "uid":  "${ds}"
+                                                                             },
+                                                              "refId":  "A",
+                                                              "alias":  "$tag_process $tag_reading",
+                                                              "query":  "SELECT mean(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" =~ /^(framerate_displayed_0_1|framerate_displayed_0_1_low|framerate_displayed_1|framerate_displayed_1_low|framerate_displayed_99|framerate_presented_0_1|framerate_presented_1|framerate_presented_99)$/ AND \"unit\" = \u0027fps\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\", \"reading\" fill(null)",
+                                                              "rawQuery":  true,
+                                                              "resultFormat":  "time_series"
+                                                          }
+                                                      ],
+                                          "fieldConfig":  {
+                                                              "defaults":  {
+                                                                               "unit":  "suffix: FPS",
+                                                                               "thresholds":  {
+                                                                                                  "mode":  "absolute",
+                                                                                                  "steps":  [
+                                                                                                                {
+                                                                                                                    "color":  "green",
+                                                                                                                    "value":  null
+                                                                                                                }
+                                                                                                            ]
+                                                                                              },
+                                                                               "color":  {
+                                                                                             "mode":  "palette-classic"
+                                                                                         },
+                                                                               "custom":  {
+                                                                                              "axisBorderShow":  false,
+                                                                                              "axisCenteredZero":  false,
+                                                                                              "axisColorMode":  "text",
+                                                                                              "axisLabel":  "",
+                                                                                              "axisPlacement":  "auto",
+                                                                                              "barAlignment":  0,
+                                                                                              "drawStyle":  "line",
+                                                                                              "fillOpacity":  10,
+                                                                                              "gradientMode":  "none",
+                                                                                              "hideFrom":  {
+                                                                                                               "legend":  false,
+                                                                                                               "tooltip":  false,
+                                                                                                               "viz":  false
+                                                                                                           },
+                                                                                              "insertNulls":  false,
+                                                                                              "lineInterpolation":  "linear",
+                                                                                              "lineWidth":  2,
+                                                                                              "pointSize":  4,
+                                                                                              "scaleDistribution":  {
+                                                                                                                        "type":  "linear"
+                                                                                                                    },
+                                                                                              "showPoints":  "auto",
+                                                                                              "spanNulls":  30000,
+                                                                                              "stacking":  {
+                                                                                                               "group":  "A",
+                                                                                                               "mode":  "none"
+                                                                                                           },
+                                                                                              "thresholdsStyle":  {
+                                                                                                                      "mode":  "off"
+                                                                                                                  }
+                                                                                          }
+                                                                           },
+                                                              "overrides":  [
+
+                                                                            ]
+                                                          },
+                                          "options":  {
+                                                          "legend":  {
+                                                                         "calcs":  [
+                                                                                       "lastNotNull",
+                                                                                       "min",
+                                                                                       "mean",
+                                                                                       "max"
+                                                                                   ],
+                                                                         "displayMode":  "table",
+                                                                         "placement":  "bottom",
+                                                                         "showLegend":  true
+                                                                     },
+                                                          "tooltip":  {
+                                                                          "mode":  "multi",
+                                                                          "sort":  "desc"
+                                                                      }
+                                                      },
+                                          "gridPos":  {
+                                                          "h":  8,
+                                                          "w":  12,
+                                                          "x":  0,
+                                                          "y":  316
+                                                      }
+                                      },
+                                      {
+                                          "id":  3022,
+                                          "type":  "timeseries",
+                                          "title":  "Games: other times (ms)",
+                                          "description":  "PresentMon readings without a panel of their own (max per interval), per game.",
+                                          "datasource":  {
+                                                             "type":  "influxdb",
+                                                             "uid":  "${ds}"
+                                                         },
+                                          "targets":  [
+                                                          {
+                                                              "datasource":  {
+                                                                                 "type":  "influxdb",
+                                                                                 "uid":  "${ds}"
+                                                                             },
+                                                              "refId":  "A",
+                                                              "alias":  "$tag_process $tag_reading",
+                                                              "query":  "SELECT max(\"value\") FROM \"wtf_sensor\" WHERE $timeFilter AND \"host\" =~ /^$host$/ AND \"component\" = \u0027other\u0027 AND \"reading\" =~ /^(frame_time_displayed_0_1_high|frame_time_displayed_1_high|frame_time_presented_0_1|frame_time_presented_1)$/ AND \"unit\" = \u0027ms\u0027 AND \"process\" =~ /\\.exe$/ AND \"process\" !~ /^(dwm|explorer|ApplicationFrameHost|ShellHost|SearchHost|StartMenuExperienceHost|LockApp|SystemSettings|TextInputHost|smartscreen|backgroundTaskHost|StoreDesktopExtension|csrss|audiodg|WindowsTerminal|powershell|pwsh|firefox|chrome|msedge|msedgewebview2|opera|brave|vivaldi|Discord|Slack|Teams|ms-teams|Spotify|Code|claude|1Password|steamwebhelper|Steam|EpicWebHelper|EpicGamesLauncher|Battle\\.net|EADesktop|EACefSubProcess|Link2EA|Launcher|REDlauncher|SocialClubHelper|RockstarService|GalaxyClient|UbisoftConnect|upc|Overwolf|obs64|lghub|lghub_software_manager|iCUE|SignalRgb|FanControl|HWiNFO64|MSIAfterburner|RTSS|RadeonSoftware|NVIDIA App|NVIDIA Overlay|aquasuite|vlc|mpc-hc64|CrashReportClient|Vortex)\\.exe$/ GROUP BY time($__interval), \"process\", \"reading\" fill(null)",
+                                                              "rawQuery":  true,
+                                                              "resultFormat":  "time_series"
+                                                          }
+                                                      ],
+                                          "fieldConfig":  {
+                                                              "defaults":  {
+                                                                               "unit":  "ms",
+                                                                               "thresholds":  {
+                                                                                                  "mode":  "absolute",
+                                                                                                  "steps":  [
+                                                                                                                {
+                                                                                                                    "color":  "green",
+                                                                                                                    "value":  null
+                                                                                                                }
+                                                                                                            ]
+                                                                                              },
+                                                                               "color":  {
+                                                                                             "mode":  "palette-classic"
+                                                                                         },
+                                                                               "custom":  {
+                                                                                              "axisBorderShow":  false,
+                                                                                              "axisCenteredZero":  false,
+                                                                                              "axisColorMode":  "text",
+                                                                                              "axisLabel":  "",
+                                                                                              "axisPlacement":  "auto",
+                                                                                              "barAlignment":  0,
+                                                                                              "drawStyle":  "line",
+                                                                                              "fillOpacity":  10,
+                                                                                              "gradientMode":  "none",
+                                                                                              "hideFrom":  {
+                                                                                                               "legend":  false,
+                                                                                                               "tooltip":  false,
+                                                                                                               "viz":  false
+                                                                                                           },
+                                                                                              "insertNulls":  false,
+                                                                                              "lineInterpolation":  "linear",
+                                                                                              "lineWidth":  2,
+                                                                                              "pointSize":  4,
+                                                                                              "scaleDistribution":  {
+                                                                                                                        "type":  "linear"
+                                                                                                                    },
+                                                                                              "showPoints":  "auto",
+                                                                                              "spanNulls":  30000,
+                                                                                              "stacking":  {
+                                                                                                               "group":  "A",
+                                                                                                               "mode":  "none"
+                                                                                                           },
+                                                                                              "thresholdsStyle":  {
+                                                                                                                      "mode":  "off"
+                                                                                                                  }
+                                                                                          }
+                                                                           },
+                                                              "overrides":  [
+
+                                                                            ]
+                                                          },
+                                          "options":  {
+                                                          "legend":  {
+                                                                         "calcs":  [
+                                                                                       "lastNotNull",
+                                                                                       "min",
+                                                                                       "mean",
+                                                                                       "max"
+                                                                                   ],
+                                                                         "displayMode":  "table",
+                                                                         "placement":  "bottom",
+                                                                         "showLegend":  true
+                                                                     },
+                                                          "tooltip":  {
+                                                                          "mode":  "multi",
+                                                                          "sort":  "desc"
+                                                                      }
+                                                      },
+                                          "gridPos":  {
+                                                          "h":  8,
+                                                          "w":  12,
+                                                          "x":  12,
+                                                          "y":  316
                                                       }
                                       },
                                       {
@@ -11454,7 +12563,7 @@
                                                           "h":  8,
                                                           "w":  24,
                                                           "x":  0,
-                                                          "y":  292
+                                                          "y":  324
                                                       }
                                       }
                                   ],
@@ -11462,7 +12571,7 @@
                                        "h":  1,
                                        "w":  24,
                                        "x":  0,
-                                       "y":  211
+                                       "y":  235
                                    }
                    }
                ],

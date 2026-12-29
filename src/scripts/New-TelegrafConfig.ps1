@@ -49,7 +49,8 @@ param(
     [switch]$NoConfigWatch,                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
     [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',   # '' = 1.x HWiNFO plugin; lhm/hwinfo = 2.0 collector (docs/data-model.md)
     [string]$CollectorExe,                            # 2.0 collector mode: default $InstallDir\collector\Wtf.Collector.exe
-    [string]$CollectorProfileOut                      # 2.0 collector mode: default $DataDir\collector-profile.json
+    [string]$CollectorProfileOut,                     # 2.0 collector mode: default $DataDir\collector-profile.json
+    [string]$PresentMonExe                            # source lhm: the PresentMon.exe the collector runs for the games' readings (FPS, frame times); none: no such readings
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
@@ -64,6 +65,7 @@ if ((Get-ProfileSchemaVersion -Path $ProfilePath) -ge 2) {
 } else {
     $P = Read-HardwareProfile -Path $ProfilePath
 }
+if ($PresentMonExe -and $SensorSource -ne 'lhm') { throw "-PresentMonExe is for the sensor source LibreHardwareMonitor (lhm): HWiNFO has the games' readings itself." }
 function TomlStr([string]$s) { ConvertTo-TomlString $s }
 function Seconds([string]$d) { if ($d -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($d -match '^(\d+)s$') { [double]$Matches[1] } else { [double]($d -replace 'm$', '') * 60 } }
 
@@ -380,7 +382,9 @@ if ($SensorSource) {
     W '  alias = "wtf"             # names it in internal_gather; wtf_collector_health is the health signal'
     # Always, also with no file yet: choices made later need no new config, only a restart of the collector.
     $choices = Join-Path $DataDir 'sensor-choices.json'
-    W "  command = [$(TomlStr $CollectorExe), ""run"", ""--source"", $(TomlStr $SensorSource), ""--profile-out"", $(TomlStr $CollectorProfileOut), ""--choices"", $(TomlStr $choices)]"
+    if ($PresentMonExe) { W '# --presentmon: it runs Intel PresentMon for the games'' readings (FPS, frame times), which LibreHardwareMonitor has not.' }
+    $games = if ($PresentMonExe) { ", ""--presentmon"", $(TomlStr $PresentMonExe)" } else { '' }
+    W "  command = [$(TomlStr $CollectorExe), ""run"", ""--source"", $(TomlStr $SensorSource), ""--profile-out"", $(TomlStr $CollectorProfileOut), ""--choices"", $(TomlStr $choices)$games]"
     W '  signal = "STDIN"'
     W '  restart_delay = "10s"'
     W '  data_format = "influx"'

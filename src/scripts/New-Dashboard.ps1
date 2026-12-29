@@ -113,13 +113,13 @@ function TEach([string]$agg, [string]$field, $sel, [string]$rx) {
     # One bar or stat per 1.x reading, named as it (HV gives one name to all of them).
     foreach ($r in @(Get-TransitionRow $sel $rx $field)) { New-TransitionQuery $agg $field $sel @($r) $r.readingName }
 }
-# PresentMon in 2.0 (HWiNFO only): a stored series' sensor carries the process name, so queries select by component,
+# PresentMon in 2.0: a stored series' sensor carries the process name, so queries select by component,
 # reading, unit and process. The 1.x names are 'PresentMon [<process>]'.
 $GAME20 = '"process" =~ /\.exe$/ AND "process" !~ /^(' + $EXC + ')\.exe$/'
 function GW([string]$reading, [string]$unit) { "$TF AND ""component"" = 'other' AND ""reading"" = '$reading' AND ""unit"" = '$unit' AND $(Get-FirstReadingFilter) AND $GAME20" }
 $NOTE_GAMES = ''
 if ($TRANSITION) {
-    $NOTE_GAMES = ' Across the upgrade from 1.x a game appears once for its 1.x data and once for its 2.0 data. Game FPS comes from HWiNFO''s PresentMon sensor: with LibreHardwareMonitor as the sensor source there is none after the upgrade, and only 1.x data shows.'
+    $NOTE_GAMES = ' Across the upgrade from 1.x a game appears once for its 1.x data and once for its 2.0 data. With LibreHardwareMonitor as the sensor source the FPS after the upgrade come from Intel''s PresentMon, which the collector runs.'
 }
 
 # ======================================================================== 0. COLLECTOR / PIPELINE HEALTH

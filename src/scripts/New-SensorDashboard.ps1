@@ -97,10 +97,10 @@ TS 1008 'Sensor values per interval (0 = gap)' 'Number of sensor values the coll
 ) 'short' 0 $null 'red:0,green:1' @() (TSCustom 'bars' 60)
 
 # ======================================================================== 1. OVERVIEW
-# PresentMon (HWiNFO only): a stored series' sensor carries the process name, so queries select by component, reading,
+# PresentMon: a stored series' sensor carries the process name, so queries select by component, reading,
 # unit and process. The profile lists the kinds of readings only.
 $gameIds = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)      # kind of reading -> its id for choices
-foreach ($r in $Profiles | ForEach-Object { $_.ProcessReadings }) { $gameIds["$($r.component)|$($r.unit)|$($r.reading)"] = Get-SensorChoiceId -Reading $r }
+foreach ($r in Get-ProfileGameReading $Profiles) { $gameIds["$($r.component)|$($r.unit)|$($r.reading)"] = Get-SensorChoiceId -Reading $r }
 $gameKinds = @($gameIds.Keys)
 $GAMES = Get-GameFilter $Profiles
 $gamesPlaced = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -573,7 +573,7 @@ Set-StableOrder $dash
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null
 [IO.File]::WriteAllText($OutFile, ($dash | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
 if ($CatalogPath) {
-    $kinds = @{}; foreach ($r in $Profiles | ForEach-Object { $_.ProcessReadings }) { $kinds[(Get-SensorChoiceId -Reading $r)] = $r }
+    $kinds = @{}; foreach ($r in Get-ProfileGameReading $Profiles) { $kinds[(Get-SensorChoiceId -Reading $r)] = $r }
     $catalog = [ordered]@{ schemaVersion = 1; sensors = [object[]]@(Get-SensorCatalog -GameKind $kinds); sections = [object[]]@(Get-PanelSection -Layout $layout) }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($CatalogPath))) | Out-Null
     [IO.File]::WriteAllText($CatalogPath, ($catalog | ConvertTo-Json -Depth 8 -Compress), (New-Object Text.UTF8Encoding $false))

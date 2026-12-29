@@ -38,7 +38,7 @@ and the list of commits.
 - Two sensor sources, one per PC. **HWiNFO** is the default. **LibreHardwareMonitor** needs no HWiNFO, is included, and has no
   12-hour limit, but exposes fewer sensors: on the reference PC 310 readings against 422. Which ones are missing depends
   on the hardware; setup lists the important ones it did not find.
-- With LibreHardwareMonitor, game FPS on the dashboard come from Intel's PresentMon, which the collector runs itself.
+- With LibreHardwareMonitor, game FPS on the dashboard come from Intel's PresentMon, which the collector runs itself. It is on by default and can be turned off.
 - Setup can install the **PawnIO** driver, which LibreHardwareMonitor needs for the CPU, the motherboard, the fans and the memory modules. It is
   separate software, optional, and installed only if you agree.
 - Data is stored under names that do not depend on the source ([data model](data-model.md)).

@@ -306,7 +306,7 @@ function Get-NameOverride([object[]]$Queries) {
 
 function Get-GameFilter([object[]]$SensorProfile) {
     <#
-    The filter for the games among the PresentMon readings (HWiNFO only), by the process tag: a stored series' sensor
+    The filter for the games among the PresentMon readings, by the process tag: a stored series' sensor
     carries the process name, so no query selects by it. -SensorProfile: each one's PresentMon.Exclude is left out.
     #>
     $exclude = @(@($SensorProfile | ForEach-Object { $_.PresentMon.Exclude }) + @(Get-DefaultPresentMonExclude) | Where-Object { $_ } | Select-Object -Unique |

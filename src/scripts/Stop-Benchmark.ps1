@@ -8,8 +8,8 @@ Results:
 - exact frame statistics from the PresentMon capture, if one was made (fps_avg, fps_1pct_low,
   fps_01pct_low, frame-time percentiles, stutters);
 - a telemetry summary from InfluxDB, of the time the measured program was drawing when there is a capture (from its first
-  to its last frame), else of the whole session, from 1.x and 2.0 data: sampled FPS (HWiNFO's
-  PresentMon; a PC on LibreHardwareMonitor has none, and the notes say so), GPU/CPU temperatures, power, clocks,
+  to its last frame), else of the whole session, from 1.x and 2.0 data: sampled FPS (from the
+  PC's sensors; the notes say when they gave none), GPU/CPU temperatures, power, clocks,
   load and memory use;
 - whether the data covered the whole session (samples vs expected).
 
@@ -176,13 +176,13 @@ if ($conn) {
 Write-Host ''
 Write-Host "Benchmark $($s.id): $Status$(if ($results.Contains('app')) { ", measured $($results['app']).exe" })" -ForegroundColor Cyan
 $label = @{ fps_avg = 'Average FPS (exact)'; fps_1pct_low = '1% low FPS (exact)'; fps_01pct_low = '0.1% low FPS (exact)'; frametime_p99_ms = '99th pct frame time (ms)'
-            stutters = 'Stutters'; sampled_fps_avg = 'Average FPS (sampled by HWiNFO)'; sampled_fps_1pct_low = '1% low FPS (sampled)'; gpu_temp_max_c = 'GPU temp max (C)'
+            stutters = 'Stutters'; sampled_fps_avg = 'Average FPS (sampled)'; sampled_fps_1pct_low = '1% low FPS (sampled)'; gpu_temp_max_c = 'GPU temp max (C)'
             gpu_hotspot_max_c = 'GPU hot spot max (C)'; gpu_power_avg_w = 'GPU power avg (W)'; gpu_clock_avg_mhz = 'GPU clock avg (MHz)'; cpu_temp_max_c = 'CPU temp max (C)'
             cpu_power_avg_w = 'CPU power avg (W)'; coverage_pct = 'Telemetry coverage (%)'; largest_gap_s = 'Largest telemetry gap (s)'
             session_duration_s = 'Session (s)'; telemetry_window_s = 'Telemetry covers (s)'; capture_duration_s = 'Frames captured (s)'; gpu_index = 'GPU'; sampled_fps_app = 'Sampled FPS from' }
 $results.Keys | Where-Object { $label.ContainsKey($_) } | ForEach-Object { [pscustomobject]@{ Metric = $label[$_]; Value = $results[$_] } } | Format-Table -AutoSize | Out-Host
 if (-not $results['exact']) {
-    $about = if ($results.Contains('sampled_fps_note')) { $results['sampled_fps_note'] } else { 'FPS values are sampled by HWiNFO (approximate).' }
+    $about = if ($results.Contains('sampled_fps_note')) { $results['sampled_fps_note'] } else { 'FPS values are sampled (approximate).' }
     Write-Host "$about For exact values, set up frame capture: .\install.ps1 -Upgrade -FrameCapture" -ForegroundColor DarkGray
 }
 if ($results.Contains('coverage_pct') -and $results['coverage_pct'] -lt 90) { Write-Warning "Telemetry covered only $($results['coverage_pct'])% of the $(if ($results['telemetry_window'] -eq 'drawing') { 'time it was drawing' } else { 'session' }) (largest gap $($results['largest_gap_s']) s): results may be incomplete." }

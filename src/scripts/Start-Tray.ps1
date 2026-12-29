@@ -494,7 +494,7 @@ function Show-BenchmarkDialog {
         $found = Resolve-TrayBenchmarkGame -Game $script:benchReq.game
         if ($found) { $script:benchReq.game = $found; return }
         # With frame capture every program is recorded: when this one does not draw, the one that did is measured.
-        if ([IO.Directory]::Exists((Join-Path (Split-Path -Parent $PSScriptRoot) 'presentmon'))) { return }
+        if ($(if ($null -ne $script:settings.FrameCapture) { $script:settings.FrameCapture } else { [IO.Directory]::Exists((Join-Path (Split-Path -Parent $PSScriptRoot) 'presentmon')) })) { return }
         $go = [Windows.Forms.MessageBox]::Show(("No program named '$($script:benchReq.game)' is running. This is the program's name, which is often not the game's title: " +
             "start the game and pick it from the list, or leave Game empty to detect it.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
         if ($go -ne 'Yes') { $e.Cancel = $true }

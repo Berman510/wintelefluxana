@@ -221,6 +221,17 @@ function Get-UnknownChoice {
     $known = Get-ChoiceSet @($SensorProfile.Readings | ForEach-Object { Get-SensorChoiceId -Reading $_ })
     foreach ($i in $Id) { if ($i -and -not $i.StartsWith('presentmon|', [StringComparison]::Ordinal) -and -not $known.Contains($i)) { $i } }      # a game's readings are there only while one runs
 }
+function Test-CollectorGame {
+    <#
+    Whether the collector in -Directory can run PresentMon for the games' readings (run --presentmon). Asked as
+    Get-CollectorChoiceProblem asks, and as there only the clear answer of an older one counts as no.
+    #>
+    param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][string]$ManifestSha256, [int]$TimeoutSec = 30)
+    Assert-CollectorRunnable $Directory $ManifestSha256
+    $r = Invoke-BoundedProcess -Exe (Join-Path $Directory 'Wtf.Collector.exe') -Arguments @('run', '--presentmon') -TimeoutSec $TimeoutSec
+    $usage = @($r.Errors | Where-Object { $_ -like 'usage:*' }) -join ' '
+    -not ($r.ExitCode -eq 2 -and $usage -and $usage -notlike '*--presentmon*')
+}
 function Get-CollectorChoiceProblem {
     <#
     Why the collector in -Directory cannot be used with this installer ($null: it can). The Telegraf config names a choices
@@ -258,7 +269,7 @@ function Get-SensorSourceNote {
         return
     }
     'Sensor source: LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.'
-    'Not available without HWiNFO: game FPS on the dashboards. Often missing: some CPU, GPU and memory temperatures, voltages and power readings.'
+    'Often missing: some CPU, GPU and memory temperatures, voltages and power readings. Game FPS and frame times come from Intel PresentMon, which is installed with it.'
     if (-not $PawnIO) { 'The PawnIO driver is not installed on this PC, so CPU temperatures and power, and the motherboard, fan and memory module sensors will be missing too (https://pawnio.eu).' }
     if (-not $NoOption) { 'For the most sensors, use HWiNFO: -SensorSource hwinfo.' }
 }
@@ -372,4 +383,4 @@ function Get-CollectorDeliveryProblem {
 }
 
 Export-ModuleMember -Function Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
-    Test-PawnIOInstalled, Get-SensorGap, Get-SensorChoiceProblem, Get-UnknownChoice, Get-CollectorChoiceProblem, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem
+    Test-PawnIOInstalled, Get-SensorGap, Get-SensorChoiceProblem, Get-UnknownChoice, Get-CollectorChoiceProblem, Test-CollectorGame, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem

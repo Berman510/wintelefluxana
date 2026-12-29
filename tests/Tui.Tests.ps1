@@ -143,14 +143,24 @@ Describe 'Install wizard (numbered fallback)' {
             ($script:Said -join ' ') | Should -Not -Match 'fewer sensors'
             $script:Rows['Sensors from'] | Should -Be 'HWiNFO'
         }
-        It 'LibreHardwareMonitor: says it can show fewer sensors before anything is installed, and again in the summary; no FPS option' {
-            #          action days lan  sign-in source confirm options (1 is WireView: no gaming panels) case ready
-            Set-Answers @('1', '', '', '', '2', '', '1', '', '1')
+        It 'LibreHardwareMonitor: says it can show fewer sensors before anything is installed, and again in the summary; the gaming option is on' {
+            $p.GameReadings = $true      # as install.ps1 gives it: on until it is turned off
+            #          action days lan  sign-in source confirm options (as they are, and WireView) case ready
+            Set-Answers @('1', '', '', '', '2', '', '1,2', '', '1')
             $r = Invoke-InstallWizard -Current $p -Manifest $null
             $r.SensorSource | Should -Be 'lhm'
             ($script:Said -join ' ') | Should -Match 'fewer sensors than HWiNFO'
             $script:Rows['Sensors from'] | Should -Match 'fewer sensors'
-            [bool]$r.WireView | Should -BeTrue; [bool]$r.PresentMon | Should -BeFalse; $r.ContainsKey('PresentMon') | Should -BeTrue
+            [bool]$r.WireView | Should -BeTrue; [bool]$r.PresentMon | Should -BeTrue
+        }
+        It 'LibreHardwareMonitor: turned off, the gaming option is recorded as off, and a recorded off is what is shown' {
+            $p.GameReadings = $true
+            Set-Answers @('1', '', '', '', '2', '', '-', '', '1')
+            $r = Invoke-InstallWizard -Current $p -Manifest $null
+            [bool]$r.PresentMon | Should -BeFalse; $r.ContainsKey('PresentMon') | Should -BeTrue
+            $q = $p.Clone(); $q.GameReadings = $false
+            Set-Answers @('1', '', '', '', '2', '', '', '', '1')
+            [bool](Invoke-InstallWizard -Current $q -Manifest $null).PresentMon | Should -BeFalse
         }
         It 'answering no to the notice goes back to the question, with HWiNFO preselected' {
             Set-Answers @('1', '', '', '', '2', '2', '', '', '', '1')

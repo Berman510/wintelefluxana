@@ -43,8 +43,8 @@
     "Vendor": "AMD"
   },
   "PresentMon": {
-    "Enabled": false,
-    "State": "unavailable",
+    "Enabled": true,
+    "State": "inactive",
     "Exclude": [
       "dwm",
       "explorer",
@@ -4427,5 +4427,144 @@
       "hasValue": true
     }
   ],
-  "ProcessReadings": []
+  "ProcessReadings": [
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "animation_error_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "cpu_busy_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "cpu_wait_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_displayed_0_1_high",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_displayed_1_high",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_0_1",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_1",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_99",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "frame_time_presented_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_0_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_0_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_99",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_displayed_avg",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_0_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_0_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_1",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_1_low",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_99",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "framerate_presented_avg",
+      "unit": "fps"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "gpu_busy_avg",
+      "unit": "ms"
+    },
+    {
+      "component": "other",
+      "sensor": "other[presentmon]",
+      "reading": "gpu_wait_avg",
+      "unit": "ms"
+    }
+  ]
 }

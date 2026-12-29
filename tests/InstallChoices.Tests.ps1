@@ -59,6 +59,16 @@ Describe 'Choices with -GenerateOnly' {
         $r.ExitCode | Should -Be 0 -Because $r.Text
         $c = Read-SensorChoice -Path "$Out\sensor-choices.json"; $c.NotCollected.Count + $c.HiddenSensors.Count + $c.HiddenPanels.Count | Should -Be 0
     }
+    It 'game readings are on with LibreHardwareMonitor, also in the dashboard, and -PresentMon:$false leaves both out' {
+        $r = Invoke-Installer "$Generate -OutputDir '$Out'"
+        $r.ExitCode | Should -Be 0 -Because $r.Text
+        [IO.File]::ReadAllText("$Out\telegraf.conf") | Should -Match '"--presentmon", ".*presentmon\\+PresentMon\.exe"\]'
+        [IO.File]::ReadAllText("$Out\dashboard.json") | Should -Match 'framerate_presented_avg'
+        $r = Invoke-Installer "$Generate -OutputDir '$Out' -PresentMon:`$false"
+        $r.ExitCode | Should -Be 0 -Because $r.Text
+        [IO.File]::ReadAllText("$Out\telegraf.conf") | Should -Not -Match 'presentmon'
+        [IO.File]::ReadAllText("$Out\dashboard.json") | Should -Not -Match 'framerate_presented_avg'
+    }
     It 'is refused with exit code 2 and writes nothing: <Name>' -ForEach @(
         @{ Name = 'every sensor off'; Call = '-ExcludeSensor $ids'; Why = 'nothing would be collected' }
         @{ Name = 'a text with a control character'; Call = '-HideSensor "a`tb"'; Why = 'control character' }
@@ -97,6 +107,15 @@ Describe 'The plan of a 2.0 install with the app (-WhatIf)' {
         $r.Text | Should -Match 'WhatIf: nothing was changed'
         Join-Path $Data 'wintelefluxana' | Should -Not -Exist
         @(Get-ScheduledTask -TaskName 'wintelefluxana*' -ErrorAction SilentlyContinue | ForEach-Object TaskName) | Should -Be $Before
+    }
+    It 'gets PresentMon for the games'' readings, unless they are turned off' {
+        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture:`$false"
+        $r.ExitCode | Should -Be 0 -Because $r.Text
+        $r.Text | Should -Match 'would: PresentMon for game FPS and frame times, in '; $r.Text | Should -Not -Match 'exact benchmark frame capture'
+        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture"
+        $r.Text | Should -Match 'would: PresentMon for game FPS and frame times and exact benchmark frame capture, in '
+        $r = Invoke-Installer "$Plan -Tray:`$false -FrameCapture:`$false -PresentMon:`$false"
+        $r.ExitCode | Should -Be 0 -Because $r.Text; $r.Text | Should -Not -Match 'would: PresentMon'
     }
     It '-TrayStartup:$false: installed, and started from the Start menu only' {
         $r = Invoke-Installer "$Plan -TrayAllUsers -TrayStartup:`$false"

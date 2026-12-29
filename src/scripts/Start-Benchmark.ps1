@@ -7,8 +7,8 @@ configuration, and optionally captures every frame with PresentMon for exact FPS
 Run the same benchmark (a game's built-in benchmark, or a fixed route) before and after a change,
 then compare the sessions with Compare-Benchmark.ps1.
 
-- Without frame capture, FPS comes from HWiNFO's PresentMon sensor (sampled, approximate). A 2.0 PC that reads
-  its sensors with LibreHardwareMonitor has no game FPS without frame capture.
+- Without frame capture, FPS comes from the PC's sensors (sampled, approximate): HWiNFO's PresentMon sensor, or with
+  LibreHardwareMonitor the PresentMon the collector runs.
 - Exact values: with frame capture installed (install.ps1 -FrameCapture), every frame is captured by the
   installed Intel PresentMon console app; -PresentMonPath names another copy (Intel's signed PresentMon
   2.x console app, https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. Every process is

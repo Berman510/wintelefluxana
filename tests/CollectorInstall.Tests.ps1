@@ -145,7 +145,7 @@ Describe 'What the installer says about the sensor source' {
     It 'says that LibreHardwareMonitor alone can show fewer sensors, and that HWiNFO is the default' {
         $text = @(Get-SensorSourceNote -Source lhm -PawnIO $true) -join "`n"
         $text | Should -BeLike '*LibreHardwareMonitor, without HWiNFO. It can show fewer sensors than HWiNFO, which is the default.*'
-        $text | Should -BeLike '*game FPS*-SensorSource hwinfo.*'
+        $text | Should -BeLike '*Often missing: some CPU, GPU and memory temperatures*Game FPS and frame times come from Intel PresentMon*-SensorSource hwinfo.*'
         $text | Should -Not -BeLike '*PawnIO*'
     }
     It 'adds what is missing without the PawnIO driver' {
@@ -233,6 +233,26 @@ Describe 'Sensors that are turned off' {
         { Get-CollectorChoiceProblem -Directory $dir -ManifestSha256 ('0' * 64) } | Should -Throw '*not the one that was checked*'
         # What the real one answers to the same question (src/app/Wtf.Collector/Program.cs).
         [IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.Collector\Program.cs')) | Should -Match '"usage: Wtf\.Collector run [^"]*--choices'
+    }
+    It 'only a collector that clearly does not know --presentmon cannot get the games'' readings' {
+        $dir = Get-Double 'nogames'
+        Test-CollectorGame -Directory $dir -ManifestSha256 (Get-TestManifestSha256 $dir) | Should -BeFalse
+        $dir = Get-Double 'ok'
+        Test-CollectorGame -Directory $dir -ManifestSha256 (Get-TestManifestSha256 $dir) | Should -BeTrue
+        { Test-CollectorGame -Directory $dir -ManifestSha256 ('0' * 64) } | Should -Throw '*not the one that was checked*'
+        # What the real one answers to the same question (src/app/Wtf.Collector/Program.cs).
+        [IO.File]::ReadAllText((Join-Path $script:Repo 'src\app\Wtf.Collector\Program.cs')) | Should -Match '"usage: Wtf\.Collector run [^"]*--presentmon'
+    }
+    It 'a rescan has every command it calls, from the modules it loads' {
+        $path = Join-Path $script:Repo 'src\rescan-hardware.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+        $own = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+        $loaded = @([regex]::Matches([IO.File]::ReadAllText($path), "Import-Module \(Join-Path \`$Scripts '([\w.]+)\.psm1'\)") | ForEach-Object { $_.Groups[1].Value })
+        $loaded.Count | Should -BeGreaterThan 5
+        $known = @(foreach ($m in $loaded) { (Import-Module (Join-Path $script:Repo "src\scripts\$m.psm1") -PassThru).ExportedFunctions.Keys })
+        $called = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ } | Select-Object -Unique)
+        $ours = @(Get-ChildItem (Join-Path $script:Repo 'src\scripts') -Filter *.psm1 | ForEach-Object { [regex]::Matches([IO.File]::ReadAllText($_.FullName), '(?m)^function ([\w-]+)') } | ForEach-Object { $_.Groups[1].Value })
+        @($called | Where-Object { $_ -in $ours -and $_ -notin $known -and $_ -notin $own }) | Should -BeNullOrEmpty
     }
     It 'a rescan uses the recorded choices, and refreshes the list to choose from' {
         $t = [IO.File]::ReadAllText((Join-Path $script:Repo 'src\rescan-hardware.ps1'))

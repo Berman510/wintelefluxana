@@ -1173,11 +1173,22 @@ try {
             $d = Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert ($d.uid -eq $uid20 -and -not @($d.links | Where-Object title -eq '1.x history').Count) 'the dashboard links a 1.x one that does not exist'
             Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json'))) 'a 1.x profile was recorded'
+            # The games' readings: the collector runs the installed PresentMon, in a trace session of its own, without -FrameCapture.
+            Assert ($m.settings.gameReadings -eq 'on' -and $m.settings.presentMonCopy.sha256 -eq (Get-FileHash (Join-Path $pmDir 'PresentMon.exe')).Hash -and -not $m.settings.frameCapture) "manifest: game readings '$($m.settings.gameReadings)', copy $($m.settings.presentMonCopy | ConvertTo-Json -Compress)"
+            $games = @(); $deadline = (Get-Date).AddSeconds(45)
+            while (-not $games.Count -and (Get-Date) -lt $deadline) {
+                $collectors = @(Get-CimInstance Win32_Process -Filter "Name='Wtf.Collector.exe'" | ForEach-Object ProcessId)
+                $games = @(Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $pmDir 'PresentMon.exe') -and $collectors -contains $_.ParentProcessId })
+                if (-not $games.Count) { Start-Sleep -Seconds 1 }
+            }
+            Assert ($games.Count -eq 1) "the collector does not run PresentMon: $(@(Get-Content (Join-Path $dataDir 'logs\telegraf.log') -Tail 200 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'PresentMon' } | Select-Object -Last 3) -join ' ')"
             $code = & $uninstall @('-RemoveData') 'uninstall-f20.log'
             Assert ($code -eq 0) "uninstall: exit $code"
             Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $dataDir) -and -not (Test-Path $manifest)) 'the uninstall left something'
             Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) 'a collector process is still running'
-            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; nothing left after the uninstall"
+            Assert (-not (Get-Process -Id $games[0].ProcessId -ErrorAction SilentlyContinue) -and -not (Test-Path $pmDir)) 'PresentMon still runs, or its folder is left'
+            Assert (-not ((& logman.exe query -ets) -match 'wintelefluxana_games')) 'the trace session is left'
+            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; PresentMon ran for the games' readings; nothing left after the uninstall"
         }
     }
 

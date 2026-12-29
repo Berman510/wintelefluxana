@@ -424,6 +424,7 @@ function Get-SetupState([hashtable]$Parameters) {
         installed = $installed; settings = $settings; conflict = $conflict
         trayStartup = $startup; choices = $choices      # and catalog, added as it is to the answer (Read-SetupCatalog)
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
+        gameReadings = Get-GameReadingChoice -Settings $s      # what PresentMon means with LibreHardwareMonitor
         localStack = [bool](($manifest -and ($manifest.mode -eq 'local' -or "$(Get-SetupProperty $manifest.paths 'localInfluxDb')")) -or ($kept -and (Get-KeptStack $kept)))
         grafanaExists = [IO.File]::Exists($grafanaData)      # Test-Path throws where this account may not look
         grafanaTokenSaved = [bool](Get-SetupSavedToken "$(Get-SetupProperty $s 'grafanaUrl')")      # that there is one, never the token

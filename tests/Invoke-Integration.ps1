@@ -230,7 +230,7 @@ function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End,
     $j = Get-ChildItem $OutDir -Filter *.json | Select-Object -First 1 | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($k in 'cpu_temp_max_c', 'gpu_temp_max_c', 'gpu_power_max_w', 'commit_max_pct') { if (-not $j.metrics.PSObject.Properties[$k]) { "incident report: no $k" } }
     $t = Get-BenchmarkTelemetry -Connection $Connection -HostName $pc.Host -Start $End.AddMinutes(-8) -End $End -SensorIntervalSec 10 -Gpu 0
-    foreach ($k in 'cpu_temp_max_c', 'gpu_temp_max_c', 'gpu_power_avg_w', 'ram_used_max_pct', 'coverage_pct', 'sampled_fps_note') { if (-not $t.Contains($k)) { "benchmark: no $k" } }
+    foreach ($k in 'cpu_temp_max_c', 'gpu_temp_max_c', 'gpu_power_avg_w', 'ram_used_max_pct', 'coverage_pct', 'sampled_fps_avg') { if (-not $t.Contains($k)) { "benchmark: no $k" } }
     $tf = "time >= '$($End.AddMinutes(-9).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))' AND time <= '$($End.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))'"
     $n = 0; $only = ' AND ' + (Get-FirstReadingFilter)
     foreach ($q in @($transPanels | ForEach-Object { $_.targets } | ForEach-Object { $_.query } | Where-Object { $_ -match '"wtf_sensor"' } | Select-Object -Unique)) {
@@ -253,13 +253,17 @@ function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [ma
 # also has the dashboard it gets with every third sensor hidden, whose queries leave those out (docs/sensor-choices.md).
 $sensorDb = 'pcmetrics20'
 $sensorPcs = @(
-    [pscustomobject]@{ Host = 'IT-LHM-PC'; Base = 1000.0; Path = Join-Path $repo 'examples\sensor-profile-lhm.json'; Readings = @() }
+    [pscustomobject]@{ Host = 'IT-LHM-PC'; Base = 1000.0; Path = Join-Path $repo 'examples\sensor-profile-lhm.json'; Readings = @(); Game = 'synthetic-game.exe' }
     [pscustomobject]@{ Host = 'IT-HWINFO-PC'; Base = 5000.0; Path = Join-Path $WorkDir 'profile-hwinfo.json'; Readings = @(Get-HwinfoSensorReading) }
     [pscustomobject]@{ Host = 'IT-NAMES-PC'; Base = 9000.0; Path = Join-Path $WorkDir 'profile-names.json'; Readings = @(Get-HostileSensorReading) }
 )
 foreach ($pc in $sensorPcs) {
     if ($pc.Readings.Count) { New-SensorFixtureProfile -Path $pc.Path -Readings $pc.Readings -NvidiaSmi $true | Out-Null }
-    else { $pc.Readings = @((Get-Content -LiteralPath $pc.Path -Raw -Encoding UTF8 | ConvertFrom-Json).Readings) }
+    else {
+        # The PC's own readings, and those of a game: its collector runs PresentMon.
+        $p20 = Get-Content -LiteralPath $pc.Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pc.Readings = @($p20.Readings) + @($p20.ProcessReadings | ForEach-Object { New-SensorReading $_.component 'other[presentmon_synthetic_game_exe]' $_.reading $_.unit @{ process = $pc.Game } "PresentMon [$($pc.Game)]" })
+    }
     $targets20 = @()
     $choices = Join-Path $WorkDir "$($pc.Host)-choices.json"
     $hide = @(for ($i = 0; $i -lt $pc.Readings.Count; $i += 3) { Get-SensorChoiceId -Reading $pc.Readings[$i] })
@@ -672,7 +676,6 @@ foreach ($v in $Versions) {
         if ($sec) { $c20.Token = $sec }
         $said = @()
         foreach ($pc in $sensorPcs | Where-Object { $_.Host -in 'IT-HWINFO-PC', 'IT-LHM-PC' }) {
-            $lhm = $pc.Host -eq 'IT-LHM-PC'
             $out = Join-Path $WorkDir "incident20-$v-$($pc.Host)"
             & (Join-Path $repo 'src\scripts\Get-IncidentReport.ps1') -Start $script:end20.AddMinutes(-8) -End $script:end20 -HostName $pc.Host -OutDir $out `
                 -IntervalSeconds 10 @c20 6>$null | Out-Null
@@ -680,14 +683,13 @@ foreach ($v in $Versions) {
             Assert (-not @($j.queriesFailed).Count) "$($pc.Host): queries failed: $($j.queriesFailed -join ', ')"
             Assert ($j.coveragePct -ge 90) "$($pc.Host): coverage $($j.coveragePct)%"
             Assert ($null -ne $j.metrics.gpu_temp_max_c -and $null -ne $j.metrics.cpu_temp_max_c) "$($pc.Host): no GPU or CPU temperature"
-            Assert ([bool](@($j.notes) -match 'LibreHardwareMonitor') -eq $lhm) "$($pc.Host): notes: $($j.notes -join ' ')"
-            Assert (($null -ne $j.metrics.sampled_fps_avg) -ne $lhm) "$($pc.Host): sampled FPS $($j.metrics.sampled_fps_avg)"
+            Assert (-not @($j.notes).Count -and $null -ne $j.metrics.sampled_fps_avg) "$($pc.Host): sampled FPS $($j.metrics.sampled_fps_avg), notes: $($j.notes -join ' ')"
             $t = Get-BenchmarkTelemetry -Connection $script:conn20 -HostName $pc.Host -Start $script:end20.AddMinutes(-8) -End $script:end20 -SensorIntervalSec 10 -Gpu 0 `
                 -ExcludePattern ((Get-DefaultPresentMonExclude) -join '|')
             Assert (-not $t.Contains('telemetry_failed')) "$($pc.Host): queries failed: $($t['telemetry_failed'])"
             foreach ($k in 'gpu_temp_max_c', 'cpu_temp_max_c', 'samples', 'coverage_pct') { Assert ($t.Contains($k)) "$($pc.Host): missing $k (got: $($t.Keys -join ', '))" }
             Assert ($t['coverage_pct'] -ge 95) "$($pc.Host): coverage $($t['coverage_pct'])%"
-            Assert ($t.Contains('sampled_fps_note') -eq $lhm -and $t.Contains('sampled_fps_avg') -ne $lhm) "$($pc.Host): $($t['sampled_fps_note']) $($t['sampled_fps_avg'])"
+            Assert (-not $t.Contains('sampled_fps_note') -and $t.Contains('sampled_fps_avg')) "$($pc.Host): $($t['sampled_fps_note']) $($t['sampled_fps_avg'])"
             $said += "$($pc.Host): $($j.coveragePct)% coverage, $($t.Count) benchmark values"
         }
         $said -join '; '

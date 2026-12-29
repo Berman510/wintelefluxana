@@ -322,6 +322,8 @@ function Read-TraySettings {
     if ("$($j.serviceName)" -match '^[A-Za-z0-9_.-]{1,80}$') { $s.ServiceName = "$($j.serviceName)" }
     $iv = 0; if ([int]::TryParse("$($j.intervalSeconds)", [ref]$iv) -and $iv -ge 1 -and $iv -le 3600) { $s.IntervalSeconds = $iv }
     if ("$($j.sensorSource)" -cin 'lhm', 'hwinfo') { $s.SensorSource = "$($j.sensorSource)" }      # the 2.0 collector
+    # Whether benchmarks capture frames. Without the field (an install from before it): when PresentMon is there, which then had no other use.
+    $s.FrameCapture = $null; if ($j.PSObject.Properties['frameCapture']) { $s.FrameCapture = $j.frameCapture -eq $true }
     $s.MissingReadings = @(@($j.missingReadings) | Where-Object { "$_" -match '^[A-Za-z ]{1,40}\z' } | Select-Object -First 12 | ForEach-Object { "$_" })
     [pscustomobject]$s
 }

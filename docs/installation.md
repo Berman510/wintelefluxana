@@ -37,7 +37,7 @@ choice of the setup window); if you already run them on another machine, send th
 |---|---|
 | **Windows 10/11** | Windows PowerShell 5.1 (built in). Administrator rights to install the service. |
 | **[HWiNFO64](https://www.hwinfo.com/download/)** | For the default sensor source: running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version publishes shared memory for up to 12 hours per session: enough for troubleshooting, while always-on collection needs **Pro** ([which one?](#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana)). You are responsible for your HWiNFO license. |
-| **LibreHardwareMonitor** | Instead of HWiNFO. Its library is part of the collector, so there is nothing to install. The CPU, the motherboard, the fans and the memory modules also need the separate, optional [PawnIO](https://pawnio.eu) driver, which the installer offers. |
+| **LibreHardwareMonitor** | Instead of HWiNFO. Its library is part of the collector. For game FPS setup also installs Intel's PresentMon (about 1 MB, checked like every download), unless that is turned off. The CPU, the motherboard, the fans and the memory modules also need the separate, optional [PawnIO](https://pawnio.eu) driver, which the installer offers. |
 | **InfluxDB 1.x, 2.x or 3.x** | Reachable from the PC, or installed locally with `-Local`. `setup-influxdb.ps1` can create the database/bucket and credentials. |
 | **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically. `-Local` sets this up for you. |
 
@@ -603,7 +603,7 @@ Other useful parameters:
 | `-InstallHWiNFO`, `-ConfigureHWiNFO` | Without a console: allow installing HWiNFO through WinGet, and changing its settings and starting it ([details](#hwinfo-setup-by-the-installer)). |
 | `-Interval`, `-HwinfoInterval` | How often everything is collected, the sensors included (10s); and how often the 1.x HWiNFO plugin reads (1s; not used by the 2.0 collector). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
-| `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
+| `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. With LibreHardwareMonitor, `-PresentMon` is the game FPS and frame times themselves, which the collector gets with Intel's PresentMon: on by default, `-PresentMon:$false` turns them off, and the choice is recorded ([game readings](data-model.md#game-readings)). |
 | `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
@@ -719,7 +719,7 @@ plugin of 1.x. One PC has one sensor source, `-SensorSource`:
 
 | | `hwinfo` (default in setup) | `lhm` (LibreHardwareMonitor) |
 |---|---|---|
-| Needs | HWiNFO64 running, with Shared Memory Support on | nothing else; PawnIO for the CPU, the motherboard, the fans and the memory modules |
+| Needs | HWiNFO64 running, with Shared Memory Support on | no other sensor program; PresentMon for game FPS (setup installs it); PawnIO for the CPU, the motherboard, the fans and the memory modules |
 | Sensors | the most: 422 readings on the reference PC | fewer: 310 on the same PC; what is missing depends on the hardware |
 | Time limit | HWiNFO Free: 12 hours per session; Pro: none | none |
 | Game FPS on the dashboard | from HWiNFO's PresentMon sensor, when it is turned on | from Intel's PresentMon, which the collector runs |
@@ -1000,7 +1000,7 @@ optional part this install added is listed, checked to be removed or not, with a
 
 | Part | What it is | Default | Flag |
 |---|---|---|---|
-| Frame capture | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
+| Frame capture and game readings | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
 | Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
 | Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |

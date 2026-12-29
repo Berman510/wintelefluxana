@@ -6,8 +6,8 @@ got better or worse, and what was different in the PC's configuration.
 .DESCRIPTION
 Differences smaller than -NoisePct (default 2%) are reported as "same (within noise)": run-to-run
 variation of a game benchmark is usually a few percent, so repeat each run 2-3 times before
-concluding anything. Comparing exact (PresentMon) with sampled (HWiNFO) FPS is flagged, and so is a session with no
-FPS at all (a PC on LibreHardwareMonitor without frame capture). Sessions recorded with 1.x data and with 2.0 data
+concluding anything. Comparing exact (every frame) with sampled FPS is flagged, and so is a session with no
+FPS at all. Sessions recorded with 1.x data and with 2.0 data
 compare like any two.
 
 .EXAMPLE

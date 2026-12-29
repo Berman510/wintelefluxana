@@ -140,7 +140,7 @@ means the GitHub Actions jobs that every change must pass. Checked 2026-12-08 (R
 - **LibreHardwareMonitor** exposes fewer sensors than HWiNFO, and without the PawnIO driver no CPU, motherboard, fan and memory module sensors. On AMD Zen 4 and Zen 5 the core VID is left out ([why](sensor-mapping.md#core-vid)).
 - **HWiNFO free version:** shared memory switches off after 12 hours; collection stops (shown as stale HWiNFO data).
 - **Localized Windows:** `inputs.win_perf_counters` uses English counter names; on non-English Windows those panels may be empty. Not tested on a non-English Windows.
-- **Sampled PresentMon statistics:** FPS lows are short-window values, not session-wide percentiles ([details](dashboard.md#sampled-statistics)).
+- **Sampled PresentMon statistics:** FPS lows cover a short time each (HWiNFO's about a second, the collector's the time since the last gather), not a session ([details](dashboard.md#sampled-statistics)).
 - **PCIe classification** is not in the 2.0 collector yet. With the 1.x plugin it is a heuristic based on HWiNFO counters sampled once per second: it flags leads, not faults.
 - **Sensor renames** in HWiNFO can hide sensors from the dashboard ([details](customization.md#find-sensor-and-reading-names)).
 - **InfluxDB 3 Core** tokens are always admin tokens.

@@ -957,7 +957,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
             Get-Panel $script:NPanels 704 | Should -BeNullOrEmpty
             (Get-Panel $script:NPanels 703).gridPos.w | Should -Be 8
         }
-        It 'shows the games of 1.x and 2.0 data, selected by process, and says which source has no FPS' {
+        It 'shows the games of 1.x and 2.0 data, selected by process, and says where they come from' {
             foreach ($id in 101, 102, 204) {
                 $p = Get-Panel $script:HPanels $id
                 $two = @(Get-Queries $p | Where-Object { $_ -match '"wtf_sensor"' })
@@ -966,7 +966,7 @@ Describe 'Transition dashboard (1.x history and 2.0 data together)' {
                 # The 2.0 rows name their game in the 1.x column, so the frames merge into one table.
                 foreach ($q in $two) { $q | Should -Match '^SELECT .*, "process" AS "sensorName" FROM \(SELECT ' }
                 $p.transformations[0].id | Should -Be 'merge'
-                $p.description | Should -Match 'LibreHardwareMonitor as the sensor source there is none'
+                $p.description | Should -Match 'LibreHardwareMonitor as the sensor source the FPS after the upgrade come from Intel''s PresentMon'
             }
             $name = (Get-Panel $script:HPanels 101).transformations[-1].options.regex
             foreach ($n in 'PresentMon [My Game.exe]', 'My Game.exe') { [regex]::Replace($n, $name, '$1') | Should -BeExactly 'My Game' }

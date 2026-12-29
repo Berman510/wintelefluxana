@@ -183,8 +183,8 @@ weekly Security workflow.
   through PawnIO, whose modules ship inside LHM's library (LGPL-2.1). The driver is a separate install:
   WinGet `namazso.PawnIO` (2.2.0), installer validly Authenticode-signed by its author. Without it, GPU,
   drive and some other readings still work; CPU temperatures and Super I/O (fans, voltages) do not.
-- **What only HWiNFO gives today**, to check against LHM on real hardware: its PresentMon sensor (sampled FPS;
-  frame capture, done for 1.8.0, can replace it), WHEA error counts as sensors (the event log already gives
+- **What only HWiNFO gives today**, to check against LHM on real hardware: its PresentMon sensor (done for 2.0: with LHM
+  the collector runs PresentMon itself), WHEA error counts as sensors (the event log already gives
   them), DIMM temperatures, and board-specific sensors.
 
 ### Phases

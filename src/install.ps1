@@ -124,7 +124,7 @@ param(
     [switch]$ForgetGrafanaToken,                    # delete the saved Grafana token (and save none this time)
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',   # a dashboard edited in Grafana (import-dashboard.ps1)
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
-    [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
+    [switch]$PresentMon,                            # HWiNFO: keep the gaming (PresentMon) panels even if no game ran during install. LibreHardwareMonitor: game FPS and frame times, which the collector gets with Intel's PresentMon (MIT, signed); on by default, -PresentMon:$false turns it off
     [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
     [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
@@ -230,6 +230,7 @@ try {
         if (-not $PSBoundParameters.ContainsKey('FrameCapture')) {
             $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
         }
+        if (-not $PSBoundParameters.ContainsKey('PresentMon')) { $cur.GameReadings = Get-GameReadingChoice -Settings $(if ($manifest) { $manifest.settings }) }      # the same option with LibreHardwareMonitor
         # The tray: preselected for a new install (an existing one shows what it has).
         if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray')) { $cur.Tray = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
@@ -599,6 +600,22 @@ try {
         }
     }
 
+    # ---- the games' readings with LibreHardwareMonitor, which has none: the collector runs Intel's PresentMon for them
+    $useGames = $SensorSource -eq 'lhm' -and (Get-GameReadingChoice -Requested $(if ($PSBoundParameters.ContainsKey('PresentMon')) { [bool]$PresentMon } else { $null }) -Settings $(if ($manifest) { $manifest.settings }))
+    # What is recorded: the choice, also when the collector cannot (yet); with HWiNFO what was chosen before stays.
+    $gameChoice = $null
+    if ($SensorSource -eq 'lhm') { $gameChoice = $(if ($useGames) { 'on' } else { 'off' }) }
+    elseif ($manifest -and $manifest.settings.PSObject.Properties['gameReadings']) { $gameChoice = $manifest.settings.gameReadings }
+    if ($useGames -and $installing) {
+        if (-not (Test-CollectorGame -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -ManifestSha256 $collectorCheck.ManifestSha256)) {
+            Write-Warning 'The collector is older than this installer and cannot get game FPS and frame times: there are none until it is upgraded (-Upgrade with -CollectorDir and the collector package of this release).'
+            $useGames = $false
+        } elseif ($Repair -and $ProfilePath -and -not $PSBoundParameters.ContainsKey('ProfilePath') -and -not @((Read-SensorProfile -Path $ProfilePath).ProcessReadings).Count) {
+            Info 'The installed hardware profile is from before the game readings: the hardware is read again'
+            $ProfilePath = ''
+        }
+    }
+
     # ============================================================== 2.0: the sensor scan
     # Before the local stack and the test write, so a PC the collector finds nothing on is left as it was. With a new
     # package the checked, staged copy runs; without one the collector already installed, checked against the manifest.
@@ -854,21 +871,27 @@ try {
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+    $presentMonExe = Join-Path (Get-FrameCaptureDirectory -InstallRoot $InstallRoot) 'PresentMon.exe'
+    if ($useGames) { $tgArgs.PresentMonExe = $presentMonExe }
+    $profileGames = $false
+    if ($SensorSource -eq 'lhm' -and -not $noProfile) { $profileGames = Set-ProfileGameReading -Path $profileFile -Enabled $useGames; $sensorProfile = Read-SensorProfile -Path $profileFile }
     if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
     if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs }
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
     # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
     $pmExisting = Find-PresentMonConsole -InstallRoot $InstallRoot -ExistingOnly
-    $pmInstalled = Test-Path -LiteralPath (Join-Path (Get-FrameCaptureDirectory -InstallRoot $InstallRoot) 'PresentMon.exe')
+    $pmInstalled = Test-Path -LiteralPath $presentMonExe
     $useCapture = Get-FrameCaptureChoice -Requested $(if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { $null }) `
         -Settings $(if ($manifest) { $manifest.settings }) -Found ($pmExisting -or $pmInstalled)
-    if ($useCapture -and $pmExisting) { Info "PresentMon found at $($pmExisting.Path): used for exact benchmark frame capture (copied to an administrators-only folder)" }
+    $usePresentMon = $useCapture -or $useGames      # one copy for both
+    $pmUse = @(if ($useGames) { 'game FPS and frame times' }; if ($useCapture) { 'exact benchmark frame capture' }) -join ' and '
+    if ($usePresentMon -and $pmExisting) { Info "PresentMon found at $($pmExisting.Path): used for $pmUse (copied to an administrators-only folder)" }
     # The dashboard's exact columns: with frame capture, and kept once it has been set up on this install, so
     # earlier exact results stay visible after it is turned off (set again below if setting it up fails).
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
-    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $PresentMon
+    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $(if ($SensorSource -eq 'lhm') { $profileGames } else { [bool]$PresentMon })
         Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
     if ($perPc) { $dashArgs.HostName = $pcHost }
     if ($SensorSource) {
@@ -914,9 +937,9 @@ try {
     if ($appPlan.Action -eq 'install') { Planned "copy the app from $($appPlan.Source) into an admin-only staging folder in $InstallRoot, check that copy again ($($appPlan.Check.Trust): $($appPlan.Check.Detail)) and move it into place in $($appPlan.Directory) (an existing one is moved aside and restored if this install fails)" }
     elseif ($appPlan.Action -eq 'keep') { Planned "keep the app already installed in $($appPlan.Directory)" }
     if ($dashPlan.From1x) { Planned "keep the 1.x dashboard ($($manifest.dashboardUid)) and hardware profile as history; the 2.0 dashboard gets its own uid ($DashboardUid)" }
-    if ($useCapture) {
-        Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
-    } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
+    if ($usePresentMon) {
+        Planned "PresentMon for $pmUse, in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
+    } elseif ($pmInstalled) { Planned "remove PresentMon ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
     if (-not $SkipVerify) { Planned "$(if ($SensorSource) { 'verify that new collector data arrives in InfluxDB' } else { 'verify that new HWiNFO data arrives in InfluxDB' }); roll back on failure" }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
@@ -1079,14 +1102,14 @@ try {
         # rollback). Not needed for collecting, so if it cannot be set up the install goes on without it: the
         # previous state is restored, it is reported, and the dashboard and manifest say what is really there.
         $pmRecord = $null
-        $prevRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture'] -and $manifest.settings.frameCapture -and $manifest.settings.frameCapture -isnot [string]) { $manifest.settings.frameCapture } else { $null }
+        $committed = Get-PresentMonCopyRecord -Settings $(if ($manifest) { $manifest.settings })
+        $prevRecord = if ($committed -isnot [string]) { $committed } else { $null }
         try {
             $transaction.FrameCapture = $null
-            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $useCapture -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl') `
-                -Committed $(if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture']) { $manifest.settings.frameCapture })
+            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $usePresentMon -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl') -Committed $committed
             $transaction.FrameCapture = $step
             $pmRecord = $step.Record
-            if ($step.Message) { Ok "Frame capture: $($step.Message)" }
+            if ($step.Message) { Ok "PresentMon$(if ($pmUse) { " for $pmUse" }): $($step.Message)" }
         } catch {
             $err = $_.Exception.Message
             $pmDir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
@@ -1098,9 +1121,9 @@ try {
                 } elseif (-not $pmInstalled -and (Test-Path -LiteralPath $pmDir)) { Remove-SafePath -Path $pmDir -Under @($InstallRoot) }
             } catch { Write-Warning "Could not restore ${pmDir}: $($_.Exception.Message)" }
             $pmRecord = if ((Test-Path -LiteralPath (Join-Path $pmDir 'PresentMon.exe')) -and $prevRecord) { $prevRecord } else { $null }
-            Write-Warning "Frame capture was not $(if ($useCapture) { 'set up' } else { 'removed' }): $err. $(if ($pmRecord) { 'The previous copy stays in use.' } elseif ($useCapture) { 'Benchmarks will have sampled FPS only; run again to retry.' })"
+            Write-Warning "PresentMon$(if ($pmUse) { " for $pmUse" }) was not $(if ($usePresentMon) { 'set up' } else { 'removed' }): $err. $(if ($pmRecord) { 'The previous copy stays in use.' } elseif ($usePresentMon) { "$(@(if ($useGames) { 'There are no game FPS and frame times' }; if ($useCapture) { 'benchmarks have no exact FPS' }) -join ', and ') until it is: run again to retry." })"
         }
-        $exactColumns = [bool]$pmRecord -or $wasCapture
+        $exactColumns = ($useCapture -and [bool]$pmRecord) -or $wasCapture
         if ($exactColumns -ne ($useCapture -or $wasCapture)) { & $newDashboard $exactColumns; Info 'Dashboard generated again, without the exact benchmark columns (no frame capture)' }
         if ($SensorSource) {
             # What there is to choose from, for the settings window: of the dashboard as it is now.
@@ -1162,6 +1185,7 @@ try {
                 statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec)
                 # 2.0: whose readings, and which kinds this PC gives none of, by fixed names (Get-SensorGap); the profile itself is administrators-only.
                 sensorSource = "$SensorSource"; missingReadings = @(if ($SensorSource) { Get-SensorGap -SensorProfile $sensorProfile -NotCollected $choices.NotCollected })
+                frameCapture = [bool]($useCapture -and $pmRecord)      # whether benchmarks capture frames: the program is there for the collector too
                 # The PC's startup entry starts the app for everyone: whose tray it is, or * for every account.
                 startFor = $(if ($usersGroup) { '*' } else { $trayUserSid }) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
@@ -1303,6 +1327,7 @@ try {
         $pawnInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIOInstalled']) { $manifest.settings.pawnIOInstalled }
                          elseif ($keptRecord -and $keptRecord.PSObject.Properties['pawnio']) { $keptRecord.pawnio } else { $null }
         if ($pawnOffer -and $pawnOffer.Installed) { $e = $pawnOffer.Installed; $pawnInstalled = [ordered]@{ id = 'namazso.PawnIO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } }
+        $captureRecord = $null; if ($useCapture) { $captureRecord = $pmRecord }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
@@ -1316,7 +1341,9 @@ try {
             allowUntrustedApp = [bool]$AllowUntrustedApp
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            frameCapture = $pmRecord   # the PresentMon copy benchmarks capture with: path, version, sha256, source ('download' or the copy on this PC); $null: none
+            gameReadings = $gameChoice      # source lhm: 'on' or 'off', whether the collector gets the games' readings with PresentMon; $null: never chosen
+            presentMonCopy = $pmRecord      # the PresentMon copy in place: path, version, sha256, source ('download' or the copy on this PC); $null: none
+            frameCapture = $captureRecord   # the same when benchmarks capture with it; $null: they do not
             frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch

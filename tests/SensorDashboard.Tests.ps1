@@ -30,10 +30,10 @@ BeforeAll {
         @(Get-Panel $Dashboard | Where-Object { $_.PSObject.Properties['targets'] -and (-not $Id -or $Id -contains $_.id) } | ForEach-Object { $_.targets } | ForEach-Object { $_.query })
     }
     function Get-ProfileReading([string]$Path) {
-        <# Every reading of a profile, the PresentMon kinds as the reading of a game. #>
+        <# Every reading of a profile, the PresentMon kinds as the reading of a game unless they are turned off. #>
         $p = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
         $p.Readings
-        foreach ($k in $p.ProcessReadings) {
+        foreach ($k in Get-ProfileGameReading $p) {
             New-SensorReading $k.component 'other[presentmon_synthetic_game_exe]' $k.reading $k.unit @{ process = 'synthetic-game.exe' }
         }
     }
@@ -156,15 +156,28 @@ Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
         @(Get-DashboardProblem $Lhm $LhmProfile) -join "`n" | Should -BeNullOrEmpty
     }
     It 'has the rows and panels of the 1.x dashboard this PC has readings for' {
-        @($Lhm.panels | Where-Object type -eq 'row' | ForEach-Object { $_.title -replace ' - .*|: .*' }) | Should -Be @('Legend & help', 'Overview', 'Collector & pipeline health', 'GPU',
+        @($Lhm.panels | Where-Object type -eq 'row' | ForEach-Object { $_.title -replace ' - .*|: .*' }) | Should -Be @('Legend & help', 'Overview', 'Collector & pipeline health', 'Gaming', 'GPU',
             'GPU power connector (WireView)', 'CPU', 'System memory & DRAM', 'Power delivery, motherboard & cooling', 'Storage', 'Other devices', 'Network',
             'Windows Event Log & configuration changes', 'Benchmark sessions', 'All other sensors, by part and unit')
         $ids = Get-PanelId $Lhm
-        foreach ($id in 108, 109, 111, 113, 301, 302, 303, 304, 305, 361, 401, 402, 404, 405, 501, 503, 602, 604, 605, 606, 701, 703, 2001, 3001) { $ids | Should -Contain $id }
-        foreach ($id in 101, 201, 306, 403) { $ids | Should -Not -Contain $id }
+        foreach ($id in 101, 102, 201, 202, 203, 204, 108, 109, 111, 113, 301, 302, 303, 304, 305, 361, 401, 402, 404, 405, 501, 503, 602, 604, 605, 606, 701, 703, 2001, 3001) { $ids | Should -Contain $id }
+        foreach ($id in 306, 403) { $ids | Should -Not -Contain $id }
     }
     It 'never asks for HWiNFO' {
-        ($Lhm | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo'
+        # HWiNFO64 is one of the programs that are not games.
+        ($Lhm | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo(?!64\|)'
+    }
+    It 'has no gaming panels when the games'' readings are turned off' {
+        $path = Join-Path $TestDrive 'lhm-nogames.json'; Copy-Item -LiteralPath $LhmProfile -Destination $path
+        Set-ProfileGameReading -Path $path -Enabled $false | Should -BeFalse
+        $d = Get-Dashboard $path
+        @(Get-DashboardProblem $d $path) -join "`n" | Should -BeNullOrEmpty
+        @($d.panels | Where-Object type -eq 'row' | ForEach-Object title) | Should -Not -Contain 'Gaming'
+        foreach ($id in 101, 102, 201, 202, 203, 204) { Get-PanelId $d | Should -Not -Contain $id }
+        ($d | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo'
+        $c = Get-Dashboard $path -CaseDisplay
+        @(Get-DashboardProblem $c $path -CaseDisplay) -join "`n" | Should -BeNullOrEmpty
+        @(Get-Panel $c | ForEach-Object title) | Should -Not -Contain 'FPS'; @(Get-Panel $c).Count | Should -Be 6
     }
     It 'has no PCIe error panel, and says that the PCIe traffic panel shows no errors' {
         foreach ($p in Get-Panel $Lhm) { "$($p.title)" | Should -Not -Match 'recover|PCIe error|link health' }
@@ -439,11 +452,11 @@ Describe 'Case display from a 2.0 profile' {
     It 'has the tiles this PC has readings for, from wtf_sensor' {
         $d = Get-Dashboard $LhmProfile -CaseDisplay
         @(Get-DashboardProblem $d $LhmProfile -CaseDisplay) -join "`n" | Should -BeNullOrEmpty
-        @(Get-Panel $d | ForEach-Object title) | Should -Not -Contain 'FPS'
-        @(Get-Panel $d).Count | Should -Be 6
+        @(Get-Panel $d | ForEach-Object title) | Should -Contain 'FPS'
+        @(Get-Panel $d).Count | Should -Be 7
         $d.uid | Should -BeExactly 'wintelefluxana-case2' -Because 'the 1.x PCs on a shared Grafana use wintelefluxana-case'
         @($d.templating.list | Where-Object name -eq 'gpu')[0].query | Should -Match ' : 0'
-        ($d | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo'
+        ($d | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo(?!64\|)'
     }
     It 'shows the frame rate when the PC''s source has it' {
         $path = New-Profile @(Get-HwinfoSensorReading)

@@ -344,7 +344,7 @@ Describe 'Invoke-Setup: state' {
         $d.installed.version | Should -Be '1.0.0'; $d.installed.mode | Should -Be 'local'; $d.installed.installedAt | Should -Be '2026-12-01'
         $d.settings.grafanaAnonymous | Should -BeFalse; $d.settings.PSObject.Properties['grafanaAnonymous'] | Should -Not -BeNullOrEmpty
         $d.settings.retentionDays | Should -Be 60; $d.settings.PSObject.Properties['trayUser'] | Should -BeNullOrEmpty; $d.settings.PSObject.Properties['something'] | Should -BeNullOrEmpty
-        $d.frameCapture | Should -BeFalse; $d.localStack | Should -BeTrue; $d.collector.installed | Should -BeTrue
+        $d.frameCapture | Should -BeFalse; $d.gameReadings | Should -BeTrue -Because 'on until turned off'; $d.localStack | Should -BeTrue; $d.collector.installed | Should -BeTrue
         '{"schemaVersion":99,"product":"wintelefluxana","version":"9.0.0"}' | Set-Content -LiteralPath $file -Encoding UTF8
         $c = (Invoke-Engine (New-Request 'state')).Last.data
         $c.conflict.code | Should -Be 6; $c.installed | Should -BeNullOrEmpty

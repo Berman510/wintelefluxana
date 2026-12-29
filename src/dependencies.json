@@ -37,7 +37,7 @@
       "architecture": "windows-amd64",
       "homepage": "https://github.com/GameTechDev/PresentMon",
       "usedBy": ["scripts/FrameCapture.psm1"],
-      "_note": "Optional: only with install.ps1 -FrameCapture (exact benchmark frame statistics). The console app, not the PresentMon GUI application."
+      "_note": "Used for game FPS and frame times with LibreHardwareMonitor (install.ps1 -PresentMon, on by default there; the collector runs it) and for exact benchmark frame statistics (install.ps1 -FrameCapture). The console app, not the PresentMon GUI application."
     },
     "influxdb": {
       "version": "1.13.2",

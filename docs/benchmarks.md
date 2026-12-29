@@ -166,7 +166,7 @@ One program is measured, for the exact and the sampled values alike. `app` names
 | `named` | the one you named (`-Game`, or picked in the tray) |
 | `capture` | the one with the most captured frames, because none was named, or the named one was not what drew |
 | `chosen` | the one you chose after the run (below) |
-| `sampled` | without a capture: the one HWiNFO sampled most |
+| `sampled` | without a capture: the one sampled most |
 
 **A name is a preference.** Another program is measured instead of the named one when that drew fewer than 2 frames, or when all of
 this is true, as with a launcher and the test it starts:

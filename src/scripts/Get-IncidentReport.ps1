@@ -15,7 +15,7 @@ INFERENCE (what it is consistent with). It never claims a definite cause.
 Data quality is reported, not hidden: failed queries, row limits that were reached, and coverage
 for each source (Telegraf, and the sensors: HWiNFO's 1.x data or the 2.0 collector's, by their
 polling intervals). GPU values say which GPU. 1.x data (hwinfo) and 2.0 data (wtf_sensor) are both
-read; a PC on LibreHardwareMonitor has no sampled game FPS, and the report says so.
+read; when the PC's sensors gave no game FPS in the window, the report says so.
 
 Output: Markdown (and JSON) report; -Bundle adds a ZIP with the events as CSV and a manifest of
 the files with SHA-256 hashes. -Redact removes the host name, user names in paths, e-mail/IP
@@ -211,8 +211,8 @@ foreach ($s in $nvSeries) {
 $apps = @(Get-WtfSampledApp -Where $win -Run { param($q) Q 'sampled_fps' $q })
 $app = Select-BenchmarkApp -Apps $apps -ExcludePattern ((Get-DefaultPresentMonExclude) -join '|')
 if ($app) { $metrics['sampled_fps_avg'] = [math]::Round([double]$app.Fps, 2); $attribution['sampled_fps_avg'] = "$($app.App).exe" }
-$fpsNote = if (-not $apps.Count -and -not ($legacy -and $legacy.Times.Count) -and $sensorSources.Count -eq 1 -and $sensorSources[0] -eq 'lhm') {
-    'No sampled game FPS: this PC''s sensors come from LibreHardwareMonitor, which reports none.' }
+$fpsNote = if (-not $apps.Count -and -not ($legacy -and $legacy.Times.Count) -and $sensorSources.Count -and $failed -notcontains 'sampled_fps') {
+    'No sampled game FPS: the PC''s sensors gave no game readings in this window.' }
 
 # ---- changes in the 7 days before
 $chWin = """host"" = $h AND time >= $(& $iso $Start.AddDays(-7)) AND time <= $(& $iso $End)"

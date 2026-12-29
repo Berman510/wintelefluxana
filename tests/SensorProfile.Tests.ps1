@@ -238,6 +238,35 @@ Describe 'New-SensorProfile' {
     }
 }
 
+Describe 'The games'' readings' {
+    It 'a scan''s processReadings are in the profile without a game running, and can be turned off and on again' {
+        $scan = [IO.File]::ReadAllText((Join-Path $script:Repo 'tests\fixtures\scans\lhm-reference-scan.json')) | ConvertFrom-Json
+        @($scan.processReadings).Count | Should -Be 23
+        $file = Join-Path $TestDrive 'games.json'
+        Copy-Item -LiteralPath (Join-Path $script:Repo 'examples\sensor-profile-lhm.json') -Destination $file
+        $on = Read-SensorProfile -Path $file
+        @(Get-ProfileGameReading $on).Count | Should -Be 23
+        Set-ProfileGameReading -Path $file -Enabled $false | Should -BeFalse
+        $off = Read-SensorProfile -Path $file
+        $off.PresentMon.Enabled | Should -BeFalse; $off.PresentMon.State | Should -Be 'unavailable'; @($off.ProcessReadings).Count | Should -Be 23
+        @(Get-ProfileGameReading $off).Count | Should -Be 0
+        @(Get-ProfileGameReading @($off, $on)).Count | Should -Be 23 -Because 'one dashboard can be made of several PCs'
+        Set-ProfileGameReading -Path $file -Enabled $true | Should -BeTrue
+        (Read-SensorProfile -Path $file).PresentMon.State | Should -Be 'inactive'
+    }
+    It 'a profile that lists none has none to turn on, and HWiNFO''s are left as its scan found them' {
+        $file = Join-Path $TestDrive 'nogames.json'
+        $p = Read-SensorProfile -Path (Join-Path $script:Repo 'examples\sensor-profile-lhm.json')
+        $p.ProcessReadings = @(); $p.PresentMon.Enabled = $false; $p.PresentMon.State = 'unavailable'
+        Write-SensorProfile -Profile $p -Path $file
+        Set-ProfileGameReading -Path $file -Enabled $true | Should -BeFalse
+        $p = Read-SensorProfile -Path (Join-Path $script:Repo 'examples\sensor-profile-lhm.json')
+        $p.Source = 'hwinfo'; foreach ($r in $p.Readings) { $r.source = 'hwinfo' }
+        Write-SensorProfile -Profile $p -Path $file
+        Set-ProfileGameReading -Path $file -Enabled $false | Should -BeTrue
+    }
+}
+
 Describe 'Hostile names' {
     It 'keeps quotes, slashes and InfluxQL fragments as the data they are' {
         $evil = 'x'' OR "host" =~ /.*/; DROP SERIES FROM /.*/ -- \ $timeFilter'
@@ -492,6 +521,8 @@ Describe 'The published example (examples/sensor-profile-lhm.json)' {
         @($script:Read.Gpus | ForEach-Object Integrated) | Should -Be @($false, $true)
         $script:Read.Gpu.ShortName | Should -Be 'RTX 5090'
         @($script:Read.Readings).Count | Should -BeGreaterThan 250
-        $script:Read.PresentMon.Enabled | Should -BeFalse
+        $script:Read.PresentMon.Enabled | Should -BeTrue       # the collector gets a game's readings itself; none ran
+        $script:Read.PresentMon.State | Should -Be 'inactive'
+        @($script:Read.ProcessReadings).Count | Should -Be 23
     }
 }

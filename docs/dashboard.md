@@ -300,7 +300,8 @@ ignored. The rules are tested with synthetic scenarios in `tests/fixtures/pcie`.
 ## Sampled statistics
 
 The game FPS on the dashboard are samples. HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
-the last few seconds). The dashboard averages those samples, so **"1% low (sampled)" is an
+the last few seconds); with LibreHardwareMonitor each covers the time since the last gather
+([game readings](data-model.md#game-readings)). The dashboard averages those samples, so **"1% low (sampled)" is an
 approximation, not the true 1% low of the selected range**. Exact session values need every frame:
 use a [benchmark session](benchmarks.md) with a PresentMon capture.
 

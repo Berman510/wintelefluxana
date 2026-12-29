@@ -89,7 +89,7 @@ if ($sensorProfiles) {
         if (-not $sets.Count) { return Q '' '' $false }
         foreach ($s in $sets) { SetQ $s 'SELECT max("value") FROM "wtf_sensor" WHERE {where} GROUP BY time($__interval) fill(null)' }
     }
-    $hasFps = $PresentMon -or [bool]@($Profiles | ForEach-Object { $_.ProcessReadings } | Where-Object { $_.reading -ceq 'framerate_presented_avg' -and $_.unit -ceq 'fps' }).Count
+    $hasFps = $PresentMon -or [bool]@(Get-ProfileGameReading $Profiles | Where-Object { $_.reading -ceq 'framerate_presented_avg' -and $_.unit -ceq 'fps' }).Count
     if ($off -ccontains 'presentmon|framerate_presented_avg|fps') { $hasFps = $false }
     $live = @{
         CpuTemp  = LiveSensor 'cpu' 'celsius' 'cpu_package_temperature', 'core_max_temperature'

@@ -128,8 +128,9 @@ seven listed twice under one name told apart.
 `Wtf.Collector profile --source lhm|hwinfo --out <file> [--seconds 5]` lists the PC's readings once,
 without the collector having run: the installer uses it to decide what a PC gets. It reads the source
 about once a second for `--seconds` (1 to 120; at least twice) and writes every reading seen in any
-poll, in the profile's format with two additions: `"kind": "scan"` at the top (the collector's profile
-has no `kind`), and `hasValue` on each reading, true when any poll gave it a finite value. It leaves
+poll, in the profile's format with three additions: `"kind": "scan"` at the top (the collector's profile
+has no `kind`), `processReadings`, the kinds of [game readings](#game-readings) this source can have without a game running
+(all 23 with LHM, none with HWiNFO, which lists them itself), and `hasValue` on each reading, true when any poll gave it a finite value. It leaves
 out what the collector leaves out, by the same code (core VID on AMD Zen 4 and Zen 5 with LHM, a
 second reading under one identity, tags line protocol cannot carry), and writes the file under the
 profile's rules above: an absolute path, and an administrators-only folder when run elevated. It
@@ -171,6 +172,52 @@ collector's own health line (`wtf_collector_health`), which the generated config
 tray's status file ([what the tray shows](tray.md#what-it-shows)). How the collector is installed is in
 [installation](installation.md#the-collector).
 
+### Game readings
+
+A game's frame rate and frame times are readings with the tag `process`. HWiNFO gives them itself, in its
+PresentMon sensor. LibreHardwareMonitor has none, so with that source the collector runs Intel's PresentMon and makes the
+same 23 readings, with the same `sensor`, `reading` and `unit`; only `source` differs (`lhm`).
+
+```text
+Wtf.Collector run --source lhm --presentmon "C:\Program Files\wintelefluxana\presentmon\PresentMon.exe"
+```
+
+- **With LibreHardwareMonitor only.** `--presentmon` with `--source hwinfo` is refused. The installer passes it unless game
+  readings are turned off (`-PresentMon:$false`, or **Gaming panels** in setup and settings); the choice is recorded and an upgrade keeps it. If
+  every game reading is in `--choices`, PresentMon is not started.
+- **What is started.** A local file named `PresentMon.exe`, signed by Intel Corporation, in a folder only administrators can change. It is
+  checked before each start. It runs with the collector's account but without its privileges, except the one that lets it
+  read other accounts' program names (`SeDebugPrivilege`) and the ordinary right to pass through folders. It cannot start other programs, has a
+  memory limit of 256 MB, and Windows ends it when the collector ends, however that happens.
+- **Its own ETW session,** `wintelefluxana_games`. The collector stops a session of that name left behind by a crash, and never
+  another one: HWiNFO's and a benchmark's captures run next to it.
+- **When it fails,** the sensors are still written. The log says what is wrong, the health line counts it in `errors`, and PresentMon is tried
+  again after 30 seconds, then after longer waits, up to 10 minutes.
+
+**Which programs.** The ones that are not on the list of desktop programs (`dwm`, browsers, launchers, the same list as the tray's), with at least 3
+frames a second over the time measured, at most 4 at a time, the ones with the most frames. If a program has more than one swap chain, the
+busiest counts.
+
+**Over which time.** Every reading covers the frames since the last gather, at least 1 second and at most 60. HWiNFO's cover about the last second before
+it is read. At a 10-second interval a stutter between two gathers is therefore in the lows here, and may be missed by HWiNFO; the averages
+are steadier.
+
+**How each is calculated.** HWiNFO does not publish its definitions. These were found by comparing its values with a PresentMon capture of the
+same time (2026-12-29), and the same are used here. A percentile is interpolated linearly between the two nearest frames.
+
+| Reading | From the frames' times |
+|---|---|
+| `framerate_presented_avg` | 1000 / mean time between presents (`MsBetweenPresents`) |
+| `framerate_presented_1`, `_0_1`, `_99` | 1000 / the 99th, 99.9th and 1st percentile of it |
+| `framerate_presented_1_low`, `_0_1_low` | 1000 / the mean of the longest 1% and 0.1% (at least one frame) |
+| `framerate_displayed_*` | the same six, from the time between screen updates (`MsBetweenDisplayChange`) of the frames that were shown |
+| `frame_time_presented_avg`, `_99`, `_1`, `_0_1` | the mean, and the 99th, 1st and 0.1st percentile, of the time between frame starts (`MsBetweenAppStart`), in ms |
+| `frame_time_displayed_1_high`, `_0_1_high` | the mean of the longest 1% and 0.1% of it, of the frames that were shown |
+| `cpu_*`, `gpu_*` busy and wait | the mean of PresentMon's column, in ms |
+| `animation_error_avg` | the mean of the error's size, without its sign, in ms |
+
+These lows are not a benchmark's: `fps_1pct_low` there is one value over every frame of the session ([benchmarks](benchmarks.md#which-program-is-measured)).
+
 ## The 2.0 hardware profile
 
 The scan (above) becomes the PC's 2.0 hardware profile, `hardware-profile.json` with
@@ -195,9 +242,9 @@ Write-SensorProfile -Profile $p -Path <hardware-profile.json>
 | `Gpus` | Each GPU: `Sensor` (`gpu[0]`), `GpuIndex`, `Name`, `Vendor` (`NVIDIA`, `AMD`, `Intel`, `Unknown`), `Integrated`, `Readings` (how many), `HasPcieCounters`. |
 | `Gpu` | The primary GPU (the discrete one with the most readings, else any), with `ShortName` and `NvidiaSmi` (NVIDIA, and `nvidia-smi` answers). On a PC without a GPU its `Sensor` is `null`. |
 | `Cpu` | `Name`, `ShortName`, `Vendor` (`AMD`, `Intel`, `Unknown`), from the CPU readings' source names. |
-| `PresentMon` | `Enabled` (the scan saw per-process readings), `State` (`active`, `inactive`, `unavailable`) and `Exclude`, as in 1.x. |
+| `PresentMon` | `Enabled` (the PC has game readings: the scan saw some, or its `processReadings` lists them; `false` when they are [turned off](#game-readings)), `State` (`active`: a game was running; `inactive`: none was; `unavailable`) and `Exclude`, as in 1.x. |
 | `Readings` | The scan's readings (`metricKey`, `component`, `sensor`, `reading`, `unit`, `source`, `tags`, `sourceSensorName`, `sourceReadingName`, `hasValue`), in ordinal order of `metricKey`, without the per-process ones. |
-| `ProcessReadings` | The kinds (`component`, `sensor`, `reading`, `unit`) of the per-process readings (tag `process`: PresentMon). They come and go with the running app, so they are not listed as sensors, and no process name is kept. `sensor` is the family, `other[presentmon]`: stored series are `other[presentmon_<process>]`, so a query selects them by `component`, `reading`, `unit` and `process`, not by `sensor`. |
+| `ProcessReadings` | The kinds (`component`, `sensor`, `reading`, `unit`) of the per-process readings (tag `process`: PresentMon). With LibreHardwareMonitor they are the scan's `processReadings`, so the gaming panels are there before a game has run. They come and go with the running app, so they are not listed as sensors, and no process name is kept. `sensor` is the family, `other[presentmon]`: stored series are `other[presentmon_<process>]`, so a query selects them by `component`, `reading`, `unit` and `process`, not by `sensor`. |
 
 Shortened:
 

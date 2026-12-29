@@ -274,7 +274,7 @@ read once more and refused if it holds any of:
   profile paths, GPU UUIDs, tokens and `password=`-style text.
 
 **What it still holds, and limits of the check.** Hardware models and driver, firmware and Windows
-versions; sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
+versions; sensor and reading names; game process names in the PresentMon readings; the
 times of events and markers (the incident report shows them in this PC's local time); a benchmark
 session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
 are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as

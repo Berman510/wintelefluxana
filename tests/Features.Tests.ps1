@@ -342,21 +342,23 @@ Describe 'Benchmark telemetry on 2.0 data (wtf_sensor)' {
         $t['coverage_pct'] | Should -Be 100
         $t['samples'] | Should -Be 50
     }
-    It 'says plainly that a LibreHardwareMonitor PC has no game FPS' {
-        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'lhm' })))
+    It 'says plainly when a 2.0 PC''s sensors (<_>) gave no game FPS' -ForEach 'lhm', 'hwinfo' {
+        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = $_ })))
         Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
         $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 10
-        $t['sampled_fps_note'] | Should -Match 'LibreHardwareMonitor reports no game FPS'
+        $t['sampled_fps_note'] | Should -Match 'sensors gave no game readings in this time'
         $t.Contains('sampled_fps_avg') | Should -BeFalse
     }
-    It 'has no such note when the sensors are HWiNFO''s or the data is 1.x' {
-        foreach ($rules in @(
-                @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'hwinfo' }))),
-                @(, @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(, @((& $At 5), 50))))))) {
-            $script:rules = $rules
-            Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
-            (Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2).Contains('sampled_fps_note') | Should -BeFalse
-        }
+    It 'does not say so when the query for them failed: that is unknown, not none' {
+        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'lhm' })))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { if ($Query -match 'framerate_presented_avg') { throw 'no answer' }; Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 10
+        $t.Contains('sampled_fps_note') | Should -BeFalse; $t['telemetry_failed'] | Should -Match 'sampled_fps'
+    }
+    It 'has no such note for 1.x data' {
+        $script:rules = @(, @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(, @((& $At 5), 50)))))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        (Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2).Contains('sampled_fps_note') | Should -BeFalse
     }
     It 'counts a window that spans the upgrade once: highest of the two, mean weighted by samples' {
         $script:rules = @(
@@ -483,7 +485,7 @@ Describe 'Frame capture (PresentMon console app)' {
         $script:Fake = Join-Path $script:Dir 'PresentMon-2.6.1-x64.exe'
         [IO.File]::WriteAllBytes($script:Fake, [byte[]](0x4D, 0x5A, 0, 0))
         $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--exclude name', '--qpc_time', '--output_file path', '--session_name name', '--stop_existing_session',
-            '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed') | ForEach-Object { "  $_    text" }) -join "`r`n")
+            '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed', '--output_stdout', '--no_track_input') | ForEach-Object { "  $_    text" }) -join "`r`n")
     }
     It 'accepts only a file named like the console app and signed by Intel' {
         Test-PresentMonConsole -Path $script:Fake | Should -BeFalse     # right name, not signed
@@ -513,6 +515,7 @@ Describe 'Frame capture (PresentMon console app)' {
         $i.Version | Should -Be '2.6.1'; $i.Supported | Should -BeTrue
         (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '2\.6\.1', '1.10.0')).Problem | Should -BeLike '*1.10.0 is not supported*'
         (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '  --exclude name', '')).Problem | Should -BeLike '*lacks --exclude*'
+        (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '  --output_stdout', '')).Problem | Should -BeLike '*lacks --output_stdout*' -Because 'the collector reads it from there'
         (ConvertFrom-PresentMonHelp -Text 'error: something').Supported | Should -BeFalse
         # As Windows PowerShell shows stderr lines: wrapped in error records, options no longer at line starts.
         $wrapped = ($script:Help -split "`r`n" | ForEach-Object { "PresentMon.exe : $_" }) -join "`r`n"
@@ -528,6 +531,22 @@ Describe 'Frame capture (PresentMon console app)' {
     ) {
         $s = if ($Choice) { [pscustomobject]@{ frameCaptureChoice = $Choice } } else { [pscustomobject]@{} }
         Get-FrameCaptureChoice -Requested $Req -Settings $s -Found $Found | Should -Be $Want
+    }
+    It 'game readings are on until they are turned off: <Case>' -ForEach @(
+        @{ Case = 'nothing recorded'; Req = $null; Choice = $null; Want = $true }
+        @{ Case = 'recorded off'; Req = $null; Choice = 'off'; Want = $false }
+        @{ Case = 'recorded on'; Req = $null; Choice = 'on'; Want = $true }
+        @{ Case = 'asked for wins'; Req = $true; Choice = 'off'; Want = $true }
+        @{ Case = 'turned off wins'; Req = $false; Choice = 'on'; Want = $false }
+    ) {
+        # presentMon is what HWiNFO's panels were: false there says nothing about LibreHardwareMonitor.
+        Get-GameReadingChoice -Requested $Req -Settings ([pscustomobject]@{ gameReadings = $Choice; presentMon = $false }) | Should -Be $Want
+    }
+    It 'the PresentMon copy in place is known from either record, and from none' {
+        (Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ presentMonCopy = [pscustomobject]@{ version = '2' }; frameCapture = $null })).version | Should -Be '2'
+        (Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ frameCapture = [pscustomobject]@{ version = '1' } })).version | Should -Be '1' -Because 'an install from before the game readings'
+        Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ presentMonCopy = $null; frameCapture = $null }) | Should -BeNullOrEmpty
+        Get-PresentMonCopyRecord -Settings $null | Should -BeNullOrEmpty
     }
     It 'finds a session''s capture from its id alone, and refuses anything else' {
         $c = Get-BenchmarkCapture -Id '20261208-200000-run' -DataRoot 'C:\ProgramData\wintelefluxana'
@@ -795,9 +814,9 @@ Describe 'Incident report on 2.0 data' {
         $j.coveragePct | Should -Be 100
         @($j.notes).Count | Should -Be 0
     }
-    It 'says a LibreHardwareMonitor PC has no game FPS' {
-        $j = & $Run @($script:Win, @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health 'lhm'))) (New-TestDirectory)
-        @($j.notes) | Should -Match 'LibreHardwareMonitor, which reports none'
+    It 'says when the PC''s sensors (<_>) gave no game FPS' -ForEach 'lhm', 'hwinfo' {
+        $j = & $Run @($script:Win, @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health $_))) (New-TestDirectory)
+        @($j.notes) | Should -Match 'sensors gave no game readings in this window'
         $j.metrics.PSObject.Properties['sampled_fps_avg'] | Should -BeNullOrEmpty
     }
     It 'names the coverage after the 2.0 collector when a 2.0 PC sent nothing in the window' {
@@ -1078,9 +1097,9 @@ Describe 'Benchmark comparisons flag what makes them not comparable' {
     }
     It 'says when one session has no FPS at all, and why' {
         $b = [pscustomobject]@{ id = 'old'; name = 'Run'; results = [pscustomobject]@{ exact = $false; app = 'G'; sampled_fps_avg = 90 } }
-        $c = [pscustomobject]@{ id = 'new'; name = 'Run'; results = [pscustomobject]@{ exact = $false; sampled_fps_note = 'No sampled FPS: LibreHardwareMonitor reports no game FPS.' } }
+        $c = [pscustomobject]@{ id = 'new'; name = 'Run'; results = [pscustomobject]@{ exact = $false; sampled_fps_note = 'No sampled FPS: the PC''s sensors gave no game readings in this time.' } }
         $w = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
-        ($w -match '^Session new has no FPS values \(No sampled FPS: LibreHardwareMonitor').Count | Should -Be 1
+        ($w -match '^Session new has no FPS values \(No sampled FPS: the PC').Count | Should -Be 1
         ($w -match 'exact \(PresentMon\) FPS and the other only sampled').Count | Should -Be 0
     }
     It 'says nothing for two comparable sessions, and notes a session that records no application' {
