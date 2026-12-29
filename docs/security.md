@@ -47,6 +47,7 @@ URL, SHA-256 and license. Downloads fail closed:
 | PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
+| PawnIO driver (2.0 on LibreHardwareMonitor; optional, only after you agree or with `-InstallPawnIO`) | Like HWiNFO: WinGet installs the package `namazso.PawnIO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Afterwards the installer checks that PawnIO's library carries a valid signature by `namazso.eu`, and warns if not. An existing PawnIO is never upgraded or replaced. |
 
 HWiNFO is proprietary software by REALiX ([licensing](../README.md#hwinfo-licensing)). This
 project never bundles or redistributes it, its installers or license keys; never reads or changes

@@ -216,7 +216,7 @@ function Get-SensorSummary {
     elseif ($PawnIO) { 'The PawnIO driver is installed, so that is not the reason: LibreHardwareMonitor may not support them on this hardware.' }
     else {
         $driver = @($gap | Where-Object { $_ -match '^(CPU|motherboard|fan|memory)' })
-        if ($driver.Count) { "LibreHardwareMonitor reads the CPU, the motherboard and the memory modules through the PawnIO driver (https://pawnio.eu), which is not installed on this PC. wintelefluxana does not install it. With it installed, scan again for their panels: .\rescan-hardware.ps1" }
+        if ($driver.Count) { "LibreHardwareMonitor reads the CPU, the motherboard and the memory modules through the PawnIO driver (https://pawnio.eu), which is not installed on this PC. To add it: .\install.ps1 -Upgrade -InstallPawnIO; or install it yourself and scan again: .\rescan-hardware.ps1" }
         if ($driver.Count -lt $gap.Count) { "This PC gave LibreHardwareMonitor no value for: $(@($gap | Where-Object { $_ -notin $driver }) -join ', ')." }
     }
 }

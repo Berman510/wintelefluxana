@@ -138,6 +138,7 @@ param(
     [switch]$NonInteractive,                        # never ask: fail with exit code 2 if something required is missing
     [string]$HWiNFOPath,                            # HWiNFO64.exe (or its folder) of a portable or non-standard copy
     [switch]$InstallHWiNFO,                         # without a console: allow installing HWiNFO through WinGet if it is missing (interactive installer)
+    [switch]$InstallPawnIO,                         # 2.0, -SensorSource lhm: install the PawnIO driver through WinGet without asking first (its setup opens)
     [switch]$ConfigureHWiNFO,                       # without a console: allow changing HWiNFO's settings (backed up) and starting it
     [switch]$Force                                  # take over an existing service named -ServiceName that is not recorded as wintelefluxana's
 )
@@ -157,6 +158,7 @@ Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force        # New-WtfDash
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 Import-Module (Join-Path $Scripts 'Uninstall.psm1') -Force           # what an earlier uninstall kept
 Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force       # 2.0: the hardware profile from the collector's scan
+Import-Module (Join-Path $Scripts 'PawnIO.psm1') -Force              # 2.0: the optional driver LibreHardwareMonitor reads the CPU and motherboard through
 Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force    # 2.0: the scan, and the dashboards next to the 1.x ones
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
@@ -441,6 +443,14 @@ try {
         }
     }
     if ($SensorSource -and -not $Validate) { foreach ($line in Get-SensorSourceNote -Source $SensorSource) { Info $line } }      # HWiNFO is the default; LibreHardwareMonitor alone can show fewer sensors
+    # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
+    $pawnOffer = $null
+    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
+        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined)
+        $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
+        if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
+        if ($pawnOffer.Message) { Info $pawnOffer.Message }
+    }
     $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
     $hwinfoSetup = $null
     if ($needHwinfo) {
@@ -678,7 +688,7 @@ try {
     }
     if (-not $Local -and $GrafanaUrl -and ($GrafanaToken -or $GrafanaCredential) -and -not $GenerateOnly) {
         Step "Checking Grafana at $(Protect-Url $GrafanaUrl)"
-        $problems = @()
+        $problems = @(); $gCheck = $null
         try {
             $grafanaConn = if ($GrafanaToken) { New-GrafanaConnection -Url $GrafanaUrl -Token $GrafanaToken } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $GrafanaCredential }
             $gCheck = Test-GrafanaConnection $grafanaConn -Datasource $GrafanaDatasource
@@ -687,7 +697,9 @@ try {
         if ($problems.Count) {
             $grafanaConn = $null
             foreach ($p in $problems) { Write-Warning $p }
-            if ($savedGrafanaToken) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
+            # Grafana did not get to see the token when there was no connection: then it is not the token's fault.
+            if ($savedGrafanaToken -and $gCheck) { Info "That was the Grafana token saved by an earlier install: give a new one with -GrafanaToken (or -ForgetGrafanaToken)." }
+            elseif ($savedGrafanaToken) { Info 'The saved Grafana token is kept: run .\install.ps1 -Upgrade again once Grafana can be reached, and the dashboard is sent.' }
             Info 'Going on without sending the dashboard: the end of this run says where it is and how to import it.'
         } else {
             if ($grafanaConn.Root -ne "$($grafanaConn.Given)".TrimEnd('/')) { Info "Grafana's API is at $(Protect-Url $grafanaConn.Root) (found from the address given)" }
@@ -1089,6 +1101,10 @@ try {
             $hwInstalled = if ($e) { [ordered]@{ id = 'REALiX.HWiNFO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } } else { $null }
             if (-not $e) { Info 'Could not tell which uninstall entry the HWiNFO install added, so the uninstaller will not offer to remove HWiNFO (remove it in Settings > Apps if you want).' }
         }
+        # The same for a PawnIO driver this installer installed.
+        $pawnInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIOInstalled']) { $manifest.settings.pawnIOInstalled }
+                         elseif ($keptRecord -and $keptRecord.PSObject.Properties['pawnio']) { $keptRecord.pawnio } else { $null }
+        if ($pawnOffer -and $pawnOffer.Installed) { $e = $pawnOffer.Installed; $pawnInstalled = [ordered]@{ id = 'namazso.PawnIO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
             sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
@@ -1103,6 +1119,7 @@ try {
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
+            pawnIOInstalled = $pawnInstalled; pawnIODeclined = [bool]($pawnOffer -and $pawnOffer.Declined)      # a no is not asked about again
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
         if ($SensorSource) {
