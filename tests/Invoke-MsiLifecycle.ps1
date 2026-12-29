@@ -4,8 +4,12 @@ Lifecycle test of the Windows Installer package: builds two UNSIGNED test versio
 repairs, fails and uninstalls them, with a real collector service. For CI runners (throw-away Windows VMs) only.
 
 .DESCRIPTION
-The packages are 99.0.1 and 99.0.2 of this tree (test versions, never released), built with tools/Build-Msi.ps1. The
-collector is installed by the package's own install.ps1 (what the wizard runs) against a temporary InfluxDB 1.x with
+The packages are 99.0.1 and 99.0.2 of this tree (test versions, never released), built with tools/Build-Msi.ps1. 99.0.1
+is a package without the 2.0 programs, as 1.x has; 99.0.2 has the app and the collector as a release has them
+(tools/Build-Programs.ps1), only unsigned. So that install.ps1 checks and accepts them without an -AllowUntrusted switch,
+the dependencies.json in that test package, and nowhere else, pins the two.
+
+The collector is installed by the package's own install.ps1 (what the wizard runs) against a temporary InfluxDB 1.x with
 the fixture hardware profile, and, for the take-over, by the published 1.13.1 (its ZIP, and its get.ps1; both pinned
 by SHA-256). After each step: one copy of the installer, one entry in Windows' installed apps, the service's state.
 
@@ -29,6 +33,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
+Import-Module (Join-Path $repo 'src\scripts\AppStartup.psm1') -Force
 Import-Module (Join-Path $repo 'tools\Msi.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force      # Invoke-AsStandardUser
@@ -46,6 +51,8 @@ $manifest = Get-WtfManifestPath
 $pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'
 $pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
 $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\wintelefluxana setup.lnk'
+$appShortcut = Get-StartMenuPath
+$appDir = Join-Path $rootDir 'app'
 $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
 $old = '99.0.1'; $new = '99.0.2'
 foreach ($x in @(@('the service', [bool](Get-Service $svc -ErrorAction SilentlyContinue)), @('an install manifest', (Test-Path $manifest)),
@@ -146,6 +153,36 @@ function Get-InstalledAppsEntry {
         }
         $all.Dispose(); $base.Dispose()
     }
+}
+function Assert-StartMenu {
+    <#
+    Our entries in the Start menu, for every user and for this one: the package's "wintelefluxana setup" with -Package, and
+    with -App the installed app's "wintelefluxana". One of each at the most, and never two that open the same.
+    #>
+    param([switch]$Package, [switch]$App)
+    $folders = @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonStartup'), [Environment]::GetFolderPath('Startup')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    $found = @(Get-ChildItem -LiteralPath $folders -Recurse -File -Filter '*.lnk' | Where-Object { $_.Name -like '*wintelefluxana*' -or "$((Get-StartMenuEntry -Path $_.FullName).Target)$((Get-StartMenuEntry -Path $_.FullName).Arguments)" -like '*wintelefluxana*' } | ForEach-Object FullName | Sort-Object -Unique)
+    $want = @(@(if ($Package) { $shortcut }) + @(if ($App) { $appShortcut }) | Sort-Object)
+    Assert (($found -join '|') -ieq ($want -join '|')) "Start menu entries: $($found -join ', '); expected: $($want -join ', ')"
+    if ($Package) { $l = Get-StartMenuEntry -Path $shortcut; Assert ($l.Target -ieq $winPs -and $l.Arguments -like "*-File `"$pkgDir\msi\Open-Setup.ps1`"") "the package's entry starts $($l.Target) $($l.Arguments)" }
+    if ($App) { $l = Get-StartMenuEntry -Path $appShortcut; Assert ($l.Target -ieq (Join-Path $appDir 'wintelefluxana.exe') -and $l.Arguments -ceq 'open') "the app's entry starts $($l.Target) $($l.Arguments)" }
+}
+function Assert-Notice([string]$Folder, [switch]$Program) {
+    <# The third-party notices and licences in an installed folder are this tree's; a program's folder also has .NET's. #>
+    foreach ($f in @('THIRD-PARTY-NOTICES.txt') + @(Get-ChildItem -LiteralPath (Join-Path $repo 'src\licenses') -File | ForEach-Object { "licenses\$($_.Name)" })) {
+        Assert ((Test-Path -LiteralPath (Join-Path $Folder $f)) -and (Get-FileHash -LiteralPath (Join-Path $Folder $f)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repo "src\$f")).Hash) "$Folder has no $f, or another one"
+    }
+    if ($Program) { foreach ($f in 'dotnet-LICENSE.txt', 'dotnet-THIRD-PARTY-NOTICES.txt') { Assert (Test-Path -LiteralPath (Join-Path $Folder "licenses\$f")) "$Folder has no licenses\$f" } }
+}
+function Assert-InstalledProgram([ValidateSet('app', 'collector')][string]$Kind) {
+    <# The program of 99.0.2 is installed: intact, recorded as trusted by its pin without any opt-in, with its notices. Returns its folder. #>
+    $m = Read-WtfManifest -Path $manifest; $r = $m.settings.$Kind
+    Assert ($r -and $r.trust -eq 'pinned' -and $r.version -eq $new -and $r.manifestSha256 -eq $programs[$Kind]) "the manifest records the $Kind as $($r | ConvertTo-Json -Compress)"
+    Assert (-not $m.settings."allowUntrusted$Kind") "installed with an -AllowUntrusted switch"
+    $why = Test-CollectorPackage -Path $r.path -Kind $Kind
+    Assert (-not $why) "the installed $Kind is not intact: $why"
+    Assert-Notice $r.path -Program
+    $r.path
 }
 function Get-SetupProcess {
     <# A setup window that was opened: the launcher, or the installer it starts. The tests' own installer runs go through a wrapper. #>
@@ -254,12 +291,28 @@ exit `$LASTEXITCODE
 
 # ------------------------------------------------------------------ the packages under test, and the published 1.13.1
 $msi = @{}; $payload = @{}; $failing = @{}
+$programs = @{}      # the SHA-256 of each 2.0 program's manifest, as the test package pins it
 foreach ($v in $old, $new) {
     Write-Host "Building the test packages: $v"
-    & (Join-Path $repo 'tools\Build-Release.ps1') -Version $v -OutDir (Join-Path $work "release-$v") 6>$null 3>$null | Out-Null
+    $with = @{}
+    if ($v -eq $new) {
+        $built = & (Join-Path $repo 'tools\Build-Programs.ps1') -Version $v -OutDir (Join-Path $work 'programs')
+        $with = @{ AppDir = $built.AppPackage; CollectorDir = $built.CollectorPackage }
+    }
+    & (Join-Path $repo 'tools\Build-Release.ps1') -Version $v -OutDir (Join-Path $work "release-$v") -TestBuild @with 6>$null 3>$null | Out-Null
     $payload[$v] = Join-Path $work "payload-$v"
     New-WtfMsiPayload -ReleaseStage (Join-Path $work "release-$v\wintelefluxana-$v") -Destination $payload[$v]
-    $msi[$v] = (& (Join-Path $repo 'tools\Build-Msi.ps1') -PayloadDir $payload[$v] -Version $v -OutDir (Join-Path $work 'msi')).Msi
+    if ($v -eq $new) {
+        $deps = Join-Path $payload[$v] 'dependencies.json'; $text = [IO.File]::ReadAllText($deps)
+        foreach ($k in 'collector', 'app') {
+            $programs[$k] = (Get-FileHash -LiteralPath (Join-Path $payload[$v] "$k\$((Get-ProgramKind -Kind $k).Manifest)") -Algorithm SHA256).Hash.ToLower()
+            $pin = [regex]"(?s)(\r?\n  `"$k`": \{.*?`"pinned`": \[)\]"
+            Assert ($pin.IsMatch($text)) "no empty $k.pinned in dependencies.json"
+            $text = $pin.Replace($text, "`$1{ `"version`": `"$v`", `"manifestSha256`": `"$($programs[$k])`" }]", 1)
+        }
+        [IO.File]::WriteAllText($deps, $text, (New-Object Text.UTF8Encoding $false))
+    }
+    $msi[$v] = (& (Join-Path $repo 'tools\Build-Msi.ps1') -PayloadDir $payload[$v] -Version $v -OutDir (Join-Path $work 'msi') -TestBuild).Msi
     $failing[$v] = Join-Path $work "msi\failing-$v.msi"
     New-FailingMsi $msi[$v] $failing[$v]
 }
@@ -303,6 +356,7 @@ try {
         $log = Invoke-Msi 'fresh' @('/i', "`"$($msi[$old])`"")
         Assert-State -Package $old -Service absent
         Assert (-not (Test-Path $manifest)) 'an install manifest was written'
+        Assert-StartMenu -Package
         Assert ((Get-LogText $log) -notmatch 'OpenSetup') 'setup was offered or started without an interface'
         Start-Sleep -Seconds 3
         Assert (-not (Get-SetupProcess).Count) 'a setup process is running'
@@ -374,6 +428,8 @@ try {
         Assert ((Get-CollectorState) -eq $before) "collector changed: $before -> $(Get-CollectorState)"
         # What the tray goes by: the package is newer than the collector, so setup still has to run.
         $pending = Get-TrayPendingSetup -InstalledVersion "$((Read-WtfManifest -Path $manifest).version)"
+        Assert-StartMenu -Package          # the app is in the package; it is installed, with its entry, by install.ps1
+        foreach ($d in $pkgDir, (Join-Path $pkgDir 'app'), (Join-Path $pkgDir 'collector')) { Assert-Notice $d -Program:($d -ne $pkgDir) }
         Assert ($pending -and $pending.Version -eq $new) "the tray would not offer to finish the update (pending: '$($pending.Version)')"
         Assert (-not (Find-TrayPathProblem -Path $pending.Folder)) "the tray would refuse the package's folder: $(Find-TrayPathProblem -Path $pending.Folder)"
         "$new; one entry; service, manifest and config untouched; the tray offers to finish the update"
@@ -383,7 +439,22 @@ try {
         Assert-State -Package $new -Service Running
         Assert ((Read-WtfManifest -Path $manifest).version -eq $new) "manifest version $((Read-WtfManifest -Path $manifest).version)"
         Assert (-not (Get-TrayPendingSetup -InstalledVersion $new)) 'the tray still offers to finish the update'
-        "collector upgraded to $new; nothing left to finish"
+        # The package's app\ is installed without a switch, and starts the tray instead of the scheduled task.
+        Assert ((Assert-InstalledProgram app) -eq $appDir) 'the app is in another folder'
+        Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'the earlier tray task is still there'
+        Assert ((Get-Content (Join-Path $trayDir 'tray.json') -Raw | ConvertFrom-Json).setupDir -eq $pkgDir) 'the tray does not use the package folder'
+        Assert-StartMenu -Package -App
+        Assert-PackageFiles $payload[$new]
+        "collector upgraded to $new; nothing left to finish; the app installed as pinned; one Start menu entry each for the app and setup"
+    }
+    Test-Step 'the package''s collector: -Upgrade -SensorSource lhm takes it from the package folder, without an -AllowUntrusted switch' {
+        Invoke-Installer -Arguments @('-Upgrade', '-SensorSource', 'lhm', '-NonInteractive', '-SkipVerify') -Name 'to-collector'
+        Assert-State -Package $new -Service Running
+        $at = Assert-InstalledProgram collector
+        Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw).Contains((Join-Path $at 'Wtf.Collector.exe').Replace('\', '\\'))) 'the config does not run the installed collector'
+        $null = Assert-InstalledProgram app
+        Assert-StartMenu -Package -App
+        "$at runs, accepted as pinned"
     }
     Test-Step 'a downgrade is refused with a message, and nothing changes' {
         $before = Get-CollectorState
@@ -425,12 +496,14 @@ try {
     }
     Test-Step 'repair restores changed and missing files and runs no uninstaller' {
         $before = Get-CollectorState
+        Remove-Item -LiteralPath (Join-Path $pkgDir 'app\wintelefluxana.exe'), (Join-Path $pkgDir 'collector\licenses\MPL-2.0.txt')
         Remove-Item -LiteralPath (Join-Path $pkgDir 'scripts\Invoke-TrayAction.ps1')
         $log = Invoke-Msi 'repair' @('/fa', (Get-WtfMsiProductCode $new))
         Assert-CollectorRemovalSkipped $log
         Assert-PackageFiles $payload[$new]
         Assert-State -Package $new -Service Running
         Assert ((Get-CollectorState) -eq $before) 'the collector changed'
+        Assert-StartMenu -Package -App
         'files restored; collector untouched'
     }
     Test-Step 'an install manifest that is not trusted: msiexec /x fails and rolls back, and the Uninstall button keeps the package' {
@@ -471,7 +544,9 @@ try {
         Assert-CollectorRemovalRan $log
         Assert ((Get-LogText $log) -match 'The collector is uninstalled') 'the action did not report the uninstall'
         Assert-State -Package '' -Service absent
-        Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir)) 'the install was not removed'
+        Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir) -and -not (Test-Path $appDir)) 'the install was not removed'
+        Assert (-not (Get-StartupState).Command) 'the app still starts with Windows'
+        Assert-StartMenu
         'collector and package removed'
     }
 
@@ -572,14 +647,17 @@ try {
         Invoke-Installer -Arguments $upgrade -Name 'takeover-get'
         Assert-State -Package $new -Service Running
         Assert ((Get-Content (Join-Path $trayDir 'tray.json') -Raw | ConvertFrom-Json).setupDir -eq $pkgDir) 'the tray does not use the package folder'
-        'taken over; one installer copy'
+        $null = Assert-InstalledProgram app
+        Assert-StartMenu -Package -App
+        'taken over; one installer copy; the app installed'
     }
     Test-Step 'and msiexec /x /qn removes it all' {
         $log = Invoke-Msi 'remove-after-get' @('/x', (Get-WtfMsiProductCode $new))
         Assert-CollectorRemovalRan $log
         Assert ((Get-LogText $log) -match 'The collector is uninstalled') 'the taken-over collector was not uninstalled'
         Assert-State -Package '' -Service absent
-        Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir) -and -not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'something of the install is left'
+        Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir) -and -not (Test-Path $appDir) -and -not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'something of the install is left'
+        Assert-StartMenu
         'nothing left'
     }
 } finally {

@@ -117,9 +117,10 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **lifecycle-parts**: `tests/Invoke-Lifecycle.ps1`, one job per `-Part`, at the same time. Each prints what its installer
   runs spent their time on. **lifecycle** is the check branch protection requires: it passes only when all of them do.
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
-  not uploaded and are published nowhere.
-- **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
-  same version and bytes the release will have. It checks the allowlist, runs the package from a
+  not uploaded and are published nowhere. The second one has the app and the collector, pinned in that package only,
+  so they install without an `-AllowUntrusted` switch.
+- **package**: `tools/Build-Release.ps1 -SmokeTest -TestBuild`, which builds the
+  same version and files the release will have, except for [the signed programs](#the-signed-package). It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
   (`tests/Test-QuickStart.ps1`) against the built ZIP. The ZIP checksum is kept as the
   `release-checksum` artifact.
@@ -192,16 +193,16 @@ accepts WiX 7's licence (`AcceptEula`): read its terms before building it for so
 money.
 
 ```powershell
-.\tools\Build-Release.ps1 -OutDir output\release
+.\tools\Build-Release.ps1 -OutDir output\release -TestBuild
 Import-Module .\tools\Msi.psm1
 $v = (Get-Content .\src\VERSION).Trim()
 New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-$v -Destination output\msi-payload
-.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi
+.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi -TestBuild
 ```
 
 The result is `wintelefluxana-<version>-unsigned.msi`, its `.sha256`, and `.payload.sha256` with the
 hash of every file in it. The package holds the payload folder as it is, so a release puts the signed
-scripts there before `Build-Msi.ps1`.
+scripts and programs there before `Build-Msi.ps1`. `-TestBuild` is explained [below](#the-20-packages).
 
 A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
 `msi/wintelefluxana.wixproj`, then write the lock file again with
@@ -276,7 +277,8 @@ package too, and [waits between the two for its signatures](#the-signed-package)
    - a CycloneDX SBOM of the pinned downloads and images (`.sbom.cdx.json`);
    - release notes from the commits since the newest released ancestor.
 4. **Provenance.** The rebuilt ZIP's hash must equal the one the CI package job built and tested
-   (`release-checksum` artifact). Otherwise nothing is published.
+   (`release-checksum` artifact). Otherwise nothing is published. From 2.0.0 on both are the ZIP without the
+   app and the collector; the published ZIP is that one plus [the signed programs](#the-signed-package).
 5. **Publish.** A draft release is created and every asset uploaded, downloaded back and compared
    by hash. Only then is it published, which creates the tag at the commit.
 6. **Latest.** Set explicitly by git ancestry: a release becomes "latest" unless a newer commit
@@ -289,37 +291,45 @@ waits for an approval holds that queue: the runs of later merges start when it i
 
 ### The signed package
 
-From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. Nothing is
-published until the package is signed and checked. A merge that does not change VERSION asks for no
+From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. From 2.0.0 on the package
+and the ZIP both contain the app and the collector, signed. Nothing is
+published until everything is signed and checked. A merge that does not change VERSION asks for no
 approval and starts no signing job, also when an earlier release is still unfinished.
 
 | Job | What it does | Rights |
 |---|---|---|
-| Prepare | Steps 1 to 4 above, and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
-| Sign the scripts | **Approval 1 of 2.** Signs the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
-| Build the package | Checks the signed scripts, builds the package from them, checks it | Reads the code |
+| Prepare | Steps 1 to 4 above, the app and the collector (`Build-Programs.ps1`, unsigned), and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
+| Sign the programs and scripts | **Approval 1 of 2.** Signs `wintelefluxana.exe`, `Wtf.Collector.exe` and the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
+| Build the package | Checks the signed files, writes the programs' manifests again over them, builds the package from them, checks it | Reads the code |
 | Sign the package | **Approval 2 of 2.** Signs the `.msi` | The signing identity, nothing else |
-| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>` | Reads the code |
+| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>`. Builds the ZIP and the other release files with the programs of that package | Reads the code |
 | Publish | Steps 5 to 7, for all files together | Writes the release |
 
 The middle four are `.github/workflows/signed-msi.yml`. Its two signing jobs check out nothing and run no
 code of this repository: they check that they got exactly the files the job before made, sign them,
 and pass them on. No build tool runs next to the signing identity.
 
-**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the scripts*
-(**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
+**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the programs
+and scripts* (**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
 package*. The CI run on `master` starts a second Release run for the same commit. It waits its turn,
 finds everything published, signs nothing and changes nothing.
 
 What is checked, by `tools/SignedMsi.psm1`:
 
 - **The scripts:** each is the release's script, byte for byte, plus one signature block at the end. Only
-  the package has signed scripts; the ZIP and `get.ps1` stay unsigned and reproducible.
+  the package has signed scripts; the ZIP's scripts and `get.ps1` stay unsigned and reproducible.
+- **The programs:** each is the built executable plus a signature, of this version and commit, and with its licences. The
+  installer's own check must take the package as `signed`, without an `-AllowUntrusted` switch.
 - **The signatures:** valid, by this project's certificate profile (its name and its identity in the
   certificate), and with a timestamp. The certificates live about three days; without a timestamp the
   signatures would end with them.
 - **The package:** the built one plus a signature, this version's product, and exactly the ZIP's files
   and `msi/scripts`.
+- **The ZIP:** exactly the package's files without `msi/scripts`, with the same signed programs. Checked when it is built
+  and again before it is published.
+
+The same bytes cannot be signed twice with the same result, so the signed programs are kept in one place, the signed
+package, and the ZIP is always built with the ones in it. A retry therefore makes the same ZIP again.
 
 A script must be plain ASCII and end with a new line, or the prepare job stops: a signature on other text
 may not be valid on every PC.
@@ -331,8 +341,8 @@ this repository keeps for 14 days (Settings > Actions > General). Approve within
 
 #### Trying the signing without a release
 
-The **Signing pilot** workflow (by hand, on `master` only) sends the scripts of `master` through the
-same signing workflow, with both approvals, and keeps the result as an artifact:
+The **Signing pilot** workflow (by hand, on `master` only) builds the app and the collector of `master` and sends them and
+the scripts through the same signing workflow, with both approvals. It keeps the signed package and the ZIP as artifacts:
 
 ```powershell
 gh workflow run signing-pilot.yml
@@ -341,6 +351,9 @@ gh workflow run signing-pilot.yml
 It cannot publish: no job of it can write to the repository. Its package has the version
 `0.0.<run number>`, lower than every release. It is really signed, so do not pass it on, and install it
 only on a throw-away machine.
+
+To rehearse the first release of a new signing design, merge it to `master` without changing VERSION (that releases
+nothing and asks for no approval), run the pilot, and change VERSION in a pull request of its own.
 
 ### Recovering a failed release
 
@@ -357,7 +370,7 @@ VERSION; when a later merge has to be released instead (a fix for a failed relea
 |---|---|
 | Prepare | Fix the cause, re-run all jobs |
 | You rejected an approval, or it ran out | Nothing was published. Re-run the failed jobs to be asked again. The second run for the same commit asks as well: reject or cancel it if there is to be no release |
-| Sign the scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
+| Sign the programs and scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
 | Build or Verify | Read what it found first. For a passing fault, re-run the failed jobs; otherwise fix it and release the fix |
 | Publish | Re-run the failed jobs. It uses the package signed before, with no approval |
 | "Artifact not found" (more than 14 days later) | Re-run the CI run of that commit, then re-run all jobs of the Release run (within 30 days of its start), or start it by hand |
@@ -365,7 +378,7 @@ VERSION; when a later merge has to be released instead (a fix for a failed relea
 **A version is signed once.** A package built again for the same version is another package to Windows,
 which refuses it over the first one (error 1638). So every attempt looks for the package an earlier one
 made for this version and commit, in the workflow's artifacts and in the release, checks it again and
-uses it. If a published release has lost its package and no copy is left, the run stops: release a new
+uses it, with the app and the collector in it for the ZIP. If a published release has lost its package and no copy is left, the run stops: release a new
 version.
 
 The script picks up where the last attempt stopped:
@@ -392,7 +405,7 @@ the decision without publishing (it needs `gh` logged in).
 To build the same package locally, without publishing:
 
 ```powershell
-.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-<VERSION>.zip
+.\tools\Build-Release.ps1 -SmokeTest -TestBuild # output\release\wintelefluxana-<VERSION>.zip
 .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path output\release).Path).AbsoluteUri   # README steps on it
 ```
 
@@ -428,16 +441,18 @@ script installs nothing and is not for releases. Then follow the
 **A release with them.** `Build-Release.ps1` puts the packages at `app\` and `collector\`, where `install.ps1` looks:
 
 ```powershell
-.\tools\Build-Release.ps1 -AppDir <app package folder> -CollectorDir <collector package folder>
+.\tools\Build-Release.ps1 -TestBuild -AppDir <app package folder> -CollectorDir <collector package folder>
 ```
 
 It refuses a damaged package or one of another version, and lists the programs and their libraries in the SBOM.
-Unsigned packages are fine for a test build: it warns, and the installer needs `-AllowUntrustedApp` and
-`-AllowUntrustedCollector`. [The Windows Installer package](#the-windows-installer-package) made from that release
-folder has both too; its shortcut and last page then start the app's setup window instead of the wizard.
-`New-MsiSigningInput.ps1` refuses a release whose app or collector the installer would not trust, so an unsigned
-one never reaches a signed package. The published release does not have them yet: neither CI nor the
-Release workflow passes these parameters.
+[The Windows Installer package](#the-windows-installer-package) made from that release folder has both too; its shortcut
+and last page then start the app's setup window instead of the wizard.
+
+**A release from 2.0.0 on always has both, signed.** `Build-Release.ps1` and `Build-Msi.ps1` stop when the app or the collector is
+missing, or when the installer would not trust it. `-TestBuild` turns that off for a build that is not published: CI's, and the
+ones above. The installer then needs `-AllowUntrustedApp` and `-AllowUntrustedCollector` for unsigned ones. The release workflow
+builds and signs both ([the signed package](#the-signed-package)); `New-MsiSigningInput.ps1` takes them only unsigned, to be
+signed there, and refuses a release folder that has them already.
 
 **Third-party notices.** `src/THIRD-PARTY-NOTICES.txt` and `src/licenses/` are the only copy, for the whole release.
 The release ZIP, the Windows Installer package and both compiled packages take them from there
@@ -512,8 +527,8 @@ licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next 
 checks). `Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference,
 is left out.
 
-**The app is not signed yet.** The workflow signs exactly one file, and its tests hold it to that. Signing
-`wintelefluxana.exe` in the same approval means changing the workflow, its tests and the copy on `master` together.
+**Not used for a release.** This workflow signs the collector alone, for testing. A release signs the app and the collector
+together in [the signed package](#the-signed-package)'s first approval.
 
 **What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
 Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.

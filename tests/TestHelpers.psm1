@@ -191,6 +191,27 @@ function New-AppDouble {
     $Dir
 }
 
+function New-SingleFileDouble {
+    <#
+    An unsigned package as tools/Build-App.ps1 and Build-Collector.ps1 -SingleFile make it, with a small real program in place
+    of the 100 MB one: one executable that carries -Version and -Commit, the notices and licences of src, and the manifest
+    those tools write. Returns the folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][ValidateSet('app', 'collector')][string]$Kind, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Commit)
+    Import-Module (Join-Path $script:Repo 'tools\CollectorPackage.psm1')
+    [void][IO.Directory]::CreateDirectory("$Dir\licenses")
+    Copy-Item -Path (Join-Path $script:Repo 'src\licenses\*.txt') -Destination "$Dir\licenses"
+    Copy-Item -LiteralPath (Join-Path $script:Repo 'src\THIRD-PARTY-NOTICES.txt') -Destination $Dir
+    foreach ($n in 'LICENSE', 'THIRD-PARTY-NOTICES') { [IO.File]::WriteAllText("$Dir\licenses\dotnet-$n.txt", ".NET $n") }
+    $exe = Join-Path $Dir $(if ($Kind -eq 'app') { 'wintelefluxana.exe' } else { 'Wtf.Collector.exe' })
+    [IO.File]::WriteAllText("$Dir.cs", "[assembly: System.Reflection.AssemblyInformationalVersion(`"$Version+$Commit`")] static class P { static int Main() { return 0; } }")
+    $said = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /platform:x64 "/out:$exe" "$Dir.cs"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the $Kind double failed: $said" }
+    [IO.File]::Delete("$Dir.cs")
+    $null = Write-CollectorManifest -Package $Dir -Version $Version -Commit $Commit -Runtime 'double single-file' -Kind $Kind
+    $Dir
+}
+
 function Get-TestManifestSha256([string]$Dir, [string]$Kind = 'collector') { (Get-FileHash -LiteralPath (Join-Path $Dir "$Kind-manifest.json") -Algorithm SHA256).Hash.ToLower() }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, Get-TestManifestSha256
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, New-SingleFileDouble, Get-TestManifestSha256

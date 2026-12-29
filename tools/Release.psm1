@@ -189,6 +189,14 @@ function Test-ReleaseHasMsi {
     $v -ge [version]'1.14.0'
 }
 
+function Test-ReleaseHasProgram {
+    <# Whether a version's release contains the compiled app and collector, both signed: every one from 2.0.0 on. #>
+    param([Parameter(Mandatory)][string]$Version)
+    $v = ConvertTo-ReleaseVersion $Version
+    if (-not $v) { throw "'$Version' is not MAJOR.MINOR.PATCH." }
+    $v -ge [version]'2.0.0'
+}
+
 function Test-VersionChanged {
     <# Whether a merge changed VERSION, from the text of the file at its parent commit ('' = there was none). #>
     param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][AllowNull()][string]$Before)
@@ -196,7 +204,7 @@ function Test-VersionChanged {
 }
 
 function Get-ReleaseAssetName {
-    <# The files of a version's release. -WithoutMsi: those the prepare job builds, before anything is signed. #>
+    <# The files of a version's release. -WithoutMsi: those tools/Build-Release.ps1 builds. #>
     param([Parameter(Mandatory)][string]$Version, [switch]$WithoutMsi)
     "wintelefluxana-$Version.zip", "wintelefluxana-$Version.zip.sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$Version.sbom.cdx.json", 'get.ps1',
         "website-content-$Version.zip", "website-content-$Version.zip.sha256", "website-content-$Version.manifest.json"
@@ -293,4 +301,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh

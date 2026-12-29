@@ -7,9 +7,10 @@ $script:Src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Import-Module (Join-Path $script:Src 'scripts\Wtf.Common.psm1')
 
 function Get-BuildSource {
-    <# What a package built from this checkout is called: Version (src\VERSION) and Commit ('unknown' without git). #>
-    $version = [IO.File]::ReadAllText((Join-Path $script:Src 'VERSION')).Trim()
-    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "src\VERSION must be semver MAJOR.MINOR.PATCH, got '$version'" }
+    <# What a package built from this checkout is called: Version (-Version, or src\VERSION) and Commit ('unknown' without git). #>
+    param([string]$Version)
+    if (-not $Version) { $Version = [IO.File]::ReadAllText((Join-Path $script:Src 'VERSION')).Trim() }
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "The version must be semver MAJOR.MINOR.PATCH, got '$Version'" }
     $commit = 'unknown'
     try {
         $gitCommit = (& git -C $script:Src rev-parse --short HEAD 2>$null | Select-Object -First 1)
@@ -18,7 +19,7 @@ function Get-BuildSource {
         # No git (an export, not a checkout): the package still builds; its commit stays unknown.
         Write-Verbose "git is unavailable ($($_.Exception.Message)); the package builds with commit 'unknown'."
     }
-    [pscustomobject]@{ Version = $version; Commit = $commit }
+    [pscustomobject]@{ Version = $Version; Commit = $commit }
 }
 
 function Get-SingleFileOption {
@@ -31,7 +32,8 @@ function Get-SingleFileOption {
 function Get-PublishedPackageProblem {
     <#
     Whether a publish left a package that may be made ($null when it may): its executable and the licences of what it
-    contains; and, for a single file, no other program or configuration file next to the executable.
+    contains; and, for a single file, no other program or configuration file next to the executable (the package's own
+    manifest, once it is written, is neither).
     #>
     param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][ValidateSet('collector', 'app')][string]$Kind, [switch]$SingleFile)
     $k = Get-ProgramKind -Kind $Kind
@@ -40,7 +42,7 @@ function Get-PublishedPackageProblem {
         if (-not (Test-Path -LiteralPath (Join-Path $Package $f))) { return "publish produced no $f (the package must carry the licenses of what it contains)" }
     }
     if (-not $SingleFile) { return $null }
-    $loose = @(Get-ChildItem -LiteralPath $Package -Recurse -File | Where-Object { $_.Extension -ne '.txt' -and $_.Name -ne $k.Executable } | ForEach-Object Name)
+    $loose = @(Get-ChildItem -LiteralPath $Package -Recurse -File | Where-Object { $_.Extension -ne '.txt' -and $_.Name -notin $k.Executable, $k.Manifest } | ForEach-Object Name)
     if ($loose.Count) { return "single-file publish left files next to the executable: $($loose -join ', ')" }
     $null
 }

@@ -404,12 +404,16 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # For the app and the collector in the package.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/app/global.json
       - name: Run
         shell: powershell
         run: |
@@ -472,10 +476,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Build and smoke-test (same version and bytes the Release workflow will publish)
+      - name: Build and smoke-test (the version and files the Release workflow compares its own build with)
         shell: powershell
         run: |
-          .\tools\Build-Release.ps1 -OutDir dist -SmokeTest -KeepSmoke
+          .\tools\Build-Release.ps1 -OutDir dist -SmokeTest -KeepSmoke -TestBuild
           if (-not $?) { exit 1 }
       - name: README quick start against the built package
         shell: powershell

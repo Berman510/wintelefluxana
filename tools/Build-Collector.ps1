@@ -27,9 +27,9 @@ neither, so they install with -AllowUntrustedCollector.
 or *.deps.json, which is what signed trust needs. The .NET host loads it from memory; nothing is
 extracted to a temporary folder. The third-party libraries inside must be byte for byte the ones
 their NuGet packages hold (LibreHardwareMonitorLib ships unmodified), so nothing is trimmed,
-precompiled or compressed; the script checks that. It is still unsigned: only
-.github/workflows/sign-collector.yml signs it, and tools/Complete-SignedCollector.ps1 then writes the
-manifest again (docs/development.md#signing-the-20-collector).
+precompiled or compressed; the script checks that. It is still unsigned: a release signs it with the
+app and the scripts (.github/workflows/signed-msi.yml), and the manifest is then written again
+(docs/development.md#the-signed-package).
 
 The smoke test runs the published collector the way Telegraf will - execd with signal = "STDIN",
 one newline per gather - and requires exit code 0 and one wtf_collector_health line per gather.
@@ -48,6 +48,7 @@ tools/Build-Release.ps1 -CollectorDir puts a package into the release (docs/deve
 [CmdletBinding()]
 param(
     [string]$OutDir,
+    [string]$Version,      # default: src\VERSION (the signing pilot builds test versions)
     [switch]$SingleFile,
     [switch]$NoSmoke
 )
@@ -58,7 +59,7 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'output\collector' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $project = Join-Path $repo 'src\app\Wtf.Collector\Wtf.Collector.csproj'
 
-$source = Get-BuildSource
+$source = Get-BuildSource -Version $Version
 $version = $source.Version; $commit = $source.Commit
 
 # ------------------------------------------------------------------ publish
@@ -75,7 +76,8 @@ Write-Host "Publishing Wtf.Collector $version ($commit), win-x64 self-contained$
 & dotnet restore $project --locked-mode
 if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed (exit $LASTEXITCODE)" }
 $single = @(if ($SingleFile) { Get-SingleFileOption })
-& dotnet publish $project -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit" @single
+# As in Build-App.ps1: the version is given whole. A signed program is recognised by it (Get-SignedProgramProblem).
+& dotnet publish $project -c Release -r win-x64 --self-contained --no-restore -o $pkg "-p:InformationalVersion=$version+$commit" '-p:IncludeSourceRevisionInInformationalVersion=false' "-p:FileVersion=$version" @single
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
 $why = Get-PublishedPackageProblem -Package $pkg -Kind collector -SingleFile:$SingleFile
 if ($why) { throw $why }

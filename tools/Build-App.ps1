@@ -30,6 +30,7 @@ The smoke test runs the program with --version. It opens no window.
 [CmdletBinding()]
 param(
     [string]$OutDir,
+    [string]$Version,      # default: src\VERSION (the signing pilot builds test versions)
     [switch]$NoSmoke
 )
 $ErrorActionPreference = 'Stop'
@@ -38,7 +39,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo 'output\app' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $project = Join-Path $repo 'src\app\Wtf.App\Wtf.App.csproj'
-$source = Get-BuildSource
+$source = Get-BuildSource -Version $Version
 $version = $source.Version; $commit = $source.Commit
 
 # ------------------------------------------------------------------ publish

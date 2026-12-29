@@ -18,12 +18,16 @@ CI on master. Otherwise nothing happens here, and the release follows the master
 
 Two phases, in two jobs of the workflow, with the signing of the Windows Installer package between them
 (.github/workflows/signed-msi.yml; from 1.14.0 on, Test-ReleaseHasMsi):
-  -PrepareOnly   steps 0-5: trust, build, decide. Publishes nothing. Writes to -HandoffDir what the next
-                 jobs need: release\ (the built files), payload\ and scripts\ (the package's files, and
-                 those of them to sign), and msi\ when a package signed earlier for this version and
-                 commit is used again. Outputs msi=none|sign|reuse and the SHA-256 of each one's list.
-  -PreparedDir   steps 5-6 with those files and, from 1.14.0 on, the signed and verified package in
-                 -MsiDir. It builds nothing, and refuses to publish such a version without its package.
+  -PrepareOnly   steps 0-5: trust, build, decide. Publishes nothing. Outputs msi=none|sign|reuse and writes
+                 to -HandoffDir what the next jobs need, with the SHA-256 of each one's list:
+                   sign         payload\ and scripts\: the package's files, and those of them to sign. From
+                                2.0.0 on (Test-ReleaseHasProgram) with the app and the collector, built here.
+                                The signing workflow then makes the release's files.
+                   none, reuse  release\: the release's files, and msi\: the package signed earlier for this
+                                version and commit. From 2.0.0 on the ZIP is built with that package's programs.
+  -PreparedDir   steps 5-6 with the release's files and, from 1.14.0 on, the signed and verified package in
+                 -MsiDir. It builds nothing, and refuses to publish such a version without its package, or
+                 with a ZIP that does not hold the package's files.
 
 Recovery: re-run the failed Release workflow run (or: gh workflow run Release -f ci_run_id=<id>).
 
@@ -42,7 +46,7 @@ param(
     [switch]$Requested,          # someone started this for this commit (not a merge): see step 0
     [switch]$PrepareOnly,
     [string]$HandoffDir = 'handoff',
-    [string]$PreparedDir, [string]$PreparedSha256,     # the prepare phase's release files, and the SHA-256 of their list
+    [string]$PreparedDir, [string]$PreparedSha256,     # the release's files (a handoff), and the SHA-256 of their list
     [string]$MsiDir, [string]$MsiSha256,               # the verified package (a handoff too)
     [switch]$DryRun
 )
@@ -72,6 +76,7 @@ $version = ([IO.File]::ReadAllText((Join-Path $repo 'src\VERSION'))).Trim()
 if (-not (ConvertTo-ReleaseVersion $version)) { throw "VERSION '$version' is not MAJOR.MINOR.PATCH." }
 $tag = "v$version"
 $hasMsi = Test-ReleaseHasMsi $version
+$programs = @(if (Test-ReleaseHasProgram $version) { 'app', 'collector' })
 $msiName = "wintelefluxana-$version.msi"
 if ($hasMsi -and -not $PreparedDir -and -not $PrepareOnly -and -not $DryRun) { throw "wintelefluxana $version is released with its signed package, which only the Release workflow makes. Use -DryRun to see the decision." }
 $null = Invoke-GitQuiet fetch --tags --force --quiet origin
@@ -150,13 +155,17 @@ if ($PreparedDir) {
     foreach ($n in $names + $notesName) { Copy-Item -LiteralPath (Join-Path $from $n) -Destination $OutDir -Force }
 } else {
     $prev = Select-PreviousRelease -Sha $sha -Releases $releases -IsAncestor ${function:Test-Ancestor}
-    $b = @{ Version = $version; OutDir = $OutDir; SmokeTest = $true }
-    if ($prev) { $b.PreviousTag = $prev.Tag }
+    $previousTag = if ($prev) { $prev.Tag } else { '' }
+    # From 2.0.0 on this is not what gets published: it lacks the programs, as the build CI tested does, and is compared with
+    # that one (step 4). The published ZIP has these files and the signed programs.
+    $b = @{ Version = $version; OutDir = $OutDir; SmokeTest = $true; TestBuild = [bool]$programs.Count }
+    if ($previousTag) { $b.PreviousTag = $previousTag }
     & (Join-Path $PSScriptRoot 'Build-Release.ps1') @b
     $zip = @(Get-ChildItem -LiteralPath $OutDir -Filter 'wintelefluxana-*.zip')[0]
     if ($zip.BaseName -ne "wintelefluxana-$version") { throw "Built $($zip.Name), expected wintelefluxana-$version.zip." }
 }
-$local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }
+function Get-LocalHash { $local = @{}; foreach ($n in $names) { $local[$n] = (Get-FileHash -LiteralPath (Join-Path $OutDir $n) -Algorithm SHA256).Hash.ToLower() }; $local }
+$local = Get-LocalHash
 $zipHash = $local["wintelefluxana-$version.zip"]
 $webHash = $local["website-content-$version.zip"]
 
@@ -211,11 +220,13 @@ if ($PreparedDir -and $hasMsi) {
     foreach ($n in $msiName, "$msiName.sha256") { Copy-Item -LiteralPath (Join-Path $from $n) -Destination $OutDir -Force }
     $why = Get-ReleaseSignatureProblem -Path (Join-Path $OutDir $msiName)
     if ($why) { throw "Not publishing ${msiName}: $why." }
+    $why = Get-ReleaseZipProblem -Zip (Join-Path $OutDir "wintelefluxana-$version.zip") -Msi (Join-Path $OutDir $msiName) -Program $programs
+    if ($why) { throw "Not publishing wintelefluxana-$version.zip with ${msiName}: $why." }
 } elseif ($PreparedDir -and $MsiDir) {
     throw "Releases before 1.14.0 have no package; $version was given one."
 } elseif ($hasMsi) {
     if ($remote -and $remote.Sha -and $remote.Sha -ne $sha) { throw "Refusing to touch ${tag}: $((Get-ReleaseAction -Local $local -Remote $remote -Sha $sha).Reason). Investigate before deleting anything." }
-    $handed = & (Join-Path $PSScriptRoot 'New-MsiSigningInput.ps1') -ReleaseStage (Join-Path $OutDir "wintelefluxana-$version") -HandoffDir $HandoffDir
+    $stage = Join-Path $OutDir "wintelefluxana-$version"
     # A package signed for this version and commit before: by an earlier attempt, or on the release already.
     $artifactName = Get-ReleaseMsiArtifactName -Version $version -Sha $sha
     $artifacts = @((Invoke-Gh @('api', "repos/$Repository/actions/artifacts?name=$artifactName&per_page=100") -Json).artifacts)
@@ -240,14 +251,23 @@ if ($PreparedDir -and $hasMsi) {
         $msi = Join-Path "$found\msi" $msiName
         if ($plan.Source -eq 'artifact') { Copy-Item -LiteralPath "$found\artifact\files\$msiName" -Destination $msi }
         else { Save-GitHubFile "releases/assets/$((@($list | Where-Object { $_.tag_name -eq $tag })[0].assets | Where-Object { $_.name -eq $msiName }).id)" $msi }
-        # Checked as if it had just been signed: nothing here depends on where it was found.
-        $why = Get-ReleaseMsiProblem -Path $msi -Payload (Join-Path $HandoffDir 'payload\files') -Version $version
+        # Checked as if it had just been signed: nothing here depends on where it was found. Its programs are not built again
+        # to compare: they carry this project's signature, this version and this commit.
+        $null = & (Join-Path $PSScriptRoot 'New-MsiSigningInput.ps1') -ReleaseStage $stage -HandoffDir "$found\check"
+        $why = Get-ReleaseMsiProblem -Path $msi -Payload "$found\check\payload\files" -Version $version -Program $programs -Sha $sha
         if ($why) { throw "The signed package found for $version ($($plan.Source)) is not this release's: $why. Investigate; nothing was published." }
         $h = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLower()
         [IO.File]::WriteAllText("$msi.sha256", "$h  $msiName`n", (New-Object Text.UTF8Encoding $false))
         $handed['msi-sha256'] = New-Handoff -Source "$found\msi" -Destination (Join-Path $HandoffDir 'msi')
         foreach ($n in $msiName, "$msiName.sha256") { Copy-Item -LiteralPath (Join-Path "$found\msi" $n) -Destination $OutDir -Force }
         $msiSource = 'reuse'
+        if ($programs.Count) {
+            & (Join-Path $PSScriptRoot 'Build-SignedRelease.ps1') -Msi $msi -Version $version -PreviousTag $previousTag -Program $programs -OutDir $OutDir
+            $local = Get-LocalHash
+        }
+    } else {
+        $built = if ($programs.Count) { & (Join-Path $PSScriptRoot 'Build-Programs.ps1') -Version $version -OutDir "$found\programs" } else { @{} }
+        $handed = & (Join-Path $PSScriptRoot 'New-MsiSigningInput.ps1') -ReleaseStage $stage -HandoffDir $HandoffDir @built
     }
     Remove-Item -LiteralPath $found -Recurse -Force
 }
@@ -261,10 +281,11 @@ Write-Host "Release ${tag}: $($decision.Action) ($($decision.Reason)); latest=$l
 Write-Output2 version $version; Write-Output2 tag $tag; Write-Output2 latest "$latest".ToLower(); Write-Output2 action $decision.Action
 if ($decision.Action -eq 'conflict') { throw "Refusing to touch ${tag}: $($decision.Reason). Investigate before deleting anything." }
 if ($PrepareOnly) {
-    # What the publish phase uploads is what was built and checked here. No file is built twice.
-    $handed['files-sha256'] = New-Handoff -Source $OutDir -Destination (Join-Path $HandoffDir 'release') -File ($names + $notesName)
+    # What the publish phase uploads is what was built and checked here or, with something to sign, what the signing workflow
+    # makes from it: then nothing that could be published goes on from here.
+    if ($msiSource -ne 'sign') { $handed['files-sha256'] = New-Handoff -Source $OutDir -Destination (Join-Path $HandoffDir 'release') -File ($names + $notesName) }
     foreach ($k in $handed.Keys) { Write-Output2 $k $handed[$k] }
-    Write-Output2 sha $sha; Write-Output2 msi $msiSource
+    Write-Output2 sha $sha; Write-Output2 msi $msiSource; Write-Output2 previous-tag $previousTag
     Write-Host "Prepared $tag; signed package: $msiSource. Nothing was published."; return
 }
 if ($DryRun) { Write-Host "Dry run: would upload $($decision.Upload -join ', ')$(if ($msiSource -eq 'sign') { ', and the package once it is signed' })"; return }

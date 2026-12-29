@@ -52,7 +52,7 @@ if (-not $CollectorPackage) {
 
 $work = Join-Path $OutDir ('test-build-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 try {
-    & (Join-Path $PSScriptRoot 'Build-Release.ps1') -OutDir $work -AppDir $AppPackage -CollectorDir $CollectorPackage
+    & (Join-Path $PSScriptRoot 'Build-Release.ps1') -OutDir $work -TestBuild -AppDir $AppPackage -CollectorDir $CollectorPackage
     $new = Join-Path $work "wintelefluxana-$($source.Version)"
     $dirty = @(& git -C $repo status --porcelain --untracked-files=no).Count
     $text = @"
