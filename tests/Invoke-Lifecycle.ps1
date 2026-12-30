@@ -860,11 +860,13 @@ try {
     Test-Step 'uninstall keeping frame capture and reports: the rest removed, what is kept recorded' {
         Assert (Test-Path $pmDir) 'frame capture is not installed at this point (test order changed?)'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $report) | Out-Null; Set-Content -LiteralPath $report -Value 'kept'
+        $session = Join-Path $sessions 'S-1-5-21-1-2-3-1001\benchmarks\lifecycle\session.json'      # the steps before removed theirs
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $session) | Out-Null; Set-Content -LiteralPath $session -Value 'kept'
         $code = & $uninstall @('-KeepFrameCapture', '-KeepReports') 'uninstall-keep.log'
         Assert ($code -eq 0) "exit $code"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $manifest)) 'wintelefluxana itself not removed'
         Assert ((Test-Path (Join-Path $pmDir 'PresentMon.exe')) -and (Test-Path $report)) 'frame capture or the report not kept'
-        Assert (@(Get-ChildItem -LiteralPath $sessions -Recurse -Filter session.json -ErrorAction SilentlyContinue).Count) 'the benchmark sessions (local history) were not kept, or there were none'
+        Assert (Test-Path $session) 'the benchmark sessions (local history) were not kept'
         $rec = Read-KeptRecord -Path $kept
         Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,localData,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
         Assert (Test-AdminOnlyAcl $kept) 'the record is writable by non-administrators'
