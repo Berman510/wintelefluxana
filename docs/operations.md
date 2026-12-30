@@ -91,8 +91,8 @@ sensors are published. It never restarts HWiNFO or re-enables shared memory.
 | Sensor source | HWiNFO64 (default) or LibreHardwareMonitor | One per PC ([compared](installation.md#the-collector)). LibreHardwareMonitor exposes fewer sensors; it is included, and PawnIO is an optional separate driver. |
 | HWiNFO64 | 7.x / 8.x with shared memory | Only for the HWiNFO source. Pro license for continuous collection. Separate, proprietary software ([licensing](../README.md#hwinfo-licensing)); the installer can install it through WinGet and set it up. Settings keys checked against HWiNFO 8.61. |
 | GPUs | NVIDIA (full, incl. nvidia-smi), AMD and Intel (readings of the sensor source only) | PCIe classification: NVIDIA, 1.x plugin only. |
-| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |
-| Grafana | 10+ | Tested: 13.3.4. Classic JSON dashboard model. |
+| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.3, 3.12.4 Core. |
+| Grafana | 10+ | Tested: 13.4.1. Classic JSON dashboard model. |
 | Telegraf | 1.40.4 (pinned) | Other versions with `-TelegrafVersion -AllowUnpinnedTelegraf`. |
 | Deployment | local stack (recommended for a first install), a server you already run, Docker Compose server ([`deploy/`](../deploy/)) | |
 
