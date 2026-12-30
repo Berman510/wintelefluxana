@@ -755,10 +755,10 @@
         }
       },
       {
-        "text": "**Keeping the pinned downloads current:** a weekly check of the pinned components for known vulnerabilities and newer releases runs already ([security scanning](docs/security-scanning.md)); next, proposing the updates automatically, checked by hand.",
+        "text": "**Faster updates of the parts WTFA installs** (Grafana, InfluxDB, Telegraf and others): a weekly job prepares them with verified downloads, and a person still approves every release.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "Left: proposing pin updates as pull requests (hash verified, never merged automatically)."
+          "quote": "**Dependency updates that mostly run by themselves** (after 2.0.1)."
         }
       },
       {

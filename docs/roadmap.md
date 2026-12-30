@@ -20,30 +20,39 @@ vulnerabilities ([security scanning](security-scanning.md)), the tray for every 
 the [website content](website-content.md) contract, so the website takes product facts from each
 release instead of a hand-kept copy (first published with 1.13.0).
 
-1. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
+1. **Dependency updates that mostly run by themselves** (after 2.0.1). The weekly **Security**
+   workflow already reports known vulnerabilities, changed downloads, what is compiled into the Go
+   programs and newer upstream releases ([security scanning](security-scanning.md)). Left:
+   - updates that never reach users (GitHub Actions, test packages, Docker examples) merge
+     automatically once every check passes, without a release; a Docker image that no longer matches
+     the installer's pin still fails its test and waits for the next point;
+   - for what users do get (Grafana, InfluxDB, Telegraf, PresentMon, LibreHardwareMonitor), a weekly
+     job opens one pull request with all updates: SHA-256 verified, every place that names the version
+     changed, security fixes marked, and only the last number of `src/VERSION` raised (2.0.1 to 2.0.2).
+     A larger jump, such as a new Grafana minor version, says that the dashboards need a look first;
+   - merging that pull request and the two signing approvals stay manual: the collector runs with
+     full system rights, so a compromised upstream release must not reach PCs without a person.
+   To decide: pull requests opened by a workflow do not start CI by themselves, so this needs a small
+   GitHub App or one click per pull request.
+2. **A tested reset for a forgotten local Grafana `admin` password** (1.12.x).
    `-GrafanaAdminPassword` applies only at Grafana's first start. A documented procedure (Grafana's
    `grafana cli admin reset-admin-password` against the install's data folder and config, run
    elevated with Grafana stopped), or an installer option doing the same, with a lifecycle test that
    resets it and signs in. The password never on a command line that other users can read.
-2. **Privileged file and manifest recovery review** (1.12.x). The partial review items R2-3.2
+3. **Privileged file and manifest recovery review** (1.12.x). The partial review items R2-3.2
    (manifest and journal edge cases), R2-3.3 (full service restore on rollback), R2-4.1 and R2-4.2
    (links and ownership in privileged file operations), and an upgrade killed while swapping the
    setup folder (recovery driven by the manifest, as the PresentMon copy is). Each with a
    negative-path test.
-3. **Evidence from real machines** (owner, no release). The
+4. **Evidence from real machines** (owner, no release). The
    [acceptance checklist](acceptance-checklist.md) on clean Windows 10 and Windows 11 VMs, and the
    [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
    [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
    failures become items here.
-4. **A local install next to an existing InfluxDB or Grafana** (2.x). Find an InfluxDB or
+5. **A local install next to an existing InfluxDB or Grafana** (2.x). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
-5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
-   vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
-   releases. The HWiNFO plugin (built with Go 1.19; [security scanning](security-scanning.md)) is
-   replaced by the project's own collector in 2.0.0, and stays only for installs that keep it. Left: proposing pin updates as pull requests (hash
-   verified, never merged automatically).
 6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
@@ -83,7 +92,7 @@ Agreed, not scheduled. Roughly in this order:
 - **From the review of the diagnostics export** (2026-12-11; not reproduced, low severity):
   per-PC dashboard UIDs could collide for two PC names that differ only in characters outside
   a-z, 0-9 and `-` (check for a UID owned by another host before writing); an upgrade killed while
-  swapping the setup folder (now in Next up, item 2); the public `setup\output\telegraf.conf`
+  swapping the setup folder (now in Next up, item 3); the public `setup\output\telegraf.conf`
   names the InfluxDB address and user name (no password).
 - **Exact ACL checks:** `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries
   as write access (their mask includes `Modify`): stricter than needed, not unsafe.
