@@ -67,8 +67,10 @@ release instead of a hand-kept copy (first published with 1.13.0).
    The mock shows made-up example data, never the PC's own, and says so clearly: "The data shown here
    is not live data from this PC, only examples." The layout has to survive upgrades, **Rescan
    hardware...** and a change of the sensor source.
-   To decide: how hiding works together with today's ticks under **Panels**, which leave a panel out
-   completely, and what happens to changes made in Grafana itself.
+   Decided (2026-12-30): hiding works the same way everywhere. Unticking a panel under **Panels**,
+   which leaves it out completely today, will also move it to the collapsed section; removing it
+   completely becomes a separate choice. When the dashboard was changed in Grafana itself, the
+   customizer asks what to do with those changes before it replaces anything.
 7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
