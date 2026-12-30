@@ -342,7 +342,7 @@
       "flag": "-KeepLocalStack",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |"
+        "quote": "| Local InfluxDB and Grafana | the programs, their startup tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |"
       }
     },
     {

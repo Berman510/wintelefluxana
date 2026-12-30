@@ -1028,7 +1028,7 @@ optional part this install added is listed, checked to be removed or not, with a
 | Part | What it is | Default | Flag |
 |---|---|---|---|
 | Frame capture and game readings | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
-| Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
+| Local InfluxDB and Grafana | the programs, their startup tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
 | Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards), and the sessions of benchmarks run with administrator rights (`users`) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
 | HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |

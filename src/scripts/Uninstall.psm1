@@ -331,7 +331,7 @@ function Get-UninstallComponent {
         }
     }
 
-    # The local InfluxDB and Grafana programs, their logon tasks and firewall rule.
+    # The local InfluxDB and Grafana programs, their startup tasks and firewall rule.
     if ($Manifest) {
         $homes = @((Get-RecordValue $paths 'localInfluxDb'), (Get-RecordValue $paths 'localGrafana') | Where-Object { $_ })
         $tasks = @(@($Manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $script:TrayTask })
@@ -343,7 +343,7 @@ function Get-UninstallComponent {
         $rules = @(@(Get-RecordValue $ls 'firewallRules') | Where-Object { $_ })
     }
     if ($homes.Count) {
-        $out.Add([pscustomobject]@{ Id = 'localStack'; Label = 'Local InfluxDB and Grafana'; Description = 'the programs, their logon tasks and firewall rule (kept: they keep running)'
+        $out.Add([pscustomobject]@{ Id = 'localStack'; Label = 'Local InfluxDB and Grafana'; Description = 'the programs, their startup tasks and firewall rule'
             Default = 'remove'; Folders = $homes; Tasks = $tasks; FirewallRules = $rules; Hwinfo = $null })
     }
 
@@ -385,6 +385,13 @@ function Get-UninstallComponent {
         } elseif ($null -ne $Notes) { $Notes.Add("PawnIO is not offered for removal: $($own.Reason). Remove it in Settings > Apps > Installed apps if you want to.") }
     }
     $out.ToArray()
+}
+
+function Get-UninstallComponentLine {
+    <# One component and what happens to it, for the plan: "Keep    <label>: <what it is>". #>
+    param([Parameter(Mandatory)]$Component, [Parameter(Mandatory)][ValidateSet('keep', 'remove')][string]$Choice)
+    $also = if ($Choice -eq 'keep' -and $Component.Id -eq 'localStack') { '. They keep running' }
+    "$(if ($Choice -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($Component.Label): $($Component.Description)$also"
 }
 
 function Resolve-UninstallChoice {
@@ -453,6 +460,6 @@ function Get-DataRootEntry {
     [pscustomobject]@{ Owned = $owned.ToArray(); Foreign = $foreign.ToArray() }
 }
 
-Export-ModuleMember -Function Get-UninstallOptionProblem, Test-UninstallMenu, Get-KeptRecordPath, Read-KeptRecord, Read-InstallRecord, Get-ManifestProblem, Get-UninstallComponent, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
+Export-ModuleMember -Function Get-UninstallOptionProblem, Test-UninstallMenu, Get-KeptRecordPath, Read-KeptRecord, Read-InstallRecord, Get-ManifestProblem, Get-UninstallComponent, Get-UninstallComponentLine, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
     Get-HwinfoOwnership, Get-ProtectedFileProblem, Test-PathWithin, Get-ServiceExecutablePath, Test-OwnedServiceBinary, Get-TaskActionTarget,
     Get-TaskOwnershipProblem, Get-FirewallRuleOwnershipProblem, Get-DataRootEntry

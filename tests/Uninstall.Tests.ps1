@@ -58,6 +58,11 @@ Describe 'The optional components an install added' {
         $d = @(Get-UninstallComponent -Manifest $f.Manifest)
         $d.Id | Should -Be 'localData'; $d.Default | Should -Be 'keep'; $d.Description | Should -Be 'the benchmark sessions on this PC'
     }
+    It 'says that the local InfluxDB and Grafana keep running only where they are kept' {
+        $ls = @(Get-UninstallComponent -Manifest (New-FakeInstall).Manifest) | Where-Object Id -eq 'localStack'
+        Get-UninstallComponentLine $ls remove | Should -Be 'Remove  Local InfluxDB and Grafana: the programs, their startup tasks and firewall rule'
+        Get-UninstallComponentLine $ls keep | Should -Be 'Keep    Local InfluxDB and Grafana: the programs, their startup tasks and firewall rule. They keep running'
+    }
     It 'lists only what is still on the PC' {
         $f = New-FakeInstall -Mode remote -Without presentmon, influxData, grafanaData, incidents, captures
         @(Get-UninstallComponent -Manifest $f.Manifest) | Should -BeNullOrEmpty

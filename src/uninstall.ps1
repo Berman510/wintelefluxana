@@ -9,7 +9,7 @@ InfluxDB credentials), logs and backups, the tray and the installer copy it uses
 
 Each optional part the install added is listed and either removed or kept:
   Frame capture        the PresentMon copy in wintelefluxana's folder      removed  (-KeepFrameCapture)
-  Local InfluxDB and   the programs, logon tasks and firewall rule         removed  (-KeepLocalStack:
+  Local InfluxDB and   the programs, startup tasks and firewall rule       removed  (-KeepLocalStack:
     Grafana            (-Local installs)                                             they keep running)
   Local history        their data: InfluxDB history, Grafana settings;     kept     (-RemoveData)
                        and the benchmark sessions kept in ProgramData
@@ -279,7 +279,7 @@ $failed = $false
 try {
     if ($m) {
         Write-Host "Removing wintelefluxana $($m.version) ($($m.mode) install, recorded $($m.installedAt))" -ForegroundColor Cyan
-        foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
+        foreach ($c in $components) { Info (Get-UninstallComponentLine $c $choice[$c.Id]) }
         $installRoot = $m.paths.installRoot; $dataRoot = $m.paths.dataRoot
         $rec = if ($KeepFiles) { $null } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($m.version)" }
         Save-KeptRecord $rec
@@ -336,7 +336,7 @@ try {
         # ---- what an earlier uninstall kept
         Write-Host "Removing what the uninstall of wintelefluxana $($kept.version) kept on $($kept.keptAt)" -ForegroundColor Cyan
         if (-not $components.Count) { Info 'None of it is still there.' }
-        foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
+        foreach ($c in $components) { Info (Get-UninstallComponentLine $c $choice[$c.Id]) }
         $installRoot = "$($kept.installRoot)"; $dataRoot = "$($kept.dataRoot)"
         $rec = if ($KeepFiles) { $kept } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($kept.version)" }
         if (-not $KeepFiles) { Save-KeptRecord $rec }
