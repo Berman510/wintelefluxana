@@ -708,6 +708,20 @@
   "roadmap": {
     "recent": [
       {
+        "text": "**Your PC as a picture** (2.1.0): the optional Canvas overview draws your PC's parts with live values, and a status card names the most important problem ([how to make it](docs/canvas-dashboard.md#making-one)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "the [Canvas overview](canvas-dashboard.md), an optional Grafana dashboard that draws the PC's own parts with live values and a status card that names the most important problem"
+        }
+      },
+      {
+        "text": "**A Grafana folder for each PC** (2.1.0), shorter dashboard names, and an **All PCs** dashboard that starts with a table of every PC. Links stay the same after an upgrade ([release notes](docs/release-notes-2.1.0.md)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**A Grafana folder for each PC**, in a folder `WTFA`"
+        }
+      },
+      {
         "text": "**Security and reliability hardening** (2.0.1): stricter checks of who can change what runs with administrator rights, the installed InfluxDB credential is used only for its own server, and benchmarks run with administrator rights keep their sessions in an administrators-only folder.",
         "source": {
           "file": "docs/roadmap.md",
@@ -787,10 +801,10 @@
         }
       },
       {
-        "text": "**A visual view of the PC:** the PC laid out as a picture with live values, built with Grafana's Canvas panel. A prototype first; it only ships if the prototype is worth it.",
+        "text": "**The Canvas overview made by setup** (planned for 2.x), after trying it on more PCs, small screens and older versions of Grafana.",
         "source": {
           "file": "docs/roadmap.md",
-          "quote": "**A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth it)."
+          "quote": "**The Canvas overview on more PCs, and made by setup** (2.x)."
         }
       },
       {
@@ -1817,6 +1831,10 @@
     {
       "path": "docs/installation.md",
       "title": "Installation"
+    },
+    {
+      "path": "docs/release-notes-2.1.0.md",
+      "title": "Release notes: 2.1.0"
     },
     {
       "path": "docs/release-notes-2.0.1.md",
