@@ -183,6 +183,13 @@ Describe 'Test-GrafanaConnection' {
     }
 }
 
+Describe 'Test-CanvasGrafana' {
+    It 'says <Expected> for "<Version>"' -ForEach @(
+        @{ Version = '10.4.19'; Expected = $false }, @{ Version = '11.0.0'; Expected = $false }, @{ Version = '11.5.2+security-01'; Expected = $false }
+        @{ Version = '11.6.0'; Expected = $true }, @{ Version = '11.10.1'; Expected = $true }, @{ Version = '13.4.1'; Expected = $true }, @{ Version = ''; Expected = $true }
+    ) { Test-CanvasGrafana $Version | Should -Be $Expected }
+}
+
 Describe 'Get-GrafanaDashboardState' {
     BeforeAll {
         $script:Shipped = @{ uid = 'u1'; title = 'T'; version = 3; time = @{ from = 'now-6h'; to = 'now' }; panels = @(@{ id = 1; title = 'CPU' })

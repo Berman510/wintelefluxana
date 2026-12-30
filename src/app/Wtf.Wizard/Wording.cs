@@ -87,6 +87,8 @@ internal static class Wording
     public static string HwinfoChanges(HwinfoState h) =>
         h.Changes.Count > 0 ? $"Setup changes these HWiNFO settings (a backup is kept): {string.Join("; ", h.Changes)}. Then it starts HWiNFO." : "Setup starts it.";
 
+    public static string FirstDashboard(string which) => which == SetupModel.FullDashboard ? "Full dashboard" : "Canvas overview";
+
     public static (string Title, string Description) CaseDisplay(string shape) => shape switch
     {
         "Wide" => ("Wide", "one row of large tiles: bar screens such as 1920x480"),

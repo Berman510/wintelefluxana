@@ -26,6 +26,7 @@ internal sealed class SetupModel
     public const string Hwinfo = "hwinfo";
     public const string Lhm = "lhm";
     public static readonly string[] CaseDisplays = ["Wide", "Tall", "Small", "None"];
+    public const string Canvas = "Canvas", FullDashboard = "Full";
 
     private HwinfoChoice? _hwinfoChoice;
     private string _hwinfoFoundWith = "";
@@ -73,6 +74,7 @@ internal sealed class SetupModel
         SendDashboard = GrafanaUrl.Length > 0;
         GrafanaDatasource = state.Setting("grafanaDatasource") ?? "PC Metrics";
         DashboardLink = state.Setting("dashboardLink") ?? "";
+        FirstDashboard = state.Setting("firstDashboard") == FullDashboard ? FullDashboard : Canvas;
         OutputDir = state.OutputDir;
     }
 
@@ -166,6 +168,9 @@ internal sealed class SetupModel
     /// <summary>What the check of Grafana said, for the summary.</summary>
     public string GrafanaChecked { get; set; } = "";
     public string DashboardLink { get; set; }
+
+    /// <summary>What the tray, and the home page of a Grafana on this PC, open: the canvas overview or the full dashboard.</summary>
+    public string FirstDashboard { get; set; }
 
     // ---- what the answers mean
     public bool Installs => Action != SetupAction.Generate;
@@ -453,6 +458,7 @@ internal sealed class SetupModel
             p["WireView"] = WireView;
             p["DiskBuffer"] = DiskBuffer;
             p["CaseDisplay"] = CaseDisplay;
+            p["FirstDashboard"] = FirstDashboard;
             if (Installs)
             {
                 p["Tray"] = Tray;
@@ -533,6 +539,7 @@ internal sealed class SetupModel
         {
             var on = Wording.Options(this).Where(o => o.Get(this)).Select(o => o.Title).ToArray();
             Add("Options", on.Length > 0 ? string.Join(", ", on) : "none");
+            Add("Opens first", Wording.FirstDashboard(FirstDashboard));
             Add("Case display", CaseDisplay);
         }
         if (Action == SetupAction.Remote) Add("Grafana", SendDashboard ? (GrafanaChecked.Length > 0 ? $"{GrafanaUrl.Trim()}. {GrafanaChecked}" : GrafanaUrl.Trim()) : "you import dashboard.json yourself");

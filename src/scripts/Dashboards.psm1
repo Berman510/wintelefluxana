@@ -1,5 +1,5 @@
 # Builds the dashboard files of an install from its hardware profile and settings: the main dashboard (this PC's own
-# with a shared Grafana), the All PCs overview (shared Grafana only) and the case display. Used by install.ps1 and
+# with a shared Grafana), the All PCs overview (shared Grafana only), the case display and the canvas overview. Used by install.ps1 and
 # rescan-hardware.ps1, so a rescan builds exactly what an install would. A 1.x hardware profile gives the 1.x
 # dashboards, a 2.0 one (SensorProfile.psm1) the 2.0 ones.
 
@@ -19,15 +19,18 @@ function New-WtfDashboardSet {
     display's (Get-CollectorDashboardPlan); -LinkHistory links the 1.x dashboards; -WireView and -HwinfoInterval do not apply.
     -ChoicesPath (sensor-choices.json) and -CatalogPath (the list of sensors and panels to choose from, written there and
     returned as Catalog) are for a 2.0 profile only (docs/sensor-choices.md): from a 1.x one, a catalog that is there is removed.
+    -CanvasHostName: also canvas.json, the canvas overview of the PC with this host tag (2.0 only, returned as Canvas), with
+    -CanvasSettingsPath when that file is there. One that cannot be made is a warning: the other dashboards do not depend on it.
     #>
     param([Parameter(Mandatory)][string[]]$ProfilePath, [Parameter(Mandatory)][string]$OutputDir, [string]$Title = 'Gaming PC Health & Performance',
         [string]$Uid = 'wintelefluxana-gaming', [string]$HostName, [switch]$WireView, [switch]$PresentMon, [switch]$FrameCapture,
         [string]$Datasource = 'PC Metrics', [string]$Interval = '10s', [string]$HwinfoInterval = '1s', [string]$CaseDisplay = 'Wide', [switch]$DashboardOnly,
-        [string]$CaseUid, [string]$CaseHostName, [switch]$LinkHistory, [string]$ChoicesPath, [string]$CatalogPath)
+        [string]$CaseUid, [string]$CaseHostName, [switch]$LinkHistory, [string]$ChoicesPath, [string]$CatalogPath,
+        [string]$CanvasHostName, [string]$CanvasSettingsPath)
     $scripts = $PSScriptRoot
     # Telegraf's interval: telemetry coverage, and where graph lines break (off, asleep, paused, outages).
     $collect = ConvertFrom-IntervalText $Interval
-    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Catalog = $null }
+    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Canvas = $null; Catalog = $null }
     $pcArg = if ($HostName) { @{ HostName = $HostName } } else { @{} }
     $caseArg = @{}
     if ((Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
@@ -49,6 +52,21 @@ function New-WtfDashboardSet {
         & (Join-Path $scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $ProfilePath -OutFile $case -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $Datasource @caseArg
         $out.Case = $case
     } elseif (Test-Path -LiteralPath $case) { Remove-Item -LiteralPath $case -Force }
+    $canvas = Join-Path $OutputDir 'canvas.json'
+    if (Test-Path -LiteralPath $canvas) { Remove-Item -LiteralPath $canvas -Force }
+    if ($CanvasHostName -and (Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
+        $canvasArg = @{}
+        if ($ChoicesPath) { $canvasArg.ChoicesPath = $ChoicesPath }
+        if ($CanvasSettingsPath -and (Test-Path -LiteralPath $CanvasSettingsPath)) { $canvasArg.SettingsPath = $CanvasSettingsPath }
+        try {
+            & (Join-Path $scripts 'New-CanvasDashboard.ps1') -ProfilePath $ProfilePath[0] -OutFile $canvas -HostName $CanvasHostName -MainUid $Uid `
+                -Datasource $Datasource -CollectionIntervalSeconds $collect @canvasArg
+            $out.Canvas = $canvas
+        } catch {
+            if (Test-Path -LiteralPath $canvas) { Remove-Item -LiteralPath $canvas -Force }
+            Write-Warning "The Canvas overview was not made: $($_.Exception.Message) The other dashboards are not affected."
+        }
+    }
     [pscustomobject]$out
 }
 

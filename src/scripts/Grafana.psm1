@@ -427,6 +427,11 @@ function Initialize-GrafanaFolder {
     $null
 }
 
+function Test-CanvasGrafana([string]$Version) {
+    <# Whether a Grafana of this version draws the canvas overview right (docs/canvas-dashboard.md): from 11.6 on. 10.4 says "No game running" next to the game's FPS. One that does not tell its version counts as new enough. #>
+    -not ("$Version" -match '^(\d+)\.(\d+)' -and [version]"$($Matches[1]).$($Matches[2])" -lt [version]'11.6')
+}
+
 function Get-PcFolderUid([Parameter(Mandatory)][string]$HostName) {
     # Folders and dashboards share their uids, at most 40 characters.
     $name = $HostName.ToLowerInvariant(); $h = $name -replace '[^a-z0-9-]', '-'; $room = 40 - $script:PcFolder.Length
@@ -598,4 +603,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Test-CanvasGrafana, Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

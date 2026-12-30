@@ -72,8 +72,8 @@ release instead of a hand-kept copy (first published with 1.13.0).
    which leaves it out completely today, will also move it to the collapsed section; removing it
    completely becomes a separate choice. When the dashboard was changed in Grafana itself, the
    customizer asks what to do with those changes before it replaces anything.
-   The settings window's **Dashboard** section then has: which dashboard opens first (Canvas overview,
-   full dashboard or case display), **Customize dashboard**, and **Restore generated defaults**. Each
+   The settings window's **Dashboard** section, which has the choice of the dashboard that opens first
+   (Canvas overview or full dashboard), then also has **Customize dashboard**, and **Restore generated defaults**. Each
    kind of dashboard is edited in a way of its own. The list above is for the full dashboard; for the
    Canvas overview (item 7):
    - turn parts on and off, and move them;
@@ -85,12 +85,10 @@ release instead of a hand-kept copy (first published with 1.13.0).
    Groundwork that exists: the Canvas generator reads a settings file for hidden parts, the cooler, the
    GPU, drives and fans, and makes the preview with example data
    ([Canvas overview](canvas-dashboard.md#settings)). Still to do: the window itself, moving parts,
-   values per part, thresholds, and choosing the first dashboard.
-7. **The Canvas overview on more PCs, and made by setup** (2.x). The first version is released (2.1.0,
-   [Canvas overview](canvas-dashboard.md)): optional, and made with a command. Left: trying Grafana 10 to
-   12, small screens and kiosk use, and real PCs with other hardware; text alternatives; a choice in
-   setup and in the settings window, so that upgrades and **Rescan hardware...** keep it up to date; then
-   the decision whether it opens first.
+   values per part and thresholds.
+7. **The Canvas overview on more PCs** (2.x). Setup makes it and it opens first (2.1.1,
+   [Canvas overview](canvas-dashboard.md#opening-first)), with Grafana 11.6 or newer. Left: small screens and
+   kiosk use, real PCs with other hardware, and text alternatives.
 8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured
