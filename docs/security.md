@@ -257,7 +257,7 @@ rights. The version is all it passes on:
   offline, the update goes on. Last, the package must say that it is wintelefluxana, in the version that was asked for.
 - **How:** `msiexec.exe` of Windows itself, without a window and without a restart. Then the setup window of the new package takes over from its administrators-only
   folder, which is checked first. Both are started as exactly that file, not through the Windows shell, which follows what the account
-  registered. They get Windows' own folders and search path, a temporary folder of Windows, and none of the account's variables that make .NET or
+  registered. They get Windows' own folders and search path, a temporary folder in which others cannot change their files, and none of the account's variables that make .NET or
   PowerShell load code.
 
 A check that fails stops the update before anything is installed, and the window says why.
