@@ -65,7 +65,7 @@ public static class TrayEntry
         }
     }
 
-    static bool IsElevated()
+    internal static bool IsElevated()
     {
         using var me = WindowsIdentity.GetCurrent();
         return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator);

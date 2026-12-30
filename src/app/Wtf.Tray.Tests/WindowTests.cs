@@ -14,7 +14,7 @@ public class WindowTests
     static extern uint GetGuiResources(IntPtr process, uint kind);
 
     /// <summary>Windows Forms needs a thread of its own kind.</summary>
-    static void OnUiThread(Action action)
+    internal static void OnUiThread(Action action)
     {
         Exception? failed = null;
         var thread = new Thread(() =>
