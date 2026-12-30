@@ -11,12 +11,12 @@ public sealed class WizardFormTests
     private readonly FakeShell _shell = new();
 
     /// <summary>Runs a test on a thread of its own with a message loop, as the program does.</summary>
-    private void Run(SetupState state, SetupAction? start, Func<WizardForm, Task> test)
+    private void Run(SetupState state, SetupAction? start, Func<WizardForm, Task> test, bool now = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            using var form = new WizardForm(_engine, @"C:\setup", start, _shell) { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000), ShowInTaskbar = false };
+            using var form = new WizardForm(_engine, @"C:\setup", start, _shell, now) { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000), ShowInTaskbar = false };
             form.UseSample(state);
             form.Shown += async (_, _) =>
             {
@@ -63,6 +63,73 @@ public sealed class WizardFormTests
             Assert.Equal("Setup cannot start", f.CurrentLayout!.Title);
             Assert.Equal("state", Assert.Single(_engine.Requests).Operation);
         });
+    }
+
+    /// <summary>The engine finds an install to upgrade.</summary>
+    private void Finds(string source = "hwinfo", string hwinfo = "healthy", bool elevated = true, string? collector = "signed") => _engine.Answers["state"] = () =>
+    {
+        System.Text.Json.Nodes.JsonObject? data = null;
+        Snapshots.Sample(installed: "remote", source: source, hwinfo: hwinfo, elevated: elevated, collector: collector, change: d => data = d);
+        return new SetupResult(true, 0, "", System.Text.Json.JsonSerializer.SerializeToElement(data));
+    };
+
+    [Fact]
+    public void An_update_upgrades_with_the_recorded_settings_without_a_click()
+    {
+        Finds();
+        Run(Snapshots.Sample(), SetupAction.Upgrade, async f =>
+        {
+            await f.LoadAsync();
+            Assert.Equal(["state", "install"], _engine.Requests.Select(r => r.Operation));
+            Assert.True(f.LastResult!.Ok);
+            Assert.True(f.ShowsResult);
+        }, now: true);
+    }
+
+    [Theory]
+    [InlineData("", "healthy", true, "signed", WizardPage.Source)]                 // a 1.x install: which sensors?
+    [InlineData("hwinfo", "not-running", true, "signed", WizardPage.Hwinfo)]
+    [InlineData("hwinfo", "healthy", true, "untrusted", WizardPage.Trust)]
+    [InlineData("hwinfo", "healthy", false, "signed", WizardPage.Summary)]         // Windows has to ask first
+    internal void An_update_asks_what_is_still_a_question(string source, string hwinfo, bool elevated, string collector, WizardPage page)
+    {
+        Finds(source, hwinfo, elevated, collector);
+        Run(Snapshots.Sample(), SetupAction.Upgrade, async f =>
+        {
+            await f.LoadAsync();
+            Assert.Equal((page, "state"), (f.CurrentPage, Assert.Single(_engine.Requests).Operation));
+        }, now: true);
+    }
+
+    [Fact]
+    public void Setup_opened_for_an_upgrade_waits_for_the_button()
+    {
+        Finds();
+        Run(Snapshots.Sample(), SetupAction.Upgrade, async f =>
+        {
+            await f.LoadAsync();
+            Assert.Equal((WizardPage.Summary, "state"), (f.CurrentPage, Assert.Single(_engine.Requests).Operation));
+        });
+    }
+
+    [Theory]
+    [InlineData(4, "This PC still runs version 1.15.0.", "Try again")]
+    [InlineData(1, "The setup files of version 2.0.0 stay on this PC.", "Try again")]
+    [InlineData(5, null, null)]
+    public void An_update_that_failed_says_what_runs_now_and_how_to_finish(int exitCode, string? says, string? offers)
+    {
+        Finds();
+        _engine.Answers["install"] = () => SetupResult.Failed(exitCode, "It failed.");
+        Run(Snapshots.Sample(), SetupAction.Upgrade, async f =>
+        {
+            await f.LoadAsync();
+            var texts = string.Join("\n", All(f).OfType<Label>().Select(l => l.Text));
+            Assert.Contains("It failed.", texts);
+            Assert.Equal(says is not null, texts.Contains("choose 'Finish the update to 2.0.0...' in the tray's menu"));
+            if (says is not null) Assert.Contains(says, texts);
+            Assert.Equal(exitCode == 4, texts.Contains("still runs version"));
+            Assert.Equal(offers is not null, All(f).OfType<Button>().Any(b => b.Text == "&Try again"));
+        }, now: true);
     }
 
     [Fact]
