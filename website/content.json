@@ -37,7 +37,7 @@
       "docs": "docs/installation.md#where-to-run-influxdb-and-grafana",
       "source": {
         "file": "docs/operations.md",
-        "quote": "| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |"
+        "quote": "| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.3, 3.12.4 Core. |"
       }
     }
   ],
@@ -108,7 +108,7 @@
         },
         {
           "dependency": "grafana",
-          "version": "13.3.4"
+          "version": "13.4.1"
         }
       ],
       "source": {
@@ -302,7 +302,7 @@
       "value": "http://localhost:3000",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| **Grafana 13.3.4** | **http://localhost:3000** (opens the PC dashboard)"
+        "quote": "| **Grafana 13.4.1** | **http://localhost:3000** (opens the PC dashboard)"
       }
     },
     {
@@ -998,10 +998,10 @@
     ],
     "stack": [
       {
-        "item": "Local install: InfluxDB 1.13.2 and Grafana 13.3.4",
+        "item": "Local install: InfluxDB 1.13.2 and Grafana 13.4.1",
         "level": "ok",
         "label": "Tested on real hardware",
-        "notes": "Installed by WTFA at these pinned versions. Real hardware ran Grafana 13.3.2; 13.3.4 is covered by automated tests.",
+        "notes": "Installed by WTFA at these pinned versions. Real hardware ran Grafana 13.3.4; 13.4.1 is covered by automated tests.",
         "source": {
           "file": "docs/operations.md",
           "quote": "InfluxDB 1.x (Home Assistant add-on) and the local 1.13"
@@ -1021,30 +1021,30 @@
         "item": "InfluxDB 2.x server",
         "level": "partial",
         "label": "Automated tests",
-        "notes": "Tested with 2.10.1.",
+        "notes": "Tested with 2.10.3.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "Tested: 1.13.2, 2.10.1, 3.12.3 Core."
+          "quote": "Tested: 1.13.2, 2.10.3, 3.12.4 Core."
         }
       },
       {
         "item": "InfluxDB 3.x Core server",
         "level": "partial",
         "label": "Automated tests",
-        "notes": "Tested with 3.12.3 Core. Enterprise is supported in the documentation, but has not been tested separately.",
+        "notes": "Tested with 3.12.4 Core. Enterprise is supported in the documentation, but has not been tested separately.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.1, 3.12.3 Core. |"
+          "quote": "| InfluxDB | 1.x, 2.x, 3.x Core/Enterprise | Tested: 1.13.2, 2.10.3, 3.12.4 Core. |"
         }
       },
       {
         "item": "Grafana 10 or later",
         "level": "partial",
-        "label": "Tested with 13.3.4",
+        "label": "Tested with 13.4.1",
         "notes": "Earlier 10.x to 12.x versions are expected to work, untested.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "| Grafana | 10+ | Tested: 13.3.4."
+          "quote": "| Grafana | 10+ | Tested: 13.4.1."
         }
       },
       {

@@ -528,7 +528,7 @@ Describe 'Invoke-Setup: checking the servers' {
                 $auth = "$($c.Request.Headers['Authorization'])"
                 $body = switch ($c.Request.Url.AbsolutePath) {
                     '/ping' { $c.Response.Headers['X-Influxdb-Version'] = 'v2.7.1'; '' }
-                    '/api/health' { '{"database":"ok","version":"13.3.4"}' }
+                    '/api/health' { '{"database":"ok","version":"13.4.1"}' }
                     '/api/user' { if ($auth -eq 'Bearer good-token') { '{"login":"sa-wtf"}' } else { $c.Response.StatusCode = 401; "{`"message`":`"refused $auth`"}" } }
                     '/api/org' { '{"id":1,"name":"Main Org."}' }
                     '/api/access-control/user/permissions' { '{"dashboards:create":[],"dashboards:write":[]}' }
@@ -551,7 +551,7 @@ Describe 'Invoke-Setup: checking the servers' {
             @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'PC Metrics' } @{ GrafanaToken = 'good-token' }) }
             @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port" } @{ GrafanaToken = 'S3ntinel-token' }) }
             @{ Request = (New-Request 'test-grafana' @{ GrafanaUrl = "http://localhost:$Port"; GrafanaDatasource = 'Other' } @{ GrafanaToken = 'good-token' }) })
-        $r.Last.ok | Should -BeTrue; $r.Last.data.identity | Should -Be 'sa-wtf'; $r.Last.data.version | Should -Be '13.3.4'; $r.Last.data.advice | Should -Match 'Main Org'; $r.Last.data.firstOrganization | Should -BeTrue
+        $r.Last.ok | Should -BeTrue; $r.Last.data.identity | Should -Be 'sa-wtf'; $r.Last.data.version | Should -Be '13.4.1'; $r.Last.data.advice | Should -Match 'Main Org'; $r.Last.data.firstOrganization | Should -BeTrue
         $bad.Last.ok | Should -BeFalse; $bad.Last.data.problems[0] | Should -Match 'did not accept the token'; $bad.Out | Should -Not -Match 'S3ntinel'
         $other.Last.ok | Should -BeFalse; $other.Last.message | Should -Match "No InfluxDB datasource named 'Other'"
     }

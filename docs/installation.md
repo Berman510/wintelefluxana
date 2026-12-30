@@ -75,7 +75,7 @@ uses InfluxQL, which InfluxDB 2.x and 3.x still answer.
 | Data lives in | database `pcmetrics` | bucket `pcmetrics` | database `pcmetrics` |
 | Telegraf writes with | a user with **WRITE** (`-Username`, `-Password`) | an API token with write access to the bucket (`-Token`, `-Organization`) | an API token (`-Token`) |
 | Grafana reads with | a user with **READ** | a read token, through the 1.x-compatible InfluxQL API (needs a database-to-bucket mapping, which `setup-influxdb.ps1` creates) | a token |
-| Tested with | 1.13.2 | 2.10.1 | 3.12.3 Core |
+| Tested with | 1.13.2 | 2.10.3 | 3.12.4 Core |
 
 > [!NOTE]
 > **InfluxDB 3 Core only has admin tokens**, so the tokens for Telegraf and Grafana have full
@@ -540,7 +540,7 @@ Then it installs:
 | | |
 |---|---|
 | **InfluxDB 1.13.2** | Program in `C:\Program Files\wintelefluxana\influxdb`, data in `C:\ProgramData\wintelefluxana\influxdb`. Listens on `127.0.0.1:8086` only, with authentication on: generated accounts `telegraf` (read and write on `pcmetrics`) and `grafana` (read-only, used by the datasource, so nothing done in Grafana can change data), in `credentials.json` (administrators only). The scripts that read the data (incident reports, benchmarks) use Telegraf's account, so run them elevated. Keeps **30 days** (`-RetentionDays 90`, or `0` = forever). |
-| **Grafana 13.3.4** | **http://localhost:3000** (opens the PC dashboard), with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
+| **Grafana 13.4.1** | **http://localhost:3000** (opens the PC dashboard), with the dashboard and the `PC Metrics` datasource already provisioned. Usage reporting, update checks and every data-source plugin except InfluxDB are off. |
 | **How they run** | Two scheduled tasks, `wintelefluxana InfluxDB` and `wintelefluxana Grafana`: start at boot as SYSTEM at **below-normal CPU priority**, restart if they stop. |
 | **Downloads** | Pinned versions from [`dependencies.json`](../src/dependencies.json), checked against SHA-256 hashes before anything is stopped or replaced. |
 
