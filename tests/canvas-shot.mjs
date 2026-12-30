@@ -61,11 +61,11 @@ async function work() {
       const at = job.lastIndexOf('='); const file = job.slice(at + 1); const page = job.slice(0, at);
       const tab = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
       const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((done) => { ws.onopen = done; });
-      let id = 0; const wait = {}; const errors = new Set(); let requests = 0; let bytes = 0;
-      const cmd = (method, params = {}) => new Promise((done) => { wait[++id] = done; ws.send(JSON.stringify({ id, method, params })); });
+      let id = 0; const wait = new Map(); const errors = new Set(); let requests = 0; let bytes = 0;
+      const cmd = (method, params = {}) => new Promise((done) => { wait.set(++id, done); ws.send(JSON.stringify({ id, method, params })); });
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
-        if (m.id) { wait[m.id]?.(m.result ?? m.error); return; }
+        if (m.id) { const done = wait.get(m.id); wait.delete(m.id); if (typeof done === 'function') done(m.result ?? m.error); return; }
         if (m.method === 'Runtime.exceptionThrown') errors.add(`${m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text}`.slice(0, 200));
         if (m.method === 'Network.responseReceived' && m.params.response.url.includes('/api/ds/query')) requests++;
         if (m.method === 'Network.loadingFinished') bytes += m.params.encodedDataLength;
