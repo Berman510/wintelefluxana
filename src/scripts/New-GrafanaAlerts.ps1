@@ -59,7 +59,11 @@ $headers = @{}
 if ($PSCmdlet.ParameterSetName -eq 'Api') {
     $GrafanaUrl = (Protect-Url $GrafanaUrl).TrimEnd('/')
     if ($GrafanaToken) { $headers.Authorization = 'Bearer ' + (ConvertFrom-SecureStringPlain $GrafanaToken) }
-    elseif ($GrafanaCredential) { $headers.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($GrafanaCredential.UserName):$(ConvertFrom-SecureStringPlain $GrafanaCredential.Password)")) }
+    elseif ($GrafanaCredential) {
+        $u = [uri]$GrafanaUrl      # as New-GrafanaConnection: a token can be withdrawn, a password is worth more
+        if ($u.Scheme -ne 'https' -and -not ($u.IsLoopback -or $u.Host -eq 'localhost')) { throw "A Grafana password is sent only over https (or to this PC); $($u.GetLeftPart([UriPartial]::Authority)) is http. Use https, or a service-account token." }
+        $headers.Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($GrafanaCredential.UserName):$(ConvertFrom-SecureStringPlain $GrafanaCredential.Password)"))
+    }
     else { throw 'Pass -GrafanaToken (service account token, Editor role) or -GrafanaCredential.' }
     if (-not $DatasourceUid) {
         try { $DatasourceUid = (Invoke-RestMethod -Uri "$GrafanaUrl/api/datasources/name/$([uri]::EscapeDataString($Datasource))" -Headers $headers -TimeoutSec 30).uid }

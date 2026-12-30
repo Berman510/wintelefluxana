@@ -175,16 +175,16 @@ Describe 'The files that say what was installed' {
         Get-ProtectedFileProblem -Path $p -AdminSid @('S-1-5-18', 'S-1-5-32-544', $me) | Should -Match 'can be changed by non-administrators \(.*Users has'
         Get-ProtectedFileProblem -Path (Join-Path $TestDrive 'none.json') | Should -Match 'does not exist'
     }
-    It 'are trusted when owned and changeable by administrator accounts only (folders of installs before 1.1.1)' {
+    It 'are not trusted when an administrator''s own account owns them or can change them (its programs that are not elevated could too)' {
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $d = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'mine')
         $p = Join-Path $d 'm.json'; Set-Content -LiteralPath $p -Value '{}'
-        foreach ($x in $d.FullName, $p) {            # only SYSTEM, Administrators and this account, as the old installers left them
+        foreach ($x in $d.FullName, $p) {            # only SYSTEM, Administrators and this account
             $acl = Get-Acl -LiteralPath $x; $acl.SetAccessRuleProtection($true, $false)
             foreach ($sid in 'S-1-5-18', 'S-1-5-32-544', $me) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow'))) }
             Set-Acl -LiteralPath $x -AclObject $acl
         }
-        Get-ProtectedFileProblem -Path $p -AdminSid @('S-1-5-18', 'S-1-5-32-544', $me) | Should -Be ''
+        Get-ProtectedFileProblem -Path $p | Should -Match 'can be changed by non-administrators'
     }
     It 'are not trusted through a junction' {
         $real = New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'real'); Set-Content -LiteralPath (Join-Path $real 'm.json') -Value '{}'
@@ -193,9 +193,13 @@ Describe 'The files that say what was installed' {
         Get-ProtectedFileProblem -Path (Join-Path $link 'm.json') | Should -Match 'junction or link'
     }
     It 'are trusted when only administrators can change them (elevated runs only)' -Skip:(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        $d = (New-RestrictedDirectory -Path (Join-Path $TestDrive 'admin-only')).FullName
-        $p = Join-Path $d 'm.json'; Write-RestrictedFile -Path $p -Content '{}'
-        Get-ProtectedFileProblem -Path $p | Should -Be ''
+        # Under C:\ProgramData: the folders above count too, and the ones above $TestDrive belong to an account.
+        $d = Join-Path $env:ProgramData ('wtf-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            $null = New-RestrictedDirectory -Path $d
+            $p = Join-Path $d 'm.json'; Write-RestrictedFile -Path $p -Content '{}'
+            Get-ProtectedFileProblem -Path $p | Should -Be ''
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -383,6 +387,9 @@ function Show-TuiSummary { }
 function Read-TuiMenu { param([string]`$Title, [switch]`$Multi, [bool[]]`$Selected, [object[]]`$Options, [int]`$Default) if (`$Multi -and '$answers') { return , `$Selected }; `$null }
 Export-ModuleMember -Function *
 "@)
+        # The fake install is in this account's temporary folder, which a real run rightly refuses before it asks anything.
+        $module = Join-Path $copy 'scripts\Uninstall.psm1'
+        [IO.File]::WriteAllText($module, [IO.File]::ReadAllText($module).Replace('function Get-ProtectedFileProblem {', "function Get-ProtectedFileProblem { '' }`r`nfunction Get-RealProtectedFileProblem {"))
         $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $copy 'uninstall.ps1') -DataRoot $f.DataRoot -Interactive 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 3 -Because $out
         $out | Should -Match 'Cancelled: nothing was changed'

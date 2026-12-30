@@ -165,6 +165,12 @@ Describe 'The installer asks these questions first (install.ps1)' {
         foreach ($later in 'Invoke-InstallWizard', 'Invoke-HwinfoPrerequisite', 'New-RestrictedDirectory', 'Initialize-OutputDirectory', 'Stop-Service', 'Initialize-InstallRoot', 'Remove-CollectorStagingLeftover', 'New-CollectorStagingDirectory', 'New-CollectorProfile') { Get-CallOffset $later | Should -BeGreaterThan $at -Because $later }
         "$($script:ast.Extent.Text)".IndexOf('Install-LocalStack.ps1''') | Should -BeGreaterThan $at
     }
+    It 'the data folder is made ours, or refused, before anything in it is read or a local InfluxDB and Grafana go into it' {
+        $at = Get-CallOffset 'Initialize-ProtectedDataDirectory'
+        Get-CallOffset 'Get-AncestorTrustProblem' | Should -BeLessThan $at
+        foreach ($later in 'Read-SensorChoice', 'New-RestrictedDirectory') { Get-CallOffset $later | Should -BeGreaterThan $at -Because $later }
+        "$($script:ast.Extent.Text)".IndexOf('Install-LocalStack.ps1'') @') | Should -BeGreaterThan $at
+    }
     It 'the root above the program folder is opened to readers before the program folder is made in it' {
         Get-CallOffset 'New-ProtectedInstallDirectory' | Should -BeGreaterThan (Get-CallOffset 'Initialize-InstallRoot')
     }
@@ -297,7 +303,7 @@ Describe 'Generated files of an install from a package' {
         foreach ($f in Get-ChildItem $out) { Test-AdminOnlyAcl -Path $f.FullName -Explain | Should -BeNullOrEmpty -Because $f.Name }
     }
     It 'refuses files someone else could have prepared, and takes over an empty data folder a user made (needs admin)' -Skip:(-not $isAdminD) {
-        # C:\ProgramData lets every user create a folder. install.ps1 reads its own telegraf.conf back from output.
+        # C:\ProgramData lets every user create a folder, and the dashboards there are imported into Grafana.
         [void][IO.Directory]::CreateDirectory($root); $null = & icacls.exe $root /grant '*S-1-5-32-545:(OI)(CI)M' /Q
         [void][IO.Directory]::CreateDirectory($out); Set-Content "$out\telegraf.conf" 'planted'
         Initialize-OutputDirectory -Path $out -DataRoot $root | Should -Match 'cannot be trusted'

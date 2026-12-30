@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Wtf.Core;
@@ -15,6 +16,8 @@ namespace Wtf.Core;
 /// <param name="GpuBusy">The GPU working on it.</param>
 /// <param name="GpuWait">The GPU idle meanwhile.</param>
 /// <param name="AnimationError">How much the time between two frames shown differs from the time between their making; can be negative.</param>
+/// <param name="At">When it was handed to Windows, on the PC's performance counter: <see cref="Stopwatch.GetTimestamp"/> as a time.
+/// Not when its line was read, which is up to seconds later (<see cref="GameFrameWindow.Delivery"/>).</param>
 public readonly record struct PresentedFrame(
     string Program,
     int ProcessId,
@@ -26,7 +29,8 @@ public readonly record struct PresentedFrame(
     double CpuWait,
     double GpuBusy,
     double GpuWait,
-    double AnimationError);
+    double AnimationError,
+    TimeSpan At);
 
 /// <summary>Reads the CSV Intel's PresentMon 2.x console app writes. Columns are found by name, so their order and any new
 /// ones do not matter; both of its sets of names are known (<c>MsBetweenAppStart</c>, and <c>FrameTime</c> of
@@ -40,12 +44,12 @@ public sealed class PresentMonCsv
     static readonly string[][] Names =
     [
         ["Application"], ["ProcessID"], ["SwapChainAddress"],
-        ["MsBetweenPresents", "FrameTime"], ["MsBetweenDisplayChange", "DisplayedTime"], ["MsBetweenAppStart", "FrameTime"],
+        ["MsBetweenPresents", "FrameTime"], ["TimeInQPC", "CPUStartQPC"], ["MsBetweenDisplayChange", "DisplayedTime"], ["MsBetweenAppStart", "FrameTime"],
         ["MsCPUBusy", "CPUBusy"], ["MsCPUWait", "CPUWait"], ["MsGPUBusy", "GPUBusy"], ["MsGPUWait", "GPUWait"], ["MsAnimationError", "AnimationError"],
     ];
 
-    /// <summary>Without these there is nothing to report.</summary>
-    const int Required = 4;
+    /// <summary>Without these there is nothing to report, or nothing to say when it was.</summary>
+    const int Required = 5;
 
     readonly int columns;
     readonly int[] at;
@@ -94,7 +98,8 @@ public sealed class PresentMonCsv
 
         var program = line[..fields[extra].End.Value].Trim().Trim('"');
         if (program.IsEmpty || program.Length > 260
-            || !int.TryParse(Field(line, 1, extra), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+            || !int.TryParse(Field(line, 1, extra), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            || !long.TryParse(Field(line, 4, extra), NumberStyles.None, CultureInfo.InvariantCulture, out var ticks))
         {
             return false;
         }
@@ -105,8 +110,9 @@ public sealed class PresentMonCsv
         }
 
         frame = new PresentedFrame(Text(program), id, Text(Field(line, 2, extra)),
-            Time(line, 3, extra), Time(line, 4, extra), Time(line, 5, extra),
-            Part(line, 6, extra), Part(line, 7, extra), Part(line, 8, extra), Part(line, 9, extra), Number(line, 10, extra));
+            Time(line, 3, extra), Time(line, 5, extra), Time(line, 6, extra),
+            Part(line, 7, extra), Part(line, 8, extra), Part(line, 9, extra), Part(line, 10, extra), Number(line, 11, extra),
+            Stopwatch.GetElapsedTime(0, ticks));
         return true;
     }
 

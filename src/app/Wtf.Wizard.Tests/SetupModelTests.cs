@@ -195,7 +195,9 @@ public class SetupModelTests
 
     [Theory]
     [InlineData("https://influx.example.lan:8086", 1, true)]
-    [InlineData("https://INFLUX.example.lan", 1, true)]
+    [InlineData("https://INFLUX.example.lan:8086/", 1, true)]
+    [InlineData("https://influx.example.lan", 1, false)]
+    [InlineData("http://influx.example.lan:8086", 1, false)]
     [InlineData("https://other.example.lan:8086", 1, false)]
     [InlineData("https://influx.example.lan:8086", 2, false)]
     public void The_saved_password_is_only_for_the_server_it_belongs_to(string url, int major, bool expected) =>

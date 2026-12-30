@@ -90,10 +90,7 @@ function Get-WtfPackage {
     if ($r.ProductCode -notmatch '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$') { $r.Problem = "$where has no valid product code ('$($r.ProductCode)')"; return $r }
     $link = Find-ReparsePointInPath -Path $r.Folder
     if ($link) { $r.Problem = "$link is a link or junction"; return $r }
-    # The signed-in user does not count as an administrator, even when this runs elevated: their other programs do not.
-    $strict = New-Object System.Collections.Generic.HashSet[string]
-    foreach ($sid in $script:AdminSids + $script:TrustedInstallerSid) { [void]$strict.Add($sid) }
-    $bad = @(Find-ServiceTrustProblem -Path $r.Folder -Ancestors -AdminSid $strict) | Select-Object -First 1
+    $bad = @(Find-ServiceTrustProblem -Path $r.Folder -Ancestors) | Select-Object -First 1
     if ($bad) { $r.Problem = "non-administrators can change $($bad.Path) ($($bad.Problem))"; return $r }
     $r.IsPackage = $true
     $r
@@ -207,23 +204,62 @@ function ConvertFrom-TomlString {
 }
 
 function Get-TelegrafSecret {
-    <# Reads the password/token wintelefluxana wrote into an installed telegraf.conf (or $null). #>
-    param([Parameter(Mandatory)][string]$ConfigPath)
+    <#
+    .SYNOPSIS
+    The password/token wintelefluxana wrote into an installed telegraf.conf (or $null), with what it was given for,
+    read from the same InfluxDB output: Urls, Major (1, 2 or 3; 0 = not said), Username, Organization ($null = not said).
+    -AllowEmpty: an empty password counts too (an InfluxDB without signing in).
+    #>
+    param([Parameter(Mandatory)][string]$ConfigPath, [switch]$AllowEmpty)
     if (-not (Test-Path -LiteralPath $ConfigPath)) { return $null }
-    foreach ($line in [IO.File]::ReadAllLines($ConfigPath)) {
-        if ($line -match '^\s*(password|token)\s*=\s*("(?:[^"\\]|\\.)*")') {
-            $v = ConvertFrom-TomlString $Matches[2]
-            if ($v -and $v -notmatch '^\$\{INFLUX_') { return [pscustomobject]@{ Kind = $Matches[1]; Value = $v } }
+    $text = '"(?:[^"\\]|\\.)*"'
+    $out = $null; $said = 0; $inUrls = $false
+    $outputs = @(foreach ($line in [IO.File]::ReadAllLines($ConfigPath)) {
+        if ($line -match '^\s*#\s*InfluxDB ([123])\.x') { $said = [int]$Matches[1]; continue }      # New-TelegrafConfig.ps1 writes it above the output
+        if ($line -match '^\s*\[') {
+            $out = $null; $inUrls = $false
+            if ($line -match '^\s*\[\[\s*outputs\.influxdb(_v2)?\s*\]\]') {
+                $out = [pscustomobject]@{ Kind = ''; Value = ''; Urls = @(); Major = $(if (-not $Matches[1]) { 1 } elseif ($said -ge 2) { $said } else { 0 }); Username = $null; Organization = $null }
+                $out
+            }
+            $said = 0; continue
         }
-    }
-    $null
+        if (-not $out) { continue }
+        if ($line -match '^\s*urls\s*=\s*\[') { $inUrls = $true; $line = $line.Substring($Matches[0].Length) }
+        if ($inUrls) {      # one line, or one address per line
+            $out.Urls += @([regex]::Matches($line, $text) | ForEach-Object { ConvertFrom-TomlString $_.Value })
+            if (($line -replace $text, '') -match '\]') { $inUrls = $false }
+        }
+        elseif ($line -match "^\s*(username|organization)\s*=\s*($text)") { $key = $Matches[1]; $out.$key = ConvertFrom-TomlString $Matches[2] }
+        elseif ($line -match "^\s*(password|token)\s*=\s*($text)") { $out.Kind = $Matches[1]; $out.Value = ConvertFrom-TomlString $Matches[2] }
+    })
+    $outputs | Where-Object { $_.Value -notmatch '^\$\{INFLUX_' -and ($_.Value -or ($AllowEmpty -and $_.Kind -eq 'password')) } | Select-Object -First 1
+}
+
+function Get-ServerAddress {
+    <#
+    One spelling of an http(s) address, to compare two and to show one: scheme://host:port/path with a lower-case host,
+    the port always there, and no trailing slash, query, fragment or credentials. '' when it is not such an address.
+    localhost, 127.0.0.1 and [::1] stay different: another program can listen on one of them.
+    #>
+    param([AllowEmptyString()][AllowNull()][string]$Url)
+    $u = $null
+    if (-not [uri]::TryCreate("$Url".Trim(), [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin 'http', 'https') { return '' }
+    '{0}://{1}:{2}{3}' -f $u.Scheme, $u.Host.ToLowerInvariant(), $u.Port, $u.AbsolutePath.TrimEnd('/')
+}
+
+function Test-SameServer {
+    <# Whether a credential given for the one address may go to the other: only to the same scheme, host, port and path. #>
+    param([AllowEmptyString()][AllowNull()][string]$Url, [AllowEmptyString()][AllowNull()][string]$Other)
+    $a = Get-ServerAddress $Url
+    $a -ne '' -and $a -ceq (Get-ServerAddress $Other)
 }
 
 function Protect-Url {
     <# Rejects URLs that embed credentials (user:pass@host) so they never reach logs or manifests. #>
     param([Parameter(Mandatory)][string]$Url)
     $u = $null
-    if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin 'http', 'https') { throw "Not an http(s) URL: '$Url'." }
+    if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin 'http', 'https') { throw "Not an http(s) URL$(if ($Url -notmatch '@') { ": '$Url'" })." }      # an @: it may hold a password
     if ($u.UserInfo) { throw 'Do not put credentials in the URL; pass -Username/-Password or -Token instead.' }
     $Url.TrimEnd('/')
 }
@@ -235,6 +271,10 @@ function Resolve-GrafanaRoot {
     proxy that moves it to a sub-path (such as the Home Assistant add-on, which redirects every path to
     /api/hassio_ingress/<token>/) answers <root>/api/health, and <given>/d/<uid> would only land on its
     home page. Follows at most 5 redirects, without signing in; TLS is validated as usual.
+    The caller sends its token or password to the root, so only redirects to the same scheme, host and port are followed,
+    and one from http to https on the same host: the certificate proves it is that host, and the credential would have gone
+    to it unencrypted. The port must stay the same, or both be the default one: another port can be another program.
+    Throws, naming both addresses, when it is sent anywhere else.
     Returns the root without a trailing slash, or $null when no Grafana answers.
     -Get: tests only, instead of HTTP (param($Url) -> @{ Status; Location; Body }).
     #>
@@ -254,7 +294,8 @@ function Resolve-GrafanaRoot {
     }
     # A pasted dashboard or page link is fine too: start from its site, without /d/..., a query or a fragment.
     $root = ([uri](Protect-Url $Url)).GetLeftPart([UriPartial]::Path) -replace '/(d|d-solo|dashboards|login)(/.*)?$', ''
-    $root = $root.TrimEnd('/')
+    $root = $given = $root.TrimEnd('/')
+    $elsewhere = $null
     try {
         for ($hop = 0; $hop -le 5; $hop++) {
             $health = "$root/api/health"
@@ -265,14 +306,21 @@ function Resolve-GrafanaRoot {
             }
             if ($res.Status -lt 300 -or $res.Status -ge 400 -or -not $res.Location) { return $null }
             # Where it sends us: the new root, without what Grafana adds (api/health, login, a query).
-            $next = [uri]::new([uri]$health, $res.Location)
+            $from = [uri]$health; $next = [uri]::new($from, $res.Location)
             if ($next.Scheme -notin 'http', 'https') { return $null }
             $path = $next.AbsolutePath -replace '/(api/health|login)/?$', '/'
-            $root = ($next.GetLeftPart([UriPartial]::Authority) + $path).TrimEnd('/')
+            $root = ($next.GetComponents([UriComponents]::SchemeAndServer, [UriFormat]::UriEscaped) + $path).TrimEnd('/')      # without a user name or password
+            $followed = $next.Host -eq $from.Host -and $(
+                if ($next.Scheme -eq $from.Scheme) { $next.Port -eq $from.Port }
+                else { $next.Scheme -eq 'https' -and ($next.Port -eq $from.Port -or ($next.IsDefaultPort -and $from.IsDefaultPort)) })
+            if (-not $followed) { $elsewhere = $root; break }
         }
-        $null
-    } catch { $null }
+    } catch { return $null }
     finally { if ($client) { $client.Dispose() } }
+    if ($elsewhere) {
+        throw "Grafana's address $given leads to another one: $elsewhere. No token or password was sent. If that is your Grafana, give $elsewhere as its address."
+    }
+    $null
 }
 
 function Test-InsecureTransport {
@@ -430,6 +478,8 @@ function New-RestrictedDirectory {
     #>
     param([Parameter(Mandatory)][string]$Path, [switch]$SkipAcl)
     if ($SkipAcl) { [void][IO.Directory]::CreateDirectory($Path); return (Get-Item -LiteralPath $Path) }
+    $link = Find-ReparsePointInPath -Path $Path
+    if ($link) { throw "Cannot protect ${Path}: $link is a link or junction." }      # the permissions would go to the folder it leads to
     if (Test-Path -LiteralPath $Path) { Set-Acl -LiteralPath $Path -AclObject (New-AdminOnlySecurity -Directory) }
     else { New-DirectoryWithSecurity $Path (New-AdminOnlySecurity -Directory) }
     Get-Item -LiteralPath $Path
@@ -443,7 +493,29 @@ function New-DirectoryWithSecurity([string]$Path, $Security) {
 }
 
 if (-not ('Wtf.NativeFile' -as [type])) {
-    Add-Type -Namespace Wtf -Name NativeFile -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string existing, string replacement, int flags);'
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace Wtf {
+    public static class NativeFile {
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct Info { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string existing, string replacement, int flags);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle file, out Info info);
+        /// <summary>How many names (hard links) the file has.</summary>
+        public static int LinkCount(string path) {
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                Info i;
+                if (!GetFileInformationByHandle(f.SafeFileHandle, out i)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                return (int)i.Links;
+            }
+        }
+    }
+}
+'@
 }
 
 function Get-TelegrafLogError {
@@ -519,7 +591,11 @@ function Write-AtomicBytes {
               elseif ($Security) { [IO.File]::Create($tmp, 4096, [IO.FileOptions]::WriteThrough, $Security) }
               else { New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough) }
         try { $fs.Write($Bytes, 0, $Bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
-        if ($BackupPath -and (Test-Path -LiteralPath $full)) { Copy-Item -LiteralPath $full -Destination $BackupPath -Force }
+        if ($BackupPath -and (Test-Path -LiteralPath $full)) {
+            # With -Security the copy is made the same way: Copy-Item's would belong to the account that runs this.
+            if ($Security) { Write-AtomicBytes -Path $BackupPath -Bytes ([IO.File]::ReadAllBytes($full)) -Security $Security }
+            else { Copy-Item -LiteralPath $full -Destination $BackupPath -Force }
+        }
         if (-not [Wtf.NativeFile]::MoveFileEx($tmp, $full, 0x1 -bor 0x8)) {
             throw (New-Object ComponentModel.Win32Exception ([Runtime.InteropServices.Marshal]::GetLastWin32Error()))
         }
@@ -548,71 +624,98 @@ function Write-Utf8File {
 function Get-WriteTypeRight {
     <#
     The rights that let a principal change a file or folder, or what is in it: write data, append, write
-    attributes, delete, delete children, change permissions, take ownership. Read-only rights (which Modify and
-    FullControl also contain) are left out, so an entry that only lets someone read is not a problem.
+    attributes, delete, delete children, change permissions, take ownership, and the generic all/write bits an entry
+    can hold unmapped. Read-only rights (which Modify and FullControl also contain) are left out, so an entry that only
+    lets someone read is not a problem. -Replace: only the rights that allow replacing what is below a folder.
     #>
-    $all = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData, DeleteSubdirectoriesAndFiles'
-    [Security.AccessControl.FileSystemRights]([int]$all -band -bnot [int][Security.AccessControl.FileSystemRights]'ReadAndExecute, Synchronize')
+    param([switch]$Replace)
+    if ($Replace) { return [int][Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x10000000 }
+    [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x50000000
+}
+
+function Get-AdminEquivalentSid {
+    <#
+    Who may own or change what runs with administrator rights: SYSTEM, the Administrators group, TrustedInstaller.
+    Never an account, not even a member of Administrators or the one running this elevated: that account's own
+    programs normally run without elevation, with the same SID, and could change the file too.
+    #>
+    $s = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($x in @($script:AdminSids) + $script:TrustedInstallerSid) { [void]$s.Add($x) }
+    , $s
+}
+
+function Get-AclTrustProblem {
+    <#
+    THE rule for who may change a path, used by every trust check: why someone outside -AdminSid could, or nothing.
+    One string per problem: the owner (who can always rewrite the permissions) and each Allow entry with a
+    write-type right. -Scope:
+      tree      the path itself. On a folder, entries that only apply to new children count too: the files a service
+                adds later would get them. (CREATOR OWNER is not a principal: it stands for whoever creates the child.)
+      ancestor  a folder above: only rights that allow replacing what is below. Creating new files in C:\ProgramData
+                is normal and harmless, and a drive's root cannot itself be deleted or renamed.
+    Deny entries are not weighed: they never make a path trusted.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [ValidateSet('tree', 'ancestor')][string]$Scope = 'tree', $AdminSid = (Get-AdminEquivalentSid))
+    $acl = Get-Acl -LiteralPath $Path
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if (-not $owner -or $AdminSid -notcontains $owner.Value) { "owned by $($acl.Owner)" }
+    $rights = Get-WriteTypeRight -Replace:($Scope -eq 'ancestor')
+    if ($Scope -eq 'ancestor' -and [IO.Path]::GetPathRoot($Path) -ieq $Path) { $rights = $rights -band -bnot [int][Security.AccessControl.FileSystemRights]::Delete }
+    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        if ($Scope -eq 'ancestor' -and ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        $sid = $r.IdentityReference.Value
+        if ($sid -eq 'S-1-3-0' -or $AdminSid -contains $sid) { continue }
+        if (([int]$r.FileSystemRights -band $rights) -ne 0) {
+            $who = try { $r.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $sid }
+            "$who has $($r.FileSystemRights)"
+        }
+    }
 }
 
 function Test-AdminOnlyAcl {
     <#
-    True when only SYSTEM/Administrators (and TrustedInstaller) can write the path or change its ACL:
-    no other principal has a write-type Allow entry, and the owner (who can always rewrite the ACL)
-    is one of them too. Returns $false with -Reason set (via -Explain) for diagnostics.
+    True when only SYSTEM/Administrators (and TrustedInstaller) can write the path or change its permissions
+    (Get-AclTrustProblem). With -Explain: the reason why not, or ''.
     #>
     param([Parameter(Mandatory)][string]$Path, [switch]$Explain)
-    $allowed = $script:AdminSids + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-    $writeRights = Get-WriteTypeRight
-    $acl = Get-Acl -LiteralPath $Path
-    $owner = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($acl.Owner)" }
-    if ($owner -notin $allowed) { if ($Explain) { return "owned by $($acl.Owner)" }; return $false }
-    foreach ($r in $acl.Access) {
-        if ($r.AccessControlType -ne 'Allow') { continue }
-        $sid = try { $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($r.IdentityReference)" }
-        if ($sid -in $allowed -or $sid -eq 'S-1-3-0') { continue }   # CREATOR OWNER only applies to new children
-        if (($r.FileSystemRights -band $writeRights) -ne 0) { if ($Explain) { return "$($r.IdentityReference) has $($r.FileSystemRights)" }; return $false }
-    }
-    if ($Explain) { return '' }
-    $true
+    $why = @(Get-AclTrustProblem -Path $Path) | Select-Object -First 1
+    if ($Explain) { return "$why" }
+    -not $why
 }
 
-function Get-AdminEquivalentSid {
-    <# SIDs that are effectively administrators here: SYSTEM, Administrators, TrustedInstaller, direct members of the local Administrators group, and the current user when elevated. #>
-    $s = New-Object System.Collections.Generic.HashSet[string]
-    foreach ($x in @($script:AdminSids) + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') { [void]$s.Add($x) }
-    try { foreach ($m in @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)) { [void]$s.Add($m.SID.Value) } } catch { Write-Verbose "Local Administrators members not listed: $_" }
-    if (Test-WtfElevated) { [void]$s.Add([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) }
-    $s
+function Get-AncestorTrustProblem {
+    <#
+    Why someone other than an administrator could replace $Path by way of a folder above it, or nothing: a link or
+    junction on the way, an owner or a right that allows it (Get-AclTrustProblem -Scope ancestor). Folders that do not
+    exist yet are skipped. Check it before anything is created, staged or run there: a service's own folder can have
+    the right permissions and still be renamed away with everything in it.
+    #>
+    param([Parameter(Mandatory)][string]$Path, $AdminSid = (Get-AdminEquivalentSid))
+    $full = [IO.Path]::GetFullPath($Path)
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
+    $a = Split-Path -Parent $full.TrimEnd('\')
+    while ($a) {
+        if (Test-Path -LiteralPath $a) {
+            $why = @(Get-AclTrustProblem -Path $a -Scope ancestor -AdminSid $AdminSid) | Select-Object -First 1
+            if ($why) { return "$a can be changed by non-administrators ($why)" }
+        }
+        $next = Split-Path -Parent $a; if ($next -eq $a) { break }; $a = $next
+    }
 }
 
 function Find-ServiceTrustProblem {
     <#
     Everything a SYSTEM service runs or reads must be changeable by administrators only, or a user
     could get code run as SYSTEM (replace a script, edit telegraf.conf's exec commands...).
-    -Path: folders checked with every file and folder in them (owner and write-type entries; links
-    are reported, never followed). -Ancestors: also the folders above them, where only rights that
-    allow replacing what is below count (delete, delete-child, change permissions, take ownership,
-    owner): creating new files in C:\ProgramData, say, is normal and harmless.
+    -Path: folders checked with every file and folder in them (Get-AclTrustProblem; links are reported, never
+    followed). -Ancestors: also the folders above them.
     Returns @{ Path; Problem; Scope = 'tree' | 'ancestor' } objects; none means OK.
     #>
     param([Parameter(Mandatory)][string[]]$Path, [switch]$Ancestors, $AdminSid = (Get-AdminEquivalentSid))
     $admins = $AdminSid
-    $sidOf = { param($id) try { $id.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$id" } }
-    $treeRights = Get-WriteTypeRight
-    $ancRights = [Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
-    $check = {
-        param([string]$p, $rights, [string]$scope)
-        $acl = Get-Acl -LiteralPath $p
-        $owner = & $sidOf (New-Object Security.Principal.NTAccount $acl.Owner)
-        if (-not $admins.Contains($owner)) { [pscustomobject]@{ Path = $p; Problem = "owned by $($acl.Owner)"; Scope = $scope } }
-        foreach ($r in $acl.Access) {
-            if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
-            $sid = & $sidOf $r.IdentityReference
-            if ($admins.Contains($sid) -or $sid -eq 'S-1-3-0') { continue }        # CREATOR OWNER: new children only
-            if (($r.FileSystemRights -band $rights) -ne 0) { [pscustomobject]@{ Path = $p; Problem = "$($r.IdentityReference) has $($r.FileSystemRights)"; Scope = $scope } }
-        }
-    }
+    $check = { param([string]$p, [string]$scope) foreach ($why in @(Get-AclTrustProblem -Path $p -Scope $scope -AdminSid $admins)) { [pscustomobject]@{ Path = $p; Problem = $why; Scope = $scope } } }
     $seen = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
     foreach ($root in $Path) {
         $full = [IO.Path]::GetFullPath($root).TrimEnd('\')
@@ -623,14 +726,17 @@ function Find-ServiceTrustProblem {
                 if (-not $seen.Add($p)) { continue }
                 $item = Get-Item -LiteralPath $p -Force
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [pscustomobject]@{ Path = $p; Problem = 'is a link or junction'; Scope = 'tree' }; continue }
-                & $check $p $treeRights 'tree'
+                & $check $p 'tree'
                 if ($item.PSIsContainer) { foreach ($c in [IO.Directory]::EnumerateFileSystemEntries($p)) { $stack.Push($c) } }
             }
         }
         if ($Ancestors) {
             $a = Split-Path -Parent $full
             while ($a) {
-                if ($seen.Add($a) -and (Test-Path -LiteralPath $a)) { & $check $a $ancRights 'ancestor' }
+                if ($seen.Add($a) -and (Test-Path -LiteralPath $a)) {
+                    if ($a.Length -gt 3 -and ([IO.File]::GetAttributes($a) -band [IO.FileAttributes]::ReparsePoint)) { [pscustomobject]@{ Path = $a; Problem = 'is a link or junction'; Scope = 'ancestor' } }
+                    & $check $a 'ancestor'
+                }
                 $next = Split-Path -Parent $a; if ($next -eq $a) { break }; $a = $next
             }
         }
@@ -1274,24 +1380,82 @@ function New-ProtectedInstallDirectory {
     Creates $Path and any missing parents with the admin-only ACL (never inheriting, e.g. the
     CREATOR OWNER entry of Program Files). An existing directory is accepted only if it is already
     admin-only, or -Repair is given (it is recorded as ours, e.g. made by an older version), in which
-    case it and its children get the admin-only ACL. Returns $null on success, else the reason.
+    case it and every child that someone else could change get the admin-only ACL. A link on the way or inside, and in
+    a repair a file with a second name (a hard link: the permissions belong to the file, not to the name), are refused.
+    Returns $null on success, else the reason.
     #>
     param([Parameter(Mandatory)][string]$Path, [switch]$Repair)
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
     $missing = New-Object System.Collections.Generic.List[string]
     $p = $full
     while ($p -and -not (Test-Path -LiteralPath $p)) { $missing.Insert(0, $p); $p = Split-Path -Parent $p }
     foreach ($m in $missing) { New-DirectoryWithSecurity $m (New-AdminOnlySecurity -Directory) }
-    if ($missing.Count) { return $null }
+    if ($missing.Count) {
+        # Creating a folder that someone else made a moment earlier succeeds and leaves theirs: only what is there now counts.
+        # (Not elevated, in tests, the owner is this account, which the check would refuse.)
+        if (Test-WtfElevated) { foreach ($m in $missing) { $why = Test-AdminOnlyAcl -Path $m -Explain; if ($why) { return "$m is $why" } } }
+        return $null
+    }
     $why = Test-AdminOnlyAcl -Path $full -Explain
-    if (-not $why) { return $null }
-    if (-not $Repair) { return $why }
-    Set-Acl -LiteralPath $full -AclObject (New-AdminOnlySecurity -Directory)
+    if (-not $Repair) { return $(if ($why) { $why } else { $null }) }
+    # The folder can be right and files in it not: a copied file belongs to the account that copied it.
+    if ($why) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlySecurity -Directory) }
     foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) {
         if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" }
+        if (Test-AdminOnlyAcl -Path $c.FullName) { continue }
+        if (-not $c.PSIsContainer -and [Wtf.NativeFile]::LinkCount($c.FullName) -gt 1) { return "$($c.FullName) has a second name elsewhere (a hard link)" }
         Set-Acl -LiteralPath $c.FullName -AclObject (New-AdminOnlySecurity -Directory:$c.PSIsContainer)
     }
-    Test-AdminOnlyAcl -Path $full -Explain
+    $why = Test-AdminOnlyAcl -Path $full -Explain
+    if ($why) { $why } else { $null }
+}
+
+function Test-AdminOnlyRead([string]$Path) {
+    # Nobody but SYSTEM and Administrators has any access, reading included, and nothing is inherited from above.
+    $acl = Get-Acl -LiteralPath $Path
+    -not @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin $script:AdminSids }).Count
+}
+
+function Initialize-ProtectedDataDirectory {
+    <#
+    The data folder (and the service's folder in it) before anything is read from or written to it: readable and
+    changeable by SYSTEM and Administrators only, whatever it was. Everyone may create folders in C:\ProgramData, so
+    one that is there is not necessarily ours. When someone else could change it:
+    - empty and not -Recorded: it is deleted and made anew. New permissions on their folder would not do: whoever made it
+      can still have it open with the rights they had;
+    - -Recorded (a trusted manifest names it): repaired;
+    - otherwise refused, as what is in it could have been put there for this installer to use.
+    -Recurse: everything in it gets the admin-only permissions too where it has others (older versions left log folders
+    and copies that belong to the account that ran them). Returns $null, else the reason.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$Recorded, [switch]$Recurse)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $link = Find-ReparsePointInPath -Path $full
+    if ($link) { return "$link is a link or junction" }
+    if (-not (Test-Path -LiteralPath $full)) { return (New-ProtectedInstallDirectory -Path $full) }
+    $why = Test-AdminOnlyAcl -Path $full -Explain
+    if ($why -and -not $Recorded) {
+        # Deletes only an empty folder, in one step: something added to it meanwhile makes it fail.
+        try { [IO.Directory]::Delete($full, $false) }
+        catch { return "non-administrators could change it ($why), and it is not empty or is in use, so what is in it cannot be trusted. Move it away, or make it and everything in it changeable by administrators only, and run this again" }
+        return (New-ProtectedInstallDirectory -Path $full)
+    }
+    if ($why -or -not (Test-AdminOnlyRead $full)) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlySecurity -Directory) }
+    if ($Recurse) {
+        $why = New-ProtectedInstallDirectory -Path $full -Repair       # refuses links and hard links
+        if ($why) { return $why }
+        foreach ($c in Get-ChildItem -LiteralPath $full -Recurse -Force) {
+            if (Test-AdminOnlyRead $c.FullName) { continue }
+            # As in the repair: new permissions would go to what a link leads to, or to a file's other name.
+            if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$($c.FullName) is a link or junction" }
+            if (-not $c.PSIsContainer -and [Wtf.NativeFile]::LinkCount($c.FullName) -gt 1) { return "$($c.FullName) has a second name elsewhere (a hard link)" }
+            Set-Acl -LiteralPath $c.FullName -AclObject (New-AdminOnlySecurity -Directory:$c.PSIsContainer)
+        }
+    }
+    $why = Test-AdminOnlyAcl -Path $full -Explain
+    if ($why) { $why } else { $null }
 }
 
 function Move-SetupReport {
@@ -1333,16 +1497,24 @@ function Initialize-OutputDirectory {
       out first (Move-SetupReport);
     - <DataRoot>\output (an install from a Windows Installer package): Initialize-DataOutputDirectory;
     - elsewhere it only creates the folder.
+    -Preview (-GenerateOnly and -WhatIf, which change nothing of an install): what is there keeps its permissions and its
+    place. Only a missing folder is made, and the files named in -Written, which the caller has just written, get theirs.
     Returns $null, else the reason.
     #>
-    param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot, [string]$DataRoot)
+    param([Parameter(Mandatory)][string]$Path, [string]$InstallRoot, [string]$DataRoot, [switch]$Preview, [string[]]$Written = @())
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if ($DataRoot -and $full -ieq (Join-Path ([IO.Path]::GetFullPath($DataRoot).TrimEnd('\')) 'output')) { return (Initialize-DataOutputDirectory -Path $full) }
+    if ($DataRoot -and $full -ieq (Join-Path ([IO.Path]::GetFullPath($DataRoot).TrimEnd('\')) 'output')) { return (Initialize-DataOutputDirectory -Path $full -Preview:$Preview -Written $Written) }
     $root = if ($InstallRoot) { [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\' } else { $null }
     if (-not $root -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
         New-Item -ItemType Directory -Force -Path $full | Out-Null; return $null
     }
-    if ($DataRoot) { $why = Move-SetupReport -Output $full -DataRoot $DataRoot; if ($why) { return $why } }
+    if ($Preview -and (Test-Path -LiteralPath $full)) {
+        $link = Find-ReparsePointInPath -Path $full
+        if ($link) { return "$link is a link or junction" }
+        foreach ($f in @($Written | ForEach-Object { Join-Path $full $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) { Set-Acl -LiteralPath $f -AclObject (New-PublicReadSecurity) }
+        return $null
+    }
+    if ($DataRoot -and -not $Preview) { $why = Move-SetupReport -Output $full -DataRoot $DataRoot; if ($why) { return $why } }
     New-PublicReadDirectory -Path $full
 }
 
@@ -1353,16 +1525,18 @@ function Initialize-DataOutputDirectory {
     a dashboard by hand is an upload from a browser, which is not elevated. They hold panel definitions with the PC's
     name and device names, no address or credential.
     Everyone may create folders in C:\ProgramData. So a data folder that others could change is taken over first, and an
-    'output' already in such a folder is refused: install.ps1 builds the service's configuration from these files.
+    'output' already in such a folder is refused: the dashboards in it are imported into Grafana.
+    -Preview, -Written: as Initialize-OutputDirectory; a data folder that others could change is refused then, not taken over.
     Returns $null, else the reason.
     #>
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [switch]$Preview, [string[]]$Written = @())
     if (-not (Test-WtfElevated)) { return 'only administrators can write there' }
     $link = Find-ReparsePointInPath -Path $Path
     if ($link) { return "$link is a link or junction" }
     $parent = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $parent) -or -not (Test-AdminOnlyAcl -Path $parent)) {
         if (Test-Path -LiteralPath $Path) { return "$parent could be changed by non-administrators, so the files in $Path cannot be trusted; delete that folder and run this again" }
+        if ($Preview -and (Test-Path -LiteralPath $parent)) { return "$parent could be changed by non-administrators, and this run does not change its permissions" }
         $null = New-RestrictedDirectory -Path $parent
     }
     $folder = Add-UsersFolderRead (New-AdminOnlySecurity -Directory)
@@ -1370,7 +1544,7 @@ function Initialize-DataOutputDirectory {
     $items = @(Get-ChildItem -LiteralPath $Path -Recurse -Force)
     $link = $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
     if ($link) { return "$($link.FullName) is a link or junction" }
-    Set-Acl -LiteralPath $Path -AclObject $folder
+    if ($Preview) { $items = @($items | Where-Object { -not $_.PSIsContainer -and $_.DirectoryName -ieq $Path -and $_.Name -in $Written }) } else { Set-Acl -LiteralPath $Path -AclObject $folder }
     foreach ($i in $items) {
         $readable = -not $i.PSIsContainer -and $i.DirectoryName -ieq $Path -and $i.Name -in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json'
         Set-Acl -LiteralPath $i.FullName -AclObject $(if ($readable) { New-PublicReadSecurity } else { New-AdminOnlySecurity -Directory:$i.PSIsContainer })
@@ -1955,9 +2129,16 @@ $script:ManifestSchema = 1
 function Get-WtfManifestPath { param([string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana')) Join-Path $DataRoot 'install-manifest.json' }
 
 function Read-WtfManifest {
-    param([string]$Path = (Get-WtfManifestPath))
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $m = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    <#
+    The install manifest, or $null. It does not say whether the file can be trusted: what changes the PC reads it with
+    Read-InstallRecord (Uninstall.psm1). -Json: its text, when the caller has read the file already.
+    #>
+    param([string]$Path = (Get-WtfManifestPath), [string]$Json)
+    if (-not $PSBoundParameters.ContainsKey('Json')) {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $Json = Get-Content -LiteralPath $Path -Raw
+    }
+    $m = $Json | ConvertFrom-Json
     if ($m.product -ne 'wintelefluxana') { throw "$Path is not a wintelefluxana manifest." }
     if ([int]$m.schemaVersion -gt $script:ManifestSchema) { throw "$Path was written by a newer wintelefluxana (manifest schema $($m.schemaVersion)); use that version's uninstall.ps1." }
     $m
@@ -2092,9 +2273,9 @@ function Test-WintelefluxanaConfig {
 }
 
 Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-WtfPackage, Get-InstallConflict, Get-DefaultOutputDirectory, Get-DefaultReportDirectory, Initialize-InstallRoot, Set-SetupFolderAccess, Switch-SetupFolderToPackage, Test-PathOverlap, New-DirectoryWithSecurity, Initialize-OutputDirectory, Get-WindowsPowerShellModulePath, Update-SetupFolder, Undo-SetupFolderUpdate, Complete-SetupFolderUpdate, Test-BenchmarkSessionId, Resolve-GrafanaRoot, Expand-WtfZip, Stop-TrayProcess, Get-TrayProcess, Get-AppProcess, Get-ProgramKind, New-PublicReadSecurity, New-PublicReadDirectory, Write-PublicReadFile, ConvertFrom-SecureStringPlain, ConvertTo-TomlString, ConvertFrom-TomlString, Get-TelegrafSecret,
-    Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, New-ProtectedInstallDirectory, Test-WtfElevated,
+    Get-ServerAddress, Test-SameServer, Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, Initialize-ProtectedDataDirectory, New-ProtectedInstallDirectory, Initialize-ProtectedDataDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Wait-FileFree, Wait-ServiceRunning, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
-    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
+    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate

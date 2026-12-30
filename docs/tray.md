@@ -156,17 +156,17 @@ and `-Action Resume`.
 | **Notes** | what is being tested, for example a driver version |
 
 Windows then asks for administrator rights: the session reads the collector's InfluxDB credentials,
-as `Start-Benchmark.ps1` does in an elevated PowerShell. When your own account approves the prompt
-(an administrator, with a click), the session is saved in your profile. When another account
-approves it (a standard account, with an administrator's password), the elevated process writes in
-neither profile: the session is kept in `%ProgramData%\wintelefluxana\users\<your SID>`, which only
-administrators can change and you can read. The tray, `Get-Benchmark.ps1` and `Compare-Benchmark.ps1`
-list sessions from both places. Uninstalling keeps that folder
+as `Start-Benchmark.ps1` does in an elevated PowerShell. Whichever account approves the prompt, the elevated process
+writes in no profile: the session is kept in `%ProgramData%\wintelefluxana\users\<your SID>`, which only
+administrators can change and you can read. Sessions you started without administrator rights, and those from before 2.0.1, are in your
+profile. The tray, `Get-Benchmark.ps1` and `Compare-Benchmark.ps1` list sessions from both places, but the tray
+stops only those in the first one; for the others it [says what to do](benchmarks.md#interrupted-sessions). Uninstalling keeps that folder
 unless all local data is removed (`-RemoveData`). With the tray for every user,
 the session is for the account whose tray started it.
 
 While it runs, the menu shows **Stop benchmark: name (elapsed)...** and **Cancel benchmark** (kept,
-marked aborted), and the tooltip says a benchmark is running. A session with a length stops by
+marked aborted), and the tooltip says a benchmark is running. If its frames cannot be captured although
+[frame capture](benchmarks.md#setting-up-frame-capture) is set up, it goes on without exact FPS, and a notification says why. A session with a length stops by
 itself. When it ends, a notification shows the result line (FPS, GPU temperature, length), unless a
 game is full screen.
 
@@ -180,7 +180,7 @@ tray; the PowerShell tray shows the result, and `Stop-Benchmark.ps1 -App` change
 The session appears on the dashboard as a purple region, and its results in
 `Get-Benchmark.ps1` / `Compare-Benchmark.ps1`.
 
-**Restarts and crashes:** the session is a file in `%LOCALAPPDATA%\wintelefluxana\benchmarks`
+**Restarts and crashes:** the session is a file in `%ProgramData%\wintelefluxana\users\<your SID>\benchmarks`
 (shared with the scripts), so the tray always shows what is on disk: exiting or restarting the tray
 loses nothing. If Windows restarted or crashed during a session, the tray says so when it starts
 and offers **Finish benchmark cut short by a restart...**, which records it as `interrupted` with

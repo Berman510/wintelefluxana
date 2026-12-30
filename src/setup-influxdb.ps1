@@ -156,8 +156,9 @@ $H = New-InfluxHeaders -Major $major -Token $(if ($AdminToken) { Plain $AdminTok
 function Api([string]$method, [string]$path, $body = $null) {
     $p = @{ Method = $method; Uri = $Base + $path; Headers = $H; TimeoutSec = 15 }
     if ($null -ne $body) { $p.ContentType = 'application/json'; $p.Body = ($body | ConvertTo-Json -Depth 10 -Compress) }
-    try { Invoke-RestMethod @p }
+    try { Invoke-InfluxRequest -Request $p -Rest }
     catch {
+        if ($_.Exception.Data['InfluxRedirect']) { throw }
         $e = Get-HttpErrorText $_
         if ($e.Code -eq 401) { throw "InfluxDB rejected the token (401): $($e.Message)" }
         if ($e.Code -eq 403) { throw "The token is not allowed to do this (403): $($e.Message). Use an operator/all-access (2.x) or admin (3.x) token." }

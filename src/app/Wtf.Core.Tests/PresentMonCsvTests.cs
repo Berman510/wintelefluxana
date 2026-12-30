@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using Xunit;
 
 namespace Wtf.Core.Tests;
@@ -11,15 +13,32 @@ public sealed class PresentMonCsvTests
 
     /// <summary>A line of that output.</summary>
     internal static string Line(string program = "game.exe", int id = 42, string chain = "0x1F0", string presents = "10.00000000000000", string displays = "10.5",
-        string frame = "9.9", string cpuBusy = "7", string cpuWait = "2.9", string gpuBusy = "8", string gpuWait = "1.5", string error = "-0.25") =>
-        $"{program},{id},{chain},DXGI,0,0,1,Hardware: Independent Flip,1234567890,NA,{presents},{displays},0.05,1.2,12.5,1234560000,{frame},{cpuBusy},{cpuWait},0.4,8.1,{gpuBusy},{gpuWait},{error},500.1,NA";
+        string frame = "9.9", string cpuBusy = "7", string cpuWait = "2.9", string gpuBusy = "8", string gpuWait = "1.5", string error = "-0.25", string time = "1234567890") =>
+        $"{program},{id},{chain},DXGI,0,0,1,Hardware: Independent Flip,{time},NA,{presents},{displays},0.05,1.2,12.5,1234560000,{frame},{cpuBusy},{cpuWait},0.4,8.1,{gpuBusy},{gpuWait},{error},500.1,NA";
 
     [Fact]
     public void Reads_a_frame()
     {
         Assert.True(PresentMonCsv.FromHeader(Header).TryRead(Line(), out var f));
-        Assert.Equal(new PresentedFrame("game.exe", 42, "0x1F0", 10, 10.5, 9.9, 7, 2.9, 8, 1.5, -0.25), f);
+        Assert.Equal(new PresentedFrame("game.exe", 42, "0x1F0", 10, 10.5, 9.9, 7, 2.9, 8, 1.5, -0.25, Stopwatch.GetElapsedTime(0, 1234567890)), f);
     }
+
+    /// <summary>TimeInQPC is the performance counter, as Stopwatch has it: only so can a frame's time be compared with a gather's.</summary>
+    [Fact]
+    public void A_frames_time_is_on_the_clock_of_the_gathers()
+    {
+        var before = Stopwatch.GetTimestamp();
+        Assert.True(PresentMonCsv.FromHeader(Header).TryRead(Line(time: before.ToString(CultureInfo.InvariantCulture)), out var f));
+        Assert.InRange(Stopwatch.GetElapsedTime(0) - f.At, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>It could not be said when it was drawn.</summary>
+    [Theory]
+    [InlineData("NA")]
+    [InlineData("")]
+    [InlineData("-5")]
+    [InlineData("12.5")]
+    public void A_line_without_a_time_is_no_frame(string time) => Assert.False(PresentMonCsv.FromHeader(Header).TryRead(Line(time: time), out _));
 
     [Theory]
     [InlineData("\uFEFF", "")]      // PresentMon's files begin with a byte order mark
@@ -36,14 +55,14 @@ public sealed class PresentMonCsvTests
     {
         var csv = PresentMonCsv.FromHeader("Application,ProcessID,SwapChainAddress,CPUStartQPC,FrameTime,CPUBusy,CPUWait,GPULatency,GPUTime,GPUBusy,GPUWait,DisplayLatency,DisplayedTime,AnimationError");
         Assert.True(csv.TryRead("game.exe,42,0x1F0,1,10,7,3,1,8,6,4,20,11,0.5", out var f));
-        Assert.Equal(new PresentedFrame("game.exe", 42, "0x1F0", 10, 11, 10, 7, 3, 6, 4, 0.5), f);
+        Assert.Equal(new PresentedFrame("game.exe", 42, "0x1F0", 10, 11, 10, 7, 3, 6, 4, 0.5, Stopwatch.GetElapsedTime(0, 1)), f);
     }
 
     [Fact]
     public void Finds_columns_by_name_and_does_without_those_that_are_not_needed()
     {
-        var csv = PresentMonCsv.FromHeader("Application,New,MsBetweenPresents,ProcessID,SwapChainAddress");
-        Assert.True(csv.TryRead("game.exe,x,16.6,42,0x1F0", out var f));
+        var csv = PresentMonCsv.FromHeader("Application,New,MsBetweenPresents,ProcessID,TimeInQPC,SwapChainAddress");
+        Assert.True(csv.TryRead("game.exe,x,16.6,42,5,0x1F0", out var f));
         Assert.Equal(("game.exe", 42, 16.6), (f.Program, f.ProcessId, f.BetweenPresents));
         Assert.True(double.IsNaN(f.GpuBusy));
     }
@@ -52,7 +71,10 @@ public sealed class PresentMonCsvTests
     [InlineData("")]
     [InlineData("error: something else")]
     [InlineData("Application,ProcessID,SwapChainAddress")]           // no frame times
-    [InlineData("ProcessID,Application,SwapChainAddress,MsBetweenPresents")]
+    [InlineData("Application,ProcessID,SwapChainAddress,TimeInQPC")]
+    [InlineData("Application,ProcessID,SwapChainAddress,MsBetweenPresents")]                    // nothing that says when
+    [InlineData("Application,ProcessID,SwapChainAddress,TimeInSeconds,MsBetweenPresents")]      // since a start only PresentMon knows
+    [InlineData("ProcessID,Application,SwapChainAddress,MsBetweenPresents,TimeInQPC")]
     public void Refuses_a_header_that_is_not_one(string header) => Assert.Throws<InvalidDataException>(() => PresentMonCsv.FromHeader(header));
 
     [Theory]

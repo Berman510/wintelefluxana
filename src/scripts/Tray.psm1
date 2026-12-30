@@ -394,12 +394,13 @@ function Find-TrayPathProblem {
     if (-not [IO.Directory]::Exists($full)) { return "$full does not exist" }
     if ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) { return "$full is a link or junction" }
     $check = {
-        param([string]$p, [int]$mask)
+        param([string]$p, [int]$mask, [bool]$above)
+        if ($above -and [IO.Path]::GetPathRoot($p) -ieq $p) { $mask = $mask -band -bnot 0x10000 }      # a drive's root cannot be deleted or renamed
         $acl = Get-Acl -LiteralPath $p
         $o = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
         if ($o -notin $script:AdminSids) { return "$p is owned by $($acl.Owner)" }
         foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-            if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+            if ($r.AccessControlType -ne 'Allow' -or ($above -and ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly))) { continue }
             $sid = $r.IdentityReference.Value
             if ($sid -in $script:AdminSids -or $sid -eq 'S-1-3-0') { continue }
             if (([int]$r.FileSystemRights -band $mask) -ne 0) { return "$p can be changed by $(try { $r.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $sid })" }
@@ -410,7 +411,7 @@ function Find-TrayPathProblem {
     while ($a) {
         if ([IO.Directory]::Exists($a)) {
             if ($a.Length -gt 3 -and ([IO.File]::GetAttributes($a) -band [IO.FileAttributes]::ReparsePoint)) { return "$a is a link or junction" }
-            $why = & $check $a $replace; if ($why) { return $why }
+            $why = & $check $a $replace $true; if ($why) { return $why }
         }
         $next = Split-Path -Parent $a; if ($next -eq $a) { break }; $a = $next
     }
@@ -418,7 +419,7 @@ function Find-TrayPathProblem {
     while ($todo.Count) {
         $p = $todo.Pop()
         if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { return "$p is a link or junction" }
-        $why = & $check $p $script:WriteMask; if ($why) { return $why }
+        $why = & $check $p $script:WriteMask $false; if ($why) { return $why }
         if ([IO.Directory]::Exists($p)) { foreach ($c in [IO.Directory]::GetFileSystemEntries($p)) { $todo.Push($c) } }
     }
 }
@@ -497,17 +498,24 @@ function Get-TrayBenchmarkSummary {
 
 function Get-TrayBenchmarkState {
     <#
-    The benchmark sessions saved for this user (the CLI and the tray share them; -Root may also name the
-    store of Get-TrayUserStore, for sessions an administrator approved): the running one, if
-    any, whether Windows restarted since it started (it was cut short: Stop-Benchmark.ps1 records it
+    The benchmark sessions saved for this user (the CLI and the tray share them; -Root names the store of
+    Get-TrayUserStore and the profile, in that order: a session that is in both counts as the first one has it): the
+    running one, if any, whether Windows restarted since it started (it was cut short: Stop-Benchmark.ps1 records it
     as interrupted), and the newest finished one. Reads at most the newest -MaxSessions records,
     each at most 2 MB; unreadable records are skipped.
     #>
     param([string[]]$Root = (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'), $BootTime, [int]$MaxSessions = 20)
     $out = [pscustomobject]@{ Running = $null; Interrupted = $false; Last = $null }
-    $dirs = @($Root | Where-Object { $_ -and [IO.Directory]::Exists($_) } | ForEach-Object { [IO.Directory]::GetDirectories($_) } | Sort-Object { [IO.Path]::GetFileName($_) } -Descending | Select-Object -First $MaxSessions)
+    $n = 0
+    $dirs = @(foreach ($r in $Root) {
+            $n++; if (-not $r -or -not [IO.Directory]::Exists($r)) { continue }
+            foreach ($d in [IO.Directory]::GetDirectories($r)) { [pscustomobject]@{ Name = [IO.Path]::GetFileName($d); Path = $d; Order = $n } }
+        })
+    $dirs = @($dirs | Sort-Object @{ Expression = 'Name'; Descending = $true }, @{ Expression = 'Order' } | Select-Object -First $MaxSessions)
+    $seen = @{}
     foreach ($d in $dirs) {
-        $f = Join-Path $d 'session.json'
+        if ($seen[$d.Name]) { continue }
+        $f = Join-Path $d.Path 'session.json'
         try {
             $fi = New-Object IO.FileInfo $f
             if (-not $fi.Exists -or $fi.Length -gt 2MB -or ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
@@ -515,6 +523,7 @@ function Get-TrayBenchmarkState {
             if (-not $s.id -or -not $s.status) { continue }
             $start = if ($s.start -is [datetime]) { $s.start.ToUniversalTime() } else { [DateTime]::Parse("$($s.start)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
         } catch { continue }
+        $seen[$d.Name] = $true
         if ($s.status -eq 'running') {
             if (-not $out.Running) { $out.Running = [pscustomobject]@{ Id = "$($s.id)"; Name = "$($s.name)"; Game = "$($s.game)"; Start = $start } }
         } elseif (-not $out.Last) {
@@ -734,12 +743,11 @@ function Get-TrayAccount {
     <#
     The account an elevated tray action works for (whose profile gets the benchmark, who may read the export), as a
     SID: the one recorded at install, or with the tray for every user (-TrayAllUsers) the account whose tray asked.
-    When the account which approved the UAC prompt is another one (a standard account's tray, approved with an
-    administrator's password), the caller keeps the result out of both profiles: in Get-TrayUserStore.
+    Whichever account approved the UAC prompt, the caller keeps the result out of every profile: in Get-TrayUserStore.
     #>
     param($Settings, [string]$Requester)
     if ($Settings -and $Settings.PSObject.Properties['trayAllUsers'] -and $Settings.trayAllUsers) {
-        if ($Requester -notmatch '^S-1-5-21-\d+(-\d+)+$') { throw 'The tray for every user must say which account asked (a person''s account SID): upgrade the tray.' }
+        if ($Requester -notmatch $script:PersonSid) { throw 'The tray for every user must say which account asked (a person''s account SID): upgrade the tray.' }
         return $Requester
     }
     $recorded = if ($Settings -and $Settings.PSObject.Properties['trayUser']) { "$($Settings.trayUser)" } else { '' }
@@ -747,29 +755,39 @@ function Get-TrayAccount {
     $recorded
 }
 
+# The SID of a person's account: of this PC or a domain, or of Microsoft Entra ID.
+$script:PersonSid = '^S-1-(5-21|12-1)-\d+(-\d+)+\z'
+
 function Get-TrayUserStore {
     <#
-    Where an elevated tray action approved by another administrator keeps an account's benchmark sessions and
-    outcome: <data root>\users\<SID>, which only administrators can change and that account can read. The
-    elevated process never writes in the profile of an account other than its own (a junction there could
-    send the write anywhere).
+    Where everything that runs with administrator rights keeps an account's benchmark sessions and their outcome:
+    <data root>\users\<SID>, which only administrators can change and that account can read. Never the account's
+    profile, also not when that account approved the prompt itself: its programs run without elevation, and could
+    change the files there or put a junction in the way.
     #>
-    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidatePattern('^S-1-5-21-\d+(-\d+)+$')][string]$Sid)
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidateScript({ $_ -match $script:PersonSid })][string]$Sid)
     Join-Path (Join-Path $DataRoot 'users') $Sid
+}
+
+function New-TrayStoreSecurity {
+    <# The permissions of an account's store and of what is in it: administrators change it, the account reads it. #>
+    param([Parameter(Mandatory)][ValidateScript({ $_ -match $script:PersonSid })][string]$Sid, [switch]$Directory)
+    $sec = New-AdminOnlySecurity -Directory:$Directory
+    $inherit = if ($Directory) { [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit' } else { [Security.AccessControl.InheritanceFlags]::None }
+    $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $Sid), 'ReadAndExecute', $inherit, 'None', 'Allow')))
+    $sec
 }
 
 function Initialize-TrayUserStore {
     <# Creates the store of Get-TrayUserStore (elevated), checks it and returns its path. #>
-    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidatePattern('^S-1-5-21-\d+(-\d+)+$')][string]$Sid)
+    param([Parameter(Mandatory)][string]$DataRoot, [Parameter(Mandatory)][ValidateScript({ $_ -match $script:PersonSid })][string]$Sid)
     $users = Join-Path $DataRoot 'users'
     $dir = Get-TrayUserStore -DataRoot $DataRoot -Sid $Sid
+    # Before anything is created: a link on the way would send it somewhere else.
+    $link = Find-ReparsePointInPath -Path $dir
+    if ($link) { throw "$link is a link or junction." }
     if (-not [IO.Directory]::Exists($users)) { New-DirectoryWithSecurity $users (New-AdminOnlySecurity -Directory) }
-    if (-not [IO.Directory]::Exists($dir)) {
-        $sec = New-AdminOnlySecurity -Directory
-        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $Sid),
-            'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
-        New-DirectoryWithSecurity $dir $sec
-    }
+    if (-not [IO.Directory]::Exists($dir)) { New-DirectoryWithSecurity $dir (New-TrayStoreSecurity -Sid $Sid -Directory) }
     $link = Find-ReparsePointInPath -Path $dir
     if ($link) { throw "$link is a link or junction." }
     $bad = @(Find-ServiceTrustProblem -Path $dir -Ancestors)
@@ -777,7 +795,7 @@ function Initialize-TrayUserStore {
     $dir
 }
 
-Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Get-TraySensorGap, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, New-TrayStoreSecurity, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Get-TraySensorGap, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
     Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Test-TrayBenchmarkChoice, ConvertFrom-TrayBenchmarkChoice, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

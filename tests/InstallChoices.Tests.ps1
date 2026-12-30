@@ -31,6 +31,7 @@ function New-WtfRealDashboardSet {
 '@))
     }
     $script:Collector = New-CollectorDouble -Dir (Join-Path $TestDrive 'collector')
+    if (Test-WtfElevated) { $why = Protect-ServiceTree -Path $Collector; if ($why) { throw $why } }      # as installed: an elevated scan refuses a folder an account owns
     $work = Join-Path $TestDrive 'scan'; [void][IO.Directory]::CreateDirectory($work)
     $script:Scan = New-CollectorProfile -Directory $Collector -Source lhm -WorkDirectory $work -ManifestSha256 (Get-TestManifestSha256 $Collector) -Seconds 1 -TimeoutSec 60 `
         -HostFacts ([pscustomobject]@{ ComputerName = 'TEST-PC'; SystemDrive = 'C:'; LogicalProcessors = 16; NvidiaSmiAvailable = $false })

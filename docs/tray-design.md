@@ -683,6 +683,9 @@ account); it refuses links in `%LOCALAPPDATA%\wintelefluxana` before writing the
 administrator approved the prompt (a standard account's tray), it writes in no profile: the sessions
 and the outcome go to `%ProgramData%\wintelefluxana\users\<SID>` (`Initialize-TrayUserStore`: admin-only,
 read for that account, no links), which the tray reads beside the profile.
+(Since 2.0.1 every elevated benchmark uses that store, also when the tray's own account approved the prompt and when
+`Start-Benchmark.ps1` runs elevated by hand: the account's other programs can change its profile. Sessions in the
+profile are only read.)
 Session state is the existing atomic session file, so the tray restores it after a tray restart,
 reboot or crash; a running session older than the last boot is offered for finishing as
 `interrupted`. A timed session keeps one elevated, hidden PowerShell waiting for its length; it

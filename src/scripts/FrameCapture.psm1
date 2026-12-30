@@ -7,7 +7,7 @@
 #  - <data root>\captures\<session id>\: each benchmark's own copy of the program and its CSV. The
 #    benchmark runs elevated, so it never runs a program, or writes or reads a capture, anywhere a
 #    non-administrator can change: Stop-Benchmark.ps1 finds both from the session id alone, never
-#    from the session file in the user's profile.
+#    from the session file.
 
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1')      # Test-BenchmarkCaptureProcess
@@ -305,12 +305,27 @@ function Complete-FrameCaptureUpdate {
 }
 
 # ------------------------------------------------------------------ one benchmark's capture
+# As Windows has the folder, not the environment, which an account can change for what it starts elevated too.
+function Get-CaptureDataRoot { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'wintelefluxana' }
+
+function Write-CaptureFile([string]$Path, [string]$Content = '') {
+    # With the folder's permissions and owner from the start: a file otherwise belongs to whoever writes it, and an account that
+    # owns a file can change it without administrator rights. (Not elevated, in tests, as any file.)
+    Write-RestrictedFile -Path $Path -Content $Content -SkipAcl:(-not (Test-WtfElevated))
+}
+
+function Read-CaptureFile([string]$Path) {
+    # The JSON of a small file in a capture folder that has been checked.
+    if ((New-Object IO.FileInfo $Path).Length -gt 64KB) { throw "$Path is larger than expected." }
+    Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
 function Get-BenchmarkCapture {
     <#
     Where a session's capture is, from its id alone: <data root>\captures\<id>, with the program
     (PresentMon.exe), the CSV and the ETW session name. Throws for an id that is not one.
     #>
-    param([Parameter(Mandatory)][string]$Id, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    param([Parameter(Mandatory)][string]$Id, [string]$DataRoot = (Get-CaptureDataRoot))
     if (-not (Test-BenchmarkSessionId $Id)) { throw "'$Id' is not a benchmark session id." }
     $dir = Join-Path (Join-Path $DataRoot 'captures') $Id
     [pscustomobject]@{ Directory = $dir; Exe = (Join-Path $dir 'PresentMon.exe'); Csv = (Join-Path $dir 'presentmon.csv'); Record = (Join-Path $dir 'capture.json')
@@ -347,7 +362,7 @@ function Save-BenchmarkCaptureEnd {
         [Parameter(Mandatory)][datetime]$End, $RestartedAt, [AllowEmptyString()][string]$EndedBy)
     $o = [ordered]@{ id = $Session.id; name = $Session.name; host = $Session.host; status = $Status; start = $Start.ToUniversalTime().ToString('o'); end = $End.ToUniversalTime().ToString('o')
         restartedAt = "$(if ($RestartedAt) { ([datetime]$RestartedAt).ToUniversalTime().ToString('o') })"; endedBy = $EndedBy }
-    Write-Utf8File -Path (Join-Path $Capture.Directory 'ended.json') -Content ($o | ConvertTo-Json)
+    Write-CaptureFile -Path (Join-Path $Capture.Directory 'ended.json') -Content ($o | ConvertTo-Json)
 }
 
 function Read-BenchmarkCaptureEnd {
@@ -355,18 +370,32 @@ function Read-BenchmarkCaptureEnd {
     param([Parameter(Mandatory)]$Capture)
     $f = Join-Path $Capture.Directory 'ended.json'
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return }
-    $o = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+    $o = Read-CaptureFile $f
     if ($o.id -and $o.status -and $o.start -and $o.end) { $o }
 }
 
 function Save-BenchmarkCaptureRecord {
     <#
-    The capture's own record, in its admin-only folder: the process id and start time of PresentMon, what its clock
-    means (Get-CaptureClock), the game the session was started for, its version and limit. Stop-Benchmark.ps1 trusts this record, not the session
-    file in the user's profile (which the user's account, or anything running as it, can change).
+    The capture's own record, in its admin-only folder: its state ('starting' before PresentMon runs, then 'running'), the
+    process id and start time of PresentMon, what its clock means (Get-CaptureClock), the game the session was started for,
+    its version and limits. What stops the capture and reads it trusts this record, not the session file.
     #>
     param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)][System.Collections.IDictionary]$Record)
-    Write-Utf8File -Path $Capture.Record -Content ($Record | ConvertTo-Json)
+    Write-CaptureFile -Path $Capture.Record -Content ($Record | ConvertTo-Json)
+}
+
+function Get-CaptureRecordProblem {
+    <# Why a capture's record is not one, or $null: a process has an id and a start time, and there is a time limit. #>
+    param($Record)
+    if ($Record -isnot [Management.Automation.PSCustomObject]) { return 'the capture record is not one' }
+    $v = @{}; foreach ($x in $Record.PSObject.Properties) { $v[$x.Name] = $x.Value }
+    if ($v['id'] -isnot [string] -or -not (Test-BenchmarkSessionId $v['id'])) { return 'the capture record has no session id' }
+    $limit = $v['maxSeconds'] -as [double]
+    if (-not $limit -or $limit -lt 0 -or $limit -gt 86400) { return 'the capture record has no time limit' }
+    if ($null -eq $v['pid']) { if ($v['state'] -cne 'starting') { return 'the capture record has no process' }; return $null }
+    if (($v['pid'] -as [int]) -le 0) { return 'the capture record has no process id' }
+    if (-not ($v['startUtc'] -is [datetime] -or $null -ne ("$($v['startUtc'])" -as [DateTimeOffset]))) { return 'the capture record has no start time' }
+    $null
 }
 
 function Read-BenchmarkCaptureRecord {
@@ -374,8 +403,10 @@ function Read-BenchmarkCaptureRecord {
     param([Parameter(Mandatory)]$Capture, [ref]$Problem)
     $why = if (-not (Test-Path -LiteralPath $Capture.Directory)) { 'no capture folder' } else { Get-ProtectedFolderProblem -Path $Capture.Directory }
     if (-not $why -and -not (Test-Path -LiteralPath $Capture.Record -PathType Leaf)) { $why = 'no capture record' }
+    $rec = $null
+    if (-not $why) { try { $rec = Read-CaptureFile $Capture.Record; $why = Get-CaptureRecordProblem -Record $rec } catch { $why = "the capture record could not be read ($($_.Exception.Message))" } }
     if ($why) { if ($Problem) { $Problem.Value = $why }; return $null }
-    Get-Content -LiteralPath $Capture.Record -Raw -Encoding UTF8 | ConvertFrom-Json
+    $rec
 }
 
 function New-BenchmarkCapture {
@@ -384,7 +415,7 @@ function New-BenchmarkCapture {
     Intel's signed console app), checked there, where nobody else can change it, before it runs.
     Capture folders beyond the newest 10 are deleted. Returns Get-BenchmarkCapture's object.
     #>
-    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SourcePath, [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'))
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SourcePath, [string]$DataRoot = (Get-CaptureDataRoot))
     $c = Get-BenchmarkCapture -Id $Id -DataRoot $DataRoot
     if (-not (Test-PresentMonConsole -Path $SourcePath)) { throw "$SourcePath is not Intel's signed PresentMon console app." }
     $root = Split-Path -Parent $c.Directory
@@ -393,10 +424,12 @@ function New-BenchmarkCapture {
     if (Test-Path -LiteralPath $c.Directory) { throw "$($c.Directory) already exists." }
     $why = New-ProtectedInstallDirectory -Path $c.Directory
     if ($why) { throw "Cannot prepare $($c.Directory): $why" }
-    Copy-Item -LiteralPath $SourcePath -Destination $c.Exe
-    Protect-ServiceFile -Path $c.Exe
-    $bad = Get-TrustedPresentMonProblem -Path $c.Exe
-    if ($bad) { throw "The capture copy failed its check: $bad." }
+    try {
+        Copy-Item -LiteralPath $SourcePath -Destination $c.Exe
+        Protect-ServiceFile -Path $c.Exe
+        $bad = Get-TrustedPresentMonProblem -Path $c.Exe
+        if ($bad) { throw "The capture copy failed its check: $bad." }
+    } catch { Undo-BenchmarkCapture -Capture $c; throw }
     Remove-OldBenchmarkCapture -Root $root -Keep $script:KeepCaptures -MaxTotalBytes $script:MaxCaptureStoreBytes
     $c
 }
@@ -427,50 +460,230 @@ function Get-CaptureStopReason {
     $null
 }
 
-function Stop-BenchmarkCaptureProcess {
+function Initialize-CaptureJob {
+    # A Windows job that ends the processes in it when the last handle to it closes (Start-BenchmarkCapture). Compiled when a capture needs it.
+    if ('Wtf.CaptureJob' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace Wtf {
+    public sealed class CaptureJob : IDisposable {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Limits {
+            public long ProcessTime, JobTime; public uint Flags; public UIntPtr MinSet, MaxSet; public uint Active; public UIntPtr Affinity; public uint Priority, Scheduling;
+            public ulong Io1, Io2, Io3, Io4, Io5, Io6; public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
+        }
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits info, int size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+        IntPtr job;
+        CaptureJob(IntPtr handle) { job = handle; }
+        /// <summary>A new job; one of that name that exists already is refused, as somebody else made it.</summary>
+        public static CaptureJob Create(string name) {
+            IntPtr h = CreateJobObjectW(IntPtr.Zero, name);
+            int error = Marshal.GetLastWin32Error();
+            if (h == IntPtr.Zero) throw new Win32Exception(error);
+            var j = new CaptureJob(h);
+            if (error == 183) { j.Dispose(); throw new Win32Exception(error); }
+            var limits = new Limits(); limits.Flags = 0x2000;       // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (!SetInformationJobObject(h, 9, ref limits, Marshal.SizeOf(typeof(Limits)))) { error = Marshal.GetLastWin32Error(); j.Dispose(); throw new Win32Exception(error); }
+            return j;
+        }
+        public static CaptureJob Open(string name) {
+            IntPtr h = OpenJobObjectW(0x4, false, name);            // JOB_OBJECT_QUERY
+            if (h == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return new CaptureJob(h);
+        }
+        public void Add(IntPtr process) { if (!AssignProcessToJobObject(job, process)) throw new Win32Exception(Marshal.GetLastWin32Error()); }
+        public bool Has(IntPtr process) { bool r; if (!IsProcessInJob(process, job, out r)) throw new Win32Exception(Marshal.GetLastWin32Error()); return r; }
+        public void Dispose() { if (job != IntPtr.Zero) { CloseHandle(job); job = IntPtr.Zero; } }
+    }
+}
+'@
+}
+
+function Get-BenchmarkCaptureProcess {
     <#
-    Ends the PresentMon of a capture (Stop-Benchmark.ps1, the watcher): only a process running the capture's
-    own copy that started when its record says (Test-BenchmarkCaptureProcess). It is asked to stop its ETW
-    session (the copy is checked again first), else ended. Returns $true when it was running and is ended.
+    The running PresentMon of a capture, or nothing: the process its record names, or, when the record only says it was
+    about to start, one that runs the capture's own copy since then. Its handle is open when it is checked
+    (Test-BenchmarkCaptureProcess), and Windows does not give the id to another process while it is: what is ended
+    through this object is what was checked.
     #>
     param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record)
-    $pm = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
-    $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $Capture.Exe -StartUtc $Record.startUtc
-    if (-not ($check.Ours -and -not $pm.HasExited)) { if ($pm) { Write-Verbose "Not stopping process $($Record.pid): $($check.Reason)." }; return $false }
+    $known = $Record.PSObject.Properties['pid'] -and $Record.pid
+    $all = @(if ($known) { Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue }
+        else { Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Capture.Exe)) -ErrorAction SilentlyContinue })
+    foreach ($pm in $all) {
+        try { $null = $pm.Handle } catch { Write-Verbose "Process $($pm.Id) is not ours to open: $_"; continue }
+        $since = if ($known) { $Record.startUtc } else { try { $pm.StartTime } catch { $null } }
+        $check = Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $Capture.Exe -StartUtc $since
+        if ($check.Ours -and -not $pm.HasExited) { return $pm }
+        Write-Verbose "Not this capture's process $($pm.Id): $($check.Reason)."
+        $pm.Dispose()
+    }
+}
+
+function Stop-CaptureTrace {
+    <#
+    Asks the capture's own copy of PresentMon, checked again first, to end its trace session in Windows: PresentMon then
+    writes what it has and ends, and one that was killed leaves no session behind. $true when it was asked.
+    #>
+    param([Parameter(Mandatory)]$Capture)
     $why = Get-TrustedPresentMonProblem -Path $Capture.Exe
-    if (-not $why) {
-        try { $null = Invoke-Native $Capture.Exe @('--terminate_existing_session', '--session_name', $Capture.SessionName) 'PresentMon stop request' -Quiet } catch { Write-Verbose "PresentMon stop request: $_" }
-    } else { Write-Warning "Not running the stop request ($why): stopping the process instead." }
-    if (-not $pm.WaitForExit(10000)) { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue }
+    if ($why) { Write-Warning "Not running the stop request ($why)."; return $false }
+    try { $null = Invoke-Native $Capture.Exe @('--terminate_existing_session', '--session_name', $Capture.SessionName) 'PresentMon stop request' -Quiet }
+    catch { Write-Verbose "PresentMon stop request: $_" }       # also when there is no such session
     $true
+}
+
+function Stop-CaptureProgram {
+    <# Ends one process that is known to be the capture's ($Process has its handle open), and waits until it is gone. Throws when it is not. #>
+    param([Parameter(Mandatory)]$Process)
+    if ($Process.HasExited) { return }
+    try { $Process.Kill() } catch { Write-Verbose "Ending process $($Process.Id): $_" }        # it may have ended meanwhile
+    if (-not $Process.WaitForExit(10000)) { throw "PresentMon (process $($Process.Id)) could not be ended." }
+}
+
+function Stop-BenchmarkCaptureProcess {
+    <#
+    Ends the PresentMon of a capture (Stop-Benchmark.ps1, the watcher), and only that one (Get-BenchmarkCaptureProcess). It
+    is asked to end its trace session, else ended. Returns $true when it was running and is ended; throws when it goes on.
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record)
+    $pm = Get-BenchmarkCaptureProcess -Capture $Capture -Record $Record
+    if (-not $pm) { return $false }
+    try {
+        if ((Stop-CaptureTrace -Capture $Capture) -and $pm.WaitForExit(10000)) { return $true }
+        Stop-CaptureProgram -Process $pm
+        $true
+    } finally { $pm.Dispose() }
+}
+
+function Start-CaptureProgram([string]$Path, [string[]]$Argument) {
+    # One quoted command line: Start-Process would join the arguments unquoted ("NVIDIA App.exe", paths with spaces).
+    $p = Start-Process -FilePath $Path -ArgumentList ((@($Argument) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
+    $null = $p.Handle       # open from here on: its id stays its own, and its exit code can be read
+    $p
+}
+
+function Start-CaptureWatcher([string]$Id, [int]$MaxMB) {
+    $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    Start-CaptureProgram -Path $winPs -Argument @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Watch-BenchmarkCapture.ps1'), '-Id', $Id, '-MaxCaptureMB', "$MaxMB")
+}
+
+function Start-BenchmarkCapture {
+    <#
+    Starts the capture of a session, completely or not at all: returns its record, or throws with nothing of it left running.
+     1. The folder with the session's own copy of the program (New-BenchmarkCapture), and in it the record of what is
+        about to start: whatever happens from here on, Stop-Benchmark.ps1 finds what there is to stop.
+     2. PresentMon, in a Windows job that ends it when nobody holds the job any more: this process until the watcher does.
+        So PresentMon never runs on without somebody who enforces its limits, however either of them ends. Its process id and
+        start time go into the record.
+     3. The watcher (Watch-BenchmarkCapture.ps1), which takes the job over and says so (watching.json) within
+        -WatchTimeoutSeconds.
+    When a step fails, or the person presses Ctrl+C, exactly the processes started here are ended and the folder is deleted.
+    PresentMon limits only its time itself (--timed); the size of its file and the free space are the watcher's to enforce.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SourcePath, [string]$Game, [string[]]$Exclude = @(), [Parameter(Mandatory)][int]$Seconds,
+        [int]$MaxMB = 4096, [int]$WatchTimeoutSeconds = 60)
+    $cap = New-BenchmarkCapture -Id $Id -SourcePath $SourcePath
+    $p = $null; $w = $null; $job = $null; $done = $false
+    try {
+        $info = Get-PresentMonInfo -Path $cap.Exe
+        if (-not $info.Supported) { throw "PresentMon is not usable: $($info.Problem)" }
+        $rec = [ordered]@{ id = $Id; state = 'starting'; pid = $null; startUtc = $null; clock = $null; game = $Game; maxSeconds = $Seconds; maxMB = $MaxMB; version = $info.Version
+            job = "Local\wtf-capture-$([guid]::NewGuid().ToString('N'))" }
+        Save-BenchmarkCaptureRecord -Capture $cap -Record $rec
+        Write-CaptureFile -Path $cap.Csv        # PresentMon writes into this file, which keeps its owner and permissions
+        Initialize-CaptureJob
+        $job = [Wtf.CaptureJob]::Create($rec.job)
+        $rec.clock = Get-CaptureClock
+        $p = Start-CaptureProgram -Path $cap.Exe -Argument (Get-PresentMonCaptureArgument -Capture $cap -Exclude $Exclude -Game $Game -Seconds $Seconds)
+        $job.Add($p.Handle)
+        # The process id and start time identify it later (a reused id is never ended); where the program and the
+        # capture are follows from the session id, so nothing here is a path.
+        $rec.pid = $p.Id; $rec.startUtc = $p.StartTime.ToUniversalTime().ToString('o'); $rec.state = 'running'
+        Save-BenchmarkCaptureRecord -Capture $cap -Record $rec
+        $w = Start-CaptureWatcher -Id $Id -MaxMB $MaxMB
+        $ready = Join-Path $cap.Directory 'watching.json'; $until = [DateTime]::UtcNow.AddSeconds($WatchTimeoutSeconds)
+        while ($true) {
+            if ($p.HasExited) { throw "PresentMon ended at once (exit code $($p.ExitCode))" }
+            if ($w.HasExited) { throw "the capture watcher ended at once (exit code $($w.ExitCode)), and nothing would keep the capture within its limits" }
+            if (Test-Path -LiteralPath $ready -PathType Leaf) { break }
+            if ([DateTime]::UtcNow -ge $until) { throw "the capture watcher did not start within $WatchTimeoutSeconds s, and nothing would keep the capture within its limits" }
+            Start-Sleep -Milliseconds 100
+        }
+        $done = $true
+        $rec
+    } finally {
+        if (-not $done) { Undo-BenchmarkCapture -Capture $cap -Process $p -Watcher $w }
+        if ($job) { $job.Dispose() }
+        foreach ($x in $p, $w) { if ($x) { $x.Dispose() } }
+    }
+}
+
+function Undo-BenchmarkCapture {
+    <# Ends what Start-BenchmarkCapture started ($Process and $Watcher: its own process objects) and deletes the capture's folder. What does not work is said, and the rest is still done. #>
+    param([Parameter(Mandatory)]$Capture, $Process, $Watcher)
+    if ($Watcher -and -not $Watcher.HasExited) { try { $Watcher.Kill(); $null = $Watcher.WaitForExit(10000) } catch { Write-Warning "The capture watcher (process $($Watcher.Id)) was not ended: $($_.Exception.Message)" } }
+    if ($Process) {
+        try { Stop-CaptureProgram -Process $Process } catch { Write-Warning $_.Exception.Message }
+        $null = Stop-CaptureTrace -Capture $Capture
+    }
+    try { Remove-SafePath -Path $Capture.Directory -Under @((Split-Path -Parent $Capture.Directory)) } catch { Write-Warning "The folder of the capture that did not start was not deleted ($($Capture.Directory)): $($_.Exception.Message)" }
+}
+
+function Enter-BenchmarkCaptureWatch {
+    <#
+    The watcher takes the capture's job over from Start-Benchmark.ps1, and says so in the capture's folder (watching.json).
+    Returns the job: when it is disposed, or this process ends in any way, Windows ends PresentMon.
+    #>
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record)
+    if (-not ($Record.PSObject.Properties['job'] -and "$($Record.job)" -match '^Local\\wtf-capture-[0-9a-f]{32}\z')) { throw 'The capture record names no job.' }
+    Initialize-CaptureJob
+    $job = [Wtf.CaptureJob]::Open($Record.job); $ok = $false
+    try {
+        $pm = Get-BenchmarkCaptureProcess -Capture $Capture -Record $Record
+        if (-not $pm) { throw 'PresentMon is not running.' }
+        try { if (-not $job.Has($pm.Handle)) { throw 'PresentMon is not in its job.' } } finally { $pm.Dispose() }
+        Write-CaptureFile -Path (Join-Path $Capture.Directory 'watching.json') -Content ([ordered]@{ pid = $PID; utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+        $ok = $true
+        $job
+    } finally { if (-not $ok) { $job.Dispose() } }
 }
 
 function Invoke-BenchmarkCaptureWatch {
     <#
     Watches a running capture (Watch-BenchmarkCapture.ps1, started with it): every -IntervalSeconds, the CSV's
-    size and the free space where it is written. When Get-CaptureStopReason gives a reason, PresentMon is
-    ended and the reason saved in the capture folder (stopped.json, read by Stop-Benchmark.ps1). Returns the
-    reason, or $null when PresentMon ended by itself. -FreeBytes replaces the drive's free space (tests).
+    size and the free space where it is written, and that it does not go on past its time limit. When one of them is
+    reached, PresentMon is ended and the reason saved in the capture folder (stopped.json, read by Stop-Benchmark.ps1).
+    Returns the reason, or $null when PresentMon ended by itself. -FreeBytes replaces the drive's free space (tests).
     #>
     param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)]$Record, [long]$MaxBytes, [long]$MinFreeBytes = $script:MinFreeBytes,
-        [ValidateRange(1, 300)][int]$IntervalSeconds = 5, [Nullable[long]]$FreeBytes)
+        [ValidateRange(1, 300)][int]$IntervalSeconds = 5, [Nullable[long]]$FreeBytes, [int]$GraceSeconds = 60)
     $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Capture.Directory))
-    $until = [DateTime]::UtcNow.AddSeconds([double]$Record.maxSeconds + 120)
-    while ([DateTime]::UtcNow -lt $until) {
-        $pm = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
-        if (-not (Test-BenchmarkCaptureProcess -Process $pm -ExpectedPath $Capture.Exe -StartUtc $Record.startUtc).Ours -or $pm.HasExited) { return $null }
+    $until = [DateTime]::UtcNow.AddSeconds([double]$Record.maxSeconds + $GraceSeconds)       # --timed ends it before
+    while ($true) {
+        $pm = Get-BenchmarkCaptureProcess -Capture $Capture -Record $Record
+        if (-not $pm) { return $null }
+        $pm.Dispose()
         $csv = if (Test-Path -LiteralPath $Capture.Csv -PathType Leaf) { (Get-Item -LiteralPath $Capture.Csv).Length } else { 0L }
         $free = if ($null -ne $FreeBytes) { [long]$FreeBytes } else { $drive.AvailableFreeSpace }
         $reason = Get-CaptureStopReason -CsvBytes $csv -MaxBytes $MaxBytes -FreeBytes $free -MinFreeBytes $MinFreeBytes
+        if (-not $reason -and [DateTime]::UtcNow -ge $until) { $reason = "the capture went on past its time limit ($([math]::Ceiling([double]$Record.maxSeconds / 60)) min)" }
         if ($reason) {
-            # The reason first: it is there whenever PresentMon is gone (Stop-Benchmark.ps1 may run right after).
-            Write-Utf8File -Path (Join-Path $Capture.Directory 'stopped.json') -Content ([ordered]@{ reason = $reason; csvBytes = $csv; freeBytes = $free; utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json)
+            # The reason first: it is there whenever PresentMon is gone (Stop-Benchmark.ps1 may run right after). A full disk must not keep PresentMon running.
+            try { Write-CaptureFile -Path (Join-Path $Capture.Directory 'stopped.json') -Content ([ordered]@{ reason = $reason; csvBytes = $csv; freeBytes = $free; utc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json) }
+            catch { Write-Warning "Why the capture ended was not noted: $($_.Exception.Message)" }
             $null = Stop-BenchmarkCaptureProcess -Capture $Capture -Record $Record
             return $reason
         }
         Start-Sleep -Seconds $IntervalSeconds
     }
-    $null
 }
 
 function Read-BenchmarkCaptureStop {
@@ -478,7 +691,7 @@ function Read-BenchmarkCaptureStop {
     param([Parameter(Mandatory)]$Capture)
     $f = Join-Path $Capture.Directory 'stopped.json'
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $null }
-    try { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { [pscustomobject]@{ reason = 'ended early (its note could not be read)' } }
+    try { Read-CaptureFile $f } catch { [pscustomobject]@{ reason = 'ended early (its note could not be read)' } }
 }
 
 function Get-CaptureFreeSpaceProblem {
@@ -497,5 +710,5 @@ function Get-CaptureFreeSpaceProblem {
 
 Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
     Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Get-GameReadingChoice, Get-PresentMonCopyRecord, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
-    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Remove-OldBenchmarkCapture, Get-CaptureStopReason, Stop-BenchmarkCaptureProcess,
+    Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Remove-OldBenchmarkCapture, Get-CaptureStopReason, Start-BenchmarkCapture, Stop-BenchmarkCaptureProcess, Stop-CaptureTrace, Enter-BenchmarkCaptureWatch,
     Invoke-BenchmarkCaptureWatch, Read-BenchmarkCaptureStop, Get-PresentMonCaptureArgument, Get-CaptureClock, Save-BenchmarkCaptureEnd, Read-BenchmarkCaptureEnd, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

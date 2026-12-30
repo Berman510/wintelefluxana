@@ -133,19 +133,22 @@ public sealed class SettingsModelTests
     public void An_empty_password_field_keeps_the_saved_one_and_is_never_sent_as_empty()
     {
         foreach (var influx in (string[])["1", "2", "3"]) Assert.Empty(Remote(m => m.DiskBuffer = true, influx: influx).Request().Secrets);
-        // The same server at another port or path: the installer uses the saved one.
-        var moved = Remote(m => m.InfluxUrl = "https://influx.example.lan:8087");
-        Assert.Empty(moved.Request().Secrets);
-        Assert.Null(moved.Problem);
+        // The same address in another spelling: the installer uses the saved one.
+        var same = Remote(m => m.InfluxUrl = "https://INFLUX.example.lan:8086/");
+        Assert.Empty(same.Request().Secrets);
+        Assert.Null(same.Problem);
     }
 
-    /// <summary>The installer uses the saved password whenever none is given, so another server has to get an answer of its own.</summary>
+    /// <summary>The installer stops when the saved password is for another server, so that has to get an answer of its own.</summary>
     [Fact]
     public void The_saved_password_never_goes_to_another_server()
     {
         var other = Remote(m => m.InfluxUrl = "https://other.example.lan:8086").Request();
         Assert.Equal("", other.Secrets["Password"]);
         Assert.Equal("https://other.example.lan:8086", other.Parameters["InfluxUrl"]);
+        // Another port or path can be another server, and http sends it unencrypted.
+        foreach (var url in (string[])["https://influx.example.lan:8087", "https://influx.example.lan:8086/influx", "http://influx.example.lan:8086"])
+            Assert.Equal("", Remote(m => m.InfluxUrl = url).Request().Secrets["Password"]);
         var token = Remote(m => m.InfluxUrl = "https://other.example.lan:8086", influx: "2");
         Assert.Equal((SettingsTab.Database, nameof(SetupModel.Token)), (token.Problem!.Value.Tab, token.Problem.Value.Problem.Field));
         var version = Remote(m => { m.InfluxMajor = 2; m.Organization = "home"; });

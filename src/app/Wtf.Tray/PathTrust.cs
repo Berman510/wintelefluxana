@@ -87,8 +87,16 @@ internal static class PathTrust
     }
 
     /// <summary>The rule itself, on a security descriptor.</summary>
+    /// <remarks>In the folder itself, entries for new children count too: files added later would get them. Above it they
+    /// do not, and a drive's root cannot be deleted or renamed.</remarks>
     internal static string? Judge(string path, FileSystemSecurity security, int mask = Change)
     {
+        var above = mask == Replace;
+        if (above && string.Equals(Path.GetPathRoot(path), path, StringComparison.OrdinalIgnoreCase))
+        {
+            mask &= ~(int)FileSystemRights.Delete;
+        }
+
         if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || !Administrators.Contains(owner.Value))
         {
             return $"{path} is owned by {Name(security.GetOwner(typeof(SecurityIdentifier)))}";
@@ -97,7 +105,7 @@ internal static class PathTrust
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             var sid = rule.IdentityReference.Value;
-            if (rule.AccessControlType != AccessControlType.Allow || rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+            if (rule.AccessControlType != AccessControlType.Allow || (above && rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly))
                 || Administrators.Contains(sid) || sid == CreatorOwner)
             {
                 continue;

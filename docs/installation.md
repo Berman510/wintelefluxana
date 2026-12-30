@@ -365,7 +365,7 @@ The same questions in the console (arrow keys, Enter to accept the suggested val
 | Upgrade / Repair **now with the recorded settings?** | upgrade or repair | nothing else is asked |
 | **Change the settings**: the steps below except where the data goes, pre-filled with the installed settings | change settings (`-ChangeSettings`, the tray's **Settings...**) | applied as `-Upgrade` with the answers |
 | **InfluxDB URL**; the version is detected (asked only if the server cannot be reached); **database** (bucket on 2.x) | existing server, generate only | `-InfluxUrl`, `-InfluxVersion`, `-Database` |
-| **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
+| **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one, for the same server and account | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default), exact benchmark FPS (frame capture; off by default, ticked when PresentMon is already on the PC), tray icon for every user (off by default: only the signed-in user gets the tray) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart`, `-FrameCapture` and `-TrayAllUsers` (the last two unticked by default) |
 | **Sensor source**: HWiNFO (preselected) or LibreHardwareMonitor | a new install, changing settings, and the upgrade of a 1.x install | `-SensorSource` ([the two sources](#the-collector)) |
@@ -502,7 +502,9 @@ API, open the add-on's **Configuration > Network**, enter a host port for `80/tc
 Home Assistant certificate: use the host name the certificate is for. The port redirects to
 Grafana's ingress path (`https://<home-assistant-host>:3000/api/hassio_ingress/<long id>`). The
 installer and `import-dashboard.ps1` find that path by themselves, so
-`https://<home-assistant-host>:3000` is enough.
+`https://<home-assistant-host>:3000` is enough. They follow a redirect only on the same scheme, host
+and port, or from `http` to `https` on the same host. When Grafana's address leads to another one,
+they stop before signing in and name it: give that address instead if it is your Grafana.
 Your Home Assistant login does not sign you in there: create the service account in Grafana
 itself (open Grafana from the Home Assistant sidebar, then Administration), as above.
 
@@ -556,7 +558,7 @@ Then it installs:
 | Preflight | Admin rights (unless `-GenerateOnly`/`-Validate`/`-WhatIf`), with HWiNFO as the source: HWiNFO found and publishing fresh readings (or, after asking, installed/configured/started: [details](#hwinfo-setup-by-the-installer)), HWiNFO auto-start, and ownership of existing services: a service it did not create is never touched without `-Force`. |
 | Check InfluxDB | Detects the version, then writes one test point (measurement `wintelefluxana_install`) to confirm the credentials. On 3.x it first checks that the database exists. Skipped by `-GenerateOnly`. |
 | Discover hardware | Scans the sensors with the checked collector and writes `output\hardware-profile.json` (schema-versioned, validated; [the scan](#the-collector)). With the 1.x plugin it reads HWiNFO's shared memory directly. Refuses stale data (HWiNFO hung or window closed). |
-| Generate | `output\telegraf.conf` (password/token as a `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholder) and `output\dashboard.json`. Panels whose sensors no profile has are dropped. |
+| Generate | `output\telegraf.conf` (password/token as a `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholder) and `output\dashboard.json`. Panels whose sensors no profile has are dropped. An install makes these files in a new folder that only administrators can change and uses them from there; `output\` (`-OutputDir`) gets copies. Changing a copy changes nothing of the install. |
 | Stage | Downloads Telegraf into a restricted staging folder, verifies it (SHA-256 and Authenticode signature), copies and checks the collector there (with the 1.x plugin: downloads that, SHA-256), writes the real config with the credentials (SYSTEM and Administrators only), and validates it with `telegraf --test`: every input that can run before installing is gathered once, and its errors are read per input, because `telegraf --test` succeeds even when inputs fail. A rejected event log query stops the install; other input errors (for example performance counters on a non-English Windows) are shown as warnings. Nothing running is touched yet. |
 | Back up | The current install (binaries, config, service settings) goes to `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept; only the newest keeps the program files (about 350 MB), the older ones keep config, profile and scripts. |
 | Install | Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers/updates the `wintelefluxana-telegraf` service (LocalSystem, delayed auto-start, restart on failure) and starts it. |
@@ -572,11 +574,11 @@ Then it installs:
 | `-InfluxUrl ...` | Install (or reinstall) sending to that server. |
 | `-Local` | Install InfluxDB + Grafana on this PC too. |
 | `-KeepLocalStack` | Moving a `-Local` install to your server: keep the local InfluxDB and Grafana running instead of removing them ([moving](#moving-a-local-install-to-your-server)). |
-| `-Upgrade` | Re-install with the settings recorded in the manifest (new release, new hardware). Credentials are re-used from the installed config. |
+| `-Upgrade` | Re-install with the settings recorded in the manifest (new release, new hardware). Credentials are re-used from the installed config, for the server and account they were given for. |
 | `-Repair` | Like `-Upgrade`, also re-using the installed hardware profile, and reinstalling a local InfluxDB and Grafana (an upgrade keeps them when their pinned version is unchanged). |
-| `-GenerateOnly` | Only write the files to `output\`. No admin, no service, no write to InfluxDB; offline with `-InfluxVersion`. |
+| `-GenerateOnly` | Only write the files to `output\`. No admin, no service, no write to InfluxDB; offline with `-InfluxVersion`. An installed copy writes them to a new folder in the temporary folder instead and says where, so that the install stays as it is (`-OutputDir` chooses another folder; one that holds programs, config or data of the install is refused with exit code 2). |
 | `-Validate` | Check InfluxDB connectivity and credentials, then stop. |
-| `-WhatIf` | Discover, generate and print every action an install would take. |
+| `-WhatIf` | Discover, generate (to the same place as `-GenerateOnly`) and print every action an install would take. |
 | `-Interactive` / `-NonInteractive` | Always ask / never ask (fail with exit code 2 if something is missing). |
 | `-ChangeSettings` | Open the wizard at **Change the settings of this install** (what the tray's **Settings...** runs). |
 
@@ -586,6 +588,7 @@ Other useful parameters:
 |---|---|
 | `-InfluxVersion` | `1`, `2` or `3` to skip detection. |
 | `-Username`/`-Password`, `-Token`, `-Organization` | Write credentials (prompted when missing and someone is at the console). |
+| `-ReuseInfluxCredential` | Use the installed InfluxDB password or token also for another server, version, user or organization than it was given for. Without it, a new one is asked for, or a run without a console stops with exit code 2 ([credentials](security.md#credentials)). |
 | `-ReadUsername`/`-ReadPassword`, `-ReadToken` | Optional read credentials for the delivery check. |
 | `-CaCertificate` | PEM file of a private CA for an `https://` InfluxDB. Certificate validation is never turned off. |
 | `-ProfilePath`, `-ExtraProfiles` | Re-use an edited profile; add other PCs' profiles to the shared dashboard. |
@@ -966,7 +969,8 @@ server) with an upgrade that names it:
 ```
 
 Use an account that may write to the database ([accounts](#accounts-wintelefluxana-uses-on-your-servers)).
-Telegraf then sends to that server, and the InfluxDB and Grafana on this PC are no longer used:
+The installed password is for the InfluxDB on this PC and is not sent to the server, so give the
+server's own. Telegraf then sends to that server, and the InfluxDB and Grafana on this PC are no longer used:
 
 - **Removed by default** once the new install works: their scheduled tasks, firewall rule and
   program folders. The setup wizard asks first (default yes).
@@ -1018,7 +1022,7 @@ optional part this install added is listed, checked to be removed or not, with a
 |---|---|---|---|
 | Frame capture and game readings | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
 | Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
-| Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
+| Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards), and the sessions of benchmarks run with administrator rights (`users`) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
 | HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |
 | PawnIO driver | the same rule as HWiNFO | kept | `-RemovePawnIO` |
@@ -1058,6 +1062,9 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
 - the manifest and the record are used only if administrators alone can change them and their
   folder, and they are not reached through a junction or link. Otherwise the uninstaller stops
   with exit code 1 before changing anything (`-WhatIf` warns and only shows what they list);
+- the manifest must name the folder it is in as its data folder, and its other folders, service, tasks
+  and firewall rule must be ones an install creates. A damaged manifest, or one that names something else, is not
+  used, also not with `-WhatIf`. `install.ps1` (exit code 6) and `rescan-hardware.ps1` follow the same two rules;
 - a service is removed only if it runs exactly the recorded program;
 - the startup item and the Start menu entry of 2.0 only if they start this install's own program;
 - a scheduled task only if every action runs a program (or a PowerShell script) inside that

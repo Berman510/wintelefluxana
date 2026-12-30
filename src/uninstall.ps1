@@ -76,10 +76,17 @@ if ($NonInteractive) { $ConfirmPreference = 'None' }      # also when the sessio
 $manifestPath = Get-WtfManifestPath -DataRoot $DataRoot
 $keptPath = Get-KeptRecordPath -DataRoot $DataRoot
 $m = $null; $kept = $null
+# The manifest or record decides what is shown, offered and deleted, so it must be one only administrators could have written.
+# That is checked before anything in it is used, and the file is read once: what was checked is what is used.
 try {
-    $m = Read-WtfManifest -Path $manifestPath
-    if (-not $m) { $kept = Read-KeptRecord -Path $keptPath }
-} catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+    $recorded = Read-InstallRecord -Path $manifestPath -Kind manifest -TrustedOnly:(-not $WhatIfPreference)
+    if ($recorded) { $m = $recorded.Record }
+    else { $recorded = Read-InstallRecord -Path $keptPath -Kind kept -TrustedOnly:(-not $WhatIfPreference); if ($recorded) { $kept = $recorded.Record } }
+} catch { Write-Host "ERROR: $($_.Exception.Message) Nothing was changed." -ForegroundColor Red; exit 1 }
+if ($recorded -and $recorded.Problem) {
+    if (-not $WhatIfPreference) { Write-Host "ERROR: $($recorded.Problem). It may not have been written by wintelefluxana's installer, so nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." -ForegroundColor Red; exit 1 }
+    Write-Warning "$($recorded.Problem). A real run would refuse to use it; this only shows what it lists."
+}
 $hwRecord = if ($m -and $m.settings -and $m.settings.PSObject.Properties['hwinfoInstalled']) { $m.settings.hwinfoInstalled } elseif ($kept -and $kept.PSObject.Properties['hwinfo']) { $kept.hwinfo } else { $null }
 $hwEntries = @(if ($hwRecord) { Get-HwinfoUninstallEntry })
 $pawnRecorded = ($m -and $m.settings -and $m.settings.PSObject.Properties['pawnIOInstalled'] -and $m.settings.pawnIOInstalled) -or ($kept -and $kept.PSObject.Properties['pawnio'] -and $kept.pawnio)
@@ -131,16 +138,6 @@ if (Test-UninstallMenu -NonInteractive:$NonInteractive -Interactive:$Interactive
 }
 try { $choice = Resolve-UninstallChoice -Components $components -Choices $choices }
 catch { Write-Host "ERROR: $($_.Exception.Message) Nothing was changed." -ForegroundColor Red; exit 1 }
-
-# The manifest or record decides what is deleted, so it must be one only administrators could have written.
-$recordFile = if ($m) { $manifestPath } elseif ($kept) { $keptPath } else { $null }
-if ($recordFile) {
-    $why = Get-ProtectedFileProblem -Path $recordFile
-    if ($why) {
-        if (-not $WhatIfPreference) { Write-Host "ERROR: $why. It may not have been written by wintelefluxana's installer, so nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." -ForegroundColor Red; exit 1 }
-        Write-Warning "$why. A real run would refuse to use it; this only shows what it lists."
-    }
-}
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $WhatIfPreference) { Write-Host 'Run from an elevated PowerShell.' -ForegroundColor Red; exit 2 }

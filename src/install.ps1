@@ -29,12 +29,14 @@ Modes (see docs/operations.md):
   -Upgrade       Same, re-using the settings recorded in the install manifest (no parameters needed).
   -Repair        Like -Upgrade, but also re-uses the installed hardware profile (no re-detection).
   -GenerateOnly  Offline: writes hardware-profile.json, telegraf.conf, dashboard.json and
-                 case-display.json to -OutputDir.
+                 case-display.json to -OutputDir (without it, from an installed copy: to a new
+                 folder in the temporary folder).
                  Contacts nothing (except an unauthenticated version check when -InfluxVersion is
                  'auto'), installs nothing, writes nothing to InfluxDB, needs no credentials or admin.
   -Validate      Checks connectivity, credentials and write (and, with read access, read-back) to
                  InfluxDB; changes nothing on this PC. Writes one marker point to InfluxDB.
-  -WhatIf        Discovers hardware, generates files and prints every action an install would take.
+  -WhatIf        Discovers hardware, generates files (where -GenerateOnly would) and prints every action
+                 an install would take.
   Uninstall: uninstall.ps1 (run it without flags to choose what is kept; -RemoveData deletes local data).
 
 Exit codes: 0 success (telemetry delivery verified) | 10 installed, delivery NOT verified (no read
@@ -85,6 +87,7 @@ param(
     [securestring]$Password,                        # 1.x only (prompted; re-used from the installed config on upgrade)
     [securestring]$Token,                           # 2.x/3.x API token (prompted; re-used on upgrade)
     [string]$Organization,                          # 2.x only (prompted)
+    [switch]$ReuseInfluxCredential,                 # use the installed password or token also for another server, version, user or organization than it was given for (default: a new one is needed)
     [string]$ReadUsername,                          # optional read-only 1.x user for the delivery check
     [securestring]$ReadPassword,
     [securestring]$ReadToken,                       # optional read token (2.x/3.x) for the delivery check
@@ -169,6 +172,7 @@ Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force    # 2.0: the 
 Import-Module (Join-Path $Scripts 'AppInstall.psm1') -Force          # 2.0: the app, and the packages that came with this setup folder
 Import-Module (Join-Path $Scripts 'AppStartup.psm1') -Force          # 2.0: the app's startup entry and Start menu entry, and starting the tray
 Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force       # 2.0: what is not collected, and what the dashboard hides
+Import-Module (Join-Path $Scripts 'GeneratedFiles.psm1') -Force      # where the generated files are made, and their copies in -OutputDir
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -197,15 +201,31 @@ $exitCode = 0
 $delivery = 'skipped'
 $secretsToScrub = New-Object Collections.Generic.List[string]
 $stackTx = @{}       # Install-LocalStack.ps1 fills .Tx: undone if the install fails, completed when it commits
-$InstallRoot = $null; $installRootExisted = $null; $collectorStaged = $null; $appStaged = $null; $scanDir = $null; $scan = $null       # 2.0: deleted at the end, whatever happens
+$InstallRoot = $null; $installRootExisted = $null; $dataDirsMade = @(); $collectorStaged = $null; $appStaged = $null; $scanDir = $null; $scan = $null       # 2.0: deleted at the end, whatever happens
+$genDir = $null; $genStaged = $null       # where this run's files are generated; $genStaged: the protected folder of an install, deleted at the end
 try {
     # ============================================================== settings / mode
     $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
     if ($modes.Count -gt 1) { Fail 2 'Use only one of -GenerateOnly, -Validate, -Upgrade, -Repair.' }
     if ($MigrateLegacy -and $KeepLegacy) { Fail 2 'Use either -MigrateLegacy or -KeepLegacy.' }
     $ManifestPath = Get-WtfManifestPath -DataRoot (Split-Path -Parent $DataDir)
-    $manifest = $null
-    try { $manifest = Read-WtfManifest -Path $ManifestPath } catch { Fail 6 $_.Exception.Message }
+    # The manifest says what an install replaces and removes, and where. So it must be one only administrators could have
+    # written, which is checked before anything in it is used, and it is read once: what was checked is what is used.
+    # -GenerateOnly, -Validate and -WhatIf change nothing: there it is a warning.
+    $requireTrust = {
+        foreach ($r in @($recorded, $keptRecorded) | Where-Object { $_ -and $_.Problem }) {
+            if (-not ($GenerateOnly -or $Validate -or $Plan)) { Fail 6 "$($r.Problem). It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." }
+            Write-Warning "$($r.Problem). An install would refuse to use it (exit code 6); this run changes nothing and goes by what it says."
+        }
+    }
+    $notRead = {      # -GenerateOnly and -Validate need no administrator, and nothing of the install
+        if (($GenerateOnly -or $Validate) -and $_.Exception.GetBaseException() -is [UnauthorizedAccessException]) { Info "$($_.Exception.Message) This run does not need it." }
+        else { Fail 6 "$($_.Exception.Message) Nothing was changed." }
+    }
+    $manifest = $null; $recorded = $null; $keptRecorded = $null
+    try { $recorded = Read-InstallRecord -Path $ManifestPath -Kind manifest -TrustedOnly:(-not ($GenerateOnly -or $Validate -or $Plan)) } catch { . $notRead }
+    . $requireTrust
+    if ($recorded) { $manifest = $recorded.Record }
     # A Windows Installer package on this PC that is not this copy, or an install newer than this copy: refused before
     # anything is asked or changed. Reading modes go on (-WhatIf says that a real run would stop).
     $package = Get-WtfPackage
@@ -217,9 +237,10 @@ try {
     $keptRecord = $null
     if (-not $manifest) {
         $keptFile = Get-KeptRecordPath -DataRoot (Split-Path -Parent $DataDir)
-        try { $keptRecord = Read-KeptRecord -Path $keptFile } catch { Fail 6 $_.Exception.Message }
-        # Taking it over registers its tasks again and keeps its folders: only from a record administrators alone could have written.
-        if ($keptRecord) { $why = Get-ProtectedFileProblem -Path $keptFile; if ($why) { Fail 6 "$why. It is not used; move it away (or make it and its folder administrators-only) and run the installer again." } }
+        # Taking it over registers its tasks again and keeps its folders: the same rule.
+        try { $keptRecorded = Read-InstallRecord -Path $keptFile -Kind kept -TrustedOnly:(-not ($GenerateOnly -or $Validate -or $Plan)) } catch { . $notRead }
+        . $requireTrust
+        if ($keptRecorded) { $keptRecord = $keptRecorded.Record }
     }
     # The collector that came with these setup files: used when a sensor source is chosen (or recorded), so the wizard asks for one.
     $collectorFound = if ($CollectorDir) { '' } else { Find-SetupPackage -SetupFolder $PSScriptRoot -Kind collector }
@@ -245,7 +266,9 @@ try {
         foreach ($k in @($answers.Keys)) { Set-Variable -Name $k -Value $answers[$k]; $PSBoundParameters[$k] = $answers[$k] }
         $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
         if ($conflict -and -not ($Plan -or $GenerateOnly -or $Validate)) { Fail $conflict.Code $conflict.Message }     # the wizard can turn -GenerateOnly into an install
-    }    if ($Upgrade -or $Repair) {
+        if (-not ($Plan -or $GenerateOnly -or $Validate)) { . $requireTrust }
+    }
+    if ($Upgrade -or $Repair) {
         if (-not $manifest) {
             Fail 2 "No wintelefluxana installation recorded in $ManifestPath. For a first install (or to move an install made before manifests existed, with -MigrateLegacy) pass -InfluxUrl or -Local."
         }
@@ -303,13 +326,24 @@ try {
     if ($TrayAllUsers -and $PSBoundParameters.ContainsKey('TrayAllUsers') -and -not $PSBoundParameters.ContainsKey('Tray') -and -not $GenerateOnly -and -not $Validate) { $Tray = [switch]$true }   # the tray for every user is still the tray
     $DataRoot = Split-Path -Parent $DataDir
     $InstallRoot = Split-Path -Parent $InstallDir
+    # What the engine writes and deletes.
+    $engineDirs = @($InstallDir, $DataRoot) + @('app', 'tray', 'setup', 'presentmon', 'influxdb', 'grafana' | ForEach-Object { Join-Path $InstallRoot $_ })
+    if ($GenerateOnly -or $Plan) {
+        # Nothing of an install is changed, so the files do not go where one keeps its own, unless -OutputDir names that folder.
+        $theirs = @(if ($manifest) { "$($manifest.paths.installRoot)" }) | Where-Object { $_ }
+        $preview = Get-PreviewOutput -Default (Get-DefaultOutputDirectory -Package $package -ScriptRoot $PSScriptRoot -DataRoot $DataRoot) -Given $OutputDir `
+            -InstallFolder (@($engineDirs) + @($theirs | ForEach-Object { Join-Path $_ 'setup'; Join-Path $_ 'telegraf'; Join-Path $_ 'tray'; Join-Path $_ 'app' })) `
+            -OutputFolder (@((Join-Path $DataRoot 'output'), (Join-Path $InstallRoot 'setup\output')) + @($theirs | ForEach-Object { Join-Path $_ 'setup\output' }))
+        if ($preview.Problem) { Fail 2 "$($preview.Problem) Nothing was changed." }
+        $OutputDir = $preview.Path
+        if ($preview.Temporary) { Info "The generated files go to $OutputDir, so that nothing of the install changes (-OutputDir chooses another folder)" }
+    }
     if (-not $OutputDir) {
         $OutputDir = Get-DefaultOutputDirectory -Package $package -ScriptRoot $PSScriptRoot -DataRoot $DataRoot
         if ($package.InFolder -and -not $Validate -and -not (Test-WtfElevated)) { Fail 2 "Generated files go to $OutputDir, where only administrators can write: run this elevated, or pass -OutputDir with a folder of yours." }
     }
     # Windows Installer owns the package's folder: nothing the engine writes or deletes may be in it, or around it.
     if ($package.Folder) {
-        $engineDirs = @($InstallDir, $DataRoot) + @('app', 'tray', 'setup', 'presentmon', 'influxdb', 'grafana' | ForEach-Object { Join-Path $InstallRoot $_ })
         $clash = @($engineDirs | Where-Object { Test-PathOverlap $_ $package.Folder }) | Select-Object -First 1
         if ($clash) { Fail 2 "The installed package's folder ($($package.Folder)) and $clash overlap: choose another -InstallDir or -DataDir." }
         if (Test-PathWithin -Path ([IO.Path]::GetFullPath($OutputDir)) -Roots @($package.Folder)) { Fail 2 "-OutputDir must not be in the installed package's folder ($($package.Folder))." }
@@ -363,9 +397,13 @@ try {
     $startWithWindows = if ($startupGiven) { [bool]$TrayStartup } elseif ($null -ne $startupRecord) { $startupRecord } else { $true }
     if ($startupGiven -and $TrayStartup -and -not $Tray -and -not $GenerateOnly -and -not $Validate) { Write-Warning '-TrayStartup has no effect without the tray (-Tray).' }
     $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
+    foreach ($r in @($recorded, $keptRecorded) | Where-Object { $_ }) {      # the settings it holds must not lead to another folder than the one it was checked in
+        if ((Split-Path -Parent $r.Path) -ine [IO.Path]::GetFullPath($DataRoot).TrimEnd('\')) { Fail 6 "$($r.Path) was used for the settings, but this run would install into $DataRoot. Nothing was changed." }
+    }
     $journalPath = Join-Path $DataRoot 'install-transaction.json'
     if (-not $GenerateOnly -and (Test-Path -LiteralPath $journalPath)) {
-        $j = try { Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json } catch { $null }
+        # What it says is only shown, and only when nobody but administrators could have written it.
+        $j = try { (Read-InstallRecord -Path $journalPath -Kind journal -TrustedOnly).Record } catch { Write-Verbose "The record is not used: $($_.Exception.Message)"; $null }
         Write-Warning ("An earlier install/upgrade did not finish$(if ($j) { " (started $($j.startedUtc), backup: $($j.backup))" }). " +
             "This run replaces it; if it fails too, .\install.ps1 -Repair or .\uninstall.ps1 clean up. Record: $journalPath")
         # The collector folder it may have moved aside is recovered by this run (Repair-CollectorFolder, in the
@@ -374,7 +412,8 @@ try {
         if ($jPrev -and (Test-Path -LiteralPath $jPrev) -and [IO.Path]::GetFullPath($jPrev) -ine (Get-CollectorFolderPath -InstallDir $InstallDir).Previous) {
             Write-Warning "That install moved the previous collector to $jPrev, which this run (-InstallDir $InstallDir) does not recover: run the installer with that install's -InstallDir to put it back."
         }
-    }    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
+    }
+    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
     if ($CaCertificate -and -not (Test-Path -LiteralPath $CaCertificate)) { Fail 2 "CA certificate not found: $CaCertificate" }
     if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
     if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
@@ -392,9 +431,9 @@ try {
             $dir = Get-Variable -Name $kind -ValueOnly
             $key = $kind.Substring(0, 1).ToLower() + $kind.Substring(1)              # installDir / dataDir
             $was = if ($manifest -and $manifest.paths -and $manifest.paths.PSObject.Properties[$key]) { "$($manifest.paths.PSObject.Properties[$key].Value)" } else { '' }
-            $recorded = $was -and ([IO.Path]::GetFullPath($was).TrimEnd('\') -ieq [IO.Path]::GetFullPath($dir).TrimEnd('\'))
+            $sameFolder = $was -and ([IO.Path]::GetFullPath($was).TrimEnd('\') -ieq [IO.Path]::GetFullPath($dir).TrimEnd('\'))
             $foreign = @(Get-UnownedEntry -Path $dir -Kind $kind)
-            if (-not $recorded -and $foreign.Count) {
+            if (-not $sameFolder -and $foreign.Count) {
                 Fail 2 "-$kind '$dir' already contains files wintelefluxana did not create ($(($foreign | Select-Object -First 3) -join ', ')). Nothing was changed. Choose a new or empty folder."
             }
         }
@@ -406,8 +445,18 @@ try {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $installing = -not ($GenerateOnly -or $Validate -or $Plan)
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
-    # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
-    if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
+    # Before anything is created, staged or run there: a folder above them that others could replace would take them along.
+    if ($installing) { foreach ($dir in $InstallDir, (Split-Path -Parent $DataDir)) { $why = Get-AncestorTrustProblem -Path $dir; if ($why) { Fail 4 "$why, so the programs and settings a SYSTEM service uses in $dir could be replaced. Nothing was changed. Restrict that folder's permissions, or choose -InstallDir and -DataDir under C:\Program Files and C:\ProgramData." } } }
+    # Anyone may create folders in C:\ProgramData: the data folder is made here, or made ours, or refused, before anything
+    # in it is read (choices, stored credentials) or a local InfluxDB and Grafana are installed into it. A missing one is
+    # created now, not later: until then someone else could make it.
+    if ($installing) {
+        $dataDirsMade = @($DataDir, $DataRoot | Where-Object { -not (Test-Path -LiteralPath $_) })       # deleted again at the end if they stay empty
+        foreach ($dir in $DataRoot, $DataDir) {
+            $why = Initialize-ProtectedDataDirectory -Path $dir -Recorded:([bool]$manifest) -Recurse:($dir -ieq $DataDir)
+            if ($why) { Fail 4 "Cannot use ${dir}: $why" }
+        }
+    }
     # 2.0: what is not collected and what the dashboard hides (docs/sensor-choices.md). A list that is not given stays as
     # installed. A file that cannot be read stops the install: going on would turn on what someone turned off.
     $choiceLists = [ordered]@{ ExcludeSensor = 'NotCollected'; HideSensor = 'HiddenSensors'; HidePanel = 'HiddenPanels' }
@@ -742,18 +791,34 @@ try {
 
     $plainPw = ''; $plainToken = ''; $canRead = $false
     if (-not $GenerateOnly) {
-        # Re-use the secret of the installed (or legacy) config when none is given (upgrade/repair/migration).
+        # Re-use the secret of the installed (or legacy) config when none is given (upgrade/repair/migration): only for the
+        # server and account it was given for. For another one it is asked for, or a run without a console stops here.
         $existingConf = @((Join-Path $DataDir 'telegraf.conf'), $legacyConf) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-        $existing = $null
-        if ($existingConf -and $isAdmin) { try { $existing = Get-TelegrafSecret -ConfigPath $existingConf } catch { Write-Verbose "Could not read the existing credentials from ${existingConf}: $_" } }
+        $existing = $null; $notSent = ''; $orReuse = ''
+        if ($existingConf -and $isAdmin -and -not $Local -and -not $(if ($major -eq 1) { $Password } else { $Token })) {
+            try { $existing = Get-TelegrafSecret -ConfigPath $existingConf -AllowEmpty } catch { Write-Verbose "Could not read the existing credentials from ${existingConf}: $_" }
+        }
+        if ($existing) {
+            $userGiven = $PSBoundParameters.ContainsKey('Username')
+            $check = @{ Stored = $existing; Url = $InfluxUrl; Major = $major; Username = $(if ($userGiven) { $Username }); Organization = $Organization }
+            $notSent = Get-InfluxCredentialProblem @check
+            if ($notSent -and -not (Get-InfluxCredentialProblem @check -AnyServer)) {
+                if ($ReuseInfluxCredential) { Write-Warning "-ReuseInfluxCredential: $InfluxUrl gets the InfluxDB $($existing.Kind) of the installed config, which was given for another server or account."; $notSent = '' }
+                else { $orReuse = ', or -ReuseInfluxCredential to use the installed one all the same' }
+            }
+            if (-not $notSent) {      # the account goes with it: a record without one leaves the default user name here
+                if ($major -eq 1 -and -not $userGiven -and $null -ne $existing.Username) { $Username = $existing.Username }
+                if ($major -eq 2 -and -not $Organization) { $Organization = $existing.Organization }
+            } else { if ($existing.Value) { $notSent += ' ' } else { $notSent = $orReuse = '' }; $existing = $null }
+        }
         if ($major -eq 1) {
             if ($Password) { $plainPw = ConvertFrom-SecureStringPlain $Password }
-            elseif ($existing -and $existing.Kind -eq 'password') { $plainPw = $existing.Value; Info "Re-using the InfluxDB password from $existingConf" }
-            elseif ($Username) { $plainPw = ConvertFrom-SecureStringPlain (Read-Answer "InfluxDB 1.x password for user '$Username'" -Secure -Flag '-Password') }
+            elseif ($existing -and $existing.Kind -eq 'password') { $plainPw = $existing.Value; Info $(if ($plainPw) { "Re-using the InfluxDB password from $existingConf" } else { "No InfluxDB password, as in $existingConf" }) }
+            elseif ($Username) { $plainPw = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB 1.x password for user '$Username'" -Secure -Flag "-Password$orReuse") }
         } else {
             if ($Token) { $plainToken = ConvertFrom-SecureStringPlain $Token }
             elseif ($existing -and $existing.Kind -eq 'token') { $plainToken = $existing.Value; Info "Re-using the InfluxDB token from $existingConf" }
-            else { $plainToken = ConvertFrom-SecureStringPlain (Read-Answer "InfluxDB $major.x API token (needs write access to '$Database')" -Secure -Flag '-Token') }
+            else { $plainToken = ConvertFrom-SecureStringPlain (Read-Answer "${notSent}InfluxDB $major.x API token (needs write access to '$Database')" -Secure -Flag "-Token$orReuse") }
             if ($major -eq 2 -and -not $Organization) { $Organization = Read-Answer 'InfluxDB 2.x organization name' -Flag '-Organization' }
         }
         foreach ($x in $plainPw, $plainToken) { if ($x) { $secretsToScrub.Add($x) } }
@@ -776,7 +841,7 @@ try {
             # InfluxDB 3 silently creates a missing database on write, so check the name first.
             $names = @()
             try {
-                $dbs = Invoke-RestMethod -Uri ($InfluxUrl + '/api/v3/configure/database?format=json') -Headers $influxHeaders -TimeoutSec 15
+                $dbs = Invoke-InfluxRequest -Rest @{ Uri = $InfluxUrl + '/api/v3/configure/database?format=json'; Headers = $influxHeaders; TimeoutSec = 15 }
                 $names = @($dbs | ForEach-Object { $_.'iox::database' } | Where-Object { $_ -and $_ -ne '_internal' })
             } catch { Write-Verbose "Could not list InfluxDB 3 databases (the token may not allow it): $_" }
             if ($names.Count -and $names -notcontains $Database) {
@@ -811,15 +876,15 @@ try {
     # ============================================================== Grafana (remote): check before changing anything
     $grafanaConn = $null
     if ($ForgetGrafanaToken -and (Test-Path -LiteralPath $grafanaTokenFile)) {
-        if (-not $Plan) { Remove-Item -LiteralPath $grafanaTokenFile -Force }
-        Info "Deleted the saved Grafana token ($grafanaTokenFile)"
+        if ($installing) { Remove-Item -LiteralPath $grafanaTokenFile -Force; Info "Deleted the saved Grafana token ($grafanaTokenFile)" }
+        else { Info "An install would delete the saved Grafana token ($grafanaTokenFile)" }
     }
     # The token saved by an earlier install (admin-only), only for the Grafana it was given for: upgrades and the tray's
     # refresh send this PC's dashboard without asking for it again.
     if (-not $Local -and $GrafanaUrl -and -not $GrafanaToken -and -not $GrafanaCredential -and -not $ForgetGrafanaToken -and -not $GenerateOnly -and (Test-Path -LiteralPath $grafanaTokenFile)) {
         try {
             $saved = Get-Content -LiteralPath $grafanaTokenFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ("$($saved.url)".TrimEnd('/') -eq "$GrafanaUrl".TrimEnd('/') -and "$($saved.token)") {
+            if ((Test-SameServer "$($saved.url)" $GrafanaUrl) -and "$($saved.token)") {
                 $GrafanaToken = New-Object Security.SecureString; foreach ($ch in "$($saved.token)".ToCharArray()) { $GrafanaToken.AppendChar($ch) }; $GrafanaToken.MakeReadOnly()
                 $savedGrafanaToken = $true
             } else { Info "The saved Grafana token is for another Grafana ($(Protect-Url "$($saved.url)")): not used" }
@@ -849,10 +914,19 @@ try {
 
     Step 'Hardware profile'
     # Changeable only by administrators in the setup folder the tray runs elevated, and in the data folder
-    # (Initialize-OutputDirectory); again at the end.
-    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
-    if ($why) { throw "Cannot protect ${OutputDir}: $why" }
-    $profileFile = Join-Path $OutputDir 'hardware-profile.json'
+    # (Initialize-OutputDirectory); again at the end. A run that does not install changes no permissions and moves nothing.
+    $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot -Preview:(-not $installing)
+    if ($why) { throw "Cannot $(if ($installing) { 'protect' } else { 'write to' }) ${OutputDir}: $why" }
+    # An install makes its files in a folder only administrators can change, and uses them from there. -OutputDir gets copies:
+    # it can be a user's folder, so nothing is read back from it into what the service runs or what is sent to Grafana.
+    $genDir = $OutputDir
+    if ($installing) {
+        if ($null -eq $installRootExisted) { $installRootExisted = Test-Path -LiteralPath $InstallRoot }
+        $genDir = $genStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
+    }
+    # What the generators print names the copies: the protected folder is gone at the end.
+    $say = { process { if ($_ -is [Management.Automation.InformationRecord]) { Write-Host "$_".Replace($genDir, $OutputDir) } } }
+    $profileFile = Join-Path $genDir 'hardware-profile.json'
     $noProfile = $false; $sensorProfile = $null
     if ($SensorSource -and $Plan -and -not $ProfilePath) {
         # -WhatIf runs no collector: the installed 2.0 profile stands in for the scan, where there is one this account can read.
@@ -864,24 +938,26 @@ try {
     if ($scan) {
         $sensorProfile = $scan.Profile
         Copy-Item -LiteralPath $scan.Path $profileFile -Force
-        Info "Made from the sensor scan: $profileFile"
+        Info "Made from the sensor scan: $(Join-Path $OutputDir 'hardware-profile.json')"
     } elseif ($noProfile) { Info 'No hardware profile yet: a real run scans the sensors.' }
     elseif ($ProfilePath) {
         if ($SensorSource) { $sensorProfile = Read-SensorProfile -Path $ProfilePath } else {
         $null = Read-HardwareProfile -Path $ProfilePath }      # validates (throws a readable error)
         if ((Resolve-Path -LiteralPath $ProfilePath).Path -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
+        if ($installing) { if ($SensorSource) { $sensorProfile = Read-SensorProfile -Path $profileFile } else { $null = Read-HardwareProfile -Path $profileFile } }      # the copy is what is installed
         Info "Using existing profile $ProfilePath"
-    } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
+    } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile 6>&1 | & $say }
 
     Step 'Generating Telegraf config and Grafana dashboard'
+    $written = @(Get-GeneratedFileName)
     $dashBefore = $null      # to say when an upgrade changed the dashboard someone imported by hand
     if (Test-Path -LiteralPath (Join-Path $OutputDir 'dashboard.json')) { try { $dashBefore = (Get-Content -LiteralPath (Join-Path $OutputDir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $dashBefore = $null } }
     if ($SensorSource -and $dashBefore -and @($dashBefore.tags) -contains 'hwinfo') {
         # The 1.x dashboard an earlier run wrote here: kept under another name, not overwritten by the 2.0 one.
-        if (-not $noProfile) { Copy-Item -LiteralPath (Join-Path $OutputDir 'dashboard.json') (Join-Path $OutputDir 'dashboard-1.x.json') -Force }
+        if (-not $noProfile) { Copy-Item -LiteralPath (Join-Path $OutputDir 'dashboard.json') (Join-Path $OutputDir 'dashboard-1.x.json') -Force; $written += 'dashboard-1.x.json' }
         $dashBefore = $null
     }
-    $genConf = Join-Path $OutputDir 'telegraf.conf'
+    $genConf = Join-Path $genDir 'telegraf.conf'
     $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
@@ -892,11 +968,11 @@ try {
     if ($SensorSource -eq 'lhm' -and -not $noProfile) { $profileGames = Set-ProfileGameReading -Path $profileFile -Enabled $useGames; $sensorProfile = Read-SensorProfile -Path $profileFile }
     if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
-    if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs }
+    if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs 6>&1 | & $say }
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
     # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
     $pmExisting = Find-PresentMonConsole -InstallRoot $InstallRoot -ExistingOnly
-    $pmInstalled = Test-Path -LiteralPath $presentMonExe
+    $pmInstalled = [bool](Test-Path -LiteralPath $presentMonExe -ErrorAction $(if ($installing) { 'Stop' } else { 'SilentlyContinue' }))      # in a folder only administrators may read
     $useCapture = Get-FrameCaptureChoice -Requested $(if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { $null }) `
         -Settings $(if ($manifest) { $manifest.settings }) -Found ($pmExisting -or $pmInstalled)
     $usePresentMon = $useCapture -or $useGames      # one copy for both
@@ -906,31 +982,38 @@ try {
     # earlier exact results stay visible after it is turned off (set again below if setting it up fails).
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
-    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $(if ($SensorSource -eq 'lhm') { $profileGames } else { [bool]$PresentMon })
+    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $genDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $(if ($SensorSource -eq 'lhm') { $profileGames } else { [bool]$PresentMon })
         Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
     if ($perPc) { $dashArgs.HostName = $pcHost }
     if ($SensorSource) {
         $dashArgs.CaseUid = $dashPlan.CaseUid; $dashArgs.CaseHostName = $dashPlan.CaseHostName; $dashArgs.LinkHistory = $dashPlan.Has1x
         # Written here first, from the same lists: the dashboards are made with it, and the install puts it in the data folder.
-        $dashArgs.ChoicesPath = Join-Path $OutputDir 'sensor-choices.json'; $dashArgs.CatalogPath = Join-Path $OutputDir 'dashboard-catalog.json'
+        $dashArgs.ChoicesPath = Join-Path $genDir 'sensor-choices.json'; $dashArgs.CatalogPath = Join-Path $genDir 'dashboard-catalog.json'
         if (-not $noProfile) {
             Write-SensorChoice -Path $dashArgs.ChoicesPath -Choice $choices
             if (Test-Path -LiteralPath $dashArgs.CatalogPath) { Remove-Item -LiteralPath $dashArgs.CatalogPath -Force }      # never an earlier run's
         }
         if ($WireView) { Info '-WireView has no effect with the 2.0 collector: its dashboards have panels for what the scan found.' }
     }
-    $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
-    if (-not $noProfile) { $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture) }
+    $newDashboard = { param([bool]$Exact) New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly 6>&1 | & $say; Publish-GeneratedFile -From $genDir -To $OutputDir }
+    if (-not $noProfile) {
+        New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture) 6>&1 | & $say
+        Publish-GeneratedFile -From $genDir -To $OutputDir
+    }
     if ('HidePanel' -in $choicesGiven -and $choices.HiddenPanels.Count -and -not $noProfile -and (Test-Path -LiteralPath $dashArgs.CatalogPath)) {
         $keys = @((Get-Content -LiteralPath $dashArgs.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json).sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
         $unknown = @($choices.HiddenPanels | Where-Object { $_ -cnotin $keys })
         if ($unknown.Count) { Write-Warning "$($unknown.Count) of the panels given are not on this PC's dashboard (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
     }
-    $overviewFile = Join-Path $OutputDir 'overview.json'
-    $caseFile = Join-Path $OutputDir 'case-display.json'
+    $overviewFile = Join-Path $genDir 'overview.json'
+    $caseFile = Join-Path $genDir 'case-display.json'
 
+    if (-not $installing -and -not $noProfile) {
+        # -OutputDir can name the folder where an install keeps its generated files: the ones just written get its permissions.
+        $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot -Preview -Written $written
+        if ($why) { Write-Warning "The generated files in $OutputDir could not be protected: $why" }
+    }
     if ($GenerateOnly) {
-        $null = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
         Step 'Done (generate only)'
         Info "Files are in $OutputDir. Nothing was installed, started or written to InfluxDB."
         exit 0
@@ -976,8 +1059,6 @@ try {
 
     # ============================================================== stage (download, verify, validate)
     Step 'Staging (nothing running is touched yet)'
-    $null = New-RestrictedDirectory -Path $DataRoot
-    $null = New-RestrictedDirectory -Path $DataDir
     $null = New-RestrictedDirectory -Path (Join-Path $DataDir 'logs')
     $stage = (New-RestrictedDirectory -Path (Join-Path $DataRoot ('staging-' + [guid]::NewGuid().ToString('N').Substring(0, 12)))).FullName
     $backup = $null; $transaction = $null
@@ -995,10 +1076,7 @@ try {
         if ($plug) { Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe') }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $Scripts $sf) (Join-Path $bin $sf) }
 
-        $conf = Get-Content -LiteralPath $genConf -Raw
-        $conf = $conf.Replace('password = "${INFLUX_PASSWORD}"   # install.ps1 puts the real password in the installed copy only', "password = $(ConvertTo-TomlString $plainPw)")
-        $conf = $conf.Replace('token = "${INFLUX_TOKEN}"   # install.ps1 puts the real token in the installed copy only', "token = $(ConvertTo-TomlString $plainToken)")
-        if ($conf -match '\$\{INFLUX_(PASSWORD|TOKEN)\}') { Fail 1 'Could not insert the InfluxDB credentials into telegraf.conf' }
+        $conf = Get-ServiceConfigText -Path $genConf -Password $plainPw -Token $plainToken
         $stagedConf = Join-Path $stage 'telegraf.conf'
         Write-RestrictedFile -Path $stagedConf -Content $conf
         if ($CaCertificate) { Write-RestrictedFile -Path (Join-Path $stage 'influxdb-ca.pem') -Content (Get-Content -LiteralPath $CaCertificate -Raw) }
@@ -1034,6 +1112,7 @@ try {
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
             foreach ($f in $existingFiles) { Copy-Item -LiteralPath $f (Join-Path $backup (Split-Path -Leaf $f)) }
+            Protect-ServiceFile -Path @($existingFiles | ForEach-Object { Join-Path $backup (Split-Path -Leaf $_) })      # a copy belongs to the account that made it
             Info "Backed up the current install to $backup"
         }
         $transaction.Backup = $backup
@@ -1110,8 +1189,9 @@ try {
         $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
         $mine = @($trust | Where-Object Scope -eq 'tree')
         if ($mine.Count) { Fail 4 "Files the SYSTEM service uses can be changed by non-administrators: $(($mine | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')" }
-        foreach ($x in @($trust | Where-Object Scope -eq 'ancestor')) { Write-Warning "$($x.Path): $($x.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses; restrict that folder's permissions." }
-        Ok "Installed to $InstallDir; config $installedConf; $(if ($trust.Count) { "$($trust.Count) permission warning(s)" } else { 'every file the service uses is admin-only' })"
+        $above = @($trust | Where-Object Scope -eq 'ancestor') | Select-Object -First 1
+        if ($above) { Fail 4 "$($above.Path): $($above.Problem). A non-administrator could replace the folders below it, which the SYSTEM service uses. Restrict that folder's permissions, or choose another -InstallDir or -DataDir." }
+        Ok "Installed to $InstallDir; config $installedConf; every file the service uses is admin-only"
 
         # Frame capture: part of the transaction (the previous folder is kept until the commit and put back on a
         # rollback). Not needed for collecting, so if it cannot be set up the install goes on without it: the
@@ -1565,7 +1645,7 @@ try {
         $null = Invoke-BackupPrune -BackupsDir (Join-Path $DataDir 'backups')
     }
 
-    $dashFile = Join-Path $OutputDir 'dashboard.json'
+    $dashFile = Join-Path $genDir 'dashboard.json'
     # Grafana as the install itself may use it: the local Grafana's own token, or the checked remote connection.
     $installGrafana = if ($stack -and $stack.GrafanaToken) { New-GrafanaConnection -Url $stack.GrafanaUrl -Root $stack.GrafanaUrl -Token $stack.GrafanaToken } elseif ($grafanaConn) { $grafanaConn } else { $null }
     Invoke-PostCommit 'Dashboard provisioning' { if ($stack) {
@@ -1578,7 +1658,7 @@ try {
             if (-not (Test-Path -LiteralPath $new)) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }; continue }
             $title = (Get-Content -LiteralPath $new -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $installGrafana -NewFile $new -TargetFile $target -Choice $update) {
-                'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $new)" }
+                'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $(Join-Path $OutputDir (Split-Path -Leaf $new)))" }
                 'Copied' { Info "'$title' was edited in Grafana, so it was left alone; the new one is '$title (wintelefluxana $(Get-WtfVersion))' in Grafana" }
             }
         }
@@ -1588,7 +1668,7 @@ try {
         Step "Sending the dashboards to Grafana at $(Protect-Url $GrafanaUrl)"
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $folder = Initialize-GrafanaFolder $grafanaConn
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update `
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update -ShownFolder $OutputDir `
             -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
         if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
@@ -1661,7 +1741,7 @@ try {
         if ($dashBefore -and (ConvertTo-ComparableDashboard $dashBefore) -ne (ConvertTo-ComparableDashboard (Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json))) {
             Info 'Dashboard:  this version changed it: import it again (an edited copy in Grafana is not replaced without asking by import-dashboard.ps1)'
         }
-        $toImport = (@($dashFile, $(if ($perPc) { $overviewFile })) | Where-Object { $_ }) -join ' and '
+        $toImport = @(@('dashboard.json') + @(if ($perPc) { 'overview.json' }) | ForEach-Object { Join-Path $OutputDir $_ }) -join ' and '
         Info "Dashboard:  import $toImport in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>"
         if ($perPc) { Info "            this PC's own dashboard ($DashboardUid) and the All PCs overview; or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
         if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
@@ -1671,7 +1751,7 @@ try {
         foreach ($line in Get-SensorSummary -SensorProfile $sensorProfile -NotCollected $choices.NotCollected) { Info "$label$line"; $label = ' ' * 12 }
         if ($choices.HiddenSensors.Count -or $choices.HiddenPanels.Count) { Info "Hidden:     $($choices.HiddenSensors.Count) sensors and $($choices.HiddenPanels.Count) panels are not on the dashboard; they are collected all the same" }
         if ($dashPlan.Has1x) { Info "1.x:        its dashboard is kept, with what was collected until the upgrade; the 2.0 dashboard's menu '1.x history' opens it" }
-        if ($perPc -and $CaseDisplay -ne 'None') { Info "Case display: this PC has its own now, uid $($dashPlan.CaseUid) ($caseFile; docs/dashboard.md#case-display)" }
+        if ($perPc -and $CaseDisplay -ne 'None') { Info "Case display: this PC has its own now, uid $($dashPlan.CaseUid) ($(Join-Path $OutputDir 'case-display.json'); docs/dashboard.md#case-display)" }
     }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
@@ -1689,12 +1769,15 @@ try {
     $exitCode = [int]$code
 } finally {
     $plainPw = $null; $plainToken = $null
-    # 2.0: the scan's folder, and a staged collector or app that was not moved into place, also after a refusal or Ctrl+C.
-    foreach ($dir in @($scanDir, $collectorStaged, $appStaged) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+    # The folder the files were generated in, the scan's folder, and a staged collector or app that was not moved into place, also after a refusal or Ctrl+C.
+    foreach ($dir in @($genStaged, $scanDir, $collectorStaged, $appStaged) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
         try { Remove-SafePath -Path $dir -Under @($InstallRoot) } catch { Write-Warning "Could not remove the staging folder ${dir}: $_ The next install deletes it." }
     }
     if ($false -eq $installRootExisted -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) {
         try { Remove-Item -LiteralPath $InstallRoot -Force } catch { Write-Verbose "Left the empty $InstallRoot in place: $_" }
+    }
+    foreach ($dir in $dataDirsMade | Where-Object { (Test-Path -LiteralPath $_) -and -not @(Get-ChildItem -LiteralPath $_ -Force).Count }) {
+        try { [IO.Directory]::Delete($dir, $false) } catch { Write-Verbose "Left the empty $dir in place: $_" }
     }
 }
 exit $exitCode

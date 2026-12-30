@@ -412,7 +412,8 @@ try {
     }
     Test-Step 'benchmark from the tray: the tray runs an admin-only copy of the installer (not the checkout it ran from); refused from an unprotected folder; a timed session runs, stops itself, is saved and marked' {
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
-        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
+        $mine = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $outcome = Join-Path $mine 'tray-benchmark.json'
         # A refusal is reported on stderr too: judged by the exit code and the outcome file, not as an error here.
         $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
         $name = "lifecycle tray benchmark $(Get-Random)"
@@ -437,7 +438,9 @@ try {
             $code = & $run @('-Action', 'Start', '-Request', $req)
             $o = Get-Content $outcome -Raw | ConvertFrom-Json
             Assert ($code -eq 0 -and $o.ok) "timed session: exit $code, $($o.message)"
-            $rec = Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)\session.json"
+            $rec = Join-Path $mine "benchmarks\$($o.session)\session.json"
+            Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)"))) 'the session is in the profile'
+            $bad = @(Find-ServiceTrustProblem -Path $mine -Ancestors); Assert (-not $bad.Count) "store not admin-only: $($bad | ForEach-Object { "$($_.Path): $($_.Problem)" })"
             $s = Get-Content $rec -Raw | ConvertFrom-Json
             Assert ($s.status -eq 'completed' -and $s.name -eq $name) "session $($s.status) / $($s.name)"
             $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query "SELECT count(""text"") FROM ""wtf_benchmark"" WHERE ""benchmark"" = '$name'"
@@ -501,37 +504,38 @@ try {
         Assert ($code -in 0, 10) "exit $code (upgrade keeping it)"
         Test-TrayInstalled -AllUsers
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
-        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
+        $mine = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $outcome = Join-Path $mine 'tray-benchmark.json'
         $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-all-$(Get-Random).log"); $LASTEXITCODE }
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $other = ($me -replace '-\d+$', '-') + '999999'
         $name = "lifecycle all-users benchmark $(Get-Random)"
         $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
-        # No account named: refused.
+        # No account named: refused, and there is no store to say so in.
+        $before = if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc }
         $code = & $run @('-Action', 'Start', '-Request', $req)
-        $o = Get-Content $outcome -Raw | ConvertFrom-Json
-        Assert ($code -eq 1 -and -not $o.ok -and $o.message -like '*which account asked*') "no account: exit $code, $($o.message)"
+        Assert ($code -eq 1) "no account: exit $code"
+        Assert ($before -eq $(if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc })) 'an outcome was written for a request of nobody'
         # Another account's tray (a standard account; this administrator approved the prompt): it runs, kept in that
         # account's store, which only administrators can change and it can read; nothing is written in either profile.
-        $before = (Get-Item $outcome).LastWriteTimeUtc
         $store = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid $other
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $other)
         $o = Get-Content (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json
         Assert ($code -eq 0 -and $o.ok) "another account: exit $code, $($o.message)"
         $rec = Join-Path $store "benchmarks\$($o.session)\session.json"
         Assert ((Get-Content $rec -Raw | ConvertFrom-Json).status -eq 'completed') 'store session not completed'
-        Assert ((Get-Item $outcome).LastWriteTimeUtc -eq $before) 'the outcome in this profile changed'
+        Assert ($before -eq $(if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc })) 'the outcome of this account changed'
         Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)"))) 'the session is in this profile'
         $bad = @(Find-ServiceTrustProblem -Path $store -Ancestors) + @(Find-ServiceTrustProblem -Path $rec)
         Assert (-not $bad.Count) "store not admin-only: $($bad | ForEach-Object { "$($_.Path): $($_.Problem)" })"
         $reads = @((Get-Acl -LiteralPath $rec).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $other -and $_.AccessControlType -eq 'Allow' })
         Assert ($reads.Count) 'the account cannot read its session'
         Remove-Item -LiteralPath $store -Recurse -Force
-        # This account's tray asked and this account approved: it runs, saved in this account's profile.
+        # This account's tray asked and this account approved: it runs, saved in this account's store.
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $me)
         $o = Get-Content $outcome -Raw | ConvertFrom-Json
         Assert ($code -eq 0 -and $o.ok) "own account: exit $code, $($o.message)"
-        $rec = Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)\session.json"
+        $rec = Join-Path $mine "benchmarks\$($o.session)\session.json"
         Assert ((Get-Content $rec -Raw | ConvertFrom-Json).status -eq 'completed') 'session not completed'
         Remove-Item (Split-Path -Parent $rec) -Recurse -Force
         # Back to one account.
@@ -744,7 +748,7 @@ try {
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Status aborted -NoInflux *>&1
             Assert (-not (Get-Process -Id $s.capture.pid -ErrorAction SilentlyContinue)) 'PresentMon still running after Stop-Benchmark'
         } finally {
-            foreach ($i in $ids) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$i") -Recurse -Force -ErrorAction SilentlyContinue }
+            foreach ($i in $ids) { Remove-Item (Join-Path (Get-BenchmarkSessionRoot) $i) -Recurse -Force -ErrorAction SilentlyContinue }
         }
         # A plain upgrade keeps the copy as it is (same file: not downloaded again).
         $hash = (Get-FileHash $pmExe).Hash
@@ -752,8 +756,9 @@ try {
         Assert ($code -in 0, 10 -and (Get-FileHash $pmExe).Hash -eq $hash -and (& $script:ExactColumns (Join-Path $work 'out-fc2'))) "plain upgrade: exit $code, kept $(Test-Path $pmExe)"
         "installed and recorded (PresentMon $($pin.version)); $frames; stopped its own PresentMon; kept; $physical"
     }
-    Test-Step 'untrusted session files: no program or capture path from them is used, no unrelated process is stopped, links are refused' {
+    Test-Step 'untrusted session files: no program or capture path from them is used, no unrelated process is stopped, links are refused; one in the profile is used only when asked' {
         $bm = Join-Path $repo 'src\scripts'
+        Import-Module (Join-Path $bm 'Benchmark.psm1') -Force
         $root = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
         $marker = Join-Path $work 'planted-ran.txt'; $planted = Join-Path $work 'planted.cmd'
         Set-Content -LiteralPath $planted -Encoding ascii -Value "@echo ran > `"$marker`""
@@ -768,8 +773,12 @@ try {
                 capture = @{ pid = $victim.Id; startUtc = $victim.StartTime.ToUniversalTime().ToString('o') }
                 presentMon = @{ path = $planted; pid = $victim.Id; csv = $secret; sessionName = 'EventLog-System' }; results = $null; influx = $false } |
                 ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $d 'session.json') -Encoding UTF8
-            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -NoInflux *>&1
-            $r = Get-Content -LiteralPath (Join-Path $d 'session.json') -Raw | ConvertFrom-Json
+            $text = [IO.File]::ReadAllText((Join-Path $d 'session.json'))
+            $out = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -NoInflux 2>&1 } | Out-String
+            Assert ($out -match 'ImportFromProfile' -and -not (Test-Path (Join-Path (Get-BenchmarkSessionRoot) $id))) "a session from the profile was used without asking: $out"
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -ImportFromProfile -NoInflux *>&1
+            $r = Get-BenchmarkSession -Id $id
+            Assert ([IO.File]::ReadAllText((Join-Path $d 'session.json')) -ceq $text) 'the session in the profile was changed'
             Assert (-not (Test-Path $marker)) 'the program named in the session file ran'
             Assert (-not $victim.HasExited) 'an unrelated process named in the session file was stopped'
             Assert ($r.status -eq 'completed' -and -not $r.results.exact) "the CSV named in the session file was used: status $($r.status), exact $($r.results.exact)"
@@ -784,7 +793,7 @@ try {
         } finally {
             Stop-Process -Id $victim.Id -Force -ErrorAction SilentlyContinue
             if (Test-Path (Join-Path $root $link)) { [IO.Directory]::Delete((Join-Path $root $link)) }
-            Remove-Item (Join-Path $root $id) -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($x in $root, (Get-BenchmarkSessionRoot)) { Remove-Item (Join-Path $x $id) -Recurse -Force -ErrorAction SilentlyContinue }
         }
         'planted program not run, unrelated process untouched, planted CSV not read, junction refused'
     }

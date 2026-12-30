@@ -440,9 +440,9 @@ function Complete-CollectionAction {
 }
 
 # ---------------------------------------------------------------- benchmarks: Invoke-TrayBenchmark.ps1, elevated
-# The sessions are files in this user's profile (shared with the CLI), or, when an administrator approved
-# the prompt for this (standard) account, in its store %ProgramData%\wintelefluxana\users\<SID>, which it
-# can read but not change (Get-TrayUserStore). Both are read, so the menu always shows
+# The sessions are files in this account's store %ProgramData%\wintelefluxana\users\<SID>, which it can read
+# but not change (Get-TrayUserStore); those started without administrator rights, or before 2.0.1, are in its
+# profile. Both are read, so the menu always shows
 # what is on disk: a tray restart, a sign-out, a reboot or a crash loses nothing. A session that
 # was running when Windows restarted is shown as cut short and is finished as interrupted.
 $script:bench = $null; $script:benchProc = $null
@@ -535,8 +535,8 @@ function Invoke-BenchmarkAction([string]$Action, [string]$Status, $Request) {
     Update-Benchmark
 }
 function Read-BenchmarkOutcome([DateTime]$Since) {
-    # The newest outcome since the action started, from the profile or the store.
-    $files = @($benchOutcome; if ($script:userStore) { Join-Path $script:userStore 'tray-benchmark.json' })
+    # The newest outcome since the action started, from the store (or the profile, where versions before 2.0.1 wrote it).
+    $files = @(if ($script:userStore) { Join-Path $script:userStore 'tray-benchmark.json' }; $benchOutcome)
     $best = $null; $bestAt = $null
     foreach ($f in $files) {
         try {
@@ -565,7 +565,7 @@ function Complete-BenchmarkAction {
     Update-Benchmark
 }
 function Update-Benchmark {
-    $roots = @((Join-Path $stateDir 'benchmarks'); if ($script:userStore) { Join-Path $script:userStore 'benchmarks' })
+    $roots = @(if ($script:userStore) { Join-Path $script:userStore 'benchmarks' }; Join-Path $stateDir 'benchmarks')
     try { $script:bench = Get-TrayBenchmarkState -Root $roots -BootTime $script:bootTime } catch { $script:bench = $null }
     $b = $script:bench; $c = $script:benchProc
     $short = { param($s) if ($s.Length -gt 40) { $s.Substring(0, 39) + '...' } else { $s } }

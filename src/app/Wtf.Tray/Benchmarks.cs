@@ -140,15 +140,22 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
     /// <summary>A session that is running now, not one a restart cut short.</summary>
     public bool Active => Running is not null && !Interrupted;
 
-    /// <summary>Reads at most the newest <paramref name="maxSessions"/> records, each at most 2 MB; unreadable ones are skipped.</summary>
+    /// <summary>Reads at most the newest <paramref name="maxSessions"/> records, each at most 2 MB; unreadable ones are skipped. A
+    /// session that is in more than one of the places counts as the first one has it.</summary>
     public static BenchmarkState Read(IEnumerable<string> roots, DateTimeOffset? bootTime, int maxSessions = 20)
     {
         RunningBenchmark? running = null;
         string? last = null;
         BenchmarkChoice? choice = null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folders = roots.SelectMany(Folders).OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(maxSessions);
         foreach (var folder in folders)
         {
+            if (seen.Contains(Path.GetFileName(folder)))
+            {
+                continue;       // the sort is stable: the first place has said what this session is
+            }
+
             try
             {
                 var file = new FileInfo(Path.Combine(folder, "session.json"));
@@ -165,6 +172,7 @@ internal sealed record BenchmarkState(RunningBenchmark? Running, bool Interrupte
                     continue;
                 }
 
+                seen.Add(Path.GetFileName(folder));
                 if (status == "running")
                 {
                     running ??= new RunningBenchmark(id, JsonText.Text(s, "name"), start);
@@ -239,7 +247,7 @@ internal sealed record BenchmarkOutcome(bool Ok, string Message, DateTimeOffset 
     /// <summary>The id of the session it is about, or "".</summary>
     public string Session { get; init; } = "";
 
-    /// <summary>The newest outcome since the action started, from the profile or the account's store.</summary>
+    /// <summary>The newest outcome since the action started, from the account's store or the profile.</summary>
     public static BenchmarkOutcome? Read(IEnumerable<string> files, DateTimeOffset since)
     {
         BenchmarkOutcome? newest = null;
@@ -266,16 +274,17 @@ internal sealed record BenchmarkOutcome(bool Ok, string Message, DateTimeOffset 
     }
 }
 
-/// <summary>Where the benchmarks of the tray's account are: its profile, and the store an administrator who approved the prompt
-/// for a standard account writes to (Get-TrayUserStore): <c>&lt;data root&gt;\users\&lt;SID&gt;</c>.</summary>
+/// <summary>Where the benchmarks of the tray's account are: the store everything that runs with administrator rights writes to and
+/// the account only reads (Get-TrayUserStore), <c>&lt;data root&gt;\users\&lt;SID&gt;</c>, and its profile, for those started
+/// without administrator rights or before 2.0.1. The store comes first: what it says about a session counts.</summary>
 internal sealed record BenchmarkPlaces(string Profile, string? Store)
 {
     public static BenchmarkPlaces Of(string userFolder, string? dataRoot, string sid) =>
-        new(userFolder, dataRoot is not null && Regex.IsMatch(sid, @"^S-1-5-21-[0-9]+(-[0-9]+)+\z") ? Path.Combine(dataRoot, "users", sid) : null);
+        new(userFolder, dataRoot is not null && Regex.IsMatch(sid, @"^S-1-(5-21|12-1)-[0-9]+(-[0-9]+)+\z") ? Path.Combine(dataRoot, "users", sid) : null);
 
     public IEnumerable<string> Sessions => All("benchmarks");
 
     public IEnumerable<string> Outcomes => All("tray-benchmark.json");
 
-    IEnumerable<string> All(string name) => new[] { Profile, Store }.OfType<string>().Select(p => Path.Combine(p, name));
+    IEnumerable<string> All(string name) => new[] { Store, Profile }.OfType<string>().Select(p => Path.Combine(p, name));
 }

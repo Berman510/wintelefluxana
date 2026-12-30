@@ -23,8 +23,86 @@ Describe 'Line protocol' {
     It 'drops empty tags, null and NaN fields' {
         ConvertTo-LineProtocol -Measurement m -Tags @{ e = ''; k = 'v' } -Fields @{ a = 1.0; n = $null; x = [double]::NaN } | Should -BeExactly 'm,k=v a=1'
     }
-    It 'flattens newlines in tag values' {
-        ConvertTo-LineProtocol -Measurement m -Tags @{ k = "a`nb" } -Fields @{ a = 1 } | Should -BeExactly 'm,k=a\ b a=1i'
+    It 'refuses a name that line protocol cannot carry, and says why: <What>' -TestCases @(
+        # Before, a line break in a name made a second point (InfluxDB 1 stored it), and one in a tag was stored as a space.
+        @{ What = 'measurement, line break'; Do = { ConvertTo-LineProtocol -Measurement "m`nx" -Fields @{ a = 1 } }; Why = '*the measurement name: it has a line break*' }
+        @{ What = 'measurement, backslash at the end'; Do = { ConvertTo-LineProtocol -Measurement 'm\' -Tags @{ k = 'v' } -Fields @{ a = 1 } }; Why = '*the measurement name: it ends in a backslash*' }
+        @{ What = 'measurement, a comment'; Do = { ConvertTo-LineProtocol -Measurement '#m' -Fields @{ a = 1 } }; Why = '*starts with #*' }
+        @{ What = 'tag, line break'; Do = { ConvertTo-LineProtocol -Measurement m -Tags @{ k = "a`nb" } -Fields @{ a = 1 } }; Why = '*the tag k: it has a line break*' }
+        @{ What = 'tag key, line break'; Do = { ConvertTo-LineProtocol -Measurement m -Tags @{ "k`r`nx" = 'v' } -Fields @{ a = 1 } }; Why = '*a tag key: it has a line break*' }
+        @{ What = 'tag key, empty'; Do = { ConvertTo-LineProtocol -Measurement m -Tags @{ '' = 'v' } -Fields @{ a = 1 } }; Why = '*a tag key: it is empty*' }
+        @{ What = 'field key, line break'; Do = { ConvertTo-LineProtocol -Measurement m -Fields @{ "a`nb" = 1 } }; Why = '*a field key: it has a line break*' }
+        @{ What = 'field key, backslash at the end'; Do = { ConvertTo-LineProtocol -Measurement m -Fields @{ 'a\' = 1 } }; Why = '*a field key: it ends in a backslash*' }
+        @{ What = 'tag, half a character'; Do = { ConvertTo-LineProtocol -Measurement m -Tags @{ k = "a$([char]0xD83D)" } -Fields @{ a = 1 } }; Why = '*the tag k: it is not valid Unicode*' }
+        @{ What = 'integer beyond 64 bits'; Do = { ConvertTo-LineProtocol -Measurement m -Fields @{ a = [uint64]::MaxValue } }; Why = '*the field a: 18446744073709551615 is beyond*' }
+    ) {
+        param($Do, $Why)
+        $Do | Should -Throw -ExpectedMessage $Why
+    }
+    It 'a benchmark is not started under a name that cannot be stored' -TestCases @(@{ N = "a`nb" }, @{ N = 'Drive C:\' }) {
+        param($N)
+        { & (Join-Path $script:Repo 'src\scripts\Start-Benchmark.ps1') -Name $N -NoInflux -NoCapture } | Should -Throw -ExpectedMessage "The benchmark's name cannot be used:*"
+    }
+    It 'keeps every text field as it is, on one point: <V>' -TestCases @(
+        @{ V = "line 1`nline 2" }, @{ V = "line 1`r`nline 2`r`n" }, @{ V = "x`nm,k=v f=1i 1" }, @{ V = "a`tb" }, @{ V = 'C:\' }, @{ V = '\"' }, @{ V = '' }, @{ V = "$([char]0x6E38) $([char]0xD83D)$([char]0xDE00)" }
+    ) {
+        param($V)
+        $l = ConvertTo-LineProtocol -Measurement m -Fields @{ t = $V }
+        $l | Should -BeExactly ('m t="' + $V.Replace('\', '\\').Replace('"', '\"') + '"')
+        if (-not $script:Telegraf) { return }
+        $dir = New-TestDirectory
+        $lp = Join-Path $dir 'in.lp'; [IO.File]::WriteAllText($lp, "$l`n")
+        $m = @(Invoke-TelegrafOnce -Telegraf $script:Telegraf -ConfigBody "[agent]`n  omit_hostname = true`n[[inputs.file]]`n  files = [$(ConvertTo-TomlString $lp)]`n  data_format = ""influx""`n")
+        $m.Count | Should -Be 1
+        $m[0].name | Should -BeExactly 'm'
+        $m[0].fields.t | Should -BeExactly $V
+    }
+    It 'writes every kind of integer as one' {
+        # Before, those the scripts rarely have (unsigned, bigint) were stored as text.
+        ConvertTo-LineProtocol -Measurement m -Fields ([ordered]@{ a = [uint32]4000000000; b = [uint64]5; c = [bigint]6; d = [sbyte]-3; e = [uint16]9; f = [long]::MaxValue; g = [long]::MinValue }) |
+            Should -BeExactly 'm a=4000000000i,b=5i,c=6i,d=-3i,e=9i,f=9223372036854775807i,g=-9223372036854775808i'
+    }
+    It 'writes the shared cases as the collector does (<Culture>)' -TestCases @(@{ Culture = 'en-US' }, @{ Culture = 'de-DE' }, @{ Culture = 'sv-SE' }) {
+        # sv-SE: .NET has a minus sign of its own there. The same table is run through Wtf.Core.LineProtocol (LineProtocolTests.cs).
+        param($Culture)
+        $cases = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\line-protocol-cases.json')) | ConvertFrom-Json
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $before = [Threading.Thread]::CurrentThread.CurrentCulture
+        $written = New-Object System.Collections.Generic.List[string]; $values = New-Object System.Collections.Generic.List[string]
+        [Threading.Thread]::CurrentThread.CurrentCulture = $Culture
+        try {
+            foreach ($c in $cases.names) {
+                if ($c.PSObject.Properties['refused']) {
+                    { ConvertTo-LineProtocol -Measurement m -Tags @{ k = $c.name } -Fields @{ a = 1.5 } } | Should -Throw -ExpectedMessage "*$($c.refused)*"
+                    { ConvertTo-LineProtocol -Measurement m -Tags @{ $c.name = 'v' } -Fields @{ a = 1.5 } } | Should -Throw -ExpectedMessage "*$($c.refused)*"
+                    { ConvertTo-LineProtocol -Measurement m -Fields @{ $c.name = 1.5 } } | Should -Throw -ExpectedMessage "*$($c.refused)*"
+                } else {
+                    $l = ConvertTo-LineProtocol -Measurement m -Tags @{ k = $c.name } -Fields @{ a = 1.5 }
+                    $l | Should -BeExactly "m,k=$($c.written) a=1.5"
+                    $written.Add($l); $values.Add($c.name)
+                    ConvertTo-LineProtocol -Measurement m -Tags @{ $c.name = 'v' } -Fields @{ a = 1.5 } | Should -BeExactly "m,$($c.written)=v a=1.5"
+                    ConvertTo-LineProtocol -Measurement m -Fields @{ $c.name = 1.5 } | Should -BeExactly "m $($c.written)=1.5"
+                }
+            }
+            foreach ($c in $cases.numbers) {
+                $n = [double]::Parse($c.value.Replace('1.7976931348623157E+308', '1.7976931348623157E308'), $inv)
+                if ($null -eq $c.written) { { ConvertTo-LineProtocol -Measurement m -Fields @{ a = $n } } | Should -Throw -ExpectedMessage '*needs at least one field*' }
+                else { ConvertTo-LineProtocol -Measurement m -Fields @{ a = $n } | Should -BeExactly "m a=$($c.written)" }
+            }
+            foreach ($c in $cases.times) {
+                $t = [DateTimeOffset]::new([long]$c.ticks + 621355968000000000, [TimeSpan]::Zero)
+                if ($null -eq $c.written) { { ConvertTo-LineProtocol -Measurement m -Fields @{ a = 1.5 } -Timestamp $t } | Should -Throw -ExpectedMessage '*cannot carry the time*' }
+                else {
+                    ConvertTo-LineProtocol -Measurement m -Fields @{ a = 1.5 } -Timestamp $t | Should -BeExactly "m a=1.5 $($c.written)"
+                    ConvertTo-LineProtocol -Measurement m -Fields @{ a = 1.5 } -Timestamp $t.UtcDateTime | Should -BeExactly "m a=1.5 $($c.written)"
+                }
+            }
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $before }
+        if (-not $script:Telegraf -or $Culture -ne 'de-DE') { return }
+        $dir = New-TestDirectory
+        $lp = Join-Path $dir 'in.lp'; [IO.File]::WriteAllText($lp, (($written -join "`n") + "`n"))
+        $m = @(Invoke-TelegrafOnce -Telegraf $script:Telegraf -ConfigBody "[agent]`n  omit_hostname = true`n[[inputs.file]]`n  files = [$(ConvertTo-TomlString $lp)]`n  data_format = ""influx""`n")
+        ($m | ForEach-Object { $_.tags.k }) -join '|' | Should -BeExactly ($values -join '|')
     }
     It 'throws without fields' {
         { ConvertTo-LineProtocol -Measurement m -Fields @{ n = $null } } | Should -Throw
@@ -431,17 +509,17 @@ Describe 'PresentMon CSV' {
     }
     It 'reads PresentMon 2.x FrameTime and keeps the busiest application' {
         $p = Write-Csv 'pm2.csv' (@('Application,ProcessID,FrameTime') + (1..50 | ForEach-Object { 'game.exe,1,16.5' }) + (1..5 | ForEach-Object { 'other.exe,2,5' }))
-        $ft = Read-PresentMonCsv -Path $p
+        $ft = (Read-PresentMonCapture -Path $p).FrameTimesMs
         $ft.Count | Should -Be 50
         $ft[0] | Should -Be 16.5
     }
     It 'reads PresentMon 1.x MsBetweenPresents for a named process' {
         $p = Write-Csv 'pm1.csv' @('Application,MsBetweenPresents', 'a.exe,10', 'b.exe,20', 'b.exe,30')
-        (Read-PresentMonCsv -Path $p -ProcessName 'b').Count | Should -Be 2
+        (Read-PresentMonCapture -Path $p -ProcessName 'b').FrameTimesMs.Count | Should -Be 2
     }
     It 'rejects a CSV without a frame-time column' {
         $p = Write-Csv 'bad.csv' @('Application,Foo', 'a.exe,1')
-        { Read-PresentMonCsv -Path $p } | Should -Throw '*frame-time column*'
+        { Read-PresentMonCapture -Path $p } | Should -Throw '*frame-time column*'
     }
     It 'finds the game in a capture of every process, leaving out desktop apps and launchers' {
         # As captured on a real PC without a game name: a launcher helper and dwm had more frames than the game.

@@ -111,7 +111,7 @@ When the sensor source gives game readings (HWiNFO with its PresentMon support o
 - Configurable long-frame exclusion, reporting excluded and invalid frames; separate capture duration and wall-clock session duration.
 - Explicit GPU selection or selection of the busiest GPU with ambiguity flagged; one application selected for sampled FPS, rather than averaging unrelated applications together.
 - Occupied-interval coverage calculation, largest telemetry gap, incomplete-data warnings and failed-query reporting.
-- Local atomic session records in `%LOCALAPPDATA%\wintelefluxana\benchmarks`, optional local-only sessions, InfluxDB session markers/results, and resynchronization of unsent results without intentional duplicate points.
+- Local atomic session records, in an admin-only folder per account for benchmarks with administrator rights (the tray's) and in the profile for others, optional local-only sessions, InfluxDB session markers/results, and resynchronization of unsent results without intentional duplicate points.
 - Interrupted-session handling after Windows restarts (verified across a real full shutdown), recovery of available PresentMon capture, and process identity checks before stopping a capture process.
 - List sessions, inspect detailed results/configuration, and export CSV/JSON.
 - Compare baseline and candidate sessions with absolute/relative metric changes, better/worse/within-noise classification, configurable noise threshold, configuration differences and comparability warnings. Export comparison as Markdown, CSV or JSON.

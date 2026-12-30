@@ -36,6 +36,10 @@ $tray = Read-TraySettings -Path (Join-Path $PSScriptRoot 'tray.json')
 if (-not $tray.StatusFile) { throw 'tray.json names no status folder.' }
 $statusDir = Split-Path -Parent $tray.StatusFile
 $statePath = Join-Path $statusDir 'collection.json'
+# What is read and written there decides what this elevated script does: only in a folder nobody else can change or redirect.
+$why = Get-AncestorTrustProblem -Path $statusDir
+if (-not $why -and (Test-Path -LiteralPath $statusDir)) { $why = Test-AdminOnlyAcl -Path $statusDir -Explain }
+if ($why) { throw "The status folder $statusDir is not protected: $why. Repair: .\install.ps1 -Repair" }
 $manifest = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot (Split-Path -Parent $statusDir))
 if (-not $manifest) { throw 'No wintelefluxana installation is recorded.' }
 $service = @($manifest.services | ForEach-Object { $_.name } | Where-Object { $_ })[0]

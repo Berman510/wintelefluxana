@@ -182,3 +182,12 @@ Describe 'Alert rules for 1.x and 2.0 PCs' {
         foreach ($q in @($r | ForEach-Object { $_.data[0].model.query })) { $q | Should -Match '"host" =~ /\^ONE-PC\$/' }
     }
 }
+
+Describe 'The alert rules and a Grafana password' {
+    It 'does not send it over plain http to another machine' {
+        Mock Invoke-RestMethod { }
+        $c = New-Object pscredential 'admin', (New-Object securestring)
+        { & (Join-Path $PSScriptRoot '..\src\scripts\New-GrafanaAlerts.ps1') -GrafanaUrl 'http://192.0.2.10:3000' -GrafanaCredential $c } | Should -Throw '*only over https*'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
+}

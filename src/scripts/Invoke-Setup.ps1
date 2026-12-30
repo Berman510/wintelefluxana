@@ -376,7 +376,8 @@ function Get-SetupSavedToken([string]$Url) {
     $file = Join-Path $env:ProgramData 'wintelefluxana\grafana-token.json'
     if (-not $Url -or -not [IO.File]::Exists($file)) { return $null }
     $saved = try { [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $null }
-    if ("$(Get-SetupProperty $saved 'url')".TrimEnd('/') -ne $Url.TrimEnd('/') -or -not "$(Get-SetupProperty $saved 'token')") { return $null }
+    Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
+    if (-not (Test-SameServer "$(Get-SetupProperty $saved 'url')" $Url) -or -not "$(Get-SetupProperty $saved 'token')") { return $null }
     $token = ConvertTo-SetupSecret "$($saved.token)"
     $setupChannel.Hide($token)
     $token

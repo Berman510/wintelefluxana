@@ -15,7 +15,10 @@ BeforeAll {
     $script:Facts = [pscustomobject]@{ ComputerName = 'TEST-PC'; SystemDrive = 'C:'; LogicalProcessors = 16; NvidiaSmiAvailable = $false }
     $script:Doubles = @{}
     function Get-Double([string]$Behaviour) {
-        if (-not $script:Doubles[$Behaviour]) { $script:Doubles[$Behaviour] = New-CollectorDouble -Dir (Join-Path $script:Tmp "double-$Behaviour") -Behaviour $Behaviour }
+        if (-not $script:Doubles[$Behaviour]) {
+            $script:Doubles[$Behaviour] = New-CollectorDouble -Dir (Join-Path $script:Tmp "double-$Behaviour") -Behaviour $Behaviour
+            if (Test-WtfElevated) { $why = Protect-ServiceTree -Path $script:Doubles[$Behaviour]; if ($why) { throw $why } }      # as installed: an elevated scan refuses a folder an account owns
+        }
         $script:Doubles[$Behaviour]
     }
     function New-WorkFolder { $d = Join-Path $script:Tmp ([guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d }

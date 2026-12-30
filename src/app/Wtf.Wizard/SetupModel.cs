@@ -235,14 +235,16 @@ internal sealed class SetupModel
 
     /// <summary>The install here already holds the password or token for this server: not for another one, which must not get it unasked.</summary>
     public bool HasSavedCredential =>
-        (State.Installed is { IsLocal: false } && State.Setting("influxVersion") == InfluxMajor.ToString(CultureInfo.InvariantCulture) && SameHost(State.Setting("influxUrl"), InfluxUrl)) ||
+        (State.Installed is { IsLocal: false } && State.Setting("influxVersion") == InfluxMajor.ToString(CultureInfo.InvariantCulture) && SameServer(State.Setting("influxUrl"), InfluxUrl)) ||
         (State.Legacy && MigrateLegacy);
 
-    /// <summary>The same for the Grafana token. As the installer does it: only for exactly the address it was given for.</summary>
-    public bool HasSavedGrafanaToken => State.GrafanaTokenSaved && string.Equals(State.Setting("grafanaUrl")?.TrimEnd('/'), GrafanaUrl.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    /// <summary>The same for the Grafana token: only for the address it was given for.</summary>
+    public bool HasSavedGrafanaToken => State.GrafanaTokenSaved && SameServer(State.Setting("grafanaUrl"), GrafanaUrl);
 
-    private static bool SameHost(string? a, string b) =>
-        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b.Trim(), UriKind.Absolute, out var y) && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
+    /// <summary>As the installer decides it (Test-SameServer in Wtf.Common.psm1): the same scheme, host, port and path.</summary>
+    private static bool SameServer(string? a, string b) =>
+        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b.Trim(), UriKind.Absolute, out var y) &&
+        x.GetLeftPart(UriPartial.Authority) == y.GetLeftPart(UriPartial.Authority) && x.AbsolutePath.TrimEnd('/') == y.AbsolutePath.TrimEnd('/');
 
     /// <summary>The first sign-in to a Grafana setup installs: its password is chosen here.</summary>
     public bool NeedsAdminPassword => IsLocal && !GrafanaAnonymous && !State.GrafanaExists;
@@ -287,9 +289,6 @@ internal sealed class SetupModel
         { Closed: true, CanStart: true } => [HwinfoChoice.Configure, HwinfoChoice.Myself],
         _ => [],
     };
-
-    /// <summary>Starts from the first of them, as the installer's own menu does.</summary>
-    public void ResetHwinfoChoice() => _hwinfoChoice = null;
 
     /// <summary>The tray for every user is still the tray: one follows the other.</summary>
     public void SetTray(bool on) { Tray = on; if (!on) TrayAllUsers = false; }

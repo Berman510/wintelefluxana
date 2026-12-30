@@ -122,6 +122,149 @@ Describe 'Find-ServiceTrustProblem (files the SYSTEM service uses, and the folde
     }
 }
 
+Describe 'Who may change what runs with administrator rights (one rule for every check)' {
+    BeforeAll {
+        Import-Module (Join-Path $script:Repo 'src\scripts\Tray.psm1') -Force
+        $script:dir = New-TestDirectory 'trust'
+        $script:me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        # A folder's or file's permissions from SDDL, returned by Get-Acl: any owner, without needing the rights to set it.
+        function New-Security([string]$Sddl) { $s = New-Object Security.AccessControl.DirectorySecurity; $s.SetSecurityDescriptorSddlForm($Sddl); $s }
+        $script:getAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Repo 'src\get.ps1'), [ref]$null, [ref]$null)
+    }
+    AfterAll { Remove-Item -LiteralPath $script:dir -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'counts only SYSTEM, Administrators and TrustedInstaller, never an account' {
+        $sids = Get-AdminEquivalentSid
+        @($sids | Sort-Object) | Should -Be @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+        $sids | Should -Not -Contain $me
+    }
+    It '<Name>: <Expect>' -ForEach @(
+        @{ Name = 'administrators only'; Aces = ''; Owner = 'BA'; Tree = $true; Above = $true; Expect = 'accepted' }
+        @{ Name = 'Users may read'; Aces = '(A;OICI;FRFX;;;BU)'; Owner = 'BA'; Tree = $true; Above = $true; Expect = 'accepted' }
+        @{ Name = 'generic read for Users'; Aces = '(A;OICIIO;GRGX;;;BU)'; Owner = 'BA'; Tree = $true; Above = $true; Expect = 'accepted' }
+        @{ Name = 'CREATOR OWNER for new children'; Aces = '(A;OICIIO;GA;;;CO)'; Owner = 'SY'; Tree = $true; Above = $true; Expect = 'accepted' }
+        @{ Name = 'owned by an account'; Aces = ''; Owner = 'ME'; Tree = $false; Above = $false; Expect = 'refused' }
+        @{ Name = 'an account has full control'; Aces = '(A;OICI;FA;;;ME)'; Owner = 'BA'; Tree = $false; Above = $false; Expect = 'refused' }
+        @{ Name = 'generic all for Users'; Aces = '(A;;GA;;;BU)'; Owner = 'BA'; Tree = $false; Above = $false; Expect = 'refused' }
+        @{ Name = 'generic write for Users'; Aces = '(A;;GW;;;BU)'; Owner = 'BA'; Tree = $false; Above = $true; Expect = 'refused, but harmless above' }
+        @{ Name = 'Users may add files'; Aces = '(A;;0x6;;;BU)'; Owner = 'BA'; Tree = $false; Above = $true; Expect = 'refused, but harmless above' }
+        @{ Name = 'new children are open to Users'; Aces = '(A;OICIIO;FA;;;BU)'; Owner = 'BA'; Tree = $false; Above = $true; Expect = 'refused, but harmless above' }
+        @{ Name = 'Users may delete it'; Aces = '(A;;SD;;;BU)'; Owner = 'BA'; Tree = $false; Above = $false; Expect = 'refused' }
+        @{ Name = 'Users may change its permissions'; Aces = '(A;;WD;;;BU)'; Owner = 'BA'; Tree = $false; Above = $false; Expect = 'refused' }
+        @{ Name = 'a deny entry does not make up for it'; Aces = '(D;;FA;;;BU)(A;;FA;;;AU)'; Owner = 'BA'; Tree = $false; Above = $false; Expect = 'refused' }
+    ) {
+        $sddl = ("O:$($Owner)D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)$Aces").Replace('ME', $me)
+        $acl = New-Security $sddl
+        Mock -ModuleName Wtf.Common Get-Acl { $acl }
+        Mock -ModuleName Tray Get-Acl { $acl }
+        (@(Get-AclTrustProblem -Path 'C:\x\y').Count -eq 0) | Should -Be $Tree
+        (@(Get-AclTrustProblem -Path 'C:\x\y' -Scope ancestor).Count -eq 0) | Should -Be $Above
+        Test-AdminOnlyAcl -Path 'C:\x\y' | Should -Be $Tree
+        # get.ps1's own copy of the rule (it runs before anything is installed to import): the same verdicts.
+        foreach ($n in 'adminSids', 'writeRights', 'replaceRights', 'aclProblem') {
+            $def = @($getAst.FindAll({ param($x) $x -is [Management.Automation.Language.AssignmentStatementAst] -and "$($x.Left)" -eq "`$$n" }, $true))
+            $def.Count | Should -Be 1 -Because "get.ps1 sets `$$n once"
+            . ([scriptblock]::Create($def[0].Extent.Text))
+        }
+        Mock Get-Acl { $acl }
+        (-not (& $aclProblem 'C:\x\y' $writeRights)) | Should -Be $Tree
+        (-not (& $aclProblem 'C:\x\y' $replaceRights)) | Should -Be $Above
+        # Every folder has these permissions: the tray's own check, and the ones the installer uses, say the same.
+        $all = $Tree -and $Above
+        (-not (Find-TrayPathProblem -Path $dir)) | Should -Be $all
+        (@(Find-ServiceTrustProblem -Path $dir -Ancestors).Count -eq 0) | Should -Be $all
+        (-not (Get-AncestorTrustProblem -Path $dir)) | Should -Be $Above
+    }
+    It 'does not mind that a drive''s root "can be deleted", as on a data drive, but does for a folder on it' {
+        $acl = New-Security 'O:BAD:P(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)'       # Authenticated Users: Modify
+        Mock -ModuleName Wtf.Common Get-Acl { $acl }
+        @(Get-AclTrustProblem -Path 'D:\' -Scope ancestor) | Should -BeNullOrEmpty
+        @(Get-AclTrustProblem -Path 'D:\Apps' -Scope ancestor) | Should -HaveCount 1
+    }
+    It 'accepts the folders an install uses by default' {
+        foreach ($p in (Join-Path $env:ProgramFiles 'wtf-none\telegraf'), (Join-Path $env:ProgramData 'wtf-none\telegraf')) { Get-AncestorTrustProblem -Path $p | Should -BeNullOrEmpty -Because $p }
+    }
+    It 'refuses a path through a junction' {
+        $real = Join-Path $dir 'real'; [void][IO.Directory]::CreateDirectory((Join-Path $real 'in'))
+        $null = cmd /c mklink /J (Join-Path $dir 'way') $real
+        Get-AncestorTrustProblem -Path (Join-Path $dir 'way\in') | Should -Match 'is a link or junction$'
+        New-ProtectedInstallDirectory -Path (Join-Path $dir 'way\new') | Should -Match 'is a link or junction$'
+        Test-Path (Join-Path $real 'new') | Should -BeFalse
+        { New-RestrictedDirectory -Path (Join-Path $dir 'way') } | Should -Throw '*is a link or junction*'
+    }
+}
+
+Describe 'The data folder before an install uses it' -Skip:(-not (@([Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object { $_.Value }) -contains 'S-1-5-32-544')) {
+    BeforeEach {
+        $script:d = Join-Path (New-TestDirectory 'data') 'wintelefluxana'
+        $script:users = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+        function Open-ToUsers([string]$Path) {
+            $acl = Get-Acl -LiteralPath $Path
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, 'Modify', 'Allow'))); Set-Acl -LiteralPath $Path -AclObject $acl
+        }
+    }
+    AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $script:d) -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'is created admin-only, and used again as it is' {
+        foreach ($i in 1, 2) { Initialize-ProtectedDataDirectory -Path $d -Recurse | Should -BeNullOrEmpty }
+        Test-AdminOnlyAcl -Path $d | Should -BeTrue
+    }
+    It 'is refused, untouched, when someone else could have put files in it' {
+        [void][IO.Directory]::CreateDirectory($d); Open-ToUsers $d; [IO.File]::WriteAllText("$d\telegraf.conf", 'planted')
+        $before = (Get-Acl -LiteralPath $d).Sddl
+        Initialize-ProtectedDataDirectory -Path $d -Recurse | Should -Match 'cannot be trusted'
+        (Get-Acl -LiteralPath $d).Sddl | Should -Be $before
+    }
+    It 'is made anew when it is empty, not taken over: whoever made it could still have it open' {
+        [void][IO.Directory]::CreateDirectory($d); Open-ToUsers $d
+        Initialize-ProtectedDataDirectory -Path $d | Should -BeNullOrEmpty
+        Test-AdminOnlyAcl -Path $d | Should -BeTrue
+        (Get-Acl -LiteralPath $d).Sddl | Should -Not -Match ';;;BU\)'
+    }
+    It 'is closed to Users again when they could read it, with everything in it' {
+        New-ProtectedInstallDirectory -Path $d | Should -BeNullOrEmpty
+        $f = Join-Path $d 'influx.txt'; Write-RestrictedFile -Path $f -Content 'x'
+        foreach ($p in $d, $f) { $acl = Get-Acl -LiteralPath $p; $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, 'ReadAndExecute', 'Allow'))); Set-Acl -LiteralPath $p -AclObject $acl; Test-AdminOnlyAcl -Path $p | Should -BeTrue }
+        Initialize-ProtectedDataDirectory -Path $d -Recorded -Recurse | Should -BeNullOrEmpty
+        foreach ($p in $d, $f) { (Get-Acl -LiteralPath $p).Sddl | Should -Not -Match ';;;BU\)' -Because $p }
+    }
+    It 'is refused when it is empty but someone holds it open' {
+        [void][IO.Directory]::CreateDirectory($d); Open-ToUsers $d
+        Push-Location $d; [Environment]::CurrentDirectory = $d       # an open handle on the folder
+        try { Initialize-ProtectedDataDirectory -Path $d | Should -Match 'in use' } finally { Pop-Location; [Environment]::CurrentDirectory = $env:SystemRoot }
+    }
+    It 'of a recorded install gets back every file that belongs to an account, although the folder itself is right' {
+        New-ProtectedInstallDirectory -Path $d | Should -BeNullOrEmpty
+        $f = Join-Path $d 'install.json'; [IO.File]::WriteAllText($f, '{}')
+        $acl = Get-Acl -LiteralPath $f; $acl.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User); Set-Acl -LiteralPath $f -AclObject $acl
+        Test-AdminOnlyAcl -Path $f | Should -BeFalse
+        Initialize-ProtectedDataDirectory -Path $d -Recorded -Recurse | Should -BeNullOrEmpty
+        @(Find-ServiceTrustProblem -Path $d) | Should -BeNullOrEmpty
+    }
+    It 'does not hand its permissions to a file elsewhere (a hard link)' {
+        New-ProtectedInstallDirectory -Path $d | Should -BeNullOrEmpty
+        $out = Join-Path (Split-Path -Parent $d) 'elsewhere.txt'; [IO.File]::WriteAllText($out, 'x'); Open-ToUsers $out
+        $null = New-Item -ItemType HardLink -Path (Join-Path $d 'in.txt') -Target $out
+        $before = (Get-Acl -LiteralPath $out).Sddl
+        Initialize-ProtectedDataDirectory -Path $d -Recorded -Recurse | Should -Match 'hard link'
+        (Get-Acl -LiteralPath $out).Sddl | Should -Be $before
+    }
+    It 'does not close a file elsewhere either, when only administrators can change it but Users may read it' {
+        New-ProtectedInstallDirectory -Path $d | Should -BeNullOrEmpty
+        $out = Join-Path (Split-Path -Parent $d) 'readable.txt'; Write-RestrictedFile -Path $out -Content 'x'
+        $acl = Get-Acl -LiteralPath $out; $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, 'ReadAndExecute', 'Allow'))); Set-Acl -LiteralPath $out -AclObject $acl
+        $null = New-Item -ItemType HardLink -Path (Join-Path $d 'in.txt') -Target $out
+        $before = (Get-Acl -LiteralPath $out).Sddl
+        Initialize-ProtectedDataDirectory -Path $d -Recorded -Recurse | Should -Match 'hard link'
+        (Get-Acl -LiteralPath $out).Sddl | Should -Be $before
+    }
+    It 'keeps a copy of the previous file that belongs to Administrators, not to the account that made it' {
+        New-ProtectedInstallDirectory -Path $d | Should -BeNullOrEmpty
+        $f = Join-Path $d 'm.json'
+        Write-RestrictedFile -Path $f -Content '1'; Write-RestrictedFile -Path $f -Content '2' -BackupPath "$f.previous"
+        [IO.File]::ReadAllText("$f.previous") | Should -Be '1'
+        Test-AdminOnlyAcl -Path "$f.previous" -Explain | Should -Be ''
+    }
+}
+
 Describe 'Local stack transaction (install.ps1 -Local rolls InfluxDB/Grafana back with the rest)' {
     BeforeAll {
         Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force

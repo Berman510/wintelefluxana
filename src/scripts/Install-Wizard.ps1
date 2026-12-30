@@ -116,11 +116,11 @@ function Invoke-InstallWizard {
             Write-Host '   (setup-influxdb.ps1 creates them). Then they can be limited and revoked on their own.' -ForegroundColor DarkGray
             if ($major -eq 1) {
                 $r.Username = Read-TuiText -Prompt 'User name Telegraf writes with' -Default $Current.Username -Help 'Create it with setup-influxdb.ps1 if it does not exist yet.'
-                $pw = Read-TuiText -Prompt 'Password (Enter = none / keep the installed one)' -Secure -AllowEmpty
+                $pw = Read-TuiText -Prompt 'Password (Enter = none, or keep the installed one for the same server and user)' -Secure -AllowEmpty
                 if ($pw) { $r.Password = $pw }
             } else {
                 if ($major -eq 2) { $r.Organization = Read-TuiText -Prompt 'Organization' -Default $Current.Organization }
-                $tk = Read-TuiText -Prompt 'API token with write access (Enter = keep the installed one)' -Secure -AllowEmpty
+                $tk = Read-TuiText -Prompt 'API token with write access (Enter = keep the installed one for the same server)' -Secure -AllowEmpty
                 if ($tk) { $r.Token = $tk }
             }
         }

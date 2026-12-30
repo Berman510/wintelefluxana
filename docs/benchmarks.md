@@ -56,9 +56,22 @@ Each session stores:
   [change tracking](annotations.md));
 - its start and end times.
 
-Sessions are kept in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json` (a standard
-account's sessions started from the [tray](tray.md#benchmarks) with an administrator's password are
-kept in `%ProgramData%\wintelefluxana\users\<SID>\benchmarks` instead, and listed with them). They are also
+**Where sessions are kept** depends on how they were started, one folder with a `session.json` each:
+
+| Started | Kept in | Who can change it |
+|---|---|---|
+| from the [tray](tray.md#benchmarks), or from an elevated PowerShell | `%ProgramData%\wintelefluxana\users\<SID>\benchmarks` (`<SID>`: the tray's account, or the one that runs the script) | administrators only; that account can read it |
+| from a PowerShell without administrator rights (sampled values only) | `%LOCALAPPDATA%\wintelefluxana\benchmarks` | you |
+
+Everything in that folder is checked before each use. A message that the benchmark store cannot be used
+means somebody other than an administrator owns or could change something in it (2.0.0 could leave such files
+when another administrator approved the prompt). Move the account's folder under `users` away as an administrator, and the
+next benchmark makes a new one. The results already in InfluxDB stay.
+
+Up to 2.0.0 all sessions of an administrator's account were kept in the profile. They stay there, and the tray,
+`Get-Benchmark.ps1` and `Compare-Benchmark.ps1` list, compare and export the sessions of both places. What runs with administrator
+rights does not change or send a session from the profile, because any program of your account could have written it.
+See [sessions from an earlier version](#interrupted-sessions) to take one over. Sessions are also
 written to InfluxDB (`wtf_benchmark`), and the session as one span (`wtf_benchmark_span`), drawn as
 a purple region on the dashboard from start to end.
 
@@ -143,7 +156,7 @@ admin-only folder, `C:\ProgramData\wintelefluxana\captures\<session id>`, with a
 that is checked there (Intel's signature, permissions, version) before it runs, and the capture
 CSV, and the capture's own record (`capture.json`: PresentMon's process id and start time, its clock, the
 game; `ended.json`: how the session ended). `Stop-Benchmark.ps1` finds all three from the session id alone and trusts only that record,
-never the session file in your profile. Before it reads anything there, the folder, everything in it
+never the session file. Before it reads anything there, the folder, everything in it
 and every folder above it must be changeable by administrators only, with no links; otherwise
 there are no exact values (fails closed). It stops only that copy, and only a process that runs from
 that folder and started when the record says. The newest 10 capture folders are kept, and older ones
@@ -156,8 +169,13 @@ removes them. Their results stay in the sessions.
 a warning. While it runs, a watcher started with it checks every 5 seconds: when the CSV passes
 `-MaxCaptureMB` (default 4096, about 3 hours of a fast game) or free space drops below 1 GB, it ends
 the capture. The results then say why (`capture_stopped`, a note) and the capture counts as
-incomplete; the exact values cover the frames up to that point. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
+incomplete; the exact values cover the frames up to that point. PresentMon itself limits only its time, so it runs in a
+Windows job that the watcher holds: if the watcher ends for any reason, Windows ends PresentMon too. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
 Windows PowerShell), so long captures do not fill memory.
+
+**When a capture cannot start.** What is about to start is recorded first, then PresentMon starts, then its watcher. If one of these
+steps fails, whatever was started is ended again, its folder is deleted, and the benchmark goes on without exact FPS. A warning (the
+tray: a notification), the session (`captureProblem`) and the notes of the result say so and why.
 
 ### Which program is measured
 
@@ -266,9 +284,12 @@ sensor".
 
 ## Interrupted sessions
 
-The session file in `%LOCALAPPDATA%\wintelefluxana\benchmarks\<id>\session.json` is the record of
-truth. It is written atomically, before anything is sent to InfluxDB.
+The session file ([where](#running-one)) is the record of
+truth. It is written atomically, before a capture starts and before anything is sent to InfluxDB.
 
+- **A stop that did not finish** (InfluxDB could not be reached for the telemetry, PresentMon could not be ended): the session stays
+  open and keeps the end of the first try. Stop it again later, or with `-NoInflux` to do without the telemetry. A cancelled
+  session (`-Status aborted`) does not wait for InfluxDB.
 - **Windows restarted during the session:** `Stop-Benchmark.ps1` marks it `interrupted` (unless
   you pass `-Status`) and notes the restart time.
   A plain **Shut down** with Fast Startup on (the Windows default) is a hibernation, not a
@@ -281,8 +302,14 @@ truth. It is written atomically, before anything is sent to InfluxDB.
 - **Sessions from an earlier version** recorded a program path in the session file: their capture
   is not used (sampled values only, with a note), and a PresentMon still running from them must be
   ended in Task Manager.
+- **A session of 2.0.0 or earlier in your profile** that needs administrator rights (still running, with captured frames, or not in
+  InfluxDB yet): take it over once, in an elevated PowerShell, with
+  `.\scripts\Stop-Benchmark.ps1 -Id <id> -ImportFromProfile` and, for a finished one, `-Resync` or `-App <name>`. Look at it first
+  (`Get-Benchmark.ps1 -Id <id> -Detail`): any program of your account could have written it. Only a session of this PC with
+  sensible values is accepted. The file in your profile stays as it is.
 - **InfluxDB unreachable at stop:** the result is kept locally with `synced = false`. Send it
-  later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. Re-sending overwrites the same point;
+  later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. A session whose start could not be sent goes on, and its start is
+  sent with the result. Re-sending overwrites the same point;
   it does not create a duplicate.
 
 ## Listing and comparing
