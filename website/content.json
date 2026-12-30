@@ -1448,7 +1448,8 @@
           "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found; the PC name is EXAMPLE-PC, the paths and addresses are the defaults)."
         },
         "owner": {
-          "status": "pending"
+          "status": "approved",
+          "date": "2026-12-30"
         }
       }
     },
