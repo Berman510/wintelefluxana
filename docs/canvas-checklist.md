@@ -31,6 +31,5 @@ Hardening round (started 2026-12-30). The brief's phases:
 Open: release notes have to name the new folder, the new dashboard names and that alert rule files must be made again. A local install (`-Local`)
 keeps its dashboards without a folder. The installer does not make or send the canvas.
 
-At release (not before): canvas pictures in the documentation and on the website, made from the simulated PCs (never a real
-host name), with the preview line visible or a caption that says the data is an example. The website takes them through
-`website/content.json` and its picture list.
+Pictures in the documentation and on the website are made from the simulated PCs (never a real host name), with the preview line
+visible. The website takes them through `website/content.json` and its picture list.

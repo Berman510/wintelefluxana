@@ -76,6 +76,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
 - Optional separate compact case-display dashboard (see below).
+- Optional [Canvas overview](canvas-dashboard.md): the PC drawn as a picture with live values, a state for each part, and a status card that names the most important problem. Made with a command, not by setup.
 - Panels and single sensors can be [hidden](dashboard.md#choosing-what-it-shows-20) from the dashboard and shown again with their history.
 - An upgraded PC keeps its 1.x dashboard as history, next to the new one.
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
