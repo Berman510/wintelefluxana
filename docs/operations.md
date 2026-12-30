@@ -155,6 +155,6 @@ A merge to `master` that bumps the version and passes the tests produces a GitHu
 - Version: [semver](https://semver.org) `MAJOR.MINOR.PATCH` from the `src/VERSION` file (tag `vMAJOR.MINOR.PATCH`): MAJOR for changes that need action from you (parameters, data or dashboard changes that break existing setups), MINOR for new features, PATCH for fixes. Shown by the installer and in generated files.
 - Assets: `wintelefluxana-<version>.zip` (only the files needed to run it) and the same file as `wintelefluxana.zip` (for the permanent "latest" download link), each with a `.sha256`; `get.ps1` (the one-line installer); and `wintelefluxana-<version>.sbom.cdx.json`, a CycloneDX SBOM of every third-party component (version, URL, hash, license, and whether every install needs it).
 - Provenance: GitHub build attestations for the ZIPs, `get.ps1` and the SBOM; check them with `gh attestation verify` ([security](security.md#checking-where-a-release-came-from)).
-- Release notes: the commits since the previous release; for a version that changes how something behaves also written notes ([2.1.0](release-notes-2.1.0.md), [2.0.1](release-notes-2.0.1.md), [2.0.0](release-notes-2.0.0.md)).
+- Release notes: the commits since the previous release; for a version that changes how something behaves also written notes ([2.1.1](release-notes-2.1.1.md), [2.1.0](release-notes-2.1.0.md), [2.0.1](release-notes-2.0.1.md), [2.0.0](release-notes-2.0.0.md)).
 
 The workflow is described in [development](development.md#releases).

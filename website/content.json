@@ -708,6 +708,20 @@
   "roadmap": {
     "recent": [
       {
+        "text": "**Update from the tray** (2.1.1): **Check for updates** shows the new version, and **Update** downloads, checks and installs it ([release notes](docs/release-notes-2.1.1.md)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**Check for updates opens a window**: it says that the latest release is installed, or shows the new version with a link to its release page, and **Update** downloads, checks and installs it."
+        }
+      },
+      {
+        "text": "**The Canvas overview opens first** (2.1.1): setup makes it, and the full dashboard is one click away ([more about it](docs/canvas-dashboard.md#opening-first)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**The Canvas overview is made by setup and opens first** (Grafana 11.6 or newer; the full dashboard can open first instead)."
+        }
+      },
+      {
         "text": "**Your PC as a picture** (2.1.0): the Canvas overview draws your PC's parts with live values, and a status card names the most important problem ([more about it](docs/canvas-dashboard.md)).",
         "source": {
           "file": "docs/roadmap.md",
@@ -1831,6 +1845,10 @@
     {
       "path": "docs/installation.md",
       "title": "Installation"
+    },
+    {
+      "path": "docs/release-notes-2.1.1.md",
+      "title": "Release notes: 2.1.1"
     },
     {
       "path": "docs/release-notes-2.1.0.md",
