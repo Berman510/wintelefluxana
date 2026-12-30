@@ -7,10 +7,11 @@ namespace Wtf.Wizard;
 /// <summary>
 /// The command line of <c>wintelefluxana.exe setup</c> and <c>settings</c>: <c>--setup-dir &lt;folder&gt;</c> (where
 /// install.ps1 is), <c>--start change|upgrade|repair|manage|local|remote|generate</c> (setup only: what is chosen on the
-/// first page; <c>change</c> is the settings window) and <c>--snapshot &lt;folder&gt;</c> (pictures of every page, for
-/// review; starts nothing).
+/// first page; <c>change</c> is the settings window), <c>--now</c> (with <c>--start upgrade</c>: upgrades without waiting
+/// for a click when there is nothing to ask; the tray's update starts setup so) and <c>--snapshot &lt;folder&gt;</c>
+/// (pictures of every page, for review; starts nothing).
 /// </summary>
-internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? Start = null, string? SnapshotFolder = null)
+internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? Start = null, string? SnapshotFolder = null, bool Now = false)
 {
     /// <summary>The settings window, which is what changing an install is.</summary>
     public bool Settings => Start == SetupAction.Change;
@@ -22,6 +23,7 @@ internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? St
         var o = new WizardOptions(Start: settings ? SetupAction.Change : null);
         for (var i = 0; i < args.Length; i += 2)
         {
+            if (args[i] == "--now" && !o.Now) { o = o with { Now = true }; i--; continue; }      // it has no value
             if (i + 1 >= args.Length || args[i + 1].Length == 0) return null;
             var value = args[i + 1];
             switch (args[i])
@@ -32,7 +34,7 @@ internal sealed record WizardOptions(string? SetupFolder = null, SetupAction? St
                 default: return null;
             }
         }
-        return o;
+        return o.Now && o.Start != SetupAction.Upgrade ? null : o;
     }
 }
 

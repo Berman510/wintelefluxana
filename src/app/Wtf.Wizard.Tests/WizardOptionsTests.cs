@@ -22,6 +22,7 @@ public sealed class WizardOptionsTests : IDisposable
     {
         Assert.Equal(new WizardOptions(), WizardOptions.Parse([]));
         Assert.Equal(new WizardOptions(@"C:\a b", SetupAction.Change), WizardOptions.Parse(["--setup-dir", @"C:\a b", "--start", "change"]));
+        Assert.Equal(new WizardOptions(@"C:\a b", SetupAction.Upgrade, Now: true), WizardOptions.Parse(["--setup-dir", @"C:\a b", "--start", "upgrade", "--now"]));      // what an update starts
         Assert.Equal(@"C:\pics", WizardOptions.Parse(["--snapshot", @"C:\pics"])!.SnapshotFolder);
     }
 
@@ -31,6 +32,9 @@ public sealed class WizardOptionsTests : IDisposable
     [InlineData("--start", "2")]
     [InlineData("--start", "format")]
     [InlineData("--other", "x")]
+    [InlineData("--now")]
+    [InlineData("--start", "repair", "--now")]
+    [InlineData("--start", "upgrade", "--now", "--now")]
     [InlineData("install")]
     public void Other_arguments_are_refused(params string[] args)
     {

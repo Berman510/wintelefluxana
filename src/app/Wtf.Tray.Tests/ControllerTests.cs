@@ -145,7 +145,8 @@ public sealed class ControllerTests : IDisposable
         pc.Latest = "v1.15.0";
         await tray.StartAsync();
         await tray.UpdateItemAsync();
-        Assert.Equal("Update available: 1.15.0 (open the release page)", ui.View.Update.Text);
+        Assert.Equal("Update available: 1.15.0...", ui.View.Update.Text);
+        ui.CloseUpdate(tray);
         ui.Balloons.Clear();
 
         pc.IsQuiet = true;
@@ -158,9 +159,12 @@ public sealed class ControllerTests : IDisposable
         await Later(2);
         Assert.StartsWith("Version 1.15.0 is on this PC, but not set up yet: collection still runs version 1.14.0.", Assert.Single(ui.Balloons));
         await tray.UpdateItemAsync();
-        Assert.StartsWith("Version 1.15.0 is on this PC already", Assert.Single(ui.Messages));
+        Assert.Equal(("Version 1.15.0 is not set up yet", "Finish the update"), (ui.Window!.Heading, ui.Window.Action));
+        Assert.Contains("collection still runs version 1.14.0", ui.Window.Text);
+        Assert.Empty(ui.Messages);
 
-        await tray.FinishUpdateAsync();
+        await tray.UpdateActionAsync();
+        Assert.Null(ui.Window);
         var c = Assert.Single(pc.Started);
         Assert.Equal((false, true, $"-NoProfile -ExecutionPolicy Bypass -File \"{folder[@"package\msi\Open-Setup.ps1"]}\""), (c.AsAdministrator, c.Hidden, c.Arguments));
         // A package with the app has a setup window.
@@ -180,16 +184,18 @@ public sealed class ControllerTests : IDisposable
         new TrayMemory(paths.StateFile).SaveCheck("v1.15.0", pc.Now.AddMinutes(-30));
         pc.Latest = "v1.15.1";
         await tray.StartAsync();
-        Assert.Equal("Update available: 1.15.0 (open the release page)", ui.View.Update.Text);
+        Assert.Equal("Update available: 1.15.0...", ui.View.Update.Text);
         Assert.Empty(ui.Balloons);
         await Later(7);
         Assert.Equal(0, pc.UpdateChecks);      // two minutes after the start, not at once
         await Later();
-        Assert.Equal((1, "Update available: 1.15.1 (open the release page)"), (pc.UpdateChecks, ui.View.Update.Text));
-        Assert.StartsWith("Version 1.15.1 is available.", Assert.Single(ui.Balloons));
+        Assert.Equal((1, "Update available: 1.15.1..."), (pc.UpdateChecks, ui.View.Update.Text));
+        Assert.Equal("Version 1.15.1 is available. To install it, click here or choose 'Update available: 1.15.1...' in this menu.", Assert.Single(ui.Balloons));
         await Later(120);
         Assert.Equal(1, pc.UpdateChecks);
         await tray.UpdateItemAsync();
+        Assert.Empty(pc.Links);
+        await tray.OpenReleasePageAsync();
         Assert.Equal("https://github.com/Berman510/wintelefluxana/releases/tag/v1.15.1", Assert.Single(pc.Links));
     }
 
@@ -200,15 +206,17 @@ public sealed class ControllerTests : IDisposable
         await tray.StartAsync();
         await Later(8);
         Assert.Equal(1, pc.UpdateChecks);
-        Assert.Empty(ui.Messages);
+        Assert.Null(ui.Window);
         await tray.UpdateItemAsync();
-        Assert.StartsWith("Could not check for updates: ", Assert.Single(ui.Messages));
+        Assert.Equal(("Could not check for updates", "GitHub could not be asked: no network", "Try again"), (ui.Window!.Heading, ui.Window.Problem, ui.Window.Action));
         pc.Latest = "<html>";
-        await tray.UpdateItemAsync();
-        Assert.Equal("Could not check for updates: unexpected answer", ui.Messages[^1]);
+        await tray.UpdateActionAsync();
+        Assert.Equal("GitHub could not be asked: unexpected answer", ui.Window!.Problem);
         pc.Latest = "v1.14.0";
-        await tray.UpdateItemAsync();
-        Assert.Equal("You have the latest version (1.14.0).", ui.Messages[^1]);
+        await tray.UpdateActionAsync();
+        Assert.Equal(("You have the latest release", "Version 1.14.0 is installed, and there is no newer one.", null, null, "Close"),
+            (ui.Window!.Heading, ui.Window.Text, ui.Window.Action, ui.Window.Problem, ui.Window.Close));
+        Assert.Empty(ui.Messages);
     }
 
     [Fact]
@@ -220,14 +228,163 @@ public sealed class ControllerTests : IDisposable
         var own = Later();
         Assert.Equal(1, pc.UpdateChecks);
         await tray.UpdateItemAsync();
+        Assert.Equal(("Checking for updates", true), (ui.Window!.Heading, ui.Window.Busy));
         pc.Answer.SetResult("v1.14.0");
         await own;
-        Assert.Equal((1, "You have the latest version (1.14.0)."), (pc.UpdateChecks, Assert.Single(ui.Messages)));
+        Assert.Equal((1, "You have the latest release"), (pc.UpdateChecks, ui.Window.Heading));
+        ui.CloseUpdate(tray);
         pc.Answer = null;
         pc.Now += TimeSpan.FromDays(1);
         await Later(40);
         Assert.Equal(2, pc.UpdateChecks);
-        Assert.Single(ui.Messages);      // its own checks stay silent
+        Assert.Null(ui.Window);      // its own checks stay silent
+    }
+
+    /// <summary>The update window with 1.15.0 to get.</summary>
+    async Task OfferAsync()
+    {
+        pc.Latest = "v1.15.0";
+        await tray.StartAsync();
+        await tray.UpdateItemAsync();
+    }
+
+    [Fact]
+    public async Task The_update_window_offers_a_newer_release_and_starts_the_update_as_administrator()
+    {
+        await OfferAsync();
+        Assert.Equal(("Version 1.15.0 is available", "1.15.0", "Update", "Cancel", 1), (ui.Window!.Heading, ui.Window.ReleaseVersion, ui.Window.Action, ui.Window.Close, ui.ToFront));
+        Assert.Contains("Installed version: 1.14.0\nNew version: 1.15.0", ui.Window.Text);
+        Assert.Empty(ui.Balloons);      // the window says it
+
+        await tray.UpdateActionAsync();
+        Assert.Equal(new LaunchCommand(folder[@"app\wintelefluxana.exe"], "update --version 1.15.0") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory }, Assert.Single(pc.Started));
+        Assert.Null(ui.Window);
+        Assert.Equal((new TrayItem("Updating to 1.15.0...", Enabled: false), true), (ui.View.Update, tray.Waiting));
+        await tray.UpdateItemAsync();      // a balloon that was clicked now
+        Assert.Null(ui.Window);
+
+        // The package is in place, and its setup runs: no reason to say that it is not set up.
+        pc.Package = new PackageRecord(folder["package"], "1.15.0");
+        await Later();
+        Assert.Equal(new TrayItem("Finish the update to 1.15.0...", Enabled: false), ui.View.Finish);
+        pc.Programs[0].Exit(0);
+        await tray.CheckActionsAsync();
+        Assert.Equal((new TrayItem("Check for updates"), new TrayItem("Finish the update to 1.15.0..."), false), (ui.View.Update, ui.View.Finish, tray.Waiting));
+        Assert.True(pc.Programs[0].Disposed);
+        await Later();
+        Assert.Empty(ui.Balloons);
+        Assert.Empty(ui.Messages);
+    }
+
+    [Fact]
+    public async Task No_to_the_administrator_prompt_returns_to_the_window_without_an_error()
+    {
+        await OfferAsync();
+        var offered = ui.Window;
+        pc.Cancel = true;
+        await tray.UpdateActionAsync();
+        Assert.Equal((offered, "Update available: 1.15.0...", false), (ui.Window, ui.View.Update.Text, tray.Waiting));
+        Assert.Empty(ui.Messages);
+        pc.Cancel = false;
+        await tray.UpdateActionAsync();
+        Assert.Single(pc.Started);
+    }
+
+    [Fact]
+    public async Task A_second_click_during_the_administrator_prompt_does_nothing()
+    {
+        await OfferAsync();
+        pc.Hold = new TaskCompletionSource();
+        var first = tray.UpdateActionAsync();
+        Assert.Equal((false, true), (ui.Window!.ActionEnabled, ui.Window.Busy));
+        await tray.UpdateActionAsync();
+        await tray.UpdateItemAsync();
+        Assert.Equal((false, 2), (ui.Window!.ActionEnabled, ui.ToFront));
+        pc.Hold.SetResult();
+        await first;
+        Assert.Single(pc.Started);
+        Assert.Equal(1, pc.UpdateChecks);
+    }
+
+    [Fact]
+    public async Task An_update_that_cannot_be_started_is_said_in_the_window_and_the_link_stays()
+    {
+        await OfferAsync();
+        pc.Untrusted = folder["app"];
+        await tray.UpdateActionAsync();
+        Assert.Empty(pc.Started);
+        Assert.Contains($"{pc.Untrusted} can be changed by someone", ui.Window!.Problem);
+        Assert.Equal(("1.15.0", "Update", true), (ui.Window.ReleaseVersion, ui.Window.Action, ui.Window.ActionEnabled));
+        pc.Untrusted = null;
+        pc.StartFails = _ => new System.ComponentModel.Win32Exception(1260, "blocked");
+        await tray.UpdateActionAsync();
+        Assert.Equal("The update could not be started: blocked", ui.Window!.Problem);
+        Assert.Empty(ui.Messages);
+    }
+
+    [Fact]
+    public async Task A_version_no_package_can_have_is_not_passed_on()
+    {
+        pc.Latest = "v300.0.0";
+        await tray.StartAsync();
+        await tray.UpdateItemAsync();
+        await tray.UpdateActionAsync();
+        Assert.Empty(pc.Started);
+        Assert.StartsWith("This version cannot be installed from here", ui.Window!.Problem);
+    }
+
+    [Fact]
+    public async Task Only_a_balloon_about_an_update_opens_the_window()
+    {
+        await tray.StartAsync();
+        await tray.BalloonClickedAsync();
+        await Later(state: "failed");
+        Assert.Single(ui.Balloons);
+        await tray.BalloonClickedAsync();
+        Assert.Null(ui.Window);
+        pc.Latest = "v1.15.0";
+        await Later(8);
+        Assert.Equal(2, ui.Balloons.Count);
+        await tray.BalloonClickedAsync();
+        Assert.Equal("Version 1.15.0 is available", ui.Window!.Heading);
+    }
+
+    [Fact]
+    public async Task An_update_on_this_PC_can_be_finished_when_GitHub_does_not_answer()
+    {
+        pc.Latest = null;
+        pc.Package = new PackageRecord(folder["package"], "1.15.0");
+        await tray.StartAsync();
+        await tray.UpdateItemAsync();
+        Assert.Equal(("Version 1.15.0 is not set up yet", "GitHub could not be asked: no network", "Finish the update"), (ui.Window!.Heading, ui.Window.Problem, ui.Window.Action));
+        pc.Cancel = true;
+        await tray.UpdateActionAsync();
+        Assert.NotNull(ui.Window);
+        pc.Cancel = false;
+        await tray.UpdateActionAsync();
+        Assert.Null(ui.Window);
+        Assert.Single(pc.Started);
+    }
+
+    [Fact]
+    public async Task A_window_closed_during_the_check_stays_closed()
+    {
+        await tray.StartAsync();
+        pc.Answer = new TaskCompletionSource<string>();
+        var check = tray.UpdateItemAsync();
+        ui.CloseUpdate(tray);
+        pc.Answer.SetResult("v1.15.0");
+        await check;
+        Assert.Equal((null, "Update available: 1.15.0..."), (ui.Window, ui.View.Update.Text));
+    }
+
+    [Fact]
+    public async Task Versions_that_cannot_be_compared_are_shown()
+    {
+        WriteSettings("dev");
+        await tray.StartAsync();
+        await tray.UpdateItemAsync();
+        Assert.Equal(("The versions could not be compared", "Installed version: unknown. Newest release: 1.14.0."), (ui.Window!.Heading, ui.Window.Text));
     }
 
     [Fact]
@@ -652,6 +809,21 @@ public sealed class ControllerTests : IDisposable
         }
 
         public void Balloon(int milliseconds, string title, string text, Severity severity) => Balloons.Add(text);
+
+        /// <summary>What the update window shows; null while it is closed.</summary>
+        public UpdateView? Window { get; private set; }
+
+        /// <summary>How often it was brought to the front.</summary>
+        public int ToFront { get; private set; }
+
+        public void ShowUpdate(UpdateView? view, bool toFront) => (Window, ToFront) = (view, ToFront + (toFront ? 1 : 0));
+
+        /// <summary>The X of the window.</summary>
+        public void CloseUpdate(TrayController tray)
+        {
+            Window = null;
+            tray.UpdateWindowClosed();
+        }
 
         public Action? OnMessage { get; set; }
 

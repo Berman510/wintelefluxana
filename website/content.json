@@ -426,7 +426,7 @@
     {
       "id": "updates",
       "label": "Check for updates",
-      "what": "Checks GitHub for a newer release; never downloads or installs anything."
+      "what": "Says whether there is a newer release, and installs it when you choose Update (administrator)."
     },
     {
       "id": "settings",

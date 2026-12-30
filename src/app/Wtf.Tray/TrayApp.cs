@@ -13,6 +13,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
     readonly TrayController controller;
     readonly Timer regular = new() { Interval = (int)TrayController.Period.TotalMilliseconds };
     readonly Timer actions = new() { Interval = (int)TrayController.ActionPeriod.TotalMilliseconds };
+    UpdateWindow? updateWindow;
     bool disposed;
 
     /// <summary>The tooltip as Windows has it now (tests).</summary>
@@ -30,6 +31,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
         menu.CrashesOpening += () => Run(controller.ListCrashesAsync, quietly: true);
         menu.Strip.Opening += (_, _) => Run(controller.MenuOpeningAsync, quietly: true);
         notify.DoubleClick += (_, _) => Run(() => ExecuteAsync(TrayCommand.OpenDashboard));
+        notify.BalloonTipClicked += (_, _) => Run(controller.BalloonClickedAsync);
         regular.Tick += (_, _) => Run(controller.TickAsync, quietly: true);
         actions.Tick += (_, _) => Run(controller.CheckActionsAsync, quietly: true);
         controller.WaitingChanged += () => actions.Enabled = !disposed && controller.Waiting;
@@ -118,6 +120,33 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
         }
     }
 
+    void ITrayUi.ShowUpdate(UpdateView? view, bool toFront)
+    {
+        if (view is null || disposed)
+        {
+            updateWindow?.Dismiss();
+            return;
+        }
+
+        if (updateWindow is not { } window)
+        {
+            window = updateWindow = new UpdateWindow();
+            window.Chosen += () => Run(controller.UpdateActionAsync);
+            window.LinkChosen += () => Run(controller.OpenReleasePageAsync);
+            window.FormClosed += (_, _) =>
+            {
+                updateWindow = null;
+                controller.UpdateWindowClosed();
+            };
+        }
+
+        window.Show(view);
+        if (toFront)
+        {
+            window.ToFront();
+        }
+    }
+
     void ITrayUi.Message(string text, Severity severity) =>
         MessageBox.Show(text, Product, MessageBoxButtons.OK, severity == Severity.Warning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
 
@@ -167,6 +196,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayUi
             regular.Dispose();
             actions.Dispose();
             controller.Dispose();
+            updateWindow?.Dispose();
             notify.Visible = false;
             notify.Dispose();
             menu.Dispose();

@@ -15,6 +15,12 @@ internal interface ITrayUi
 
     void Message(string text, Severity severity = Severity.Information);
 
+    /// <summary>Opens the update window or changes what is in it; null closes it. Unlike the other windows it does not wait: its buttons
+    /// call <see cref="TrayController.UpdateActionAsync"/> and <see cref="TrayController.OpenReleasePageAsync"/>, and when it is closed
+    /// <see cref="TrayController.UpdateWindowClosed"/> is called.</summary>
+    /// <param name="toFront">Somebody just asked for it.</param>
+    void ShowUpdate(UpdateView? view, bool toFront);
+
     /// <summary>A question with a Yes (or OK) that starts something.</summary>
     /// <param name="yesNo">Yes and No, not OK and Cancel.</param>
     bool Ask(string text, bool yesNo = false);
@@ -108,16 +114,20 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
     TrayModel model = new();
     DateTime settingsWritten;
     int ticks, misnamedSaid;
-    bool checkingHealth, healthAgain, checkingFrames, checkingUpdate, answerUpdate, askAgain;
+    bool checkingHealth, healthAgain, checkingFrames, checkingUpdate, askAgain, balloonIsUpdate;
     HealthState? lastOverall;
     FrameState frames = FrameState.None;
     string? pendingSaid;
     string? askGameOf;
 
+    UpdateView? window;      // what the update window shows; null while it is closed
+    Func<Task> windowAction = () => Task.CompletedTask;
+
     readonly HashSet<string> starting = new(StringComparer.Ordinal);
     Running<CollectionAction>? collection;
     Running<BenchmarkAction>? benchmark;
     Running<ExportRequest>? export;
+    Running<string>? update;
 
     /// <summary>A started program and what it is for.</summary>
     sealed record Running<T>(IStartedProgram Program, T What, DateTimeOffset Started, TimeSpan Limit) : IDisposable
@@ -140,7 +150,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
     BenchmarkPlaces Places => BenchmarkPlaces.Of(paths.UserFolder, Model.Settings?.DataRoot, platform.Sid);
 
     /// <summary>Something runs as administrator whose end should be noticed soon.</summary>
-    public bool Waiting => collection is not null || benchmark is not null || export is not null;
+    public bool Waiting => collection is not null || benchmark is not null || export is not null || update is not null;
 
     public event Action? WaitingChanged;
 
@@ -152,14 +162,14 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         await UpdatePendingAsync();
         if (memory.Latest is { Length: > 0 } latest)
         {
-            ShowUpdate(latest, manual: false, remembered: true);
+            ShowUpdate(latest, remembered: true);
         }
 
         await UpdateHealthAsync();
         await UpdateBenchmarkAsync();
         if (Model.Benchmark is { Interrupted: true, Running: { } session } && !platform.IsQuiet)
         {
-            ui.Balloon(10000, "wintelefluxana benchmark", $"The benchmark '{session.Name}' was cut short by a restart. Finish it from this menu to keep it as interrupted.", Severity.Warning);
+            Balloon(10000, "wintelefluxana benchmark", $"The benchmark '{session.Name}' was cut short by a restart. Finish it from this menu to keep it as interrupted.", Severity.Warning);
         }
     }
 
@@ -182,7 +192,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         // game runs.
         if (ticks >= 8 && ticks % 40 == 8 && !platform.IsQuiet && (askAgain || memory.CheckIsDue(platform.Now)))
         {
-            await CheckForUpdateAsync(manual: false);
+            await CheckForUpdateAsync();
         }
     }
 
@@ -193,6 +203,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         await CompleteCollectionAsync();
         await CompleteBenchmarkAsync();
         await CompleteExportAsync();
+        await CompleteUpdateAsync();
     }
 
     /// <summary>The menu opens: the elapsed time of a benchmark at once, what is on disk a moment later.</summary>
@@ -209,7 +220,18 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         collection?.Dispose();
         benchmark?.Dispose();
         export?.Dispose();
+        update?.Dispose();
     }
+
+    /// <param name="isUpdate">Clicking it opens the update window.</param>
+    void Balloon(int milliseconds, string title, string text, Severity severity, bool isUpdate = false)
+    {
+        balloonIsUpdate = isUpdate;
+        ui.Balloon(milliseconds, title, text, severity);
+    }
+
+    /// <summary>The last balloon was clicked.</summary>
+    public Task BalloonClickedAsync() => balloonIsUpdate ? UpdateItemAsync() : Task.CompletedTask;
 
     // ---------------------------------------------------------------- health
 
@@ -302,13 +324,13 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             if (misnamedSaid != frames.ProcessId && !platform.IsQuiet)
             {
                 misnamedSaid = frames.ProcessId;
-                ui.Balloon(10000, "wintelefluxana", $"HWiNFO records the frames of {frames.Game} as {frames.Label}, so the Gaming panels do not show them. Restart HWiNFO to fix it.", Severity.Warning);
+                Balloon(10000, "wintelefluxana", $"HWiNFO records the frames of {frames.Game} as {frames.Label}, so the Gaming panels do not show them. Restart HWiNFO to fix it.", Severity.Warning);
             }
         }
         else if (lastOverall == HealthState.Healthy && h.Overall >= HealthState.Degraded && !platform.IsQuiet)
         {
             var worst = new[] { h.Collector, h.Sensors, h.InfluxDb }.First(l => l.State == h.Overall);
-            ui.Balloon(8000, "wintelefluxana", $"Collection needs attention: {worst.Detail}", Severity.Warning);
+            Balloon(8000, "wintelefluxana", $"Collection needs attention: {worst.Detail}", Severity.Warning);
         }
     }
 
@@ -362,21 +384,66 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
     // ---------------------------------------------------------------- updates
 
-    /// <summary>'Update available' opens its page; otherwise asks GitHub.</summary>
+    /// <summary>Opens the update window, which asks GitHub again also when an update is known: a newer one may be out by now.</summary>
     public Task UpdateItemAsync()
     {
-        if (Model.NewVersion is not { } version)
+        if (update is not null)
         {
-            return CheckForUpdateAsync(manual: true);
+            return Task.CompletedTask;
         }
 
-        OpenLink(TrayVersion.ReleaseUrl(version));
+        if (window is not null)
+        {
+            ui.ShowUpdate(window, toFront: true);
+            return Task.CompletedTask;
+        }
+
+        return CheckInWindowAsync();
+    }
+
+    /// <summary>The button of the update window that goes on: Update, Finish the update or Try again.</summary>
+    public Task UpdateActionAsync() => window is { ActionEnabled: true } ? windowAction() : Task.CompletedTask;
+
+    /// <summary>The link in the update window.</summary>
+    public Task OpenReleasePageAsync()
+    {
+        if (window?.ReleaseVersion is { } version)
+        {
+            OpenLink(TrayVersion.ReleaseUrl(version));
+        }
+
         return Task.CompletedTask;
     }
 
-    async Task CheckForUpdateAsync(bool manual)
+    /// <summary>The update window is closed. A check that is under way goes on, and only changes the menu.</summary>
+    public void UpdateWindowClosed() => window = null;
+
+    string Installed => Model.Settings?.Version ?? "unknown";
+
+    void ShowWindow(UpdateView view, Func<Task>? action = null, bool toFront = false)
     {
-        answerUpdate |= manual;      // also when a check of the tray's own is under way: its answer is then said
+        window = view;
+        windowAction = action ?? (() => Task.CompletedTask);
+        ui.ShowUpdate(view, toFront);
+    }
+
+    void CloseWindow()
+    {
+        if (window is not null)
+        {
+            window = null;
+            ui.ShowUpdate(null, toFront: false);
+        }
+    }
+
+    Task CheckInWindowAsync()
+    {
+        ShowWindow(UpdateView.Checking(Installed), toFront: true);
+        return CheckForUpdateAsync();      // a check of the tray's own may be under way: its answer comes to the window
+    }
+
+    async Task CheckForUpdateAsync()
+    {
         if (checkingUpdate)
         {
             return;
@@ -398,7 +465,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             }
 
             memory.SaveCheck(latest, platform.Now);
-            ShowUpdate(latest, answerUpdate, remembered: false);
+            ShowUpdate(latest, remembered: false);
         }
         catch (OperationCanceledException) when (exit.IsCancellationRequested)
         {
@@ -406,58 +473,132 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidDataException or IOException or System.Text.Json.JsonException)
         {
-            if (answerUpdate)
+            if (window is null || starting.Contains(Updating))
             {
-                ui.Message(ex is OperationCanceledException ? "Could not check for updates (no answer from GitHub)." : $"Could not check for updates: {ex.Message}", Severity.Warning);
+                return;      // a check of the tray's own says nothing
+            }
+
+            var why = ex is OperationCanceledException ? "There was no answer from GitHub." : $"GitHub could not be asked: {ex.Message}";
+            if (Model.Pending is { } pending)
+            {
+                ShowWindow(UpdateView.Pending(Installed, pending, why), FinishUpdateAsync);
+            }
+            else
+            {
+                ShowWindow(UpdateView.CheckFailed(Installed, why), CheckInWindowAsync);
             }
         }
         finally
         {
-            checkingUpdate = answerUpdate = false;
+            checkingUpdate = false;
         }
     }
 
     /// <param name="remembered">The answer of an earlier check, up to a day old. A newer release may be out by now, so an update
     /// in it only changes the menu and is asked for again soon; the balloon waits for that answer.</param>
-    void ShowUpdate(string latest, bool manual, bool remembered)
+    void ShowUpdate(string latest, bool remembered)
     {
         askAgain = false;
-        switch (TrayVersion.State(Model.Settings?.Version, latest, Model.Pending))
+        var version = TrayVersion.Trim(latest);
+        var state = TrayVersion.State(Model.Settings?.Version, latest, Model.Pending);
+        if (state != UpdateState.Unknown)
+        {
+            // With its files here already there is nothing to get, only to finish.
+            Model = model with { NewVersion = state == UpdateState.Release ? version : null };
+        }
+
+        if (remembered)
+        {
+            askAgain = state == UpdateState.Release;
+            return;
+        }
+
+        if (window is not null)
+        {
+            if (!starting.Contains(Updating))      // the window waits for the UAC prompt, about the version it shows
+            {
+                AnswerInWindow(state, version);
+            }
+        }
+        else if (state == UpdateState.Release && update is null && !platform.IsQuiet)
+        {
+            Balloon(8000, "wintelefluxana", $"Version {version} is available. To install it, click here or choose '{TrayView.Of(model, platform.Now).Update.Text}' in this menu.", Severity.Information, isUpdate: true);
+        }
+    }
+
+    void AnswerInWindow(UpdateState state, string latest)
+    {
+        switch (state)
         {
             case UpdateState.Release:
-                var version = TrayVersion.Trim(latest);
-                Model = model with { NewVersion = version };
-                if (remembered)
-                {
-                    askAgain = true;
-                }
-                else if (!platform.IsQuiet)
-                {
-                    ui.Balloon(8000, "wintelefluxana", $"Version {version} is available. Updating needs administrator rights: see the release page.", Severity.Information);
-                }
-
+                ShowWindow(UpdateView.Available(Installed, latest), () => StartUpdateAsync(latest));
                 break;
             case UpdateState.Setup:
-                // Its files are here already: the release page would only offer the same download again.
-                Model = model with { NewVersion = null };
-                if (manual)
-                {
-                    ui.Message($"Version {Model.Pending!.Version} is on this PC already, but not set up yet: collection still runs version {Model.Version}. Choose '{TrayView.FinishText(Model.Pending)}' in this menu.");
-                }
-
-                break;
-            case UpdateState.Unknown when manual:
-                ui.Message($"Could not compare versions (installed: {Model.Version}, latest: {latest}).", Severity.Warning);
+                ShowWindow(UpdateView.Pending(Installed, Model.Pending!), FinishUpdateAsync);
                 break;
             case UpdateState.Current:
-                Model = model with { NewVersion = null };
-                if (manual)
-                {
-                    ui.Message($"You have the latest version ({Model.Version}).");
-                }
-
+                ShowWindow(UpdateView.Current(Installed, latest));
+                break;
+            default:
+                ShowWindow(UpdateView.NotComparable(Installed, latest), CheckInWindowAsync);
                 break;
         }
+    }
+
+    const string Updating = "update";
+
+    /// <summary>Starts this program's update as administrator. It is told the version and nothing else: it finds and checks everything
+    /// itself. No to the UAC prompt is an answer, not an error.</summary>
+    Task StartUpdateAsync(string version) => OnceAsync(Updating, async () =>
+    {
+        var installed = Installed;
+        string? problem = null;
+        ShowWindow(UpdateView.Asking(installed, version));
+        try
+        {
+            if (!TrayVersion.IsPackageVersion(version))
+            {
+                problem = "This version cannot be installed from here: see its release page.";
+            }
+            else if (await FindProblemAsync(Path.GetDirectoryName(LaunchCommand.AppProgram(paths.Root))!, LaunchCommand.AppProgram(paths.Root)) is { } why)
+            {
+                problem = $"The update was not started: {why}. Install the new version from its release page.";
+            }
+            else if (await StartAsync(LaunchCommand.Update(paths.Root, version)) is { } program)
+            {
+                update = new(program, version, platform.Now, TimeSpan.FromHours(2));
+                pendingSaid = version;      // that it is not set up yet is what the update is about to change
+                Model = model with { Updating = version };
+                CloseWindow();
+                WaitingChanged?.Invoke();
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        {
+            problem = $"The update could not be started: {ex.Message}";
+        }
+
+        if (window is not null)
+        {
+            ShowWindow(UpdateView.Available(installed, version, problem), () => StartUpdateAsync(version));
+        }
+    });
+
+    /// <summary>The update ended: its own window said how, or setup's window goes on.</summary>
+    Task CompleteUpdateAsync()
+    {
+        if (update is not { } u || !u.Over(platform.Now))
+        {
+            return Task.CompletedTask;
+        }
+
+        update = null;
+        u.Dispose();
+        Model = model with { Updating = null };
+        WaitingChanged?.Invoke();
+        LoadSettings();
+        return UpdatePendingAsync();
     }
 
     /// <summary>The Windows Installer package only brings the setup files. When it is newer than the collector (a silent install,
@@ -482,14 +623,14 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             Model = model with { Pending = pending };
             if (pending is not null && pending.Version != before?.Version && memory.Latest is { Length: > 0 } latest)
             {
-                ShowUpdate(latest, manual: false, remembered: true);      // 'Update available' may be this version
+                ShowUpdate(latest, remembered: true);      // 'Update available' may be this version
             }
         }
 
-        if (pending is not null && pendingSaid != pending.Version && !platform.IsQuiet)
+        if (pending is not null && pendingSaid != pending.Version && window is null && update is null && !platform.IsQuiet)
         {
             pendingSaid = pending.Version;
-            ui.Balloon(10000, "wintelefluxana", $"Version {pending.Version} is on this PC, but not set up yet: collection still runs version {Model.Version}. Choose '{TrayView.FinishText(pending)}' in this menu.", Severity.Information);
+            Balloon(10000, "wintelefluxana", $"Version {pending.Version} is on this PC, but not set up yet: collection still runs version {Model.Version}. Choose '{TrayView.FinishText(pending.Version)}' in this menu.", Severity.Information, isUpdate: true);
         }
     }
 
@@ -502,14 +643,18 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
 
         // The package's own setup window when it has the app; the script else.
         var program = LaunchCommand.AppProgram(pending.Folder);
-        var window = File.Exists(program);
-        if (await FindProblemAsync(pending.Folder, window ? program : pending.OpenSetup) is { } why)
+        var hasApp = File.Exists(program);
+        if (await FindProblemAsync(pending.Folder, hasApp ? program : pending.OpenSetup) is { } why)
         {
             ui.Message($"Setup was not started: {why}.\n\nRepair or reinstall the wintelefluxana package.", Severity.Warning);
             return;
         }
 
-        (await StartAsync(window ? LaunchCommand.SetupWindow(program, pending.Folder, "upgrade") : LaunchCommand.PackageSetup(pending)))?.Dispose();
+        if (await StartAsync(hasApp ? LaunchCommand.SetupWindow(program, pending.Folder, "upgrade") : LaunchCommand.PackageSetup(pending)) is { } setup)
+        {
+            setup.Dispose();
+            CloseWindow();
+        }
     });
 
     // ---------------------------------------------------------------- the installer, as administrator
@@ -772,7 +917,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
         }
         else if (!platform.IsQuiet)
         {
-            ui.Balloon(10000, "wintelefluxana benchmark", done.Message, Severity.Information);
+            Balloon(10000, "wintelefluxana benchmark", done.Message, Severity.Information);
         }
     }
 

@@ -9,6 +9,7 @@ scripts stay the engine: the installer, its transaction and rollback, benchmarks
 | `wintelefluxana.exe setup` | setup wizard; asks Windows for administrator rights itself | `Wtf.Wizard` | `Install-Wizard.ps1` |
 | `wintelefluxana.exe settings` | [settings window](#settings) of an install; asks Windows for administrator rights itself | `Wtf.Wizard` | `install.ps1 -ChangeSettings` |
 | `wintelefluxana.exe open` | what the Start menu opens: the tray if it is not running, then the settings window | `Wtf.App` | |
+| `wintelefluxana.exe update` | installs a newer release, in a window with its progress; the tray starts it as administrator | `Wtf.Tray` | |
 | `wintelefluxana.exe --version` | prints the version, for checks | `Wtf.App` | |
 
 Without arguments it is `setup`. Arguments it does not understand end it with exit code 2, without a window.
@@ -44,6 +45,8 @@ with the same validated, encoded requests, from the same checked folders.
   `<InstallRoot>\app\wintelefluxana.exe` when the setup folder has none. **Finish the update** opens the package's own
   setup window at `--start upgrade`, or its `msi\Open-Setup.ps1` when it has no app. Both start through the UAC prompt, after
   the path check of the whole folder. **Rescan hardware** runs its script.
+- **Check for updates** opens the [update window](tray.md#updates). Its **Update** starts the installed
+  `app\wintelefluxana.exe update --version <version>` as administrator.
 - `tray.json` also has `sensorSource` (`lhm`, `hwinfo`, or empty for the 1.x plugin) and `missingReadings` (the kinds of
   readings this PC has none of, by fixed names).
 - `tray --startup` is what Windows' [startup entry](sensor-choices.md#starting-with-windows) runs. It ends at once, without a
@@ -51,6 +54,11 @@ with the same validated, encoded requests, from the same checked folders.
   the file cannot be read, the tray starts. Started any other way, it does not look at it.
 - For development: `tray --root <folder>` uses another install folder, with the user's own state in `<folder>\user`.
   `tray --snapshot <folder>` writes pictures of the menu and dialogs, and starts nothing.
+
+`update --version <version>` is what the tray starts for an [update](security.md#updates-from-the-tray): a window with its progress. It downloads, checks and
+installs the package of that release, starts `setup --start upgrade --now` of the new package with the rights it has, and ends at once, because
+that install replaces the folder it runs from. With the package of that version already on the PC it only starts setup. It says so and ends
+when it does not run as administrator. Exit codes: `0` setup took over, `1` cancelled or failed, `2` arguments not understood.
 
 `open` is the entry in the Start menu. It takes no arguments.
 
@@ -73,6 +81,7 @@ never an argument, environment variable or file.
 |---|---|
 | `--setup-dir <folder>` | the setup folder to use (a full path); without it: the folder around the program, `<InstallRoot>\setup`, or the installed package's |
 | `--start change\|upgrade\|repair\|manage\|local\|remote\|generate` | the first answer; the wizard then opens at the next question. `change` opens the settings window instead |
+| `--now` | with `--start upgrade`: upgrades without waiting for a click, unless there is a question to answer. The tray's update starts setup so |
 | `--snapshot <folder>` | writes pictures of every page, and starts nothing |
 
 Request: `{ "schema": 1, "operation": "...", "parameters": { ... }, "secrets": { ... } }`

@@ -337,11 +337,33 @@ telemetry-dropped alert, count only the InfluxDB output, so this extra output do
 About two minutes after sign-in, and then at most once a day, it asks GitHub for the latest release
 (`api.github.com`, 15-second timeout; nothing about your PC is sent beyond what any web request
 reveals). The answer is remembered in `%LOCALAPPDATA%\wintelefluxana\tray-state.json`. A newer
-version changes the menu item to **Update available**, which opens the release page, and a balloon says
-so. After a restart of the tray a remembered update is back in the menu at once, but the tray asks
-GitHub again before the balloon, because a newer release may be out by then. The tray never
-downloads or installs anything: updating needs administrator rights, see
-[installation](installation.md#upgrade-repair-and-rollback).
+version changes the menu item to **Update available: *version*...**, and a balloon says so. After a restart
+of the tray a remembered update is back in the menu at once, but the tray asks
+GitHub again before the balloon, because a newer release may be out by then.
+
+The tray installs nothing by itself. **Check for updates**, **Update available** and a click on the balloon open the
+update window, which asks GitHub again and then says one of these:
+
+- **You have the latest release**, with its version.
+- **Version ... is available**, with the installed and the new version, a link to the release page, and the buttons **Update** and **Cancel**.
+- **Version ... is not set up yet**: its package is on this PC already. **Finish the update** opens its setup.
+- **Could not check for updates**, why, and **Try again**.
+
+**Update** asks for administrator rights with the normal UAC prompt; No returns to the window. Then a window of its own:
+
+1. downloads the release's Windows Installer package from GitHub, with its progress (**Cancel** stops here and leaves nothing behind);
+2. checks its SHA-256, its signature and publisher, and its version ([how](security.md#updates-from-the-tray));
+3. installs the package, without a restart;
+4. opens the new version's setup window, which upgrades with your settings right away. It stops for a question only when
+   there is one, such as which sensors to use on a PC that still has 1.x, or HWiNFO being closed.
+
+When something fails, the window says why and which version still runs, and offers **Try again**. If the package was installed but setup
+did not finish, **Finish the update** is in the menu. A failed upgrade puts the previous version back, as
+[every upgrade](installation.md#upgrade-repair-and-rollback) does. When Windows wants a restart first, the window says so: restart the
+PC, then choose **Finish the update**.
+
+The PowerShell tray, and a tray of 2.1.0 or older, cannot do this: there the menu item opens the release page, and you
+[install the package yourself](installation.md#with-the-windows-installer-package).
 
 **Finish the update to *version*...** appears when the installed Windows Installer package is newer
 than the collector: the package brings the setup files, and the collector is updated by setup
@@ -365,7 +387,7 @@ The PowerShell tray opens the installer's questions in a console instead (`insta
 |---|---|
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
 | Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming2` (local install; on the 1.x plugin `wintelefluxana-gaming`), or your Grafana. A remote install links only to the address you give it (**Settings...** or `-DashboardLink`); without one the item reads **Dashboard: open it in your Grafana**, greyed out |
-| Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
+| Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases), and [the package](installation.md#with-the-windows-installer-package) from there |
 | Finish the update | **wintelefluxana setup** in the Start menu |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |

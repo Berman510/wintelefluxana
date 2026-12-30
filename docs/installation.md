@@ -947,6 +947,10 @@ installed and updated by setup, which can undo its own changes if something fail
 **wintelefluxana setup** from the Start menu later. From 1.14.0 on, the tray also offers
 **Finish the update to *version*...** ([tray](tray.md#updates)).
 
+**From the tray** (after 2.1.0): **Check for updates**, then **Update**, does both steps: it downloads the new package, checks and installs
+it, and opens its setup, which upgrades with your settings ([updates](tray.md#updates)). An install made
+with `get.ps1` or the ZIP becomes one with the package that way. From 2.1.0 or older, take the steps by hand once.
+
 **Silently** (`msiexec /qn`) no window opens, so run both steps, elevated:
 
 ```powershell

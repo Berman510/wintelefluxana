@@ -8,7 +8,7 @@
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries, or the checked collector and its PresentMon, from admin-only folders. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files (Telegraf's allow-listed counters, `tray.json`, the pause state) and, in the compiled tray with HWiNFO as the source, HWiNFO's shared memory, to warn when a game is recorded under another program's name; never a credential. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; sessions and their outcome are kept in the account's admin-only store under `%ProgramData%\wintelefluxana\users`, whoever approves the prompt, never written into a profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files (Telegraf's allow-listed counters, `tray.json`, the pause state) and, in the compiled tray with HWiNFO as the source, HWiNFO's shared memory, to warn when a game is recorded under another program's name; never a credential. Opens http(s) links; checks GitHub for a newer release, and installs one only when asked, through [an elevated program](#updates-from-the-tray) that it tells nothing but the version; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; sessions and their outcome are kept in the account's admin-only store under `%ProgramData%\wintelefluxana\users`, whoever approves the prompt, never written into a profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how the session ended) from the session id alone (validated: never a path) and trusts only that record, never the session file. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. PresentMon runs in a job that ends it when its watcher, which enforces the size and free-space limits, ends. It is ended by process id, start time and path together, never by an id alone. Session files that elevated scripts act on are in the account's admin-only store; their id, times, state and results are checked first, and nothing from them decides what runs elevated or which file is read elevated. |
 | PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Frame events need LocalSystem or an administrator, and without `SeDebugPrivilege` other accounts' programs have no name. The collector starts only the installed copy, after checking it each time (Intel's signature, administrators-only file and folders, no links), with a fixed command line. A job ends it with the collector, limits its memory and lets it start no other program. What it writes is read as untrusted text with fixed limits ([game readings](data-model.md#game-readings)). |
@@ -238,6 +238,30 @@ It does nothing else. Or use the manual steps in the README.
 `-TelegrafVersion` with an unpinned version requires `-AllowUnpinnedTelegraf` and still requires
 the signature.
 
+## Updates from the tray
+
+**Update** in the tray's [update window](tray.md#updates) starts the installed `wintelefluxana.exe update --version <version>` as
+administrator, through the UAC prompt, after the tray checked that only administrators can change the installed app. The tray itself stays without those
+rights. The version is all it passes on:
+
+- **What it accepts:** a version of the form MAJOR.MINOR.PATCH that is newer than the installed one, which it reads itself. Its own folder
+  and the settings it reads must be changeable by administrators only, without links.
+- **Where from:** it makes the address itself, for a release of this repository. Only `https`, only `github.com` and GitHub's two download hosts, also
+  after a redirect, with a size limit and time limits.
+- **Where to:** a new folder in the install folder, made with permissions for SYSTEM and Administrators only, checked with everything above
+  it. Never a temporary folder of a user. It is deleted before setup starts, and after a failure.
+- **What it installs:** the package must match the release's `.sha256`. That shows a complete download, not where it comes from. So the
+  package must also have a valid Authenticode signature by the publisher and signing identity in `collector.signature`
+  of `dependencies.json`, the rule the installer has for the collector and the app. The copy of it inside the signed program counts. The certificate must lead to a
+  root the PC trusts, not only the account, and must not be revoked; when Windows cannot find that out, for example
+  offline, the update goes on. Last, the package must say that it is wintelefluxana, in the version that was asked for.
+- **How:** `msiexec.exe` of Windows itself, without a window and without a restart. Then the setup window of the new package takes over from its administrators-only
+  folder, which is checked first. Both are started as exactly that file, not through the Windows shell, which follows what the account
+  registered. They get Windows' own folders and search path, a temporary folder in which others cannot change their files, and none of the account's variables that make .NET or
+  PowerShell load code.
+
+A check that fails stops the update before anything is installed, and the window says why.
+
 ## Files and folders
 
 | Path | Contents | Access |
@@ -255,6 +279,8 @@ the signature.
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
 | `%LOCALAPPDATA%\wintelefluxana\tray-state.json` | when the tray last checked for updates, and the answer; the last benchmark form values | the user's |
 | `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |
+| `C:\ProgramData\wintelefluxana\diagnostics\update` | Windows Installer's log of the last update made from the tray (`msi.log`) | SYSTEM + Administrators only (checked before each update) |
+| `C:\Program Files\wintelefluxana\app.staging-<random>` | the downloaded package, during an update made from the tray; one that an interruption left is removed by the next install, upgrade or uninstall | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\incidents` | incident reports of an installed copy (they name events, programs and serial numbers) | SYSTEM + Administrators only |
 | `%LOCALAPPDATA%\wintelefluxana\exports\` | the tray's copies of diagnostics exports (checked against the export's SHA-256) | the user's (written by the tray, not elevated) |
 | `C:\ProgramData\wintelefluxana\users\<SID>` | the sessions of an account's elevated benchmarks (`benchmarks\`), and the outcome of its last tray benchmark action (`tray-benchmark.json`) | SYSTEM + Administrators only (checked with everything in it before each use, links refused); that account may read it |

@@ -429,8 +429,8 @@ design here), kept only where they help troubleshooting from history:
   over months (the PresentMon sensor and benchmark sessions already name the game).
 - **Records and recaps:** the day's or week's highs, records set, and an optional daily or per-game summary
   notification from the tray.
-- **Updates that apply themselves (opt-in):** the tray already sees a new release; downloading it, verifying
-  it (SHA-256, the release's checksums) and upgrading at the next sign-in or on request.
+- **Updates that apply themselves (opt-in):** the tray's [update window](tray.md#updates) installs a new release
+  on request; left is doing it without a click, at the next sign-in for example.
 - **Footprint figures in the README:** CPU, memory and disk use per day of history, measured as in
   [performance](performance.md), stated up front.
 - **Running without admin rights** (read-only, for a standard account): investigate what can be collected
