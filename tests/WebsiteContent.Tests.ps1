@@ -254,7 +254,7 @@ Describe 'Website content export' {
     It 'records each screenshot with its provenance and review status' {
         @($manifest.screenshots).Count | Should -Be @(Get-ChildItem (Join-Path $copy 'docs\images') -Filter *.png).Count
         foreach ($s in $manifest.screenshots) {
-            $s.provenance.kind | Should -BeIn 'owner-live-dashboard', 'test-data-dashboard', 'terminal-capture'
+            $s.provenance.kind | Should -BeIn 'owner-live-dashboard', 'test-data-dashboard', 'terminal-capture', 'app-window'
             $s.review.owner.status | Should -BeIn 'approved', 'pending'
             ($manifest.files | Where-Object path -eq $s.path).sha256 | Should -Be $s.sha256
         }

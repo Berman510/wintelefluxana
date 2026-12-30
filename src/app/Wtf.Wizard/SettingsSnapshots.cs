@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using Wtf.Branding;
 
 namespace Wtf.Wizard;
 
@@ -24,9 +25,7 @@ internal static class SettingsSnapshots
             }
             then?.Invoke(form);
             Application.DoEvents();
-            using var picture = new Bitmap(form.Width, form.Height);
-            // Without the text in empty fields and the mark of a problem, which a form drawing itself leaves out.
-            form.DrawToBitmap(picture, new Rectangle(Point.Empty, form.Size));
+            using var picture = WindowPicture.Of(form);
             picture.Save(Path.Combine(folder, $"{++number:00}-{name}.png"), ImageFormat.Png);
         }
 

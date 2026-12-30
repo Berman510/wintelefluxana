@@ -17,7 +17,7 @@ InfluxDB and Grafana server.
 [Download latest release](https://github.com/Berman510/wintelefluxana/releases/latest) ·
 [Installation guide](docs/installation.md) · [Full feature list](docs/features.md)
 
-![Overview row during a gaming session: FPS, error counts, PCIe link, peak power, peak temperatures, time spent limited, memory gauges](docs/images/dashboard-overview.png)
+![Overview row over ten minutes with Overwatch: 153 FPS average and 115 FPS 1% low (sampled), no GPU driver faults, hardware errors or crashes, PCIe Gen 5 x16, peak temperatures up to 70 degrees, 0% of the time limited or throttling, peak power 381 W for the GPU and 91.8 W for the CPU, gauges for VRAM, commit charge, RAM and CPU limits, 5.43 A peak pin current](docs/images/dashboard-overview.png)
 
 More screenshots in the [dashboard guide](docs/dashboard.md).
 

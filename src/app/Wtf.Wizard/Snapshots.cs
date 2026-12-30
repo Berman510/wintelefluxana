@@ -2,6 +2,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Wtf.Branding;
 
 namespace Wtf.Wizard;
 
@@ -28,8 +29,7 @@ internal static class Snapshots
             form.ShowPage(page);
             then?.Invoke(form);
             Application.DoEvents();
-            using var picture = new Bitmap(form.Width, form.Height);
-            form.DrawToBitmap(picture, new Rectangle(Point.Empty, form.Size));
+            using var picture = WindowPicture.Of(form);
             picture.Save(Path.Combine(folder, $"{++number:00}-{name}.png"), ImageFormat.Png);
         }
 
@@ -132,8 +132,8 @@ internal static class Snapshots
                 ["state"] = hwinfo,
                 ["message"] = hwinfo switch
                 {
-                    "not-running" => "HWiNFO 8.60 is installed but not running, so no sensor readings are being collected.",
-                    "shm-disabled" => "HWiNFO 8.60 is running but Shared Memory Support is off. Turn it on in HWiNFO: Settings > Shared Memory Support (or close HWiNFO and let the installer change the setting).",
+                    "not-running" => "HWiNFO 8.70 is installed but not running, so no sensor readings are being collected.",
+                    "shm-disabled" => "HWiNFO 8.70 is running but Shared Memory Support is off. Turn it on in HWiNFO: Settings > Shared Memory Support (or close HWiNFO and let the installer change the setting).",
                     _ => "",
                 },
                 ["winget"] = true,
@@ -180,10 +180,10 @@ internal static class Snapshots
         public Task<SetupResult> RunAsync(SetupRequest request, Action<LogLine> log, CancellationToken cancel)
         {
             log(new(LogLevel.Info, "==> Preflight (wintelefluxana 2.0.0)"));
-            log(new(LogLevel.Ok, "    HWiNFO 8.60 publishes fresh readings through shared memory (422 readings, updated 1 s ago)"));
+            log(new(LogLevel.Ok, "    HWiNFO 8.70 publishes fresh readings through shared memory (422 readings, updated 1 s ago)"));
             log(new(LogLevel.Warn, "HWiNFO64 does not appear to start with Windows. Enable HWiNFO Settings > \"Auto Start\" so metrics resume after a reboot."));
             log(new(LogLevel.Info, "==> Staging (nothing running is touched yet)"));
-            log(new(LogLevel.Ok, "    Telegraf 1.36.4: SHA-256 verified, signed by InfluxData"));
+            log(new(LogLevel.Ok, "    Telegraf 1.40.4: SHA-256 verified, signed by InfluxData"));
             if (Result is not { } result)
             {
                 var stopped = new TaskCompletionSource<SetupResult>();

@@ -353,19 +353,9 @@ The same questions in the console (arrow keys, Enter to accept the suggested val
 .\install.ps1
 ```
 
-> [!IMPORTANT]
-> **Installing with flags: add `-SensorSource hwinfo` or `-SensorSource lhm`.** Without it, a new install gets the HWiNFO plugin and the
-> dashboard of 1.x, and an upgrade keeps what the PC has. Setup's questions ask for the source, with HWiNFO chosen already.
-
-![The install wizard's first question, What do you want to do: install InfluxDB + Grafana on this PC (recommended for a first install, highlighted), send to an existing InfluxDB server (if you already run InfluxDB + Grafana elsewhere), or only generate the files](images/install-wizard.png)
-
-Later it asks for the options (Space ticks or unticks):
-
-![The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS, and the tray icon for every user](images/install-wizard-options.png)
-
-and shows a summary before anything is changed:
-
-![The summary: install InfluxDB + Grafana on this PC, keep data 30 days, Grafana not on the LAN, no Grafana sign-in needed, tray icon, Wide case display; then Install, Only show what would be done, or Cancel](images/install-wizard-summary.png)
+> [!NOTE]
+> **Installing with flags:** without `-SensorSource` a new install reads HWiNFO. `-SensorSource lhm` reads the sensors without HWiNFO, but can show fewer of them
+> ([the collector](#the-collector)).
 
 ### The questions
 
@@ -637,6 +627,23 @@ changed), `7` the installed version is newer than this one (nothing changed), `1
 same suggested answers as the console. `install.ps1` still does the work, so the result is the same install, with the same checks and
 the same rollback. The flags and the console questions stay.
 
+![The setup window's first question, What do you want to do: install InfluxDB + Grafana on this PC (recommended for a first install, chosen), send to an existing InfluxDB server, or only generate the files](images/setup-start.png)
+
+It asks where the sensor readings come from, with HWiNFO chosen:
+
+![The setup window's question Where should the sensor readings come from: HWiNFO (recommended, the most sensors, chosen) or LibreHardwareMonitor (works without HWiNFO, but can show fewer sensors)](images/setup-sensor-source.png)
+
+then for the options:
+
+![The setup window's options: gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, tray icon for every user, stay paused after a restart, and exact benchmark FPS](images/setup-options.png)
+
+and shows a summary before anything is changed:
+
+![The setup window's summary before a local install, with the choices made, a button that only shows what would be done, and Install](images/setup-summary.png)
+
+More of its pages: [InfluxDB and Grafana on this PC](images/setup-local.png), [PawnIO](images/setup-pawnio.png), [HWiNFO is missing](images/setup-hwinfo.png),
+[case display](images/setup-case-display.png), [finished](images/setup-finished.png), [a PC with 1.x](images/setup-upgrade.png).
+
 Ways to open it:
 
 - `app\wintelefluxana.exe setup` in the setup folder;
@@ -684,6 +691,8 @@ screen readers, and follows Windows' display scaling and contrast themes.
 
 **wintelefluxana** in the Start menu, **Settings...** in the tray, or `app\wintelefluxana.exe settings` in the setup folder, opens one window with every setting
 of the install. Windows asks for administrator rights once, when it opens.
+
+![The settings window's General tab: tray icon, tray icon for every user, Start with Windows, stay paused after a restart and keep unsent data on disk](images/settings-general.png)
 
 | Tab | Settings |
 |---|---|
@@ -832,7 +841,13 @@ collector's own health.
 ## Choosing sensors and panels
 
 With the 2.0 collector, everything found is collected and shown. The **Sensors** and **Dashboard** tabs of the
-[settings window](#the-settings-window) turn off what you do not want; `install.ps1` does the same:
+[settings window](#the-settings-window) turn off what you do not want.
+
+![The settings window's Sensors tab: the source, HWiNFO, and a list of every sensor by device with a checkbox each; 446 of 446 are collected](images/settings-sensors.png)
+
+![The settings window's Dashboard tab: the dashboard's rows and panels with a checkbox each; 98 of 98 are shown](images/settings-dashboard.png)
+
+`install.ps1` does the same:
 
 ```powershell
 .\install.ps1 -Upgrade -ExcludeSensor 'Network|nic[ethernet]|nic_rate|BytesPerSecond|nicName=Ethernet|op=upload'   # not collected
@@ -930,7 +945,7 @@ if ($p.ExitCode -notin 0, 3010) { throw "The package was not installed (exit cod
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\wintelefluxana-setup\install.ps1" -Upgrade -NonInteractive
 ```
 
-On a new PC, replace `-Upgrade` with the settings of the install, such as `-Local -SensorSource hwinfo`; on a PC with 1.x, add `-SensorSource` to change to the 2.0 collector
+On a new PC, replace `-Upgrade` with the settings of the install, such as `-Local -SensorSource hwinfo`; a PC with 1.x changes to the 2.0 collector by itself
 ([parameters](#modes-parameters-and-exit-codes)). Check the second command's
 [exit code](#modes-parameters-and-exit-codes) too: it says whether the collector was updated.
 

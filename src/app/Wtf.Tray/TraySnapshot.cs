@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using Wtf.Branding;
 
 namespace Wtf.Tray;
 
@@ -156,8 +157,7 @@ internal static class TraySnapshot
         dialog.Show();
         change?.Invoke(dialog);
         Application.DoEvents();
-        var picture = new Bitmap(dialog.Width, dialog.Height);
-        dialog.DrawToBitmap(picture, new Rectangle(Point.Empty, dialog.Size));
+        var picture = WindowPicture.Of(dialog);
         dialog.Hide();
         return picture;
     }

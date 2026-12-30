@@ -193,6 +193,12 @@ Describe 'New-SensorDashboard: the example PC (LibreHardwareMonitor)' {
         foreach ($id in 101, 102, 201, 202, 203, 204, 108, 109, 111, 113, 301, 302, 303, 304, 305, 361, 401, 402, 404, 405, 501, 503, 602, 604, 605, 606, 701, 703, 2001, 3001) { $ids | Should -Contain $id }
         foreach ($id in 306, 403) { $ids | Should -Not -Contain $id }
     }
+    It 'gives fan speeds the unit for revolutions: "rpm" is reads per minute in Grafana' {
+        foreach ($d in (Get-Dashboard $LhmProfile), ([IO.File]::ReadAllText((Join-Path $Repo 'examples\dashboard.json')) | ConvertFrom-Json)) {
+            $units = @(Get-Panel $d | Where-Object { $_.PSObject.Properties['fieldConfig'] } | ForEach-Object { $_.fieldConfig.defaults.unit })
+            $units | Should -Contain 'rotrpm'; $units | Should -Not -Contain 'rpm'
+        }
+    }
     It 'never asks for HWiNFO' {
         # HWiNFO64 is one of the programs that are not games.
         ($Lhm | ConvertTo-Json -Depth 100) | Should -Not -Match 'hwinfo(?!64\|)'

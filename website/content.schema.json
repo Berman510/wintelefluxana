@@ -118,7 +118,7 @@
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "alt": { "$ref": "#/$defs/text" },
           "provenance": { "type": "object", "additionalProperties": false, "required": ["kind", "description"],
-            "properties": { "kind": { "enum": ["owner-live-dashboard", "test-data-dashboard", "terminal-capture"] }, "capturedWithVersion": { "type": "string" }, "description": { "$ref": "#/$defs/text" } } },
+            "properties": { "kind": { "enum": ["owner-live-dashboard", "test-data-dashboard", "terminal-capture", "app-window"] }, "capturedWithVersion": { "type": "string" }, "description": { "$ref": "#/$defs/text" } } },
           "review": { "type": "object", "additionalProperties": false, "required": ["agent", "owner"],
             "properties": {
               "agent": { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "enum": ["reviewed", "not-reviewed"] }, "date": { "type": "string" }, "notes": { "type": "string" } } },

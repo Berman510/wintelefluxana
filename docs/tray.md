@@ -68,6 +68,8 @@ scripted installs. Upgrades keep the choice.
 
 The icon is a small bar chart with a status badge: the worst of three lines in its menu.
 
+![The tray icon's menu: collector, HWiNFO and InfluxDB healthy; open the dashboard or the case display, pause, start a benchmark, export diagnostics, check for updates, settings, rescan hardware and exit](images/tray-menu.png)
+
 | Line | Green dot | Amber dot | Red dot | Blue arrow ("starting") |
 |---|---|---|---|---|
 | **Collector** (the Telegraf service) | running and reporting | | stopped, missing, or no report for 3 intervals (at least 45 s) | not reported yet |

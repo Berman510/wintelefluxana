@@ -434,7 +434,7 @@ $q = @(
         if ($rest.Count) { SQ 'mean' (SR $component 'rpm' ((@($rest.Reading | Select-Object -Unique | ForEach-Object { [regex]::Escape($_) })) -join '|') -AllGpus) '$tag_sensor $tag_reading' }
     }
 )
-TS 605 'Fans & pumps (RPM)' 'Every fan/pump the sensors report (motherboard headers, GPU, fan controllers). A fan or pump dropping to 0 RPM before a thermal crash is the smoking gun (some fans stop at idle on purpose).' $q 'rpm' 0 $null 'green:0' @(Get-NameOverride $q)
+TS 605 'Fans & pumps (RPM)' 'Every fan/pump the sensors report (motherboard headers, GPU, fan controllers). A fan or pump dropping to 0 RPM before a thermal crash is the smoking gun (some fans stop at idle on purpose).' $q 'rotrpm' 0 $null 'green:0' @(Get-NameOverride $q)
 $q = @(
     SQ 'mean' (SR 'board' 'percent' 'board_fan_duty') '$tag_header'
     SQ 'mean' (SR 'gpu' 'percent' 'gpu_fan_duty' -AllGpus) 'GPU $tag_gpuIndex fan $tag_fan'
@@ -467,7 +467,7 @@ if (@($Profiles | Where-Object { $_.Source -ceq 'hwinfo' }).Count) { Add-HelpPan
 # for yet) gets panels of its own, one per unit. More than 40 of them go to "All other sensors".
 $KINDS = [ordered]@{
     celsius = @('temperatures', 'celsius', 'max'); watt = @('power', 'watt', 'max'); volt = @('voltages', 'volt', 'mean'); ampere = @('currents', 'amp', 'max')
-    rpm = @('fan speeds', 'rpm', 'mean'); mhz = @('clocks', 'suffix: MHz', 'mean'); percent = @('load and levels', 'percent', 'mean'); bytes = @('data', 'bytes', 'mean')
+    rpm = @('fan speeds', 'rotrpm', 'mean'); mhz = @('clocks', 'suffix: MHz', 'mean'); percent = @('load and levels', 'percent', 'mean'); bytes = @('data', 'bytes', 'mean')
     bytes_per_second = @('data rates', 'Bps', 'mean'); fps = @('frame rates', 'suffix: FPS', 'mean'); ms = @('times (ms)', 'ms', 'max'); s = @('times (s)', 's', 'max')
     count = @('counts and other readings', 'none', 'max'); none = @('readings without a unit', 'none', 'max')
 }

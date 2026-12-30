@@ -553,7 +553,7 @@ TS 605 'Fans & pumps (RPM)' 'Every fan/pump HWiNFO reports (motherboard headers,
     } else {
         Q "SELECT mean(""fan"") FROM ""hwinfo"" WHERE $TF GROUP BY time(`$__interval), ""sensorName"", ""readingName"" fill(null)" '$tag_readingName' ($NoPrune -or [bool]($Readings | Where-Object Field -eq 'fan'))
     }
-) 'rpm' 0 $null 'green:0'
+) 'rotrpm' 0 $null 'green:0'
 
 # ======================================================================== 6b. OTHER DEVICES
 # Any HWiNFO device no panel above is made for (a fan or pump controller, a VRM or chipset sensor, an EC, a battery, a

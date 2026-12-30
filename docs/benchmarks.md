@@ -43,6 +43,8 @@ and load are those of the time it was drawing, not of the menus before and after
 the notes say so. When more than one program drew frames, the tray then asks which one was the game, with the likely
 one chosen already.
 
+![The question after a benchmark, Which one was the game: the programs that drew frames, each with its number of frames, how long it drew and its average FPS](images/benchmark-which-game.png)
+
 When one program runs several tests in a row, they are one result, from the first test's first frame to the last one's last frame:
 for a result per test, run them one at a time. Without frame capture the test's FPS are sampled, and the
 averages cover the whole session.

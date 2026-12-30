@@ -54,7 +54,7 @@ dashboard itself, with a short how-to and links to these guides.
 
 ## Layout
 
-![Overview row over one hour of a game (RDR2): 154 FPS average and 120 FPS 1% low (sampled), no GPU driver faults, hardware errors, app crashes or suspected PCIe recoveries, PCIe Gen 5 x16, peak power and temperatures, 0% of the time limited or throttling, gauges for VRAM, commit charge, RAM and CPU limits, 6.14 A peak pin current](images/dashboard-overview.png)
+![Overview row over ten minutes with Overwatch: 153 FPS average and 115 FPS 1% low (sampled), no GPU driver faults, hardware errors or crashes, PCIe Gen 5 x16, peak temperatures up to 70 degrees, 0% of the time limited or throttling, peak power 381 W for the GPU and 91.8 W for the CPU, gauges for VRAM, commit charge, RAM and CPU limits, 5.43 A peak pin current](images/dashboard-overview.png)
 
 The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 5090 with a WireView Pro II).
 
@@ -105,7 +105,7 @@ readable from a distance, refreshed every 5 seconds over the last 5 minutes: CPU
 game FPS (`no game` when none runs), CPU and GPU load, GPU and CPU power. Tiles a PC has no readings
 for are left out.
 
-![The Wide case display at 1920x480, idle between games: CPU temperature 62 degrees, GPU temperature 40 degrees, FPS showing no game, CPU load 4%, GPU load 3%, GPU power 64 W and CPU power 51 W, each with a short sparkline](images/case-display.png)
+![The Wide case display during a game: CPU temperature 60 degrees, GPU temperature 57 degrees, 330 FPS, CPU load 19%, GPU load 75%, GPU power 369 W and CPU power 84 W, each with a small graph](images/case-display.png)
 
 The installer generates and provisions it next to the full dashboard (`-CaseDisplay`, default
 `Wide`; kept by `-Upgrade`):
@@ -264,19 +264,27 @@ test; at stock, a fault at the same spot in the game every time points at the ga
 
 ## Gaming, GPU, CPU, memory and power connector rows
 
-![Gaming row over one hour: RDR2 played 60 minutes, 154 FPS average and 120 FPS 1% low; FPS over time with its sampled lows; frame time mostly 6 to 8 ms with spikes up to about 17 ms; frame time against GPU busy time, CPU-bound vs GPU-bound](images/gaming.png)
+![Gaming row over ten minutes: Overwatch with 153 FPS average and 115 FPS 1% low, up to 330 FPS while playing and 60 FPS in the menus; frame time and CPU-bound vs GPU-bound over time, with a 30-second benchmark as a purple region](images/gaming.png)
 
 ![GPU row from 18:50 to 20:30: temperatures, power against the limit, clocks and core voltage, utilization, VRAM in use against the card's total, VRAM module temperatures, the limit-reason timeline and PCIe link health; at 19:21 and 20:10, marked by red dashed lines, two GPU driver faults](images/gpu.png)
 
-The GPU row in the window of the [example above](#a-real-example-two-gpu-driver-faults-during-a-game).
+The 1.x GPU row in the window of the [example above](#a-real-example-two-gpu-driver-faults-during-a-game). The 2.0 row during a game:
 
-![CPU row over one hour of a game: temperatures up to 83 degrees, package power 60 to 99 W, EDC/PPT/TDC headroom, total CPU around 23% against the busiest thread around 44%, effective clocks against the frequency limit, no thermal throttling](images/cpu.png)
+![GPU row over the same ten minutes: temperatures up to 70 degrees at the memory junction, power up to 381 W against the 575 W limit, clocks and core voltage, utilization, VRAM in use against the card's total, VRAM module temperatures and the limit reasons](images/gpu-row.png)
 
-![System memory and DRAM row: RAM about 48% used, commit charge about 67% of the limit, page file 2%, DIMM temperatures 41 to 46 degrees, DDR5 voltages, no PMIC fault flags, and the memory clock and timing tiles](images/memory.png)
+![CPU row over the same ten minutes: package temperature up to 64 degrees, power up to 92 W, headroom to the PPT, TDC and EDC limits, total usage against the busiest thread, effective clocks, no throttling](images/cpu.png)
 
-Commit charge stayed around two thirds of the limit: memory was not under pressure.
+![System memory and DRAM row: RAM up to 80% used while the game runs, commit charge up to 56% of the limit, DIMM temperatures around 36 degrees, DIMM voltages, no PMIC fault flags, and the memory clock and timing tiles](images/memory.png)
 
-![GPU power connector row from a Thermal Grizzly WireView Pro II: per-pin currents up to about 5.9 A, total connector power up to 417 W, pin current imbalance mostly under 1 A against the dashed 3 A line, connector temperatures 32 to 46 degrees, pin voltages around 12.0 V, no fault flags](images/wireview.png)
+Commit charge stayed far below the limit: memory was not under pressure.
+
+![GPU power connector row from a Thermal Grizzly WireView Pro II: per-pin currents up to 5.4 A, connector power up to 374 W, pin current imbalance up to 1.02 A, connector temperatures up to 36 degrees, pin voltages around 12.1 V, no fault flags](images/wireview.png)
+
+![Power delivery, motherboard and cooling row: 12 V, 5 V and 3.3 V rails, CPU and memory-controller voltages, motherboard temperatures, fan and pump speeds in rpm and fan duty](images/cooling.png)
+
+Every reading without a panel of its own is in the last row, **All other sensors**, which is closed until you open it:
+
+![The row All other sensors, by part and unit, opened: graphs for CPU temperatures, power, voltages, currents, clocks, and load and levels](images/other-sensors.png)
 
 ## PCIe recoveries
 

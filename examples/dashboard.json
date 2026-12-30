@@ -6512,7 +6512,7 @@
                                    ],
                        "fieldConfig":  {
                                            "defaults":  {
-                                                            "unit":  "rpm",
+                                                            "unit":  "rotrpm",
                                                             "min":  0,
                                                             "thresholds":  {
                                                                                "mode":  "absolute",

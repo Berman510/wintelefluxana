@@ -81,7 +81,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
 - Grafana checked before installing (address behind a proxy such as Home Assistant, token or password, permissions, datasource); a dashboard edited in Grafana is kept, added next to the new one, or replaced on request, on a remote server and locally.
 
-![Overview row over one hour of a game: FPS and 1% low, error counts all zero, PCIe Gen 5 x16, peak power and temperatures, no throttling, gauges](images/dashboard-overview.png)
+![Overview row over ten minutes with Overwatch: 153 FPS average and 115 FPS 1% low (sampled), no GPU driver faults, hardware errors or crashes, PCIe Gen 5 x16, peak temperatures up to 70 degrees, 0% of the time limited or throttling, peak power 381 W for the GPU and 91.8 W for the CPU, gauges for VRAM, commit charge, RAM and CPU limits, 5.43 A peak pin current](images/dashboard-overview.png)
 
 See [Dashboard guide](dashboard.md) and [Customization](customization.md).
 
@@ -99,7 +99,7 @@ When the sensor source gives game readings (HWiNFO with its PresentMon support o
 - Exclusion of common desktop processes, browsers and launchers from game statistics; customizable process exclusions.
 - Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed. With LibreHardwareMonitor the game readings and their panels are on by default, and `-PresentMon:$false` turns them off.
 
-![Gaming row: games in the range with FPS and 1% low, FPS and frame time per game, CPU-bound vs GPU-bound](images/gaming.png)
+![Gaming row over ten minutes: Overwatch with 153 FPS average and 115 FPS 1% low, up to 330 FPS while playing and 60 FPS in the menus; frame time and CPU-bound vs GPU-bound over time, with a 30-second benchmark as a purple region](images/gaming.png)
 
 ### Repeatable benchmark sessions
 
