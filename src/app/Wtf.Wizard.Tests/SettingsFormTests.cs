@@ -1,3 +1,4 @@
+using Wtf.Branding;
 using System.Text.Json;
 using System.Windows.Forms;
 using Xunit;
@@ -602,6 +603,22 @@ public sealed class SettingsFormTests
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
+    public void A_picture_with_nothing_in_the_window_is_empty()
+    {
+        using var picture = new Bitmap(120, 90);
+        var client = new Rectangle(10, 30, 100, 50);
+        using (var g = Graphics.FromImage(picture))
+        {
+            g.Clear(Color.Black);
+            g.FillRectangle(Brushes.White, 0, 0, 120, 30);      // a title bar alone does not count
+            Assert.True(WindowPicture.IsEmpty(picture, client));
+            g.FillRectangle(Brushes.White, 40, 50, 12, 6);
+        }
+        Assert.False(WindowPicture.IsEmpty(picture, client));
+        Assert.True(WindowPicture.IsEmpty(picture, new Rectangle(500, 500, 10, 10)));
     }
 
     // ---- one window
