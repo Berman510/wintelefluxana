@@ -5,16 +5,60 @@ using System.Security.Principal;
 
 namespace Wtf.Tray;
 
-/// <summary>This PC, for real, for an update that runs as administrator.</summary>
-internal sealed class WindowsUpdateSystem(WindowsPlatform pc) : IUpdateSystem
+/// <summary>This PC, for real, for an update that runs as administrator. It has nothing of <see cref="WindowsPlatform"/> that starts or opens
+/// something: that goes through the shell, which follows what the account registered.</summary>
+internal sealed class WindowsUpdateSystem : IUpdateSystem
 {
     const string SystemAccount = "S-1-5-18", Administrators = "S-1-5-32-544";
 
-    public PackageRecord? InstalledPackage => pc.InstalledPackage;
+    public PackageRecord? InstalledPackage => WindowsPlatform.ReadPackageRecord();
 
-    public string? FindPathProblem(string folder) => pc.FindPathProblem(folder);
+    public string? FindPathProblem(string folder) => PathTrust.FindProblem(folder);
 
-    public void Start(LaunchCommand command) => pc.Start(command)?.Dispose();
+    public void Start(LaunchCommand command)
+    {
+        using var started = Process.Start(Direct(command)) ?? throw new UpdateStoppedException("Windows did not start setup.");
+    }
+
+    /// <summary>Exactly this program file, without the shell, with the rights this program has.</summary>
+    internal static ProcessStartInfo Direct(LaunchCommand command)
+    {
+        if (command.AsAdministrator || !Path.IsPathFullyQualified(command.File))
+        {
+            throw new ArgumentException($"Not a program an update starts: {command.File}", nameof(command));
+        }
+
+        var start = new ProcessStartInfo(command.File, command.Arguments) { UseShellExecute = false, WorkingDirectory = command.WorkingFolder ?? Environment.SystemDirectory };
+        // Windows' own folder for temporary files: what an administrator makes there, others cannot change.
+        CleanEnvironment(start.Environment, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"));
+        return start;
+    }
+
+    /// <summary>What loads code into a program: profilers and settings of .NET, and PowerShell's modules.</summary>
+    static readonly string[] CodeLoaders = ["COR_", "CORECLR_", "COMPlus_", "DOTNET_", "PSModulePath", "__COMPAT_LAYER"];
+
+    /// <summary>The account's variables are in every program it starts, also as administrator, and any of its programs can set them. What this
+    /// program starts gets none that load code, and Windows' folders as Windows itself has them.</summary>
+    /// <param name="temporary">A folder in which others cannot change what an administrator makes.</param>
+    internal static void CleanEnvironment(IDictionary<string, string?> variables, string temporary)
+    {
+        foreach (var name in variables.Keys.Where(k => CodeLoaders.Any(c => k.StartsWith(c, StringComparison.OrdinalIgnoreCase))).ToList())
+        {
+            variables.Remove(name);
+        }
+
+        static string Folder(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
+        var (windows, system) = (Folder(Environment.SpecialFolder.Windows), Environment.SystemDirectory);
+        variables["SystemRoot"] = variables["windir"] = windows;
+        variables["SystemDrive"] = Path.GetPathRoot(windows)!.TrimEnd('\\');
+        variables["ComSpec"] = Path.Combine(system, "cmd.exe");
+        variables["ProgramData"] = variables["ALLUSERSPROFILE"] = Folder(Environment.SpecialFolder.CommonApplicationData);
+        variables["ProgramFiles"] = variables["ProgramW6432"] = Folder(Environment.SpecialFolder.ProgramFiles);
+        variables["ProgramFiles(x86)"] = Folder(Environment.SpecialFolder.ProgramFilesX86);
+        variables["TEMP"] = variables["TMP"] = temporary;
+        // Windows' own programs only. Setup looks for nothing else by its name alone.
+        variables["Path"] = string.Join(';', system, windows, Path.Combine(system, "Wbem"), Path.Combine(system, @"WindowsPowerShell\v1.0"));
+    }
 
     public PackageSignature? ReadSignature(string file) => PackageSignature.Read(file);
 
@@ -59,8 +103,11 @@ internal sealed class WindowsUpdateSystem(WindowsPlatform pc) : IUpdateSystem
     /// remove one that stayed because the PC was switched off.</summary>
     public string CreateStagingFolder(string installRoot) => CreateFolder(Path.Combine(installRoot, $"app.staging-{Guid.NewGuid():N}"), isNew: true);
 
-    public Stream CreateFile(string path) =>
-        new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.WriteData | FileSystemRights.ReadAttributes | FileSystemRights.Synchronize, FileShare.None, 128 * 1024, FileOptions.Asynchronous, (FileSecurity)Protect(new FileSecurity()));
+    public Stream CreateFile(string path) => CreateFile(path, (FileSecurity)Protect(new FileSecurity()));
+
+    /// <summary>With these permissions from the moment it exists, and never one that is there already.</summary>
+    internal static Stream CreateFile(string path, FileSecurity security) =>
+        new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.WriteData | FileSystemRights.ReadAttributes | FileSystemRights.Synchronize, FileShare.None, 128 * 1024, FileOptions.Asynchronous, security);
 
     public void RemoveStagingFolder(string folder)
     {
@@ -156,8 +203,7 @@ internal sealed class WindowsUpdateSystem(WindowsPlatform pc) : IUpdateSystem
             start.ArgumentList.Add(a);
         }
 
-        // The account's own folder for temporary files is one its other programs can write in.
-        start.Environment["TEMP"] = start.Environment["TMP"] = Path.GetDirectoryName(package)!;
+        CleanEnvironment(start.Environment, Path.GetDirectoryName(package)!);
         return start;
     }
 }

@@ -21,9 +21,8 @@ public static class UpdateEntry
         }
 
         Environment.CurrentDirectory = Environment.SystemDirectory;
-        using var platform = new WindowsPlatform();
         using var web = new ReleaseDownload();
-        var updater = new Updater(TrayPaths.Installed(AppContext.BaseDirectory), new WindowsUpdateSystem(platform), web, Publisher.Own);
+        var updater = new Updater(TrayPaths.Installed(AppContext.BaseDirectory), new WindowsUpdateSystem(), web, Publisher.Own);
         using var window = new UpdateWindow();
         using var session = new UpdateSession(window, version, updater.RunAsync);
         Application.Run(window);

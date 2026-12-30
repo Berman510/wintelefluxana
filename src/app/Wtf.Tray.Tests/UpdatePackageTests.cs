@@ -96,6 +96,59 @@ public sealed class UpdatePackageTests : IDisposable
         Assert.Equal((@"C:\a b", @"C:\a b"), (start.Environment["TEMP"], start.Environment["TMP"]));
     }
 
+    /// <summary>The shell finds out how to start a program in HKCU\Software\Classes, which any program of the account can write: from a program that runs
+    /// as administrator that would hand those rights to it.</summary>
+    [Fact]
+    public void Setup_is_started_as_exactly_the_checked_file_and_not_through_the_shell()
+    {
+        var command = LaunchCommand.RunUpgrade(@"C:\a b\app\wintelefluxana.exe", @"C:\a b");
+        var start = WindowsUpdateSystem.Direct(command);
+        Assert.Equal((false, "", @"C:\a b\app\wintelefluxana.exe", command.Arguments, Environment.SystemDirectory), (start.UseShellExecute, start.Verb, start.FileName, start.Arguments, start.WorkingDirectory));
+        Assert.Equal(Environment.SystemDirectory, WindowsUpdateSystem.Direct(command with { WorkingFolder = null }).WorkingDirectory);
+        Assert.Throws<ArgumentException>(() => WindowsUpdateSystem.Direct(command with { AsAdministrator = true }));
+        Assert.Throws<ArgumentException>(() => WindowsUpdateSystem.Direct(command with { File = "wintelefluxana.exe" }));
+        Assert.Throws<ArgumentException>(() => WindowsUpdateSystem.Direct(command with { File = @"\app\wintelefluxana.exe" }));
+        Assert.Throws<ArgumentException>(() => WindowsUpdateSystem.Direct(command with { File = "https://example.com" }));
+    }
+
+    [Fact]
+    public void A_program_that_does_not_start_is_an_error() =>
+        Assert.Throws<Win32Exception>(() => new WindowsUpdateSystem().Start(new LaunchCommand(folder["missing.exe"], "")));
+
+    /// <summary>Nothing in the elevated part opens or starts something by the shell, now or after a later change.</summary>
+    [Fact]
+    public void No_part_that_runs_as_administrator_uses_the_shell()
+    {
+        foreach (var file in new[] { "Updater", "UpdateEntry", "UpdatePackage", "ReleaseDownload", "WindowsUpdateSystem", "UpdateWindow", "UpdateView" })
+        {
+            var code = Repository.Read($@"src\app\Wtf.Tray\{file}.cs");
+            Assert.DoesNotContain("UseShellExecute = true", code);
+            Assert.DoesNotContain("new WindowsPlatform", code);
+            Assert.DoesNotContain("OpenLink", code);
+            Assert.Equal(System.Text.RegularExpressions.Regex.Count(code, "new ProcessStartInfo"), System.Text.RegularExpressions.Regex.Count(code, "UseShellExecute = false"));
+        }
+    }
+
+    [Fact]
+    public void What_it_starts_gets_nothing_from_the_account_that_loads_code()
+    {
+        var variables = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["COR_ENABLE_PROFILING"] = "1", ["COR_PROFILER_PATH"] = @"C:\x.dll", ["CORECLR_PROFILER_PATH_64"] = @"C:\x.dll", ["COMPlus_GCName"] = "x", ["DOTNET_STARTUP_HOOKS"] = @"C:\x.dll",
+            ["dotnet_bundle_extract_base_dir"] = @"C:\x", ["PSModulePath"] = @"C:\x", ["TEMP"] = @"C:\x", ["TMP"] = @"C:\x", ["windir"] = @"C:\x", ["ProgramData"] = @"C:\x", ["ProgramFiles"] = @"C:\x",
+            ["ComSpec"] = @"C:\x.exe", ["Path"] = @"C:\x", ["LOCALAPPDATA"] = @"C:\Users\x\AppData\Local",
+        };
+        WindowsUpdateSystem.CleanEnvironment(variables, @"C:\t");
+        Assert.DoesNotContain(variables.Keys, k => k.StartsWith("COR", StringComparison.OrdinalIgnoreCase) || k.StartsWith("DOTNET", StringComparison.OrdinalIgnoreCase) || k.StartsWith("COMP", StringComparison.OrdinalIgnoreCase)
+            || k.Equals("PSModulePath", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal((@"C:\t", @"C:\t", @"C:\Users\x\AppData\Local"), (variables["TEMP"], variables["TMP"], variables["LOCALAPPDATA"]));
+        Assert.StartsWith(Environment.SystemDirectory + ";", variables["Path"]);
+        Assert.DoesNotContain(variables.Values, v => v!.Contains(@"C:\x", StringComparison.Ordinal));
+        // Both starts use it.
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"), WindowsUpdateSystem.Direct(new LaunchCommand(@"C:\x.exe", "")).Environment["TEMP"]);
+        Assert.False(WindowsUpdateSystem.Installer(@"C:\a\x.msi", @"C:\a.log").Environment.ContainsKey("PSModulePath"));
+    }
+
     [Fact]
     public void What_the_update_makes_belongs_to_administrators_only()
     {
@@ -112,8 +165,7 @@ public sealed class UpdatePackageTests : IDisposable
     [Fact]
     public void One_update_has_the_lock()
     {
-        using var platform = new WindowsPlatform();
-        var system = new WindowsUpdateSystem(platform);
+        var system = new WindowsUpdateSystem();
         folder.Write("update.lock", "");
         using (var first = system.TakeLock(folder.Path))
         {
@@ -131,8 +183,7 @@ public sealed class UpdatePackageTests : IDisposable
     {
         // This user's own temporary folder is not one only administrators can change, whoever runs the test. Without administrator rights
         // Windows does not even let it be given to them.
-        using var platform = new WindowsPlatform();
-        var system = new WindowsUpdateSystem(platform);
+        var system = new WindowsUpdateSystem();
         Assert.ThrowsAny<Exception>(() => system.CreateStagingFolder(folder.Path));
         Directory.CreateDirectory(folder[@"staging\x"]);
         system.RemoveStagingFolder(folder["staging"]);
@@ -141,10 +192,59 @@ public sealed class UpdatePackageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_file_has_its_permissions_from_the_start_and_replaces_nothing()
+    {
+        using var me = WindowsIdentity.GetCurrent();
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(me.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        await using (var file = WindowsUpdateSystem.CreateFile(folder["new"], security))
+        {
+            await file.WriteAsync(new byte[300_000]);
+            Assert.Throws<IOException>(() => File.OpenRead(folder["new"]));      // nobody reads it before it is whole
+            var rule = Assert.Single(new FileInfo(folder["new"]).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
+            Assert.Equal(me.User, rule.IdentityReference);
+        }
+
+        Assert.Equal(300_000, new FileInfo(folder["new"]).Length);
+        Assert.Throws<IOException>(() => WindowsUpdateSystem.CreateFile(folder["new"], security));
+    }
+
+    /// <summary>On GitHub's runners only: it needs administrator rights and a folder in Program Files.</summary>
+    [Fact]
+    public void As_administrator_the_folders_and_files_pass_the_check_of_what_only_administrators_can_change()
+    {
+        if (!Environment.IsPrivilegedProcess || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+        {
+            return;
+        }
+
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), $"wtf-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var system = new WindowsUpdateSystem();
+            var staging = system.CreateStagingFolder(root);
+            system.CreateFile(Path.Combine(staging, "x.msi")).Dispose();
+            Assert.Null(PathTrust.FindProblem(staging));
+            Assert.Throws<IOException>(() => system.CreateFile(Path.Combine(staging, "x.msi")));
+            system.RemoveStagingFolder(staging);
+            Assert.False(Directory.Exists(staging));
+            var log = system.PrepareLog(Path.Combine(root, "data"));
+            File.WriteAllText(log, "x");
+            Assert.Equal(log, system.PrepareLog(Path.Combine(root, "data")));      // the next update
+            Assert.Null(PathTrust.FindProblem(Path.GetDirectoryName(log)!));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Knows_which_folder_a_window_runs_from()
     {
-        using var platform = new WindowsPlatform();
-        Assert.False(new WindowsUpdateSystem(platform).IsOpenFrom(folder.Path));
+        Assert.False(new WindowsUpdateSystem().IsOpenFrom(folder.Path));
     }
 }
 
