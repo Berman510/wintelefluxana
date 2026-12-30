@@ -104,7 +104,8 @@ Users and access > Service accounts > Add service account**, then add a token.
   `-DatasourceUid`.
 
 The local stack (`install.ps1 -Local`) has Grafana on `http://127.0.0.1:3000`; use
-`-GrafanaCredential (Get-Credential admin)` there.
+`-GrafanaCredential (Get-Credential admin)` there. A user name and password are sent only over `https`, or to this
+PC; for plain `http` to another machine, use a token.
 
 ### As a provisioning file
 

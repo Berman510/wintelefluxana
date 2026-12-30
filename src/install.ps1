@@ -100,14 +100,14 @@ param(
     [string]$OutputDir,                             # default: .\output next to this script (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
-    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' (default when the setup files have the collector) reads HWiNFO shared memory through it; '' is the 1.x hwinfo-telegraf-plugin
-    [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); default: collector\ next to this script, when it is there; needed with -SensorSource on a new install, and on upgrades that change the collector
-    [string]$AppDir,                                # 2.0 pre-release: the app package folder (contents of the wtf-app-*.zip: wintelefluxana.exe, the tray and the setup window); default: app\ next to this script, when it is there
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' (default when the setup files have the collector) reads HWiNFO shared memory through it; '' is the 1.x hwinfo-telegraf-plugin
+    [string]$CollectorDir,                          # 2.0: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); default: collector\ next to this script, when it is there; needed with -SensorSource on a new install, and on upgrades that change the collector
+    [string]$AppDir,                                # 2.0: the app package folder (contents of the wtf-app-*.zip: wintelefluxana.exe, the tray and the setup window); default: app\ next to this script, when it is there
     [string[]]$ExcludeSensor,                       # 2.0: sensors that are not collected, by id (dashboard-catalog.json lists them): replaces the whole list, @() collects everything. Not given: as it was. What was stored stays
     [string[]]$HideSensor,                          # 2.0: sensors that are collected and not shown on the dashboard, by id; as -ExcludeSensor
     [string[]]$HidePanel,                           # 2.0: dashboard panels that are left out, by key; as -ExcludeSensor
-    [switch]$AllowUntrustedApp,                     # 2.0 pre-release: install an app package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
-    [switch]$AllowUntrustedCollector,               # 2.0 pre-release: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
+    [switch]$AllowUntrustedApp,                     # 2.0: install an app package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
+    [switch]$AllowUntrustedCollector,               # 2.0: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
     [int]$BufferLimit = 0,                          # 0 = sized for -OutageMinutes of outage
@@ -452,6 +452,12 @@ try {
     # created now, not later: until then someone else could make it.
     if ($installing) {
         $dataDirsMade = @($DataDir, $DataRoot | Where-Object { -not (Test-Path -LiteralPath $_) })       # deleted again at the end if they stay empty
+        # The local InfluxDB's and Grafana's data as it was found: new permissions on the data root also change what is below
+        # it, and would hide that others could have changed it (from a later -Local install too).
+        if (@('influxdb', 'grafana' | Where-Object { Test-Path -LiteralPath (Join-Path $DataRoot $_) }).Count -and ($Local -or -not (Test-AdminOnlyAcl -Path $DataRoot))) {
+            $why = Get-StackDataProblem -DataRoot $DataRoot
+            if ($why) { Fail 4 "Nothing was changed. $why" }
+        }
         foreach ($dir in $DataRoot, $DataDir) {
             $why = Initialize-ProtectedDataDirectory -Path $dir -Recorded:([bool]$manifest) -Recurse:($dir -ieq $DataDir)
             if ($why) { Fail 4 "Cannot use ${dir}: $why" }
@@ -478,7 +484,7 @@ try {
         foreach ($k in $choicesGiven) { $lists[$choiceLists[$k]] = [string[]]@((Get-Variable -Name $k -ValueOnly) | Where-Object { $_ }) }
         try { $choices = New-SensorChoice @lists } catch { Fail 2 "$($_.Exception.Message) Nothing was changed." }
     }
-    # 2.0 pre-release: the collector (-SensorSource), resolved and checked here, before anything is touched.
+    # 2.0: the collector (-SensorSource), resolved and checked here, before anything is touched.
     # The SYSTEM service runs it, so a package must be intact (its manifest, every file's size and SHA-256,
     # nothing else, no links) AND come from a trusted source: its manifest's SHA-256 pinned in dependencies.json,
     # a signed build, or -AllowUntrustedCollector (Confirm-CollectorPackage). This check of the user's folder
@@ -1425,7 +1431,7 @@ try {
         $captureRecord = $null; if ($useCapture) { $captureRecord = $pmRecord }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
-            sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
+            sensorSource = $SensorSource      # 2.0: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
             # The collector in place: what a plain -Upgrade keeps (it must still match manifestSha256) and how it was trusted
             # ('pinned', 'signed' or 'untrusted': a development build installed with -AllowUntrustedCollector).
             collector = $(if ($SensorSource -and $collectorCheck) { [ordered]@{ path = $collectorDir; version = "$($collectorInfo.version)"; commit = "$($collectorInfo.commit)"; manifestSha256 = $collectorCheck.ManifestSha256; trust = $collectorCheck.Trust } } else { $null })

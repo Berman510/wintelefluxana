@@ -1012,10 +1012,12 @@ try {
         # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
         $withWeakFile = {
             param([string[]]$Arguments, [hashtable]$Lists = @{})
-            $weak = Join-Path $dataDir 'logs\lifecycle-weak.txt'
+            $weak = Join-Path $installDir 'lifecycle-weak.txt'      # not in the data folder: an install repairs that before it starts
             Set-Content -LiteralPath $weak -Value 'x'
             & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
-            try { Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
+            try { $code = Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
+            Assert ($code -ne 4 -or (& $readLog) -match 'Rolling back') 'it stopped before it changed anything, so there was no rollback to test'
+            $code
         }
         $noLeftovers = {
             Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'

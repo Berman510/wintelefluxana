@@ -548,7 +548,8 @@ Then it installs:
 
 - `-GrafanaLan` lets phones/other PCs open Grafana (Windows Firewall rule for **Private** networks only). InfluxDB stays local. With `-GrafanaAnonymous` too, anyone on that network can view the dashboards (including process and device names) without signing in.
 - Switch an existing install: `.\install.ps1 -Upgrade -GrafanaAnonymous` (the admin password you chose stays as it is). `-Upgrade` keeps the choice from then on; `-Upgrade -GrafanaAnonymous:$false` requires signing in again.
-- An upgrade keeps the previous program folders until the new versions answer; if they don't, the old ones are put back.
+- An upgrade keeps a program that is already the pinned version if none of its files was changed. It keeps replaced program folders until the new versions answer; if they don't, the old ones are put back.
+- The first upgrade from 2.0.0 or earlier downloads both once more ([why](security.md#the-local-influxdb-and-grafana)).
 - `.\scripts\Install-LocalStack.ps1 -ConfigOnly` downloads and writes config files without starting or registering anything.
 
 ## What the installer does
@@ -610,7 +611,7 @@ Other useful parameters:
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
-| `-SensorSource` `lhm\|hwinfo` | (2.0) Where the sensor readings come from, through the project's own collector: HWiNFO, or LibreHardwareMonitor (`lhm`), which needs no HWiNFO but exposes fewer sensors. **Without it, a new install gets the 1.x HWiNFO plugin, and an upgrade keeps what the PC has**; `''` goes back to that plugin ([details](#the-collector)). |
+| `-SensorSource` `lhm\|hwinfo` | (2.0) Where the sensor readings come from, through the project's own collector: HWiNFO, or LibreHardwareMonitor (`lhm`), which needs no HWiNFO but exposes fewer sensors. Without it, a new install and the first upgrade from 1.x use the collector with HWiNFO, and later upgrades keep what the PC has. `''` selects the 1.x HWiNFO plugin, as a 1.x `-ProfilePath` does ([details](#the-collector)). |
 | `-CollectorDir` | (2.0) The unzipped collector package `-SensorSource` installs. Default: `collector\` next to `install.ps1`, where a release has it. The package must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#the-collector)), checked before anything is touched and again on the copy that is installed. |
 | `-AllowUntrustedCollector` | (2.0) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
 | `-AppDir` | (2.0) The unzipped [app](#the-app) package to install: the compiled tray and setup window. Default: `app\` next to `install.ps1`, when it is there. Checked and trusted like `-CollectorDir`. |
@@ -620,7 +621,7 @@ Other useful parameters:
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
-the credentials, `4` install failed and was rolled back, `5` install failed and the rollback was
+the credentials, `4` install failed and was rolled back, or a folder it needs cannot be trusted (then before anything is changed), `5` install failed and the rollback was
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `7` the installed version is newer than this one (nothing changed), `1` anything else.
 
@@ -910,6 +911,12 @@ replaced; if it fails after the swap (service won't start, no data arrives), the
 restored automatically and the exit code is `4`. Exit code `5` means the restore itself failed: the
 message lists the backup folder to restore from by hand.
 
+The install manifest and the data folder `C:\ProgramData\wintelefluxana` must be changeable by administrators only. A
+file or folder that a user account owns does not qualify, also when that account is an administrator; an install from
+before 1.1.1 can be like that. The installer then names the path, changes nothing and stops (exit code `6`, or `4`
+for a data folder without a manifest). Set its owner to the Administrators group, remove other accounts' right to
+change it, and run the installer again ([files and folders](security.md#files-and-folders)).
+
 Run an upgrade from the installed setup folder (`C:\Program Files\wintelefluxana\setup`), or
 through the release's `get.ps1`, which refreshes that folder first. An install or upgrade run from a
 copy somewhere else (a download, a repository checkout) copies itself into that folder (only
@@ -1003,7 +1010,7 @@ the backups next to it, which have the same permissions.
 ## Backup, restore and retention
 
 - **Remote InfluxDB:** back it up the way that server recommends (`influxd backup`, the Home Assistant backup, volume snapshots). Nothing on the PC needs backing up except, optionally, `output\hardware-profile.json` if you edited it.
-- **Local stack:** stop both scheduled tasks, copy `C:\ProgramData\wintelefluxana` (InfluxDB data and Grafana settings), start them again. Restore = the same in reverse.
+- **Local stack:** stop both scheduled tasks, copy `C:\ProgramData\wintelefluxana` (InfluxDB data and Grafana settings), start them again. Restore = the same in reverse, in an elevated window. If the next upgrade refuses the restored files because they belong to your account, [hand them to Administrators](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused).
 - **Retention:** `-RetentionDays` on `setup-influxdb.ps1` (remote) or `install.ps1 -Local`. Roughly 0.5-4 GB per month per PC, with the 1.x plugin, which sends every HWiNFO reading every second. The 2.0 collector sends them every 10 seconds by default, so much less.
 
 ## Uninstall

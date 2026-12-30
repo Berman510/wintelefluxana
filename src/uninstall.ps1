@@ -314,7 +314,7 @@ try {
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
             }
-            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(collector|app)\.staging-[0-9a-f]{32}$' })) {
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^((collector|app)\.staging-[0-9a-f]{32}|stack-[0-9a-f]{12})$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'staging folder left by an unfinished install'
             }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'

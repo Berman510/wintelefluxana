@@ -36,12 +36,16 @@ function Invoke-InfluxRequest {
         if ($text.Trim()) { try { return $text | ConvertFrom-Json } catch { return $text } }
         return
     }
-    $from = [uri]"$($Request.Uri)"; $to = $null
-    if ($location) { $null = [uri]::TryCreate($from, $location, [ref]$to) }
+    throw (New-InfluxRedirectError -Uri "$($Request.Uri)" -Location $location)
+}
+
+function New-InfluxRedirectError([Parameter(Mandatory)][uri]$Uri, [string]$Location) {
+    # The error for an answer from $Uri that redirects to $Location (may be relative, or missing).
+    $to = $null; if ($Location) { $null = [uri]::TryCreate($Uri, $Location, [ref]$to) }
     $where = if ($to) { Get-ServerAddress $to.AbsoluteUri }
-    $e = New-Object Exception "InfluxDB's address $(Get-ServerAddress $from.AbsoluteUri) leads to another one$(if ($where) { ": $where" }). That is not followed, and nothing was sent there. Give the address InfluxDB itself answers at."
+    $e = New-Object Exception "InfluxDB's address $(Get-ServerAddress $Uri.AbsoluteUri) leads to another one$(if ($where) { ": $where" }). That is not followed, and nothing was sent there. Give the address InfluxDB itself answers at."
     $e.Data['InfluxRedirect'] = $true
-    throw $e
+    $e
 }
 
 function Get-InfluxVersion {
@@ -317,5 +321,5 @@ function ConvertFrom-InfluxSeries {
     }
 }
 
-Export-ModuleMember -Function Invoke-InfluxRequest, Get-InfluxCredentialProblem, Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Get-InfluxQLColumn, Invoke-InfluxWrite, Get-HttpErrorText,
+Export-ModuleMember -Function New-InfluxRedirectError, Invoke-InfluxRequest, Get-InfluxCredentialProblem, Get-InfluxVersion, New-InfluxHeaders, Invoke-InfluxQL, Get-InfluxQLColumn, Invoke-InfluxWrite, Get-HttpErrorText,
     ConvertTo-InfluxQLString, ConvertTo-LineProtocol, Get-LineProtocolNameProblem, Connect-WtfInflux, Invoke-WtfQuery, Write-WtfPoint, ConvertFrom-InfluxSeries

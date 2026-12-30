@@ -53,6 +53,19 @@ BeforeAll {
 }
 AfterAll { foreach ($m in $script:Mocks) { $m.Listener.Stop(); $null = $m.Run.AsyncWaitHandle.WaitOne(5000); $m.Shell.Dispose() } }
 
+Describe 'The data download of the diagnostics export (Save-InfluxCsv)' {
+    It 'follows no redirect: HTTP <Status>, InfluxDB <Major>.x' -ForEach @(@{ Status = 302; Major = 1 }, @{ Status = 307; Major = 1 }, @{ Status = 308; Major = 3 }) {
+        $path = if ($Major -ge 3) { '/api/v3/query_influxql' } else { '/query' }
+        $other = Start-MockServer @{ $path = @{ Status = 200; Body = "name,tags,time,value`nsystem,,1,2`n" } }
+        $first = Start-MockServer @{ $path = @{ Status = $Status; Body = ''; Location = "$($other.Url)$path" } }
+        $file = Join-Path $TestDrive "redirect-$Status.csv"
+        $connection = [pscustomobject]@{ Url = $first.Url; Database = 'telegraf'; Major = $Major; Headers = @{ Authorization = 'Token ' + $script:Secret } }
+        { Save-InfluxCsv -Connection $connection -Query 'SELECT 1' -Path $file } | Should -Throw "*$($first.Url)*leads to another one: $($other.Url)*not followed*"
+        $first.Log.Count | Should -Be 1; $other.Log.Count | Should -Be 0
+        Test-Path -LiteralPath $file | Should -BeFalse
+    }
+}
+
 Describe 'What an installed credential is for' {
     It 'is read from the config the generator writes: InfluxDB <Version>.x' -ForEach @(@{ Version = '1'; Kind = 'password' }, @{ Version = '2'; Kind = 'token' }, @{ Version = '3'; Kind = 'token' }) {
         $s = Get-TelegrafSecret (Write-InstalledConfig $TestDrive 'https://influx.lan:8086/db' -Version $Version)

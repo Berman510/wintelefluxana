@@ -270,6 +270,9 @@ Describe 'Stop-Benchmark.ps1' {
         Mock Test-WtfElevated { $true }
         Mock Initialize-BenchmarkStore { $env:WINTELEFLUXANA_BENCHMARK_ROOT }       # its checks are tested on their own
         Mock Out-Host { }
+        # On a PC with an install these would reach its real InfluxDB. A test that needs one says so.
+        Mock Connect-WtfInflux { throw 'a test without its own InfluxDB' }
+        Mock Send-BenchmarkResult { throw 'a test without its own InfluxDB' }
         Mock Get-CimInstance { [pscustomobject]@{ LastBootUpTime = (Get-Date).AddDays(-3) } }
     }
     AfterEach { Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue }
@@ -341,7 +344,7 @@ Describe 'Stop-Benchmark.ps1' {
         Should -Invoke Stop-BenchmarkCaptureProcess -Times 0 -Exactly
     }
     It 'keeps the end of the first try when a stop did not get to the end: <Why>' -TestCases @(
-        @{ Why = 'PresentMon could not be ended'; Fail = { Mock Stop-BenchmarkCaptureProcess { throw 'PresentMon (process 1) could not be ended.' } }; Heal = { Mock Stop-BenchmarkCaptureProcess { $true } } }
+        @{ Why = 'PresentMon could not be ended'; Fail = { Mock Stop-BenchmarkCaptureProcess { throw 'PresentMon (process 1) could not be ended.' } }; Heal = { Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }; Mock Send-BenchmarkResult { }; Mock Stop-BenchmarkCaptureProcess { $true } } }
         @{ Why = 'InfluxDB could not be reached'; Fail = { Mock Connect-WtfInflux { throw 'no answer' } }
             Heal = { Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }; Mock Send-BenchmarkResult { }; Mock Stop-BenchmarkCaptureProcess { $false }; Mock Stop-CaptureTrace { $true } } }
     ) {

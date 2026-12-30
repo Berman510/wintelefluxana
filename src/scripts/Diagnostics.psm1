@@ -212,6 +212,7 @@ function Save-InfluxCsv {
     }
     $req = [Net.HttpWebRequest]::Create($uri)
     $req.Method = 'GET'; $req.Accept = $(if ($Connection.Major -ge 3) { 'text/csv' } else { 'application/csv' }); $req.Timeout = $TimeoutSec * 1000; $req.ReadWriteTimeout = 120000
+    $req.AllowAutoRedirect = $false      # refused below, as Invoke-InfluxRequest does
     $req.AutomaticDecompression = [Net.DecompressionMethods]'GZip, Deflate'
     foreach ($k in $headers.Keys) { $req.Headers[$k] = $headers[$k] }
     $resp = $null
@@ -220,11 +221,13 @@ function Save-InfluxCsv {
         $e = $_.Exception; while ($e -and $e -isnot [Net.WebException]) { $e = $e.InnerException }
         if (-not $e -or -not $e.Response) { throw "InfluxDB did not answer ($(if ($e) { $e.Status } else { 'no connection' }))." }
         $code = [int]$e.Response.StatusCode
+        if ($code -ge 300 -and $code -lt 400) { $location = $e.Response.Headers['Location']; $e.Response.Close(); throw (New-InfluxRedirectError -Uri $uri -Location $location) }
         $body = try { (New-Object IO.StreamReader($e.Response.GetResponseStream())).ReadToEnd() } catch { '' } finally { $e.Response.Close() }
         $msg = try { $j = $body | ConvertFrom-Json; if ($j.PSObject.Properties['error']) { "$($j.error)" } else { '' } } catch { '' }
         if (-not $msg -and $body) { $msg = ($body -replace '\s+', ' ').Trim(); if ($msg.Length -gt 300) { $msg = $msg.Substring(0, 300) } }
         throw "InfluxDB answered HTTP $code$(if ($msg) { ": $msg" })."
     }
+    if ([int]$resp.StatusCode -ge 300) { $location = $resp.Headers['Location']; $resp.Close(); throw (New-InfluxRedirectError -Uri $uri -Location $location) }
     $total = 0L; $cut = $false
     try {
         $in = $resp.GetResponseStream()

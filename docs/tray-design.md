@@ -1,6 +1,7 @@
 # System tray app: design
 
-Status: **design, not implemented. Phase 1 approved; Phase 2 conditional on a security proof of
+Status: **Phase 1 is released (the PowerShell tray since 1.4.0, the compiled tray since 2.0.0;
+[tray](tray.md)). Phase 2 (the broker) is not implemented and is conditional on a security proof of
 concept.** Based on the first proposal in the [roadmap](roadmap.md#system-tray-app), the
 external architecture and security review (2026-12-08), and the subsequent review of this design.
 This document supersedes the original tray proposal and consolidates the follow-up review. It is
@@ -690,7 +691,8 @@ Session state is the existing atomic session file, so the tray restores it after
 reboot or crash; a running session older than the last boot is offered for finishing as
 `interrupted`. A timed session keeps one elevated, hidden PowerShell waiting for its length; it
 accepts no input. Deviation from this design: phase 3 actions before phase 2; mitigated by keeping
-the phase 1 boundary (no privileged listener). Exact PresentMon capture stays CLI-only.
+the phase 1 boundary (no privileged listener). Exact PresentMon capture was CLI-only then; sessions from
+the tray capture frames too now ([tray](tray.md#benchmarks)).
 
 ## Open questions
 

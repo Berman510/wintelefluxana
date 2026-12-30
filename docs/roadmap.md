@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-29 (2.0.0).
+Last updated: 2026-12-30 (2.0.1).
 
 ## Next up
 
@@ -94,8 +94,9 @@ Agreed, not scheduled. Roughly in this order:
   a-z, 0-9 and `-` (check for a UID owned by another host before writing); an upgrade killed while
   swapping the setup folder (now in Next up, item 3); the public `setup\output\telegraf.conf`
   names the InfluxDB address and user name (no password).
-- **Exact ACL checks:** `Test-AdminOnlyAcl` and `Find-ServiceTrustProblem` count read-only entries
-  as write access (their mask includes `Modify`): stricter than needed, not unsafe.
+- **Small follow-ups** (2.0.2): InfluxDB 3 detection by its response header under PowerShell 7; the
+  event log and configuration writers should use the shared line-protocol writer; `-TrayUser` for
+  Microsoft Entra (work or school) accounts.
 - **Tests:** uninstalling next to another Telegraf service; screenshot packaging and a case display
   screenshot (R2-11.3).
 - **P4:** a benchmark comparison dashboard (R2-6.8), minidump metadata (R2-7.5), the rebrand
@@ -109,6 +110,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 2.0.1 | 2026-12-30 | **Security and reliability hardening.** What runs or is read with administrator rights must be changeable by Windows' administrator identities only, not by a single account: an install whose record or data folder an account owns is refused, with what to change. The installed InfluxDB password or token is used only for the server it was given for (`-ReuseInfluxCredential` allows another), and redirects that would take a credential elsewhere are not followed. Benchmarks run with administrator rights keep their sessions in an administrators-only folder; sessions in your profile are still listed (`Stop-Benchmark.ps1 -ImportFromProfile` takes one over). `-GenerateOnly` and `-WhatIf` leave an install as it is. Game readings with LibreHardwareMonitor count each frame at the time it was drawn, so they are 2 seconds behind the game. A name InfluxDB cannot store unchanged is refused with the reason. The local InfluxDB and Grafana are installed from checked files only, and an upgrade stops when others could have changed their data ([what to do](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused)); the first upgrade downloads both once more. **Grafana 13.4.1** for the local stack and the Docker Compose examples. |
 | 2.0.0 | 2026-12-29 | **HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors); setup, settings and the tray are one program, `wintelefluxana.exe`; sensors and panels can be turned off; benchmarks find the game that drew, also one that opens later; a new dashboard built from the PC's own sensors, with the 1.x dashboard kept as history. [Release notes](release-notes-2.0.0.md). |
 | 1.15.0 | 2026-12-28 | **Windows updates, Microsoft Store app updates and installed, updated or removed programs** are recorded under Configuration changes & notes and as markers on the graphs (Microsoft Defender's definitions in the table only); closing HWiNFO is no longer recorded as a change. **The tray notices when HWiNFO records a game under another program's name**, which left the Gaming panels empty while everything looked healthy, and says to restart HWiNFO. A benchmark for a game that is not running (often its title instead of its program's name) is asked about before it starts, and a window title typed in full is recognised. The installer runs only Windows' own signed WinGet for HWiNFO, not one found through PATH. When Grafana's certificate is why the dashboard was not sent, the installer says so. |
 | 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
@@ -145,7 +147,7 @@ One line per release; the full notes are on the
 
 ## 2.0 plan
 
-**Status (2026-12-29):** built and in preparation for release as 2.0.0; what it brings is in the [release notes](release-notes-2.0.0.md), and what
+**Status:** released as 2.0.0 on 2026-12-29; what it brings is in the [release notes](release-notes-2.0.0.md), and what
 it leaves open is item 9 of [Next up](#next-up). The rest of this section is the plan as it was made, with its decisions and dates.
 
 Re-planned 2026-12-09. The goal of 2.0: **monitoring with no manual steps on the PC** (only the parts of a
@@ -440,7 +442,7 @@ Today the dashboard is generated from the hardware profile with a few switches (
 
 Status: the tray is released (1.4.0 onwards, [System tray app](#system-tray-app)); the signed MSI installer
 is released (1.14.0).
-The compiled-app decision (2026-12-14) moves the tray and the wizard into a compiled app ([2.0 plan](#20-plan)).
+2.0.0 moved the tray and the wizard into a compiled app, as decided on 2026-12-14 ([2.0 plan](#20-plan)).
 
 - **Installer:** an MSI (WiX Toolset) wrapping the same scripts (an MSIX or winget package stays an
   alternative). The PowerShell installer stays the engine until the compiled wizard replaces it (phase 5), so silent installs keep working
@@ -566,4 +568,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 7 of [Next up](#next-up). The compiled-app decision (2026-12-14) moves the tray into the compiled app for 2.0 — the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 7 of [Next up](#next-up). 2.0.0 moved the tray into the compiled app (decided 2026-12-14), with the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.

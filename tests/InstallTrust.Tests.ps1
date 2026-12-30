@@ -289,7 +289,7 @@ Describe 'Runs that install nothing leave an install as it is' {
     }
     It '-WhatIf of a repair plans it and changes nothing: no permissions, no incident reports, no saved Grafana token' {
         $c = $Copies.whatif; $c.ExitCode | Should -Be 0 -Because $c.Text
-        $c.Text | Should -Match 'WhatIf: nothing was changed'; $c.Text | Should -Match 'An install would refuse to use it \(exit code 6\)'
+        $c.Text | Should -Match 'WhatIf: nothing was changed'; ($c.Text -replace '\s+', ' ') | Should -Match 'An install would refuse to use it \(exit code 6\)'
         Get-Change $c | Should -BeNullOrEmpty
         $c.Text | Should -Not -Match 'planted-backup' -Because 'anyone could have written that journal'
     }

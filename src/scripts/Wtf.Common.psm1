@@ -2060,20 +2060,28 @@ function Expand-WtfZip {
     <#
     Unpacks a ZIP with .NET's ZipFile, about twice as fast as Expand-Archive on Windows PowerShell
     5.1 (Grafana, 15,000 files: 14 s instead of 27 s). Every entry is checked to land inside
-    Destination first (no "..\" or rooted names), whatever the .NET version does itself.
+    Destination first (no "..\" or rooted names), whatever the .NET version does itself. The file is
+    opened once, and nobody can change it until everything is unpacked. -Stream: the same file, already
+    open (Save-WtfDependency: what it hashed is what is unpacked).
     #>
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Destination)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Destination, [IO.Stream]$Stream)
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     if (Test-Path -LiteralPath $Destination) { Remove-SafePath -Path $Destination }
     $root = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'
-    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    $in = if ($Stream) { $Stream } else { [IO.File]::Open($Path, 'Open', 'Read', 'Read') }
+    $zip = $null
     try {
+        $in.Position = 0
+        $zip = New-Object IO.Compression.ZipArchive($in, [IO.Compression.ZipArchiveMode]::Read, $true)
         foreach ($e in $zip.Entries) {
             $target = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $e.FullName))
             if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Archive entry '$($e.FullName)' would be written outside $Destination." }
         }
-    } finally { $zip.Dispose() }
-    [IO.Compression.ZipFile]::ExtractToDirectory($Path, $Destination)
+        [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $Destination)
+    } finally {
+        if ($zip) { $zip.Dispose() }
+        if (-not $Stream) { $in.Dispose() }
+    }
 }
 
 function Save-WtfDependency {
@@ -2082,6 +2090,8 @@ function Save-WtfDependency {
     download, and the Authenticode publisher of the executable when the entry requires one.
     Returns the path of the executable. -Version other than the pinned one is refused unless
     -AllowUnpinned (then only the signature is checked, and only for signed dependencies).
+    The download stays open, so that nobody can change it, from the hash until it is unpacked. What is
+    unpacked is only as safe as Directory: give an administrators-only one for anything that runs elevated.
     #>
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Directory, [string]$Version, [switch]$AllowUnpinned, [string]$CachePath)
     $d = Get-WtfDependency $Name
@@ -2098,18 +2108,21 @@ function Save-WtfDependency {
     if (-not $CachePath -and $env:WTF_DOWNLOAD_CACHE) { $CachePath = Join-Path $env:WTF_DOWNLOAD_CACHE ([IO.Path]::GetFileName($file)) }
     if ($CachePath -and (Test-Path -LiteralPath $CachePath)) { Copy-Item -LiteralPath $CachePath $file -Force }
     else { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file }
-    if ($sha) {
-        $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-        if ($got -ne $sha) { throw "$Name download SHA-256 mismatch (got $got, expected $sha). Aborting." }
-    }
-    $exe = $file
-    if ($d.archive -eq 'zip') {
-        $x = Join-Path $Directory "$Name-x"
-        Expand-WtfZip -Path $file -Destination $x
-        $leaf = Split-Path -Leaf $d.executable
-        $exe = Get-ChildItem -LiteralPath $x -Recurse -Filter $leaf | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $exe) { throw "$leaf not found in the $Name archive." }
-    }
+    $in = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+    try {
+        if ($sha) {
+            $got = (Get-FileHash -InputStream $in -Algorithm SHA256).Hash
+            if ($got -ne $sha) { throw "$Name download SHA-256 mismatch (got $got, expected $sha). Aborting." }
+        }
+        $exe = $file
+        if ($d.archive -eq 'zip') {
+            $x = Join-Path $Directory "$Name-x"
+            Expand-WtfZip -Path $file -Destination $x -Stream $in
+            $leaf = Split-Path -Leaf $d.executable
+            $exe = Get-ChildItem -LiteralPath $x -Recurse -Filter $leaf | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $exe) { throw "$leaf not found in the $Name archive." }
+        }
+    } finally { $in.Dispose() }
     if ($d.signature.required) { $null = Test-FileSignature -Path $exe -Publisher $d.signature.publisher }
     [pscustomobject]@{ Name = $Name; Version = $(if ($Version) { $Version } else { $d.version }); Executable = $exe; Download = $file; Pinned = [bool]$sha }
 }
@@ -2279,3 +2292,5 @@ Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-Wt
     Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate
+# The local stack (LocalStack.psm1) uses these two as well.
+Export-ModuleMember -Function Test-AdminOnlyRead, Move-FolderPatiently

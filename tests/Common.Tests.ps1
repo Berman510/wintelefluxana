@@ -1463,9 +1463,8 @@ Describe 'Dashboard links to a remote Grafana' {
     }
 }
 
-Describe 'Faster upgrades: ZIP unpacking and unchanged local programs' {
+Describe 'Faster upgrades: ZIP unpacking' {
     BeforeAll {
-        Import-Module (Join-Path $script:Repo 'src\scripts\LocalStack.psm1') -Force
         Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
         function New-TestZip([string]$Path, [string[]]$Names) {
             $fs = [IO.File]::Open($Path, 'Create')
@@ -1493,19 +1492,6 @@ Describe 'Faster upgrades: ZIP unpacking and unchanged local programs' {
         { Expand-WtfZip -Path $zip -Destination $x } | Should -Throw '*outside*'
         Join-Path $TestDrive 'outside.txt' | Should -Not -Exist
         Join-Path $x 'fine.txt' | Should -Not -Exist
-    }
-    It 'treats a local program as current only with its executable and a stamp for this exact version and download' {
-        $h = Join-Path $TestDrive 'grafana'; $exe = Join-Path $h 'bin\grafana.exe'
-        New-Item -ItemType Directory (Split-Path $exe) -Force | Out-Null
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # nothing installed
-        Set-Content $exe 'x'
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # installed before stamps: reinstall once
-        Set-StackProgramStamp -ProgramHome $h -Version '13.3.2' -Sha256 'abc'
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeTrue
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.4.0' -Sha256 'abc' | Should -BeFalse    # new pinned version
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'def' | Should -BeFalse    # re-pinned download
-        Remove-Item $exe
-        Test-StackProgramCurrent -ProgramHome $h -Executable $exe -Version '13.3.2' -Sha256 'abc' | Should -BeFalse    # executable gone
     }
 }
 
