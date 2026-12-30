@@ -110,7 +110,9 @@ Describe 'Each check catches what it is for' {
     }
     It 'reports a wizard choice the wizard does not offer' {
         Edit-Content { param($c) ($c.installPaths | Where-Object id -eq 'local').wizardDescription = 'recommended' }
-        Get-Problem | Should -Match "installPaths\.local: the wizard shows no option"
+        $p = Get-Problem
+        $p | Should -Match "installPaths\.local: the wizard shows no option"
+        $p | Should -Match "installPaths\.local: the setup window shows no option"
     }
     It 'reports a pinned version that is not the pinned version' {
         Edit-Content { param($c) (($c.platforms | Where-Object id -eq 'windows').pinned | Where-Object dependency -eq 'grafana').version = '9.0.0' }

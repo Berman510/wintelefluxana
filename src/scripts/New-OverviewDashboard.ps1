@@ -95,7 +95,7 @@ TS 12 'CPU load' 'Per PC: total CPU usage (Windows).' @(
 TS 13 'GPU load' 'Per PC, its first GPU: core load.' @(PerPc 'max' 'usage' $GPU0 '^GPU Core Load$|^GPU Utilization$' "$GPU0_2 AND ""reading"" = 'gpu_core_usage'") 'percent' 0 100
 TS 14 'GPU power' 'Per PC, its first GPU: board power (peak per interval).' @(PerPc 'max' 'power' $GPU0 '^GPU Power$|^Total Board Power \(TBP\)$|^GPU ASIC Power$' "$GPU0_2 AND ""reading"" =~ /^(gpu_power|total_board_power_tbp_power|gpu_asic_power)`$/") 'watt' 0
 TS 15 'CPU power' 'Per PC: package power (PPT on AMD; peak per interval).' @(PerPc 'max' 'power' $CPU0 '^CPU PPT$|^CPU Package Power$' "$CPU0_2 AND ""reading"" =~ /^(cpu_ppt_power|cpu_package_power)`$/") 'watt' 0
-TS 16 'Game FPS (sampled)' 'Per PC: the frame rate HWiNFO''s PresentMon reports for games (desktop apps excluded; a 2.0 PC has it with HWiNFO as its source only). Gaps = no game running.' @(
+TS 16 'Game FPS (sampled)' 'Per PC: the frame rate PresentMon reports for games (desktop apps excluded). Gaps = no game running, or a PC whose game readings are off.' @(
     Q "SELECT mean(""other"") FROM ""hwinfo"" WHERE $TF AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' $BYHOST" '$tag_host'
     Q "SELECT mean(""value"") FROM ""wtf_sensor"" WHERE $TF AND ""component"" = 'other' AND ""reading"" = 'framerate_presented_avg' AND $GAME_2 $BYHOST" '$tag_host'
 ) 'none' 0

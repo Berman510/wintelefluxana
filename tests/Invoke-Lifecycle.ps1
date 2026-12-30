@@ -1069,6 +1069,21 @@ try {
             & $noLeftovers
             'both refused with exit 2; -GenerateOnly needs a 2.0 profile and writes from it; -WhatIf only lists the scan'
         }
+        Test-Step '2.0: -Upgrade without -SensorSource changes a 1.x install to the collector with HWiNFO, and leaves one that 2.0 recorded on the plugin (-WhatIf)' {
+            $plan = @('-Upgrade', '-WhatIf', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-default')) + $c20
+            $said = 'HWiNFO, through the 2\.0 collector'
+            $kept = [IO.File]::ReadAllBytes($manifest)
+            try {
+                # -ExpectExit 2: without the source the opt-in for an untrusted package is refused, with it a runner has no HWiNFO.
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -notmatch $said) 'an install recorded on the 1.x plugin was changed to the collector'
+                $m = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json; $m.settings.PSObject.Properties.Remove('sensorSource')      # as 1.x wrote it
+                [IO.File]::WriteAllText($manifest, ($m | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -match $said) 'a 1.x install was not changed to the collector'
+            } finally { [IO.File]::WriteAllBytes($manifest, $kept) }
+            'the recorded choice is kept; a 1.x manifest gives hwinfo'
+        }
         Test-Step '2.0: a scan that finds nothing, crashes or never ends fails the upgrade and leaves the 1.x install running, not even restarted (test double)' {
             $files = @($manifest, (Join-Path $dataDir 'telegraf.conf'), (Join-Path $dataDir 'hardware-profile.json'), (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))
             $before = @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' '; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
@@ -1178,11 +1193,22 @@ try {
             $d = Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert ($d.uid -eq $uid20 -and -not @($d.links | Where-Object title -eq '1.x history').Count) 'the dashboard links a 1.x one that does not exist'
             Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json'))) 'a 1.x profile was recorded'
+            # The games' readings: the collector runs the installed PresentMon, in a trace session of its own, without -FrameCapture.
+            Assert ($m.settings.gameReadings -eq 'on' -and $m.settings.presentMonCopy.sha256 -eq (Get-FileHash (Join-Path $pmDir 'PresentMon.exe')).Hash -and -not $m.settings.frameCapture) "manifest: game readings '$($m.settings.gameReadings)', copy $($m.settings.presentMonCopy | ConvertTo-Json -Compress)"
+            $games = @(); $deadline = (Get-Date).AddSeconds(45)
+            while (-not $games.Count -and (Get-Date) -lt $deadline) {
+                $collectors = @(Get-CimInstance Win32_Process -Filter "Name='Wtf.Collector.exe'" | ForEach-Object ProcessId)
+                $games = @(Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $pmDir 'PresentMon.exe') -and $collectors -contains $_.ParentProcessId })
+                if (-not $games.Count) { Start-Sleep -Seconds 1 }
+            }
+            Assert ($games.Count -eq 1) "the collector does not run PresentMon: $(@(Get-Content (Join-Path $dataDir 'logs\telegraf.log') -Tail 200 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'PresentMon' } | Select-Object -Last 3) -join ' ')"
             $code = & $uninstall @('-RemoveData') 'uninstall-f20.log'
             Assert ($code -eq 0) "uninstall: exit $code"
             Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $dataDir) -and -not (Test-Path $manifest)) 'the uninstall left something'
             Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) 'a collector process is still running'
-            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; nothing left after the uninstall"
+            Assert (-not (Get-Process -Id $games[0].ProcessId -ErrorAction SilentlyContinue) -and -not (Test-Path $pmDir)) 'PresentMon still runs, or its folder is left'
+            Assert (-not ((& logman.exe query -ets) -match 'wintelefluxana_games')) 'the trace session is left'
+            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; PresentMon ran for the games' readings; nothing left after the uninstall"
         }
     }
 

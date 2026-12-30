@@ -1,10 +1,12 @@
-# The signed Windows Installer package of a release: how its files are handed from job to job, and every check on what
-# comes back from the signing jobs (.github/workflows/signed-msi.yml, docs/development.md). Reads files; signs nothing.
+# The signed files of a release (the Windows Installer package, the scripts in it, and the 2.0 programs): how they are handed
+# from job to job, and every check on what comes back from the signing jobs (.github/workflows/signed-msi.yml,
+# docs/development.md). Reads files; signs nothing.
 # Windows PowerShell 5.1 compatible.
 Set-StrictMode -Version 2
 
 $script:Repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Msi.psm1')
+Import-Module (Join-Path $PSScriptRoot 'CollectorPackage.psm1')
 Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1')
 
 # The project's signing identity: the exact name in the certificates, and the ID Azure Artifact Signing puts in every
@@ -94,6 +96,20 @@ function Get-SignableScript {
     @(Get-RelativeFile $Path | Where-Object { [IO.Path]::GetExtension($_) -in $script:SignedExtensions })
 }
 
+function Get-ProgramInFolder {
+    <# Which of the 2.0 programs a release's files have: 'app', 'collector' (none before 2.0.0). #>
+    param([Parameter(Mandatory)][string]$Path)
+    @(foreach ($kind in 'app', 'collector') { if (Test-Path -LiteralPath (Join-Path $Path (Get-ProgramKind -Kind $kind).Folder)) { $kind } })
+}
+
+function Get-SignableFile {
+    <# Every file of a payload that is sent to be signed: its scripts, and the executable of each program it has. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $r = [string[]]@(@(Get-SignableScript $Path) + @(Get-ProgramInFolder $Path | ForEach-Object { $k = Get-ProgramKind -Kind $_; "$($k.Folder)/$($k.Executable)" }))
+    [Array]::Sort($r, [StringComparer]::Ordinal)
+    $r
+}
+
 function Get-UnsignableScriptProblem {
     <#
     Why signing could change what a script does, or break its signature on another PC ('' when neither). A script without a
@@ -138,18 +154,68 @@ function Get-ReleaseSignatureProblem {
     ''
 }
 
+function Get-SignedProgramProblem {
+    <#
+    Why a program's package must not be part of a release ('' when it may): a single file with its licences, that
+    install.ps1 takes as signed without any -AllowUntrusted switch, signed by the project with an RFC 3161 timestamp, and
+    built as -Version from the commit -Sha. The manifest is not signed, so the version and the commit also have to be the
+    ones the signed executable itself carries.
+    -Unsigned: the package it was signed from. Then it is that one, with nothing but the signature added.
+    #>
+    param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][ValidateSet('app', 'collector')][string]$Kind, [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}\z')][string]$Sha, [string]$Unsigned)
+    $k = Get-ProgramKind -Kind $Kind; $exe = Join-Path $Package $k.Executable
+    $why = Get-PublishedPackageProblem -Package $Package -Kind $Kind -SingleFile
+    if ($why) { return $why }
+    $check = Confirm-CollectorPackage -Path $Package -Kind $Kind
+    if ($check.Problem) { return "$($check.Problem)".TrimEnd('.') }
+    if ($check.Trust -cne 'signed') { return "install.ps1 would take it as '$($check.Trust)', not as signed" }
+    $why = Get-ReleaseSignatureProblem -Path $exe
+    if ($why) { return "$($k.Executable): $why" }
+    if (-not (Test-Rfc3161Timestamp -Path $exe)) { return "$($k.Executable): its timestamp is not an RFC 3161 one" }
+    $m = $check.Manifest
+    if ("$($m.version)" -cne $Version) { return "it is version $($m.version), not $Version" }
+    if ("$($m.commit)" -cnotmatch '^[0-9a-f]{7,40}\z' -or -not $Sha.StartsWith("$($m.commit)", [StringComparison]::Ordinal)) { return "it was built from commit '$($m.commit)', not $Sha" }
+    $says = "$([Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $exe).ProviderPath).ProductVersion)".Trim()
+    if ($says -cne "$Version+$($m.commit)") { return "$($k.Executable) says it is '$says', not $Version+$($m.commit)" }
+    if (-not $Unsigned) { return '' }
+
+    $why = Get-SignedCopyProblem -Unsigned (Join-Path $Unsigned $k.Executable) -Signed $exe
+    if ($why) { return "$($k.Executable) is not the built one with a signature added: $why" }
+    $was = Read-CollectorManifest -Path $Unsigned -Kind $Kind
+    foreach ($p in 'version', 'commit', 'runtime') { if ("$($m.$p)" -cne "$($was.$p)") { return "its manifest's $p is '$($m.$p)', the built one's '$($was.$p)'" } }
+    $changes = $k.Executable, $k.Manifest
+    $want = @(Get-RelativeFile $Unsigned); $have = @(Get-RelativeFile $Package)
+    foreach ($f in $have) { if ($f -cnotin $want) { return "it has $f, which the built one does not" } }
+    foreach ($f in $want) {
+        if ($f -cnotin $have) { return "it lacks $f" }
+        if ($f -cnotin $changes -and (Get-Sha256 (Join-Path $Package $f)) -cne (Get-Sha256 (Join-Path $Unsigned $f))) { return "$f is not the built one's" }
+    }
+    ''
+}
+
 function New-SignedPayload {
     <#
-    The payload the package is built from: -Payload with every script replaced by its signed copy from -SignedScripts.
-    Throws unless the signed scripts are exactly the payload's scripts, each the unsigned one plus a valid signature.
+    The payload the package is built from: -Payload with every script, and the executable of each program, replaced by its
+    signed copy from -SignedScripts, and the programs' manifests written over the signed files. Throws unless the signed
+    files are exactly those of the payload that get a signature, each the unsigned one plus a valid signature. -Sha: the
+    commit the programs were built from. Returns how many files were signed.
     #>
-    param([Parameter(Mandatory)][string]$Payload, [Parameter(Mandatory)][string]$SignedScripts, [Parameter(Mandatory)][string]$Destination)
+    param([Parameter(Mandatory)][string]$Payload, [Parameter(Mandatory)][string]$SignedScripts, [Parameter(Mandatory)][string]$Destination, [string]$Sha)
     if (Test-Path -LiteralPath $Destination) { throw "$Destination already exists." }
-    $want = @(Get-SignableScript $Payload); $have = @(Get-RelativeFile $SignedScripts)
+    $want = @(Get-SignableFile $Payload); $have = @(Get-RelativeFile $SignedScripts)
     $odd = @($have | Where-Object { $_ -cnotin $want }) + @($want | Where-Object { $_ -cnotin $have })
-    if ($odd.Count) { throw "The signed scripts are not the payload's scripts: $($odd -join ', ')." }
+    if ($odd.Count) { throw "The signed files are not the payload's scripts and programs: $($odd -join ', ')." }
     Copy-Item -LiteralPath $Payload -Destination $Destination -Recurse
-    foreach ($f in $want) {
+    foreach ($kind in Get-ProgramInFolder $Payload) {
+        $k = Get-ProgramKind -Kind $kind; $from = Join-Path $Payload $k.Folder; $to = Join-Path $Destination $k.Folder
+        $was = Read-CollectorManifest -Path $from -Kind $kind
+        Copy-Item -LiteralPath (Join-Path $SignedScripts "$($k.Folder)\$($k.Executable)") -Destination (Join-Path $to $k.Executable) -Force
+        $null = Write-CollectorManifest -Package $to -Version $was.version -Commit $was.commit -Runtime $was.runtime -Kind $kind
+        $why = Get-SignedProgramProblem -Package $to -Kind $kind -Version $was.version -Sha $Sha -Unsigned $from
+        if ($why) { throw "Not packaging the signed ${kind}: $why." }
+    }
+    foreach ($f in Get-SignableScript $Payload) {
         $signed = Join-Path $SignedScripts $f
         $why = Get-SignedScriptProblem -Unsigned (Join-Path $Payload $f) -Signed $signed
         if (-not $why) { $why = Get-ReleaseSignatureProblem -Path $signed }
@@ -331,10 +397,26 @@ function Expand-WtfMsi {
 function Get-PackagedPayloadProblem {
     <#
     Why the files in -Packaged (a package's, Expand-WtfMsi) are not the release's ('' when they are): the same list as
-    -Payload, every script the payload's plus the project's signature, every other file the same bytes.
+    -Payload, every script the payload's plus the project's signature, every other file the same bytes. -Program: the
+    programs it must have, no more and no less (default: the payload's), each as Get-SignedProgramProblem wants it.
+    A payload without them is for a package found from an earlier attempt: another build of the same commit can differ
+    (a newer .NET SDK), so there the program is known by its signature and by the version and commit inside it.
     #>
-    param([Parameter(Mandatory)][string]$Packaged, [Parameter(Mandatory)][string]$Payload)
-    $want = @(Get-RelativeFile $Payload); $have = @(Get-RelativeFile $Packaged)
+    param([Parameter(Mandatory)][string]$Packaged, [Parameter(Mandatory)][string]$Payload, [string[]]$Program, [string]$Version, [string]$Sha)
+    $built = @(Get-ProgramInFolder $Payload)
+    if (-not $PSBoundParameters.ContainsKey('Program')) { $Program = $built }
+    $Program = @($Program | Where-Object { $_ })
+    foreach ($kind in $built) { if ($kind -notin $Program) { return "the release's files have the $kind, which is not expected" } }
+    foreach ($kind in 'app', 'collector') {
+        $k = Get-ProgramKind -Kind $kind; $dir = Join-Path $Packaged $k.Folder
+        if ($kind -notin $Program) { continue }                                                 # one that is there is a file the release does not have, below
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return "it lacks the $kind" }
+        $why = Get-SignedProgramProblem -Package $dir -Kind $kind -Version $Version -Sha $Sha -Unsigned $(if ($kind -in $built) { Join-Path $Payload $k.Folder })
+        if ($why) { return "the ${kind}: $why" }
+    }
+    $checked = @($Program | ForEach-Object { "$((Get-ProgramKind -Kind $_).Folder)/" })
+    $other = { param($all) foreach ($f in $all) { if (-not @($checked | Where-Object { $f.StartsWith($_, [StringComparison]::Ordinal) }).Count) { $f } } }
+    $want = @(& $other @(Get-RelativeFile $Payload)); $have = @(& $other @(Get-RelativeFile $Packaged))
     foreach ($f in $have) { if ($f -cnotin $want) { return "it installs $f, which the release does not have" } }
     foreach ($f in $want) { if ($f -cnotin $have) { return "it lacks $f" } }
     $scripts = @(Get-SignableScript $Payload)
@@ -352,9 +434,11 @@ function Get-ReleaseMsiProblem {
     Why a package must not be published as this version's ('' when it may): the project's signature on it, this
     version's product, and exactly the release's files, with signed scripts. It needs nothing but the package and the
     release's own unsigned payload, so it holds for a package just signed and for one found from an earlier attempt.
-    -Unsigned: the check before signing, of everything but the package's own signature.
+    -Unsigned: the check before signing, of everything but the package's own signature. -Program, -Sha: the 2.0 programs it
+    must have and the commit they were built from (Get-PackagedPayloadProblem).
     #>
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Payload, [Parameter(Mandatory)][string]$Version, [switch]$Unsigned)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Payload, [Parameter(Mandatory)][string]$Version, [switch]$Unsigned, [string[]]$Program, [string]$Sha)
+    $programs = @{}; if ($PSBoundParameters.ContainsKey('Program')) { $programs.Program = $Program }
     if (-not $Unsigned) { $why = Get-ReleaseSignatureProblem -Path $Path; if ($why) { return $why } }
     $x = Join-Path ([IO.Path]::GetTempPath()) "wtf-msi-files-$([guid]::NewGuid().ToString('N'))"
     try {
@@ -362,8 +446,42 @@ function Get-ReleaseMsiProblem {
         foreach ($c in @(@('ProductVersion', $Version), @('ProductCode', (Get-WtfMsiProductCode $Version)), @('UpgradeCode', (Get-WtfMsiUpgradeCode)))) {
             if ("$($p[$c[0]])" -cne $c[1]) { return "its $($c[0]) is '$($p[$c[0]])', not $($c[1])" }
         }
-        Get-PackagedPayloadProblem -Packaged $x -Payload $Payload
+        Get-PackagedPayloadProblem -Packaged $x -Payload $Payload -Version $Version -Sha $Sha @programs
     } finally { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force } }
 }
 
-Export-ModuleMember -Function New-Handoff, Get-HandoffProblem, Assert-Handoff, Get-SignableScript, Get-UnsignableScriptProblem, Get-SignedScriptProblem, Get-ReleaseSignatureProblem, New-SignedPayload, Get-SignedMsiCopyProblem, Expand-WtfMsi, Get-PackagedPayloadProblem, Get-ReleaseMsiProblem
+function Get-ReleaseZipProblem {
+    <#
+    Why a release's ZIP and its Windows Installer package do not belong together ('' when they do). The package's files,
+    without its own msi\ folder, are the ZIP's: the same list, every script the ZIP's plus the project's signature, every
+    other file, the signed programs included, the same bytes. -Program: the programs both must have.
+    The package was checked against the release's own files, so what holds for them holds for the ZIP.
+    #>
+    param([Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Msi, [string[]]$Program = @())
+    $x = Join-Path ([IO.Path]::GetTempPath()) "wtf-zip-files-$([guid]::NewGuid().ToString('N'))"
+    try {
+        try { Expand-WtfZip -Path $Zip -Destination "$x\zip"; $null = Expand-WtfMsi -Path $Msi -Destination "$x\msi" } catch { return "it cannot be read: $($_.Exception.GetBaseException().Message)" }
+        $top = @(Get-ChildItem -LiteralPath "$x\zip" -Force)
+        if ($top.Count -ne 1 -or $top[0].Name -cne 'wintelefluxana' -or -not $top[0].PSIsContainer) { return 'it does not hold the one folder wintelefluxana' }
+        $files = $top[0].FullName
+        $have = @(Get-ProgramInFolder $files); $Program = @($Program | Where-Object { $_ })
+        if (($have -join ',') -cne (@('app', 'collector' | Where-Object { $_ -in $Program }) -join ',')) { return "its programs are '$($have -join ', ')', not '$($Program -join ', ')'" }
+        foreach ($kind in $have) {
+            $check = Confirm-CollectorPackage -Path (Join-Path $files (Get-ProgramKind -Kind $kind).Folder) -Kind $kind
+            if ($check.Problem) { return "the ${kind}: $("$($check.Problem)".TrimEnd('.'))" }
+            if ($check.Trust -cne 'signed') { return "install.ps1 would take the $kind as '$($check.Trust)', not as signed" }
+        }
+        $zipFiles = @(Get-RelativeFile $files); $msiFiles = @(Get-RelativeFile "$x\msi" | Where-Object { $_ -cnotlike 'msi/*' })
+        foreach ($f in $zipFiles) { if ($f -cnotin $msiFiles) { return "it has $f, which the package does not install" } }
+        foreach ($f in $msiFiles) { if ($f -cnotin $zipFiles) { return "it lacks $f, which the package installs" } }
+        $scripts = @(Get-SignableScript $files)
+        foreach ($f in $zipFiles) {
+            $z = Join-Path $files $f; $p = Join-Path "$x\msi" $f
+            $why = if ($f -cin $scripts) { Get-SignedScriptProblem -Unsigned $z -Signed $p } elseif ((Get-Sha256 $z) -cne (Get-Sha256 $p)) { 'it is not the file the package installs' } else { '' }
+            if ($why) { return "${f}: $why" }
+        }
+        ''
+    } finally { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force } }
+}
+
+Export-ModuleMember -Function New-Handoff, Get-HandoffProblem, Assert-Handoff, Get-SignableScript, Get-SignableFile, Get-ProgramInFolder, Get-UnsignableScriptProblem, Get-SignedScriptProblem, Get-ReleaseSignatureProblem, Get-SignedProgramProblem, New-SignedPayload, Get-SignedMsiCopyProblem, Expand-WtfMsi, Get-PackagedPayloadProblem, Get-ReleaseMsiProblem, Get-ReleaseZipProblem

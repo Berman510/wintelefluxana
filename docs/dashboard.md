@@ -12,6 +12,10 @@
 - [Multiple PCs and GPUs](#multiple-pcs-and-gpus)
 - [Data reference](#data-reference)
 
+> [!NOTE]
+> The pictures in this guide show the 1.x dashboard. The 2.0 dashboard (its title ends in " 2.0") has the same rows, built from the
+> readings of the 2.0 collector, with the differences listed under [the 2.0 dashboard](#the-20-dashboard).
+
 The dashboard (**Gaming PC Health & Performance**) is for everyday monitoring and for working out,
 afterwards, what happened. Every panel has an **(i)** tooltip saying how to read it and what "bad"
 looks like.
@@ -69,6 +73,16 @@ The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 509
 | **Other devices (found by HWiNFO)** | Any device HWiNFO reports that no row above is made for (a fan or pump controller, a flow meter, VRM or chipset sensors, an embedded controller, a battery, an add-on nobody has written panels for): one panel per device and kind of reading (temperatures, power, voltages, currents, clocks, load, other), straight from the hardware scan. A new device shows up here after **Rescan hardware...**, with no flag. Fans are in **Fans & pumps**. |
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
+
+### The 2.0 dashboard
+
+A PC with the 2.0 collector gets a dashboard of its own, next to a 1.x one it may have had:
+
+- **1.x history**, a menu at the top, opens the PC's 1.x dashboard: it keeps the data up to the upgrade.
+- Its panels are made from the scan of this PC's sensors. A reading no panel is made for is in the collapsed row **All other sensors**, by part and unit.
+- It has no classification of [PCIe recoveries](#pcie-recoveries) yet: no panel for it and no count in the overview. The link's speed and traffic, and the WHEA errors, are there.
+- The readings arrive every 10 seconds by default (1.x: every second).
+- What each panel reads: [data model](data-model.md#the-20-dashboard).
 
 ### Choosing what it shows (2.0)
 
@@ -285,8 +299,9 @@ ignored. The rules are tested with synthetic scenarios in `tests/fixtures/pcie`.
 
 ## Sampled statistics
 
-HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
-the last few seconds). The dashboard averages those samples, so **"1% low (sampled)" is an
+The game FPS on the dashboard are samples. HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
+the last few seconds); with LibreHardwareMonitor each covers the time since the last gather
+([game readings](data-model.md#game-readings)). The dashboard averages those samples, so **"1% low (sampled)" is an
 approximation, not the true 1% low of the selected range**. Exact session values need every frame:
 use a [benchmark session](benchmarks.md) with a PresentMon capture.
 
@@ -306,7 +321,7 @@ removes any. The shared **All PCs (1.x and 2.0)** overview (uid `wintelefluxana-
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
 dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
 which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without
-writing readings shows **NO RECENT DATA**, and game FPS needs HWiNFO as its source. The **All PCs**
+writing readings shows **NO RECENT DATA**. The **All PCs**
 menu at the top of every one of them opens the others. They all go to a
 `wintelefluxana` folder. After a hardware change, **Rescan hardware...** in the
 [tray](tray.md) (or `rescan-hardware.ps1`) rebuilds this PC's dashboard

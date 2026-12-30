@@ -50,6 +50,7 @@ if (args.Length > 0 && args[0] == "run")
 {
     string? profileOut = null;
     string? choicesPath = null;
+    string? presentMon = null;
     var sourceName = "hwinfo";      // the default source (docs/roadmap.md); the installer always names it
     for (int i = 1; i < args.Length; i++)
     {
@@ -65,9 +66,13 @@ if (args.Length > 0 && args[0] == "run")
         {
             choicesPath = args[++i];
         }
+        else if (args[i] == "--presentmon" && i + 1 < args.Length)
+        {
+            presentMon = args[++i];
+        }
         else
         {
-            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>] [--choices <sensor-choices.json>]");
+            Console.Error.WriteLine("usage: Wtf.Collector run [--source lhm|hwinfo] [--profile-out <profile-2.json>] [--choices <sensor-choices.json>] [--presentmon <PresentMon.exe> (source lhm only)]");
             return 2;
         }
     }
@@ -79,10 +84,25 @@ if (args.Length > 0 && args[0] == "run")
     }
 
     var kind = sourceName == "lhm" ? SensorSource.Lhm : SensorSource.Hwinfo;
+    if (presentMon is not null && kind != SensorSource.Lhm)
+    {
+        Console.Error.WriteLine("--presentmon is for source lhm: HWiNFO has the games' readings itself");
+        return 2;
+    }
+
     var (source, session) = CreateSource(kind);
     using var sessionScope = session;
     // Read once: a change to the file takes effect when Telegraf starts the collector again.
     var choices = choicesPath is null ? null : CollectorChoices.Load(choicesPath, Console.Error);
+    // Windows keeps the trace session of a PresentMon that was killed with the collector: this one's own, by its name.
+    PresentMonProcess.StopSession(PresentMonProcess.SessionName);
+    // The games' frames, which LibreHardwareMonitor does not have (docs/data-model.md, Game readings).
+    using var games = presentMon is not null && (choices?.CollectsGames ?? true) ? new GameCapture(() => PresentMonProcess.Start(presentMon, Privileged())) : null;
+    if (games is not null)
+    {
+        source = new SourceWithGames(source, games);
+    }
+
     var loop = new CollectorLoop([source], new CollectorOptions(kind, profileOut, Privileged(), choices));
     var stdout = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = false };
     loop.Run(Console.In, stdout, Console.Error);

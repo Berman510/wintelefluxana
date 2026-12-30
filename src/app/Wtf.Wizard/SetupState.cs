@@ -17,6 +17,7 @@ internal sealed class SetupState
             Installed = new InstalledVersion(Text(i, "version") ?? "", Text(i, "mode") ?? "", Text(i, "installedAt") ?? "");
         Conflict = Text(Get(data, "conflict"), "message");
         FrameCapture = Flag(data, "frameCapture");
+        GameReadings = Get(data, "gameReadings").ValueKind != JsonValueKind.False;
         LocalStack = Flag(data, "localStack");
         GrafanaExists = Flag(data, "grafanaExists");
         GrafanaTokenSaved = Flag(data, "grafanaTokenSaved");
@@ -47,6 +48,9 @@ internal sealed class SetupState
     public string? Conflict { get; }
 
     public bool FrameCapture { get; }
+
+    /// <summary>Whether the collector gets the games' readings itself when the source is LibreHardwareMonitor: on, unless it was turned off.</summary>
+    public bool GameReadings { get; }
     public bool LocalStack { get; }
 
     /// <summary>A Grafana wintelefluxana set up has been started here before, so its admin password exists already.</summary>

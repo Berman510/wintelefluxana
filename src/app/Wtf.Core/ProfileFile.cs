@@ -121,9 +121,17 @@ public static class ProfileFile
     public static string? FolderProblem(string dir) =>
         FolderProblem(new DirectoryInfo(dir).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
 
+    /// <summary>The same for a file: why a non-administrator could change it, or null.</summary>
+    [SupportedOSPlatform("windows")]
+    public static string? FileProblem(string path) =>
+        ChangeProblem(new FileInfo(path).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+
     /// <inheritdoc cref="FolderProblem(string)"/>
     [SupportedOSPlatform("windows")]
-    public static string? FolderProblem(DirectorySecurity security)
+    public static string? FolderProblem(DirectorySecurity security) => ChangeProblem(security);
+
+    [SupportedOSPlatform("windows")]
+    static string? ChangeProblem(FileSystemSecurity security)
     {
         ArgumentNullException.ThrowIfNull(security);
         if (security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && !Trusted(owner))

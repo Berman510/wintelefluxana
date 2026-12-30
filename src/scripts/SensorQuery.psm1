@@ -29,14 +29,14 @@ $script:NotGrouped = @('gpuKind', 'addonVendor')      # they describe the device
 
 # ------------------------------------------------------------------ names in queries and on screen
 function Get-OrdinalUnique([string[]]$Values) {
-    $set = New-Object 'Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
-    foreach ($v in $Values) { $null = $set.Add($v) }
+    $set = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+    if ($Values) { $set.UnionWith($Values) }
     $set
 }
 function ConvertTo-SensorRegexText([string]$s) {
     # A literal inside an InfluxQL /regex/. "$" as \x24: a name with "$host" or "$timeFilter" in it would otherwise be
     # filled in by Grafana.
-    [regex]::Replace($s, '[\\.+*?()|\[\]{}^/]', { param($m) '\' + $m.Value }).Replace('$', '\x24')
+    [regex]::Replace($s, '[\\.+*?()|\[\]{}^/]', '\$&').Replace('$', '\x24')
 }
 function Get-SensorMatch([string]$Key, [string[]]$Values) {
     <# "key" is one of the values: a quoted string for one, else (or when Grafana would fill part of it in) an anchored regex. #>
@@ -80,7 +80,7 @@ function Initialize-SensorQuery {
     $pc = 0
     $script:Items = @(foreach ($p in $SensorProfile) {
         foreach ($r in $p.Readings) {
-            $tags = New-Object 'Collections.Generic.SortedDictionary[string,string]' ([StringComparer]::Ordinal)
+            $tags = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
             if ($r.tags) { foreach ($t in $r.tags.PSObject.Properties) { $tags[$t.Name] = $t.Value } }
             [pscustomobject]@{ Pc = $pc; Id = $r.metricKey; Hidden = $hidden.Contains("$($r.metricKey)"); Component = $r.component; Sensor = $r.sensor; Reading = $r.reading; Unit = $r.unit; Tags = $tags; HasValue = [bool]$r.hasValue
                 SensorName = "$($r.sourceSensorName)"; ReadingName = "$($r.sourceReadingName)"
@@ -102,8 +102,10 @@ function Get-HiddenFilter([object[]]$Hide, [object[]]$Keep, [string[]]$Keys, [st
     #>
     $values = {
         param([object[]]$Of, [string]$Key)
-        $set = New-Object 'Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
-        foreach ($i in $Of) { $null = $set.Add((Get-TagValue $i $Key)) }
+        $set = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+        if ($Key -ceq 'sensor') { foreach ($i in $Of) { $null = $set.Add($i.Sensor) } }
+        elseif ($Key -ceq 'reading') { foreach ($i in $Of) { $null = $set.Add($i.Reading) } }
+        else { foreach ($i in $Of) { $null = $set.Add($(if ($i.Tags.ContainsKey($Key)) { $i.Tags[$Key] } else { '' })) } }
         , $set
     }
     $wrap = { param($Last) $all = @($Unless) + $Last; if ($all.Count -gt 1) { '(' + ($all -join ' OR ') + ')' } else { $all[0] } }
@@ -131,7 +133,7 @@ function Get-SetFilter([object[]]$Items, [string]$Component, [string]$Unit, [str
     if ($Tail) { $where += $Tail }
     if (-not $script:HasHidden.Contains("$Component|$Unit")) { return $where -join ' AND ' }
     # What this selects, by the same rules as the database, may hold hidden readings: other instances of these names.
-    $hit = @($script:Index["$Component|$Unit"] | Where-Object { $names -ccontains $_.Reading })
+    $hit = @(foreach ($i in $script:Index["$Component|$Unit"]) { if ($names -ccontains $i.Reading) { $i } })
     foreach ($key in $values.Keys) { $hit = @($hit | Where-Object { $values[$key] -ccontains (Get-TagValue $_ $key) }) }
     $hide = @($hit | Where-Object Hidden); $keep = @($hit | Where-Object { -not $_.Hidden })
     if ($hide.Count) {
@@ -155,16 +157,17 @@ function New-SensorSet([object[]]$Items, [string[]]$Restrict = @(), [switch]$All
     # The GPU picked in the dropdown, unless the query is for all of them.
     $where = if ($shown.Count) { Get-SetFilter $shown $component $unit $Restrict $(if ($component -ceq 'gpu' -and -not $AllGpus) { '"gpuIndex" = ''${gpu}''' }) }
     # Every tag any reading of these names has, so also one that a filter left out stays a series of its own.
-    $keys = @($script:Index["$component|$unit"] | Where-Object { $names -ccontains $_.Reading } | ForEach-Object { $_.Tags.Keys } | Where-Object { $script:NotGrouped -cnotcontains $_ })
-    @{ Items = $Items; Shown = $shown; Listed = $Items; Names = $names; HasValue = [bool]@($Items | Where-Object HasValue).Count; Where = $where
-        Keys = @(Get-OrdinalUnique $keys); PerGpu = ($component -ceq 'gpu' -and -not $AllGpus); ShowTags = @() }
+    $keys = @(foreach ($i in $script:Index["$component|$unit"]) { if ($names -ccontains $i.Reading) { $i.Tags.Keys } })
+    @{ Items = $Items; Shown = $shown; Listed = $Items; Names = $names; HasValue = $Items.HasValue -contains $true; Where = $where
+        Keys = @(Get-OrdinalUnique $keys | Where-Object { $script:NotGrouped -cnotcontains $_ }); PerGpu = ($component -ceq 'gpu' -and -not $AllGpus); ShowTags = @() }
 }
 function SR([string]$Component, [string]$Unit, [string]$Reading, [Collections.IDictionary]$Tag = @{}, [string]$Sensor, [switch]$AllGpus) {
     <#
     The profile's readings of a component and unit whose whole name matches the regex -Reading, for SQ and SVal. -Tag:
     a tag's name and the regex its whole value matches. -Sensor: a regex for the source's sensor names and the 2.0 one.
     #>
-    $found = @($script:Index["$Component|$Unit"] | Where-Object { $_ -and $_.Reading -cmatch "^(?:$Reading)\z" -and (-not $Sensor -or $_.Sensor -cmatch $Sensor) })
+    $whole = "^(?:$Reading)\z"
+    $found = @(foreach ($i in $script:Index["$Component|$Unit"]) { if ($i.Reading -cmatch $whole -and (-not $Sensor -or $i.Sensor -cmatch $Sensor)) { $i } })
     foreach ($key in $Tag.Keys) { $found = @($found | Where-Object { $_.Tags.ContainsKey($key) -and $_.Tags[$key] -cmatch "^(?:$($Tag[$key]))\z" }) }
     New-SensorSet $found -Restrict (@($Tag.Keys | Sort-Object) + @(if ($Sensor) { 'sensor' })) -AllGpus:$AllGpus
 }
@@ -216,18 +219,30 @@ function SetQ($Set, [string]$Query, [string]$Alias) {
     $q = Q $Query.Replace('{where}', $Set.Where) $Alias ([bool]$Set.Shown.Count)
     $q.Sensors = @($Set.Listed | ForEach-Object { $_.Id })
     $q.Cut = $Set.Shown.Count -lt $Set.Items.Count
-    $q.Weak = -not @($Set.Shown | Where-Object HasValue).Count
+    $q.Weak = $Set.Shown.HasValue -notcontains $true
     $q
 }
 function Get-TagValue($Item, [string]$Key) { if ($Key -ceq 'sensor') { $Item.Sensor } elseif ($Key -ceq 'reading') { $Item.Reading } elseif ($Item.Tags.ContainsKey($Key)) { $Item.Tags[$Key] } else { '' } }
-function Expand-SeriesAlias([string]$Alias, $Item) { [regex]::Replace($Alias, '\$tag_(\w+)', { param($m) Get-TagValue $Item $m.Groups[1].Value }) }
+function Expand-SeriesAlias([string]$Alias, [object[]]$Items) {
+    <# The series name of each item: the alias with its tags filled in. Loops only: this runs for every item and every alias tried. #>
+    $parts = [regex]::Split($Alias, '\$tag_(\w+)')      # text, tag, text, tag, ... text
+    foreach ($i in $Items) {
+        $text = $parts[0]
+        for ($n = 1; $n -lt $parts.Count; $n += 2) {
+            $key = $parts[$n]
+            if ($key -ceq 'sensor') { $text += $i.Sensor } elseif ($key -ceq 'reading') { $text += $i.Reading } elseif ($i.Tags.ContainsKey($key)) { $text += $i.Tags[$key] }
+            $text += $parts[$n + 1]
+        }
+        $text
+    }
+}
 function Get-SeriesAlias($Set, $Label) {
     <# The series' name: the label (or the reading's name) and as many instance tags as it takes to tell the series apart. #>
     $alias = if ($null -eq $Label) { '$tag_reading' } else { "$Label" }
     if ($null -ne $Label -and "$Label" -notmatch '\$tag_reading' -and $Set.Names.Count -gt 1) { $alias = "$alias `$tag_reading".Trim() }
     # One PC at a time is shown, and one GPU unless the query is for all.
-    $scope = { param($i) "$($i.Pc)|" + $(if ($Set.PerGpu) { $i.Tags['gpuIndex'] }) }
-    $distinct = { param($a) @(Get-OrdinalUnique @($Set.Items | ForEach-Object { (& $scope $_) + '|' + (Expand-SeriesAlias $a $_) })).Count }
+    $scope = @(foreach ($i in $Set.Items) { "$($i.Pc)|" + $(if ($Set.PerGpu) { $i.Tags['gpuIndex'] }) + '|' })
+    $distinct = { param($a) $n = 0; @(Get-OrdinalUnique @(foreach ($name in Expand-SeriesAlias $a $Set.Items) { $scope[$n++] + $name })).Count }
     $all = @(Get-OrdinalUnique $Set.Items.Key).Count
     $order = @(@($script:TagText.Keys) | Where-Object { $Set.Keys -ccontains $_ }) + @($Set.Keys | Where-Object { -not $script:TagText.Contains($_) -and $_ -cne 'hwinfoReading' }) +
         @('sensor') + @($Set.Keys | Where-Object { $_ -ceq 'hwinfoReading' })
@@ -246,22 +261,33 @@ function Get-SeriesName($Set, [string]$Alias) {
     $friendly = New-Object 'Collections.Generic.SortedDictionary[string,string]' ([StringComparer]::Ordinal)
     $spoiled = @{}
     $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $raws = @(Expand-SeriesAlias $Alias $Set.Items); $n = 0
+    $parts = [regex]::Split((ConvertTo-PanelText $Alias.Replace('$tag_', "`0")), "`0(\w+)")      # text, tag, text, tag, ... text
+    $readingText = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    if ($parts -ccontains 'reading') {
+        # A reading's name: the source's, unless it has several for it (one per core).
+        $sourceNames = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+        foreach ($i in $Set.Items) {
+            if (-not $sourceNames.ContainsKey($i.Reading)) { $sourceNames[$i.Reading] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+            $null = $sourceNames[$i.Reading].Add($i.ReadingName)
+        }
+        foreach ($reading in $sourceNames.Keys) {
+            $names = @($sourceNames[$reading])
+            $readingText[$reading] = if ($names.Count -eq 1 -and $names[0]) { ConvertTo-PanelText $names[0] } else { ConvertTo-ReadingText $reading }
+        }
+    }
     foreach ($i in $Set.Items) {
-        $raw = Expand-SeriesAlias $Alias $i
+        $raw = $raws[$n++]
         if (-not $i.Hidden) { $null = $seen.Add($raw) }
-        $name = [regex]::Replace((ConvertTo-PanelText $Alias.Replace('$tag_', "`0")), "`0(\w+)", {
-            param($m)
-            switch -CaseSensitive ($m.Groups[1].Value) {
-                { $_ -cin 'rail', 'probe', 'header' } { ConvertTo-PanelText $i.ReadingName; break }
-                'reading' {
-                    $names = @(Get-OrdinalUnique @($Set.Items | Where-Object { $_.Reading -ceq $i.Reading } | ForEach-Object { $_.ReadingName }))
-                    if ($names.Count -eq 1 -and $names[0]) { ConvertTo-PanelText $names[0] } else { ConvertTo-ReadingText $i.Reading }
-                    break
-                }
-                { $_ -cin 'driveId', 'sensor' } { Get-SensorDisplayName $i.SensorName; break }
-                default { ConvertTo-PanelText (Get-TagValue $i $_) }
-            }
-        })
+        $name = $parts[0]
+        for ($p = 1; $p -lt $parts.Count; $p += 2) {
+            $key = $parts[$p]
+            $name += if ($key -ceq 'reading') { $readingText[$i.Reading] }
+                elseif ($key -cin 'rail', 'probe', 'header') { ConvertTo-PanelText $i.ReadingName }
+                elseif ($key -cin 'driveId', 'sensor') { Get-SensorDisplayName $i.SensorName }
+                else { ConvertTo-PanelText (Get-TagValue $i $key) }
+            $name += $parts[$p + 1]
+        }
         if ($friendly.ContainsKey($raw) -and $friendly[$raw] -cne $name) { $spoiled[$raw] = $true }      # two PCs name it differently
         $friendly[$raw] = $name
     }
@@ -306,16 +332,20 @@ function Get-NameOverride([object[]]$Queries) {
 
 function Get-GameFilter([object[]]$SensorProfile) {
     <#
-    The filter for the games among the PresentMon readings (HWiNFO only), by the process tag: a stored series' sensor
+    The filter for the games among the PresentMon readings, by the process tag: a stored series' sensor
     carries the process name, so no query selects by it. -SensorProfile: each one's PresentMon.Exclude is left out.
     #>
     $exclude = @(@($SensorProfile | ForEach-Object { $_.PresentMon.Exclude }) + @(Get-DefaultPresentMonExclude) | Where-Object { $_ } | Select-Object -Unique |
-            ForEach-Object { [regex]::Replace($_, '\\.|/', { param($m) if ($m.Value -eq '/') { '\/' } else { $m.Value } }) }) -join '|'
+            ForEach-Object { if ($_.Contains('/')) { [regex]::Replace($_, '\\.|/', { param($m) if ($m.Value -eq '/') { '\/' } else { $m.Value } }) } else { $_ } }) -join '|'
     '"process" =~ /\.exe$/ AND "process" !~ /^(' + $exclude + ')\.exe$/'
 }
 
 # ------------------------------------------------------------------ what is left
-function Get-UnplacedSensor { <# The profile's readings no query covers so far, hidden ones too. #> param() $script:Items | Where-Object { -not $script:Placed.Contains($_.Key) } }
+function Get-UnplacedSensor {
+    <# The profile's readings no query covers so far, hidden ones too: all, or those of a component and unit. #>
+    param([string]$Component, [string]$Unit)
+    foreach ($i in $(if ($Component) { $script:Index["$Component|$Unit"] } else { $script:Items })) { if (-not $script:Placed.Contains($i.Key)) { $i } }
+}
 function Get-SilentSensor {
     <#
     The readings to list by name because no panel shows them: the ones no panel is about, and those whose panels all went
@@ -341,12 +371,12 @@ function Get-SensorDevice {
 }
 function Get-DeviceSensorSet([Parameter(Mandatory)]$Device, [Parameter(Mandatory)][string]$Unit) {
     <# The readings of a device in one unit that no query covers. #>
-    New-SensorSet @(Get-UnplacedSensor | Where-Object { $_.Component -ceq $Device.Component -and $_.Sensor -ceq $Device.Sensor -and $_.Unit -ceq $Unit }) -Restrict 'sensor'
+    New-SensorSet @(Get-UnplacedSensor $Device.Component $Unit | Where-Object { $_.Sensor -ceq $Device.Sensor }) -Restrict 'sensor'
 }
 function Get-RemainingSensorSet([Parameter(Mandatory)][string]$Component, [Parameter(Mandatory)][string]$Unit) {
     <# Everything of a component and unit no query covers, one set per combination of tags; nothing when none of it had a value. #>
-    $left = @(Get-UnplacedSensor | Where-Object { $_.Component -ceq $Component -and $_.Unit -ceq $Unit })
-    if (-not @($left | Where-Object HasValue).Count) { return }
+    $left = @(Get-UnplacedSensor $Component $Unit)
+    if ($left.HasValue -notcontains $true) { return }
     $all = $script:Index["$Component|$Unit"]
     $groups = New-Object 'Collections.Generic.SortedDictionary[string,Collections.Generic.List[object]]' ([StringComparer]::Ordinal)
     foreach ($name in Get-OrdinalUnique $left.Reading) {
@@ -437,16 +467,16 @@ function Get-SensorCatalog {
         if (-not $devices.Contains($d)) { $devices[$d] = New-Object 'Collections.Generic.List[object]' }
         $devices[$d].Add($entry)
     }
-    $padded = { param([string]$Text) [regex]::Replace($Text, '\d+', { param($m) $m.Value.PadLeft(8, '0') }) }      # 2 before 10
     $sort = {
-        param([object[]]$Of, [scriptblock]$By)
-        $keys = [string[]]@($Of | ForEach-Object { & $padded (& $By $_) })
+        param([object[]]$Of, [string[]]$By)
+        # 2 before 10: every number with at least 8 digits (seven zeros in front, less the ones it does not need).
+        $keys = [string[]]@(foreach ($text in $By) { [regex]::Replace([regex]::Replace($text, '(\d+)', '0000000$1'), '(?<!\d)0{1,7}(?=\d{8})', '') })
         [Array]::Sort([Array]$keys, [Array]$Of, [Collections.IComparer][StringComparer]::Ordinal)
         , $Of
     }
     $groups = @{}
-    foreach ($d in (& $sort @($devices.Keys) { param($k) $k })) {
-        $entries = & $sort $devices[$d].ToArray() { param($e) $e.id }
+    foreach ($d in (& $sort @($devices.Keys) @($devices.Keys))) {
+        $entries = & $sort $devices[$d].ToArray() $devices[$d].id
         $first = $entries[0].Item
         $group = Get-GroupName $first.Component $first.Sensor @(Get-OrdinalUnique @($entries | ForEach-Object { $_.Item.SensorName }))
         if (-not $group -or $groups.ContainsKey($group)) { $group = "$group ($($first.Sensor))".Trim() }      # two devices with one name

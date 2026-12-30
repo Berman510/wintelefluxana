@@ -208,6 +208,11 @@ function New-SensorProfile {
     $fixed = New-Object 'Collections.Generic.List[object]'
     $kinds = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $processSensors = New-Object 'Collections.Generic.List[string]'
+    # What LibreHardwareMonitor's collector reports for every game (it runs PresentMon itself), known without one running.
+    foreach ($r in @(if ($null -ne $scan.processReadings) { $scan.processReadings })) {
+        $kind = [pscustomobject][ordered]@{ component = $r.component; sensor = $r.sensor; reading = $r.reading; unit = $r.unit }
+        $kinds[(Get-KindKey $kind)] = $kind
+    }
     foreach ($r in $all) {
         if ($null -ne $r.tags.process) {
             $processSensors.Add("$($r.sourceSensorName)")
@@ -229,10 +234,10 @@ function New-SensorProfile {
 
     $readings = Get-ReadingOrder $fixed.ToArray()
     $gpus = [object[]]@(Get-ProfileGpuList $readings)
-    $pm = $processSensors.Count -gt 0
+    $pm = $kinds.Count -gt 0
     $state = 'unavailable'
     if ($pm) {
-        $state = Get-PresentMonState -SensorNames $processSensors.ToArray() -Exclude $PresentMonExclude
+        if ($processSensors.Count) { $state = Get-PresentMonState -SensorNames $processSensors.ToArray() -Exclude $PresentMonExclude }
         if ($state -eq 'unavailable') { $state = 'inactive' }
     }
     $result = [pscustomobject][ordered]@{
@@ -254,6 +259,29 @@ function New-SensorProfile {
     $problems = @(Test-SensorProfile -Profile $result)
     if ($problems.Count) { throw "Sensor scan $ScanPath does not give a usable profile:$(Join-ProblemList $problems)" }
     $result
+}
+
+function Get-ProfileGameReading {
+    <# The readings the dashboards can show of a game: a profile's ProcessReadings, unless they are turned off (PresentMon.Enabled). #>
+    param([Parameter(Mandatory)][AllowNull()][Alias('Profile')]$SensorProfile)
+    foreach ($p in $SensorProfile) { if ($p.PresentMon.Enabled) { $p.ProcessReadings } }
+}
+
+function Set-ProfileGameReading {
+    <#
+    Turns the games' readings of a 2.0 profile file on or off (PresentMon.Enabled), for a PC whose collector runs PresentMon
+    itself (source lhm). Their kinds stay listed, so they can be turned on again without a scan. Returns whether they are on
+    now: not when the profile lists none (a collector, or a profile, from before they existed). HWiNFO's are what its scan found.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][bool]$Enabled)
+    $p = Read-SensorProfile -Path $Path
+    $on = $Enabled -and @($p.ProcessReadings).Count -gt 0
+    if ($p.Source -cne 'lhm') { return [bool]$p.PresentMon.Enabled }
+    if ([bool]$p.PresentMon.Enabled -ne $on) {
+        $p.PresentMon.Enabled = $on; $p.PresentMon.State = $(if ($on) { 'inactive' } else { 'unavailable' })
+        Write-SensorProfile -Profile $p -Path $Path
+    }
+    $on
 }
 
 # ------------------------------------------------------------------ validation
@@ -310,8 +338,9 @@ function Get-ReadingProblem($p) {
         $r = $readings[$i]
         $at = "readings[$i]"
         if ($r -isnot [Management.Automation.PSCustomObject]) { "$at is not a reading"; continue }
-        if (Test-Text $r.metricKey) { $at += " ($($r.metricKey))" }
-        foreach ($k in 'metricKey', 'sensor', 'reading', 'sourceSensorName') {
+        $named = Test-Text $r.metricKey
+        if ($named) { $at += " ($($r.metricKey))" } else { "$at`: metricKey is missing, empty or has control characters" }
+        foreach ($k in 'sensor', 'reading', 'sourceSensorName') {
             if (-not (Test-Text $r.$k)) { "$at`: $k is missing, empty or has control characters" }
         }
         # HWiNFO can list a reading with an empty name.
@@ -327,13 +356,13 @@ function Get-ReadingProblem($p) {
             if ("$(Get-TagValue $r 'gpuIndex')" -notmatch '^\d{1,4}\z') { "$at`: a GPU reading needs a numeric tag gpuIndex" }
             if (@('discrete', 'integrated') -cnotcontains (Get-TagValue $r 'gpuKind')) { "$at`: a GPU reading needs a tag gpuKind, discrete or integrated" }
         }
-        if (Test-Text $r.metricKey) {
+        if ($named) {
             if ($keys.ContainsKey($r.metricKey)) { "$at`: metricKey is listed twice (also readings[$($keys[$r.metricKey])])"; continue }
             $keys[$r.metricKey] = $i
         }
-        $names = [string[]]@($r.tags.PSObject.Properties | ForEach-Object Name)
+        $names = [string[]]@(foreach ($t in $r.tags.PSObject.Properties) { $t.Name })
         [Array]::Sort($names, [StringComparer]::Ordinal)
-        $id = (@((Get-KindKey $r)) + @($names | ForEach-Object { "$_=$($r.tags.$_)" })) -join "`n"
+        $id = (@((Get-KindKey $r)) + @(foreach ($t in $names) { "$t=$($r.tags.$t)" })) -join "`n"
         if ($series.ContainsKey($id)) { "$at`: the same series as readings[$($series[$id])] under another metricKey" } else { $series[$id] = $i }
     }
 }
@@ -406,4 +435,4 @@ function Write-SensorProfile {
     Write-Utf8File -Path $full -Content ($json.Replace("`r`n", "`n") + "`n")
 }
 
-Export-ModuleMember -Function New-SensorProfile, Test-SensorProfile, Read-SensorProfile, Write-SensorProfile, Get-ProfileSchemaVersion, Get-SensorProfileHostFact
+Export-ModuleMember -Function New-SensorProfile, Get-ProfileGameReading, Set-ProfileGameReading, Test-SensorProfile, Read-SensorProfile, Write-SensorProfile, Get-ProfileSchemaVersion, Get-SensorProfileHostFact

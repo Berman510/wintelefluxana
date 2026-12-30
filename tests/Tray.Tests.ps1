@@ -483,6 +483,16 @@ $internal
         $h.HWiNFO.Detail | Should -Match 'with 2 errors'
         Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
     }
+    It 'the 2.0 collector is given PresentMon with LibreHardwareMonitor only' {
+        $d = New-TestDirectory; $gen = Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1'
+        $a = @{ ProfilePath = (Join-Path $PSScriptRoot '..\examples\sensor-profile-lhm.json'); OutFile = "$d\t.conf"; InfluxUrl = 'http://127.0.0.1:9' }
+        & $gen @a -SensorSource lhm -PresentMonExe 'C:\Program Files\w\PresentMon.exe' 6>$null | Out-Null
+        [IO.File]::ReadAllText("$d\t.conf") | Should -Match '"run", "--source", "lhm", .*"--choices", "[^"]+", "--presentmon", "C:\\\\Program Files\\\\w\\\\PresentMon\.exe"\]'
+        & $gen @a -SensorSource lhm 6>$null | Out-Null
+        [IO.File]::ReadAllText("$d\t.conf") | Should -Not -Match 'presentmon'
+        $h = [IO.File]::ReadAllText($a.ProfilePath).Replace('"lhm"', '"hwinfo"'); [IO.File]::WriteAllText("$d\h.json", $h, (New-Object Text.UTF8Encoding $false)); $a.ProfilePath = "$d\h.json"
+        { & $gen @a -SensorSource hwinfo -PresentMonExe 'C:\x\PresentMon.exe' 6>$null } | Should -Throw '*is for the sensor source LibreHardwareMonitor*'
+    }
     It 'keeps the 1.x allow-lists as they were' {
         $d = New-TestDirectory 'wtf-status'
         & (Join-Path $PSScriptRoot '..\src\scripts\New-TelegrafConfig.ps1') -ProfilePath (Get-FixtureProfilePaths | Select-Object -First 1).FullName -OutFile "$d\a.conf" -InfluxUrl 'http://127.0.0.1:9' -StatusFile "$d\collector.json" 6>$null | Out-Null

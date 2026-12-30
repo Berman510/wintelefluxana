@@ -18,8 +18,8 @@ function Read-SensorSourceChoice {
     $at = [Math]::Max(0, [array]::IndexOf($sources, $Default))
     while ($true) {
         $i = Read-TuiMenu -Title 'Where should the sensor readings come from?' -Default $at -Options @(
-            @{ Label = 'HWiNFO'; Description = 'recommended: the most sensors, and game FPS. HWiNFO must be installed and running' },
-            @{ Label = 'LibreHardwareMonitor'; Description = 'works without HWiNFO, but can show fewer sensors, and no game FPS' })
+            @{ Label = 'HWiNFO'; Description = 'recommended: the most sensors. HWiNFO must be installed and running' },
+            @{ Label = 'LibreHardwareMonitor'; Description = 'works without HWiNFO, but can show fewer sensors' })
         if ($null -eq $i) { return $null }
         if ($i -eq 0 -or $Default -eq 'lhm') { return $sources[$i] }      # already the source of this PC: nothing new to say
         Write-Host ''
@@ -82,6 +82,7 @@ function Invoke-InstallWizard {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
+        $Current['GameReadings'] = Get-GameReadingChoice -Settings $s
         $Current['FrameCapture'] = [switch](Get-FrameCaptureChoice -Settings $s -Found ($s -and $s.PSObject.Properties['frameCapture'] -and $s.frameCapture))
         $r.Upgrade = [switch]$true
         $mode = if ($Manifest.mode -eq 'local') { 'local' } else { 'remote' }
@@ -163,7 +164,10 @@ function Invoke-InstallWizard {
         @{ Key = 'WireView'; Label = 'GPU power connector panels'; Description = 'Thermal Grizzly WireView Pro II (added automatically when detected)' },
         @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
     )
-    if ("$($r.SensorSource)" -eq 'lhm') { $optList = @($optList | Where-Object { $_.Key -ne 'PresentMon' }); $r.PresentMon = [switch]$false }      # game FPS comes from HWiNFO
+    if ("$($r.SensorSource)" -eq 'lhm') {      # there it is a choice of its own, on unless it was turned off
+        $optList[0].Description = "the collector gets them with Intel PresentMon (MIT, signed; about 1 MB), as LibreHardwareMonitor has none"
+        if ($Current.ContainsKey('GameReadings')) { $Current = $Current.Clone(); $Current.PresentMon = $Current.GameReadings }
+    }
     if ($mode -ne 'generate') {
         $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user' }
         # Shown as "stay paused" (on by default); recorded as its opposite, -ResumeAfterRestart.

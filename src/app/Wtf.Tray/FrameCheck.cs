@@ -19,7 +19,7 @@ internal sealed record FrameFact(string Label, int ProcessId, string Name, doubl
     /// <summary>The GPU is only measured when the names differ and the one in front may be a game.</summary>
     public static FrameFact From(string label, int processId, string name, Func<IReadOnlyDictionary<int, double>> gpuShare, Func<string, IEnumerable<int>> processesNamed)
     {
-        if (name.Length == 0 || SameProgram(name, label) || !GameNames.MayBeGame(name))
+        if (name.Length == 0 || SameProgram(name, label) || !GamePrograms.MayBeGame(name))
         {
             return new FrameFact(label, processId, name, null, 0);
         }
@@ -67,22 +67,6 @@ internal sealed record FrameState(int Count, int ProcessId, string Game, string 
 
 internal static class GameNames
 {
-    /// <summary>Programs whose frames the dashboards leave out: they draw, but are not games. The same list as in Tray.psm1 and
-    /// HardwareProfile.psm1 (a test compares them). Regular expressions, without ".exe".</summary>
-    public static readonly string[] NotGames =
-    [
-        "dwm", "explorer", "ApplicationFrameHost", "ShellHost", "SearchHost", "StartMenuExperienceHost", "LockApp", "SystemSettings",
-        "TextInputHost", "smartscreen", "backgroundTaskHost", "StoreDesktopExtension", "csrss", "audiodg", "WindowsTerminal", "powershell", "pwsh",
-        "firefox", "chrome", "msedge", "msedgewebview2", "opera", "brave", "vivaldi", "Discord", "Slack", "Teams", "ms-teams", "Spotify", "Code", "claude",
-        "1Password", "steamwebhelper", "Steam", "EpicWebHelper", "EpicGamesLauncher", @"Battle\.net", "EADesktop", "EACefSubProcess", "Link2EA",
-        "Launcher", "REDlauncher", "SocialClubHelper", "RockstarService", "GalaxyClient", "UbisoftConnect", "upc", "Overwolf", "obs64",
-        "lghub", "lghub_software_manager", "iCUE", "SignalRgb", "FanControl", "HWiNFO64", "MSIAfterburner", "RTSS", "RadeonSoftware",
-        "NVIDIA App", "NVIDIA Overlay", "aquasuite", "vlc", "mpc-hc64", "CrashReportClient", "Vortex",
-    ];
-
-    public static bool MayBeGame(string name) =>
-        name.Length > 0 && !Regex.IsMatch(name, $"^({string.Join('|', NotGames)})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     /// <summary>The running program a benchmark's game means: its program name, or the title of its window ("Star Wars - Zero
     /// Company" is SWZeroCompany's; only letters and digits count, and only one program may match). Null when none is
     /// running. The same as Resolve-TrayBenchmarkGame (Tray.psm1).</summary>

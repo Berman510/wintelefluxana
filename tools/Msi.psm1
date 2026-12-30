@@ -81,13 +81,13 @@ function Get-WtfMsiPayloadProblem {
 
 function Get-WtfMsiProgramTrustProblem {
     <#
-    Why the installer would not trust the app or the collector in a payload ('' when it would, or there is none). The
-    signing workflow signs the scripts and the package, not these: they must come signed (or pinned) already.
+    Why the installer would not trust the app or the collector in a payload ('' when it would, or there is none), without
+    any -AllowUntrusted switch. -Required: both must be there, as in every release from 2.0.0 on (Test-ReleaseHasProgram).
     #>
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [switch]$Required)
     foreach ($kind in 'app', 'collector') {
         $dir = Join-Path $Path (Get-ProgramKind -Kind $kind).Folder
-        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        if (-not (Test-Path -LiteralPath $dir)) { if ($Required) { return "it has no $kind" }; continue }
         $check = Confirm-CollectorPackage -Path $dir -Kind $kind
         if ($check.Problem) { return "the ${kind}: $("$($check.Problem)".TrimEnd('.'))" }
     }

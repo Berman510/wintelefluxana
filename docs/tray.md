@@ -7,14 +7,13 @@ does has a way without it (below), and closing it changes nothing about collecti
 
 Design, security reasoning and the phases after this one: [tray-design.md](tray-design.md).
 
-**In 2.0** the tray is part of a compiled program, `wintelefluxana.exe tray`
-([the app](app-design.md)). It has the same menu, wording and rules, reads the same files and starts the same
-scripts, so this page holds for both. An install without that program uses the PowerShell tray as before. What differs is
+The tray is part of the program `wintelefluxana.exe` ([the app](installation.md#the-app)), new in 2.0. An install without that program, such as one
+from a source checkout, uses the PowerShell tray of 1.x. It has the same menu, wording and rules, so this page holds for both. What differs is
 under [Limits](#limits) and [Security](#security).
 
 ## Turning it on and off
 
-A new install adds it unless you pass `-Tray:$false` or untick it in the wizard. With nobody signed
+A new install adds it unless you pass `-Tray:$false` or untick it in setup. With nobody signed
 in at the console (a remote or scripted install), it is left out and the installer says how to add
 it, unless the install asks for [the tray for every user](#for-every-user). To add it to an existing install, or remove it, from an elevated PowerShell:
 
@@ -28,14 +27,14 @@ it, unless the install asks for [the tray for every user](#for-every-user). To a
 
 Run these in `C:\Program Files\wintelefluxana\setup`, or the same through the one-line installer:
 `& ([scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))) -Upgrade -Tray`.
-The wizard (`.\install.ps1 -ChangeSettings`) has it under **Options**. Upgrades keep the choice:
+The [settings window](installation.md#the-settings-window) has it on the **General** tab. Upgrades keep the choice:
 an install without the tray does not get it by an upgrade.
 It starts at that user's sign-in, and right after installing if they are signed in.
 `uninstall.ps1` removes it.
 
 ### Starting with Windows
 
-In 2.0, the compiled tray is one of the PC's startup items, `wintelefluxana` (Settings > Apps > Startup, or Task Manager >
+The tray is one of the PC's startup items, `wintelefluxana` (Settings > Apps > Startup, or Task Manager >
 **Startup apps**), and needs no scheduled task. **wintelefluxana** in the Start menu starts it when it is not running, and opens its settings.
 
 ```powershell
@@ -55,9 +54,9 @@ The PowerShell tray (an install without the app) keeps its scheduled task; `-Tra
 
 ### For every user
 
-With `-TrayAllUsers` (the wizard's **Tray icon for every user**), the tray starts at each person's
-own sign-in, in their own session, not elevated: one scheduled task for the **Users** group
-(in 2.0, the [startup item](#starting-with-windows)) instead of one account. Everything in it works for each of them: health, links, pausing, benchmarks
+With `-TrayAllUsers` (**Tray icon for every user** in setup and the settings), the tray starts at each person's
+own sign-in, in their own session, not elevated, from the [startup item](#starting-with-windows)
+(the PowerShell tray: from a scheduled task for the **Users** group). Everything in it works for each of them: health, links, pausing, benchmarks
 and diagnostics exports. Each action that needs administrator rights still asks Windows for them,
 and acts for the account whose tray asked: an export can be read by that person only, and a
 benchmark is kept for that person. A standard (non-administrator) account gets the same actions:
@@ -107,15 +106,15 @@ opens the dashboard. Hovering shows the three lines.
 
 **Rescan hardware...** is for after you add, remove or change hardware (a GPU, a WireView Pro II,
 a fan controller, a drive): it asks first, then runs `rescan-hardware.ps1` as administrator (a UAC
-prompt) from the setup folder. That reads HWiNFO's sensors again, lists the devices that came or
+prompt) from the setup folder. That reads the sensors again, lists the devices that came or
 went, and rebuilds this PC's dashboards with the install's settings: the panels of every device
-found, with no flag for any of them (one no panel is made for appears under **Other devices**). The
-collector is not touched: it already sends every HWiNFO sensor. A local install's Grafana gets the
+found, with no flag for any of them (one no panel is made for appears in **All other sensors**; on a 1.x dashboard, under **Other devices**). The
+service is not touched: it already sends every sensor that is not turned off. A local install's Grafana gets the
 new dashboards straight away; with your own Grafana they are sent there when the install has a
 saved token (given once with `-GrafanaToken`), otherwise the window says which files to import
 ([how](installation.md#4-import-the-dashboard)).
 
-The PowerShell window that **Settings...** and **Rescan hardware...** open closes by itself 15 seconds after
+The PowerShell window that **Rescan hardware...** opens (with the PowerShell tray, **Settings...** too) closes by itself 15 seconds after
 the work is done (any key closes it sooner). It stays open until you press Enter when something
 failed, or when it ends with something for you to do, such as files to import.
 
@@ -275,7 +274,7 @@ read once more and refused if it holds any of:
   profile paths, GPU UUIDs, tokens and `password=`-style text.
 
 **What it still holds, and limits of the check.** Hardware models and driver, firmware and Windows
-versions; sensor and reading names; game process names in HWiNFO's PresentMon sensors; the
+versions; sensor and reading names; game process names in the PresentMon readings; the
 times of events and markers (the incident report shows them in this PC's local time); a benchmark
 session id (random). Any combination of hardware and times can still be distinctive. IPv4 addresses
 are checked as this PC's and its servers' own addresses, not as a pattern (a version number such as
@@ -350,30 +349,26 @@ tray is updated by setup too, so a tray from before 1.14.0 does not have this it
 
 ## Settings
 
-**Settings...** opens the installer's settings window (the installed `install.ps1 -ChangeSettings`,
-with the normal UAC prompt) at **Change the settings of this install**: the options (gaming panels,
-GPU power connector panels, keep unsent data on disk, tray icon, **stay paused after a restart**),
-the case display and, for a local install, history and Grafana access, all pre-filled with what is
-installed now. Applying them upgrades the install in place with those settings. It opens only after
+**Settings...** opens the [settings window](installation.md#the-settings-window): tabs with every setting of the install at once,
+filled with what is installed now, with one UAC prompt. Applying them runs the installer with what you changed. It opens only after
 checking that its folder and every file in it can be changed only by
 administrators and that no link or junction leads there. If the check fails it says why, and you
 can run the installer yourself from an elevated PowerShell.
 
-In 2.0, the compiled tray opens the [settings window](installation.md#20-pre-release-the-settings-window)
-instead: tabs with every setting at once, after the same check and with one UAC prompt.
+The PowerShell tray opens the installer's questions in a console instead (`install.ps1 -ChangeSettings`), after the same check.
 
 ## Without the tray
 
 | Instead of | Use |
 |---|---|
 | the status dot | the dashboard's **Collector & pipeline health** row, or `Get-Service wintelefluxana-telegraf` |
-| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming` (local install), or your Grafana. A remote install links only to the address you give it (**Settings...** or `-DashboardLink`); without one the item reads **Dashboard: open it in your Grafana**, greyed out |
+| Open dashboard | `http://127.0.0.1:3000/d/wintelefluxana-gaming2` (local install; on the 1.x plugin `wintelefluxana-gaming`), or your Grafana. A remote install links only to the address you give it (**Settings...** or `-DashboardLink`); without one the item reads **Dashboard: open it in your Grafana**, greyed out |
 | Check for updates | the [releases page](https://github.com/Berman510/wintelefluxana/releases) |
 | Finish the update | **wintelefluxana setup** in the Start menu |
 | Pause / resume | `Set-Collection.ps1 -Action Pause` / `-Action Resume` from an elevated PowerShell (above) |
 | Start / stop benchmark | `Start-Benchmark.ps1` / `Stop-Benchmark.ps1` ([benchmarks](benchmarks.md)) |
 | Change the game of the last benchmark | `Stop-Benchmark.ps1 -Id latest -App <program>` from an elevated PowerShell |
-| Settings | `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
+| Settings | **wintelefluxana** in the Start menu, or `.\install.ps1 -ChangeSettings` (or `-Interactive`) from an elevated PowerShell in the setup folder |
 | Rescan hardware | `.\rescan-hardware.ps1` from an elevated PowerShell in the setup folder |
 | Export diagnostics | `.\scripts\Export-Diagnostics.ps1 -Start ... -End ...` (add `-Privacy Full` for everything) from an elevated PowerShell in the setup folder |
 

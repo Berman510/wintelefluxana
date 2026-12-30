@@ -14,7 +14,7 @@ install, or C:\Program Files\Telegraf).
 param(
     [string]$PesterPath,                 # Pester.psd1 to load (default: Pester 5+ from PSModulePath)
     [string]$AnalyzerPath,               # PSScriptAnalyzer.psd1 to load
-    [ValidateSet('all', 'dashboards', 'rest')][string]$Part = 'all',      # CI runs the slow dashboard files and all others on two machines
+    [ValidateSet('all', 'dashboards', 'setup', 'rest', 'lint')][string]$Part = 'all',      # CI runs each part on a machine of its own; rest: every file no other part names
     [switch]$Analyze,
     [switch]$CI,
     [string]$ResultPath                  # NUnit XML output (CI artifact)
@@ -24,15 +24,22 @@ $repo = Split-Path -Parent $PSScriptRoot
 if ($PesterPath) { Import-Module $PesterPath -Force } else { Import-Module Pester -MinimumVersion 5.5 -Force }
 
 $c = New-PesterConfiguration
-$dashboards = 'SensorDashboard.Tests.ps1', 'SensorDashboardChoices.Tests.ps1', 'InstallChoices.Tests.ps1'
-$c.Run.Path = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File |
-        Where-Object { $Part -eq 'all' -or ($_.Name -in $dashboards) -eq ($Part -eq 'dashboards') } | ForEach-Object FullName)
+$parts = @{
+    dashboards = 'SensorDashboard', 'SensorDashboardChoices', 'InstallChoices'
+    setup      = 'Setup', 'Uninstall', 'CollectorInstall', 'Common', 'Features', 'Tray', 'Diagnostics', 'Benchmark'
+}
+$c.Run.Path = @(foreach ($f in Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File) {
+        $name = $f.Name -replace '\.Tests\.ps1$'
+        $of = @($parts.Keys | Where-Object { $parts[$_] -contains $name }) + 'rest' | Select-Object -First 1
+        if ($Part -in 'all', $of) { $f.FullName }
+    })
 $c.Run.PassThru = $true
 $c.Output.Verbosity = 'Detailed'
 if ($ResultPath) { $c.TestResult.Enabled = $true; $c.TestResult.OutputPath = $ResultPath; $c.TestResult.OutputFormat = 'NUnitXml' }
-$r = Invoke-Pester -Configuration $c
+$r = if ($Part -eq 'lint') { [pscustomobject]@{ PassedCount = 0; FailedCount = 0; FailedBlocksCount = 0; FailedContainersCount = 0; SkippedCount = 0; Failed = @(); Skipped = @() } } else { Invoke-Pester -Configuration $c }
 $failed = $r.FailedCount + $r.FailedBlocksCount + $r.FailedContainersCount
 
+if ($Part -eq 'lint') { $Analyze = $true }
 if ($Analyze) {
     if ($AnalyzerPath) { Import-Module $AnalyzerPath -Force } else { Import-Module PSScriptAnalyzer -Force }
     $settings = Join-Path $repo 'tests\PSScriptAnalyzerSettings.psd1'

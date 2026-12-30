@@ -47,6 +47,7 @@ Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force      # 2.0: the scan
 Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force         # 2.0: what is turned off
+Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force          # 2.0: whether the games' readings are wanted
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
@@ -95,6 +96,8 @@ try {
         finally { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
+    # As the install chose (install.ps1 -PresentMon): a scan lists the games' readings, whether or not they are wanted.
+    $games = if ($sensorSource -eq 'lhm') { Set-ProfileGameReading -Path $profileFile -Enabled (Get-GameReadingChoice -Settings $s) } else { [bool](& $get 'presentMon' $false) }
     $new = & $readProfile $profileFile
     if ($sensorSource) { $why = Get-SensorChoiceProblem -SensorProfile $new -NotCollected $choices.NotCollected; if ($why) { throw "$why Change it with .\install.ps1 -Upgrade or in the settings window. The dashboards and the recorded hardware profile were not changed." } }
     $diff = Compare-HardwareProfileDevice -Old $old -New $new
@@ -117,7 +120,7 @@ try {
     $perPc = -not $local
     $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $outputDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
-        PresentMon = [bool](& $get 'presentMon' $false); FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
+        PresentMon = $games; FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
         Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
     if ($perPc) { $dashArgs.HostName = [Net.Dns]::GetHostName() }
     $dashName = 'wintelefluxana.json'

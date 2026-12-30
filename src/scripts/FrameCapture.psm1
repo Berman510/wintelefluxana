@@ -15,9 +15,9 @@ Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1')      # Test-BenchmarkCa
 $script:Publisher = 'Intel Corporation'
 # The console app's file names: PresentMon-<version>-x64.exe on GitHub, presentmon.exe as WinGet's command.
 $script:NamePattern = '^PresentMon(-\d+(\.\d+)*-x64)?\.exe$'
-# What Start-/Stop-Benchmark.ps1 pass; PresentMon 2.x has all of them (checked with 2.6.1).
+# What Start-/Stop-Benchmark.ps1 and the collector (PresentMonProcess.cs) pass; PresentMon 2.x has all of them (checked with 2.6.1).
 $script:RequiredOptions = @('--exclude', '--qpc_time', '--output_file', '--session_name', '--stop_existing_session',
-    '--terminate_existing_session', '--no_console_stats', '--timed', '--terminate_after_timed')
+    '--terminate_existing_session', '--no_console_stats', '--timed', '--terminate_after_timed', '--output_stdout', '--no_track_input')
 $script:SupportedMajor = 2
 $script:KeepCaptures = 10
 $script:MaxCaptureStoreBytes = 10GB     # all kept capture folders together; the oldest go first (the newest is always kept)
@@ -173,12 +173,29 @@ function Get-FrameCaptureChoice {
     [bool]$Found
 }
 
+function Get-GameReadingChoice {
+    <#
+    Whether the collector gets the games' readings (FPS, frame times) itself, with PresentMon: only for the sensor source
+    LibreHardwareMonitor, as HWiNFO has its own. -Requested (the command line or the wizard) wins; then the choice the
+    install recorded (gameReadings 'on' / 'off'); with none, on.
+    #>
+    param([Nullable[bool]]$Requested, $Settings)
+    if ($null -ne $Requested) { return [bool]$Requested }
+    -not ($Settings -and $Settings.PSObject.Properties['gameReadings'] -and "$($Settings.gameReadings)" -eq 'off')
+}
+
+function Get-PresentMonCopyRecord {
+    <# The PresentMon copy an install manifest's settings record, whatever it is used for; before 2.0's game readings, frameCapture was the only use. #>
+    param($Settings)
+    foreach ($n in 'presentMonCopy', 'frameCapture') { if ($Settings -and $Settings.PSObject.Properties[$n] -and $Settings.$n) { return $Settings.$n } }
+}
+
 function Get-FileSha256([string]$Path) { if (Test-Path -LiteralPath $Path -PathType Leaf) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash } }
 
 function Repair-FrameCaptureFolder {
     <#
     After an install that was killed (power loss, closed window) while it changed the presentmon folder:
-    decides from the committed install manifest (-Committed: its settings.frameCapture record, with the
+    decides from the committed install manifest (-Committed: Get-PresentMonCopyRecord of its settings, with the
     SHA-256 of the copy it records; $null when it records none), never from which folders exist:
      - the folder holds the recorded copy: what was kept for a rollback is deleted;
      - presentmon.previous holds it: the unfinished run's folder is removed and the recorded one put back;
@@ -218,7 +235,7 @@ function Update-FrameCaptureCopy {
     The folder is moved aside to presentmon.previous before anything changes, so Undo-FrameCaptureUpdate
     restores it exactly and Complete-FrameCaptureUpdate deletes it after the commit. One left by a run
     that was killed is put back (or dropped, if that run's new copy is there) first.
-    Returns the step: Record (manifest settings.frameCapture: path, version, sha256, source; $null when
+    Returns the step: Record (manifest settings.presentMonCopy: path, version, sha256, source; $null when
     off), Changed, Message, and what the undo needs.
     #>
     param([Parameter(Mandatory)][string]$InstallRoot, [Parameter(Mandatory)][bool]$Enable, $Existing, [string]$DownloadDirectory, $Committed)
@@ -479,6 +496,6 @@ function Get-CaptureFreeSpaceProblem {
 }
 
 Export-ModuleMember -Function Get-FrameCaptureDirectory, Test-PresentMonConsole, Get-TrustedPresentMonProblem, ConvertFrom-PresentMonHelp, Get-PresentMonInfo,
-    Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
+    Get-PresentMonExcludeArgument, Find-PresentMonConsole, Get-FrameCaptureChoice, Get-GameReadingChoice, Get-PresentMonCopyRecord, Repair-FrameCaptureFolder, Update-FrameCaptureCopy, Undo-FrameCaptureUpdate, Complete-FrameCaptureUpdate,
     Get-BenchmarkCapture, New-BenchmarkCapture, Get-CaptureFreeSpaceProblem, Remove-OldBenchmarkCapture, Get-CaptureStopReason, Stop-BenchmarkCaptureProcess,
     Invoke-BenchmarkCaptureWatch, Read-BenchmarkCaptureStop, Get-PresentMonCaptureArgument, Get-CaptureClock, Save-BenchmarkCaptureEnd, Read-BenchmarkCaptureEnd, Get-ProtectedFolderProblem, Save-BenchmarkCaptureRecord, Read-BenchmarkCaptureRecord

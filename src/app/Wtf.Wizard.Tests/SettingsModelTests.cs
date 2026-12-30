@@ -242,7 +242,7 @@ public sealed class SettingsModelTests
         Assert.Null(m.WhyNot(nameof(SetupModel.PresentMon)));
         Assert.Null(Remote(source: "").WhyNot(nameof(SetupModel.WireView)));
         m.Edited.Source = SetupModel.Lhm;
-        Assert.Contains("HWiNFO", m.WhyNot(nameof(SetupModel.PresentMon)));
+        Assert.Null(m.WhyNot(nameof(SetupModel.PresentMon)));
         Assert.Contains("WinGet", Remote(source: SetupModel.Lhm, pc: d => d["pawnio"]!["winget"] = false).WhyNot(nameof(SetupModel.InstallPawnIO)));
         Assert.NotNull(Remote(token: false).WhyNot(nameof(SettingsModel.DashboardUpdate)));
         Assert.Null(Local().WhyNot(nameof(SettingsModel.DashboardUpdate)));

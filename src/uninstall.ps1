@@ -153,6 +153,8 @@ function Remove-OwnedService([string]$name, [string]$binary) {
     if ($PSCmdlet.ShouldProcess("service '$name'", 'Stop and remove')) {
         if ($s.State -ne 'Stopped') { Stop-Service -Name $name -Force }
         $null = Invoke-Native 'sc.exe' @('delete', $name) "Removing service $name"
+        # Windows keeps the trace session of a PresentMon that was killed with the collector (PresentMonProcess.cs): that one, by its name, and mostly there is none.
+        try { $null = Invoke-Native 'logman.exe' @('stop', 'wintelefluxana_games', '-ets') 'Stopping the trace session' -Quiet } catch { Write-Verbose "No trace session: $_" }
         Info "Removed service '$name'"
     }
 }

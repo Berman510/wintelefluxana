@@ -7,10 +7,11 @@
 | Component | Runs as | Why |
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
-| Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries from an admin-only folder. |
+| Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries, or the checked collector and its PresentMon, from admin-only folders. |
 | Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
 | PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how the session ended) from the session id alone (validated: never a path) and trusts only that record, never the session file in the user's profile. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. The session file is still read, and links in its path are refused, but that check cannot rule out a change between the check and the read (the user's account owns that folder): so nothing from it decides what runs elevated or which file is read elevated. |
+| PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Frame events need LocalSystem or an administrator, and without `SeDebugPrivilege` other accounts' programs have no name. The collector starts only the installed copy, after checking it each time (Intel's signature, administrators-only file and folders, no links), with a fixed command line. A job ends it with the collector, limits its memory and lets it start no other program. What it writes is read as untrusted text with fixed limits ([game readings](data-model.md#game-readings)). |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
 LocalSystem was kept rather than a virtual service account because the HWiNFO shared memory and
@@ -42,10 +43,10 @@ URL, SHA-256 and license. Downloads fail closed:
 | Component | Verification |
 |---|---|
 | Telegraf | SHA-256 of the zip **and** a valid InfluxData Authenticode signature on `telegraf.exe` |
-| hwinfo-telegraf-plugin | SHA-256 (the binary is unsigned) |
-| Wtf.Collector (2.0 pre-release, `-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
-| wintelefluxana.exe (2.0 pre-release, `-AppDir`) | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
-| PresentMon console app (optional, `-FrameCapture`) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
+| hwinfo-telegraf-plugin (only for installs on the 1.x plugin) | SHA-256 (the binary is unsigned) |
+| Wtf.Collector (`-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
+| wintelefluxana.exe | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
+| PresentMon console app (`-FrameCapture`, optional; and for game readings with LibreHardwareMonitor) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
 | InfluxDB, Grafana (`-Local`) | SHA-256 |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
 | PawnIO driver (2.0 on LibreHardwareMonitor; optional, only after you agree or with `-InstallPawnIO`) | Like HWiNFO: WinGet installs the package `namazso.PawnIO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Afterwards the installer checks that PawnIO's library carries a valid signature by `namazso.eu`, and warns if not. An existing PawnIO is never upgraded or replaced. |
@@ -65,7 +66,7 @@ the pinned SHA-256 again, and the Go programs scanned for what is compiled into 
 
 ### The 2.0 collector package
 
-The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#20-pre-release-the-collector))
+The 2.0 collector (`install.ps1 -SensorSource -CollectorDir`, [installation](installation.md#the-collector))
 is a folder: `Wtf.Collector.exe`, the files it needs and `collector-manifest.json`, which lists
 every file with its size and SHA-256. The Telegraf service runs it as LocalSystem, and the elevated
 installer and `rescan-hardware.ps1` run it once to scan the sensors: only from an administrators-only
@@ -101,8 +102,7 @@ separate things:
   `manifestSha256` is not 64 hexadecimal digits pins nothing: the installer warns, naming the
   entry, and ignores it.
 
-Today nothing is pinned. The packages the **Sign collector** workflow makes
-([signing](development.md#signing-the-20-collector)) are signed by the configured publisher; every other
+Nothing is pinned: the package in a release is signed by the configured publisher. Every other
 one, CI's `wtf-collector` artifact included, is a development build that needs
 `-AllowUntrustedCollector`. The signed executable contains third-party libraries (LibreHardwareMonitorLib
 and others) unmodified; `THIRD-PARTY-NOTICES.txt` in the package names them, their licenses and sources. The same file covers
@@ -131,7 +131,7 @@ are ever moved or deleted, and never through a link or junction.
 
 ### The 2.0 app package
 
-The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#20-pre-release-the-app))
+The 2.0 app (`install.ps1 -AppDir`, or `app\` of the setup folder; [installation](installation.md#the-app))
 is a folder too: `wintelefluxana.exe`, the license texts and `app-manifest.json`. The installer applies
 the collector's rules to it with the same code: integrity, provenance, the copy into an administrators-only
 staging folder that is checked again, and the move with `app.previous` and rollback. The differences:

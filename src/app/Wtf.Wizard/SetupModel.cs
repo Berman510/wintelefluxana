@@ -57,7 +57,8 @@ internal sealed class SetupModel
         Source = RecordedSource == Lhm ? Lhm : Hwinfo;
         InstallPawnIO = !state.SettingOn("pawnIODeclined") && state.Winget;
 
-        PresentMon = state.SettingOn("presentMon");
+        _keepGamingPanels = state.SettingOn("presentMon");
+        _gameReadings = state.GameReadings;
         WireView = state.SettingOn("wireView");
         DiskBuffer = state.SettingOn("diskBuffer");
         Tray = state.Installed is null || state.SettingOn("tray");
@@ -132,7 +133,18 @@ internal sealed class SetupModel
     }
     public string HwinfoPath { get; set; } = "";
 
-    public bool PresentMon { get; set; }
+    /// <summary>The games' readings. One setting of the installer with a meaning, and an answer, for each source: with
+    /// LibreHardwareMonitor the collector gets them itself (on by default), with HWiNFO their panels are kept without a game running.</summary>
+    public bool PresentMon
+    {
+        get => EffectiveSource == Lhm ? _gameReadings : _keepGamingPanels;
+        set
+        {
+            if (EffectiveSource == Lhm) _gameReadings = value;
+            else _keepGamingPanels = value;
+        }
+    }
+    private bool _keepGamingPanels, _gameReadings;
     public bool WireView { get; set; }
     public bool DiskBuffer { get; set; }
     public bool Tray { get; set; }
@@ -420,7 +432,7 @@ internal sealed class SetupModel
 
         if (!Settled)
         {
-            p["PresentMon"] = PresentMon && EffectiveSource != Lhm;      // game FPS comes from HWiNFO
+            p["PresentMon"] = PresentMon;
             p["WireView"] = WireView;
             p["DiskBuffer"] = DiskBuffer;
             p["CaseDisplay"] = CaseDisplay;

@@ -190,15 +190,18 @@ function Test-WebsiteContent {
         }
     }
 
-    # Menu names and wizard choices: the exact strings the code shows.
-    $tray = Read-RepoText $Repo 'src/scripts/Start-Tray.ps1'
+    # Menu names and wizard choices: the exact strings the app's code shows (setup's questions: in the window and in the console).
+    $tray = Read-RepoText $Repo 'src/app/Wtf.Tray/TrayMenu.cs'
+    $shown = @([regex]::Matches($tray, '(?:\bItem|\bnew ToolStripMenuItem)\("([^"\\]+)"') | ForEach-Object { $_.Groups[1].Value })
     foreach ($t in @($c.trayMenu)) {
-        if (-not $tray.Contains("Add-Item '$($t.label)'")) { "trayMenu.$($t.id): no menu item '$($t.label)' in src/scripts/Start-Tray.ps1" }
-        foreach ($s in @($t.items | Where-Object { $_ })) { if (-not $tray.Contains("Add-Item '$s'")) { "trayMenu.$($t.id): no submenu item '$s' in src/scripts/Start-Tray.ps1" } }
+        if ($shown -cnotcontains $t.label) { "trayMenu.$($t.id): no menu item '$($t.label)' in src/app/Wtf.Tray/TrayMenu.cs" }
+        foreach ($s in @($t.items | Where-Object { $_ })) { if ($shown -cnotcontains $s) { "trayMenu.$($t.id): no submenu item '$s' in src/app/Wtf.Tray/TrayMenu.cs" } }
     }
-    $wiz = Read-RepoText $Repo 'src/scripts/Install-Wizard.ps1'
+    $window = Read-RepoText $Repo 'src/app/Wtf.Wizard/Wording.cs'
+    $console = Read-RepoText $Repo 'src/scripts/Install-Wizard.ps1'
     foreach ($w in @($c.installPaths)) {
-        if (-not $wiz.Contains("Label = '$($w.wizardLabel)'; Description = '$($w.wizardDescription)'")) { "installPaths.$($w.id): the wizard shows no option '$($w.wizardLabel)' with description '$($w.wizardDescription)'" }
+        if (-not $window.Contains("(`"$($w.wizardLabel)`", `"$($w.wizardDescription)`")")) { "installPaths.$($w.id): the setup window shows no option '$($w.wizardLabel)' with description '$($w.wizardDescription)'" }
+        if (-not $console.Contains("Label = '$($w.wizardLabel)'; Description = '$($w.wizardDescription)'")) { "installPaths.$($w.id): the wizard shows no option '$($w.wizardLabel)' with description '$($w.wizardDescription)'" }
     }
 
     # Pinned versions named in compatibility claims are the pinned versions.

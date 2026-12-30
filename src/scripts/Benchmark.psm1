@@ -2,7 +2,8 @@
 # are stored locally and in InfluxDB, so runs before/after a change can be compared.
 #
 # Exact frame statistics need a PresentMon CSV capture of every frame (frame capture: FrameCapture.psm1).
-# Without it, FPS values come from HWiNFO's sampled PresentMon sensor and are labelled "sampled".
+# Without it, FPS values are the samples the PC's sensors give (HWiNFO's PresentMon sensor, or with LibreHardwareMonitor the
+# PresentMon the collector runs) and are labelled "sampled".
 #
 # Definitions (frame times in ms, one per presented frame):
 #   fps_avg            = frames / total time
@@ -422,11 +423,11 @@ function Get-BenchmarkResult {
         $gpuSel = if ($Gpu -ge -1) { $Gpu } elseif ($null -ne (& $prop 'gpu')) { [int](& $prop 'gpu') } else { -1 }
         $iv = if (& $prop 'hwinfoIntervalSec') { [double](& $prop 'hwinfoIntervalSec') } else { 1 }
         $sensorIv = if (& $prop 'sensorIntervalSec') { [double](& $prop 'sensorIntervalSec') } else { 10 }      # 2.0: Telegraf's interval
-        # The same application as the exact values; with none, the one HWiNFO sampled most.
+        # The same application as the exact values; with none, the one sampled most.
         $tel = Get-BenchmarkTelemetry -Connection $Connection -HostName $Session.host -Start $from -End $to -Game $app -Gpu $gpuSel -IntervalSec $iv -SensorIntervalSec $sensorIv -ExcludePattern $ExcludePattern
         foreach ($k in $tel.Keys) { $results[$k] = $tel[$k] }
         if (-not $app -and $tel.Contains('sampled_fps_app')) { $app = "$($tel['sampled_fps_app'])"; $source = 'sampled' }
-        elseif ($app -and -not $tel.Contains('sampled_fps_app') -and -not $tel.Contains('sampled_fps_note')) { $notes.Add("HWiNFO sampled no FPS for $app.exe") }
+        elseif ($app -and -not $tel.Contains('sampled_fps_app') -and -not $tel.Contains('sampled_fps_note')) { $notes.Add("the PC's sensors sampled no FPS for $app.exe") }
         if ($tel.Contains('sampled_fps_note')) { $notes.Add($tel['sampled_fps_note']) }
         if ($tel.Contains('gpu_note')) { $notes.Add($tel['gpu_note']) }
         if ($tel.Contains('telemetry_failed')) { $notes.Add("telemetry queries failed: $($tel['telemetry_failed']) (those values are unknown, not zero)") }
@@ -737,7 +738,7 @@ function Get-WtfMergedValue {
 
 function Get-WtfSampledApp {
     <#
-    The applications HWiNFO's PresentMon sampled in a window ($Where), from both measurements: App (process name without
+    The applications with sampled FPS in a window ($Where), from both measurements: App (process name without
     .exe), Samples, Fps (mean) and Process (the 2.0 tag, or $null). -Run runs one InfluxQL query.
     #>
     param([Parameter(Mandatory)][string]$Where, [Parameter(Mandatory)][scriptblock]$Run)
@@ -770,7 +771,7 @@ function Get-BenchmarkTelemetry {
     listed in telemetry_failed instead of looking like a missing reading. 1.x data (hwinfo) and 2.0 data
     (wtf_sensor) are both read. Coverage uses the polling interval: -IntervalSec for 1.x data (HWiNFO's),
     -SensorIntervalSec for 2.0 data (the collector's, which is Telegraf's).
-    A 2.0 PC on LibreHardwareMonitor has no game FPS: sampled_fps_note says so.
+    With 2.0 data and no frame rate of any program in it, sampled_fps_note says so.
     #>
     param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][datetime]$Start,
           [Parameter(Mandatory)][datetime]$End, [string]$Game, [int]$Gpu = -1, [double]$IntervalSec = 1, [double]$SensorIntervalSec = 10, [string]$ExcludePattern)
@@ -858,8 +859,8 @@ function Get-BenchmarkTelemetry {
             break
         }
     }
-    if (-not $apps.Count -and -not $legacyData -and $sources.Count -eq 1 -and $sources[0] -eq 'lhm') {
-        $out['sampled_fps_note'] = 'No sampled FPS: LibreHardwareMonitor reports no game FPS.'
+    if (-not $apps.Count -and -not $legacyData -and $sources.Count -and -not $failed.Contains('sampled_fps')) {
+        $out['sampled_fps_note'] = 'No sampled FPS: the PC''s sensors gave no game readings in this time.'
     }
     if ($failed.Count) { $out['telemetry_failed'] = ($failed -join ',') }
     $out

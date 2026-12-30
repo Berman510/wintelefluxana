@@ -33,21 +33,24 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
 
 ## Features
 
+- **Two sensor sources:** HWiNFO, the default and the most complete, or the open-source LibreHardwareMonitor on a PC without
+  HWiNFO, which exposes fewer sensors.
 - **Hardware-aware monitoring:** CPU, GPU, RAM, storage, network, power, cooling and optional
-  WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes.
+  WireView Pro II telemetry, with dashboards generated for the sensors your hardware exposes. Turn off any sensor
+  you do not want collected, and hide any panel you do not want to see.
 - **Crash and stability investigation:** correlate Windows errors, hardware faults, throttling,
   memory pressure and PCIe link recoveries; generate incident reports that distinguish evidence
   from inference.
 - **Gaming performance and benchmarks:** per-game FPS, frame times and CPU/GPU bottleneck
-  indicators from HWiNFO PresentMon, plus repeatable sessions, optional exact per-frame analysis
+  indicators, plus repeatable sessions that find the game by themselves, optional exact per-frame analysis
   and before/after comparisons.
 - **Configuration change tracking:** automatic driver, BIOS, Windows and selected hardware changes,
   plus manual notes to help explain when a problem started or whether a fix helped.
 - **Reliable historical data and optional alerts:** visible coverage, collector health, configurable
   outage buffering, event recovery and Grafana alerts for hardware and collection issues.
 - **Everyday monitoring:** a full dashboard, an optional Windows tray icon (health at a glance,
-  pause/resume collection, start/stop benchmarks) and compact case-display layouts for small monitors and tablets.
-- **Flexible self-hosted deployment:** guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
+  pause/resume collection, start/stop benchmarks), a settings window and compact case-display layouts for small monitors and tablets.
+- **Flexible self-hosted deployment:** a setup window for a guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
   server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.
 
 **[See the complete feature list →](docs/features.md)** for supported telemetry, diagnostic tools,
@@ -55,10 +58,15 @@ installation options, security, customization and compatibility details.
 
 ## Download and install
 
-**Requirements:** Windows 10/11 x64, administrator rights for setup, and HWiNFO64 with Shared
-Memory Support. The installer can help install and configure HWiNFO and can install InfluxDB and
-Grafana locally if you do not already run them. HWiNFO Free is suitable for troubleshooting sessions
-(up to 12 hours of shared memory); HWiNFO Pro is needed for continuous monitoring beyond that limit.
+**Requirements:** Windows 10/11 x64 and administrator rights for setup. The sensor readings come from one of two sources:
+
+- **HWiNFO64** with Shared Memory Support, the default: the most sensors. Setup can help install and configure it.
+  HWiNFO Free is suitable for troubleshooting sessions (up to 12 hours of shared memory); HWiNFO Pro is needed for
+  continuous monitoring beyond that limit.
+- **LibreHardwareMonitor**, included, for a PC without HWiNFO: no time limit, but fewer sensors. CPU, motherboard, fan and memory module
+  sensors also need the optional PawnIO driver, which setup offers.
+
+Setup can install InfluxDB and Grafana locally if you do not already run them.
 [Requirements and licensing details](docs/installation.md).
 
 - **Download and verify:** [ZIP](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip) · [SHA-256](https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip.sha256) · [Verify build provenance](docs/security.md#checking-where-a-release-came-from), then follow the steps by hand below.
@@ -78,24 +86,31 @@ irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1
 <!-- oneliner:end -->
 
 This downloads the [latest release](https://github.com/Berman510/wintelefluxana/releases/latest),
-checks its SHA-256 and extracts it to `C:\Program Files\wintelefluxana\setup`. Then the installer
-starts: it installs InfluxDB and Grafana on this PC (recommended for a first install), or sends
-to an InfluxDB and Grafana you already run elsewhere. HWiNFO64 supplies the sensor
-readings. If it isn't installed or set up, the installer offers to install it through WinGet and
+checks its SHA-256 and extracts it to `C:\Program Files\wintelefluxana\setup`. Then the
+[setup window](docs/installation.md#the-setup-window) opens: it installs InfluxDB and Grafana on this PC (recommended for a first install), or sends
+to an InfluxDB and Grafana you already run elsewhere, and asks where the sensor readings come from. With HWiNFO, if it isn't
+installed or set up, setup offers to install it through WinGet and
 turn on **Shared Memory Support**, asking before every change
 ([details](docs/installation.md#hwinfo-setup-by-the-installer)). HWiNFO is separate software with
 its own license: see [HWiNFO licensing](#hwinfo-licensing).
+
+Coming from 1.x? [What changes, and how to upgrade](docs/release-notes-2.0.0.md#upgrading-from-1x).
 
 With options, which are the same as `install.ps1`'s:
 
 ```powershell
 $get = [scriptblock]::Create((irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1))
-& $get -Local                                                   # InfluxDB + Grafana on this PC (recommended for a first install)
-& $get -InfluxUrl https://influx.example.lan:8086 -Username telegraf   # or: an InfluxDB you already run elsewhere
+& $get -Local -SensorSource hwinfo                              # InfluxDB + Grafana on this PC (recommended for a first install)
+& $get -Local -SensorSource lhm                                 # the same, without HWiNFO: fewer sensors
+& $get -InfluxUrl https://influx.example.lan:8086 -Username telegraf -SensorSource hwinfo   # or: an InfluxDB you already run elsewhere
+& $get -Upgrade -SensorSource lhm                               # change to LibreHardwareMonitor
 & $get -Upgrade -Tray                                           # add the tray icon (new installs have it)
-& $get -Upgrade                                                 # newest version, same settings
+& $get -Upgrade                                                 # newest version, same settings (from 1.x: with the 2.0 collector)
 & $get -Uninstall                                               # remove it again
 ```
+
+Without `-SensorSource` a new install and an upgrade from 1.x read HWiNFO; later upgrades keep the source the PC has
+([details](docs/installation.md#the-collector)).
 
 Add `-GrafanaAnonymous` to a local install to view the dashboard without signing in. That lets
 anyone who can reach Grafana run read queries against the datasource, not just view the prebuilt
@@ -137,7 +152,7 @@ server, and [`deploy/`](deploy/) has Docker Compose files for one.
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
-   .\install.ps1                                         # the same questions
+   .\install.ps1                                         # the same questions, in the console
    .\install.ps1 -InfluxUrl http://192.168.1.10:8086 -WhatIf   # show what would happen, change nothing
    ```
 
@@ -151,13 +166,14 @@ Developers can `git clone` the repository instead (scripts in `src\`).
 flowchart LR
     subgraph PC["Gaming PC (Windows)"]
         direction TB
-        HW["HWiNFO64<br/>sensors + PresentMon"] --> TG
+        HW["HWiNFO64 (default)<br/>or LibreHardwareMonitor"] --> COL["Collector<br/>sensors, game FPS"]
+        COL --> TG
         WIN["Windows counters<br/>+ Event Log"] --> TG
         NV["nvidia-smi"] --> TG
-        TG["Telegraf service<br/>PCIe classifier<br/>self-monitoring"]
+        TG["Telegraf service<br/>buffering, self-monitoring"]
         SCR["Scripts: annotations,<br/>benchmarks, incident reports"]
         TG -.-> ST["Health status file<br/>(no credentials)"]
-        ST -.-> TRAY["Tray icon (default)<br/>runs as you"]
+        ST -.-> TRAY["wintelefluxana.exe: tray icon<br/>runs as you"]
     end
     subgraph SRV["This PC (-Local) or a server you already run"]
         direction TB
@@ -178,12 +194,13 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Full feature list](docs/features.md) | Detailed capabilities and supported telemetry |
 | [Installation](docs/installation.md) | Prerequisites, remote vs local, InfluxDB versions, install modes and exit codes, upgrade/repair/rollback, migration, credential rotation, backup, uninstall |
 | [Dashboard guide](docs/dashboard.md) | Every row, collector health, investigating a crash, PCIe recoveries, multiple PCs and GPUs, data reference |
-| [Tray icon](docs/tray.md) | Notification-area app (on by default): health, pause/resume, benchmarks, its limits |
+| [Tray icon](docs/tray.md) | Notification-area app (on by default): health, pause/resume, benchmarks, starting with Windows, its limits |
 | [Incident reports](docs/incidents.md) | One report for a time window: evidence, inference, redaction |
 | [Benchmarks](docs/benchmarks.md) | Repeatable sessions, exact FPS statistics, before/after comparisons |
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |
 | [Alerting](docs/alerting.md) | Optional Grafana alert rules |
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
+| [Release notes: 2.0.0](docs/release-notes-2.0.0.md) | What is new, what changed, upgrading from 1.x, going back |
 | [Operations](docs/operations.md) | Durability and buffering, supported setups, what is verified, known limitations, releases |
 | [Security](docs/security.md) | Privileges, credentials, downloads, privacy |
 | [Performance](docs/performance.md) | Measured overhead and how to measure it; the [gaming overhead protocol](docs/overhead-protocol.md) |
@@ -199,8 +216,10 @@ The name: **Win**dows + **Tele**graf + In**flux**DB + Graf**ana**.
 [MIT](LICENSE) for this project's own code and documentation. HWiNFO is **not** covered by it (see below). Built on:
 
 - [Telegraf](https://github.com/influxdata/telegraf) by InfluxData (MIT)
-- [hwinfo-telegraf-plugin](https://github.com/zachstence/hwinfo-telegraf-plugin) by zachstence (MIT)
-- [PresentMon](https://github.com/GameTechDev/PresentMon) by Intel (MIT), optional, for exact benchmark frame capture
+- [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0), its library, unmodified, in the collector
+- [PawnIO](https://pawnio.eu) by namazso: optional driver, separately licensed, not included
+- [hwinfo-telegraf-plugin](https://github.com/zachstence/hwinfo-telegraf-plugin) by zachstence (MIT), for installs that stay on the 1.x plugin
+- [PresentMon](https://github.com/GameTechDev/PresentMon) by Intel (MIT), for exact benchmark frame capture (optional) and for game FPS with LibreHardwareMonitor
 - [HWiNFO](https://www.hwinfo.com/) by Martin Malík (REALiX): proprietary, separately licensed, not included
 - [InfluxDB](https://github.com/influxdata/influxdb) (MIT / Apache-2.0) and [Grafana](https://github.com/grafana/grafana) (AGPL-3.0) for the local stack
 
@@ -218,7 +237,7 @@ Users are responsible for complying with the applicable HWiNFO license terms. HW
 
 This project is independently developed and is not affiliated with or endorsed by REALiX.
 
-**Do I need HWiNFO Pro?** No. The free version is a good fit for "what just happened?" sessions:
+**Do I need HWiNFO Pro?** No, and with LibreHardwareMonitor you do not need HWiNFO at all. The free version of HWiNFO is a good fit for "what just happened?" sessions:
 start HWiNFO, reproduce the crash, stutter or throttling, and investigate (up to 12 hours of
 sensor data per session). Pro adds always-on observability: history for problems you cannot
 predict, long-term trends, alerts, and always-on displays. See

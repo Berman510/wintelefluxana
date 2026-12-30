@@ -139,13 +139,13 @@ schema 1). Sections:
 |---|---|---|
 | `product` | name, repository, license, tagline, summary | its quote in README |
 | `requirements` | what a user needs | quotes; `docs` links resolve to a heading |
-| `thirdParty` | HWiNFO64: vendor, not bundled, 12-hour free limit, license note, links | quote in README |
+| `thirdParty` | HWiNFO64, LibreHardwareMonitor, PawnIO: vendor, whether it is needed, not bundled, 12-hour free limit, license note, links | quote in README |
 | `platforms` | supported and planned platforms; tested pinned versions | quotes; `pinned` equals `src/dependencies.json` |
-| `installPaths` | the wizard's three choices, which one is recommended, for whom | the exact label and description in `src/scripts/Install-Wizard.ps1` |
+| `installPaths` | setup's three choices, which one is recommended, for whom | the exact label and description in `src/app/Wtf.Wizard/Wording.cs` (setup window) and `src/scripts/Install-Wizard.ps1` (console) |
 | `commands` | copy-paste commands with their purpose and whether they need an elevated window | the quoted doc contains the text; every `-Parameter` exists in the named script (PowerShell's parser) |
 | `defaults` | default settings | parameter defaults read from the script's `param` block; behaviour defaults by quote |
 | `uninstallOptions` | what uninstall removes or keeps, and the flag that changes it | quote of the table row in installation.md |
-| `trayMenu` | tray menu items and submenus | the exact label in `src/scripts/Start-Tray.ps1` |
+| `trayMenu` | tray menu items and submenus | the exact label in `src/app/Wtf.Tray/TrayMenu.cs` |
 | `exitCodes` | installer exit codes worth explaining | quotes |
 | `capabilities` | feature cards: title, summary, `available` / `optional` / `planned`, docs link | quotes; links |
 | `verification` | what has been tested on real hardware and in CI | quotes of operations.md and performance.md |

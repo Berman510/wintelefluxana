@@ -162,6 +162,15 @@ public static class ProfileScan
             schemaVersion = CollectorProfile.SchemaVersion,
             kind = "scan",
             generatedUtc = (clock?.Invoke() ?? DateTimeOffset.UtcNow).ToUniversalTime().ToString("O"),
+            // The readings every game gets when the collector captures frames (run --presentmon): known without a game running,
+            // and one entry for all games. HWiNFO's are among its readings, for the program it follows at the time.
+            processReadings = (source.Source == SensorSource.Lhm ? GameStatistics.Kinds() : []).Select(r => new
+            {
+                component = LineProtocol.ComponentTag(r.Component),
+                sensor = "other[presentmon]",
+                reading = r.Reading,
+                unit = LineProtocol.UnitTag(r.Unit),
+            }),
             readings,
         };
         try

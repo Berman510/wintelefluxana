@@ -145,10 +145,11 @@ public sealed class SettingsFormTests
         Assert.False(wire.Enabled);
         Assert.Contains("2.0 collector", wire.AccessibleDescription);
         var fps = On<CheckBox>(f, SettingsTab.Sensors, "Gaming panels (FPS, frame times)");
-        Assert.True(fps.Enabled);
-        On<ComboBox>(f, SettingsTab.Sensors, "Read them from").SelectedIndex = 1;
-        Assert.False(fps.Enabled);
         Assert.Contains("HWiNFO", fps.AccessibleDescription);
+        On<ComboBox>(f, SettingsTab.Sensors, "Read them from").SelectedIndex = 1;
+        Assert.True(fps.Enabled);
+        Assert.True(fps.Checked);
+        Assert.Contains("Intel PresentMon", fps.AccessibleDescription);
         On<CheckBox>(f, SettingsTab.Grafana, "Send the dashboard to my Grafana").Checked = false;
         Assert.False(On<TextBox>(f, SettingsTab.Grafana, "Address").Enabled);
         Assert.False(On<ComboBox>(f, SettingsTab.Grafana, "If you edited it").Enabled);

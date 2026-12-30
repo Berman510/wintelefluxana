@@ -287,6 +287,25 @@ Describe 'Downloads and archives run without a progress bar' {
     }
 }
 
+Describe 'The unit test checks branch protection requires' {
+    It 'run every part of the test script, and each file in one part' {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $ci = [IO.File]::ReadAllText((Join-Path $repo '.github\workflows\ci.yml')) -replace "`r`n", "`n"
+        $run = [IO.File]::ReadAllText((Join-Path $repo 'tests\Invoke-Tests.ps1')) -replace "`r`n", "`n"
+        $parts = @([regex]::Match($run, "\[ValidateSet\('all', ([^)]+)\)\]\[string\]\`$Part").Groups[1].Value -split ',\s*' | ForEach-Object { $_.Trim("'") } | Sort-Object)
+        $of = { param($Job) @([regex]::Matches([regex]::Match($ci, "(?ms)^  ${Job}:\n.*?(?=^  \S)").Value, 'part: ([a-z-]+) \}') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) }
+        & $of 'test-parts' | Should -Be $parts
+        & $of 'test-pwsh-parts' | Should -Be @($parts | Where-Object { $_ -ne 'lint' }) -Because 'lint runs once'
+        # A name without a file would leave the file in another part, or nowhere anyone looks for it.
+        $named = @([regex]::Matches([regex]::Match($run, '(?ms)^\$parts = @\{\n(.*?)^\}').Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $named.Count | Should -BeGreaterThan 5; @($named | Select-Object -Unique).Count | Should -Be $named.Count
+        foreach ($n in $named) { Join-Path $repo "tests\$n.Tests.ps1" | Should -Exist }
+        $tools = [regex]::Match($run, "dashboards = ([^\n]+)").Groups[1].Value
+        Import-Module (Join-Path $repo 'tools\CiGroups.psm1') -Force
+        foreach ($n in [regex]::Matches($tools, "'([^']+)'")) { Test-CiGroupInput -Group dashboards -Path "tests/$($n.Groups[1].Value).Tests.ps1" | Should -BeTrue }
+    }
+}
+
 Describe 'The integration check branch protection requires' {
     It 'covers every InfluxDB version and Grafana, and passes only when each of its jobs did' {
         $ci = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) '.github\workflows\ci.yml')) -replace "`r`n", "`n"

@@ -55,8 +55,8 @@ there only when there is one NVIDIA GPU and one dedicated GPU). Sampled FPS come
 from one application, as in [benchmarks](benchmarks.md#telemetry-recorded-with-every-session).
 
 **1.x and 2.0 data.** The report reads both, so a window before, after or across the upgrade works. 2.0 data
-numbers the GPUs (`GPU 0 (discrete)`) instead of naming them. A PC that reads its sensors with
-LibreHardwareMonitor has no sampled game FPS, and the report says so.
+numbers the GPUs (`GPU 0 (discrete)`) instead of naming them. When the PC's sensors gave no
+game FPS in the window, the report says so.
 
 ## When data is missing
 

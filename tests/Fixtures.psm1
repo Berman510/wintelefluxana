@@ -3,24 +3,48 @@
 Set-StrictMode -Version 2
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\Influx.psm1')
 
-function Get-FixtureValue([string]$Field, [string]$Reading, [int]$Step) {
-    $wave = [math]::Sin($Step / 6.0)
+# Loading a fixture means tens of thousands of points, and ConvertTo-LineProtocol takes about a millisecond for each on a
+# CI runner. So it writes each series once, with $mark where a value changes; the points are that line with the value and
+# the time filled in.
+$mark = [long]987654321
+function Get-LineStamp([datetime]$Time) {
+    <# The end of a line: a space and the time in ns, as ConvertTo-LineProtocol writes it. #>
+    " $(($Time.ToUniversalTime().Ticks - 621355968000000000) * 100)"
+}
+
+function Get-FixtureKind([string]$Field, [string]$Reading) {
+    <# Which of Get-FixtureValue's curves a reading follows. #>
     switch ($Field) {
-        'temp'    { return [math]::Round(55 + 10 * $wave, 1) }
-        'power'   { return [math]::Round(250 + 80 * $wave, 1) }
-        'clock'   { return [math]::Round(2400 + 200 * $wave) }
-        'usage'   { return [math]::Round(60 + 30 * $wave, 1) }
-        'volt'    { if ($Reading -match '12V') { return [math]::Round(12.05 + 0.05 * $wave, 3) } else { return [math]::Round(1.0 + 0.05 * $wave, 3) } }
-        'fan'     { return [math]::Round(1200 + 200 * $wave) }
-        'current' { return [math]::Round(6 + 2 * $wave, 2) }
+        'volt' { if ($Reading -match '12V') { return '12v' } else { return 'volt' } }
+        { $_ -in 'temp', 'power', 'clock', 'usage', 'fan', 'current' } { return $Field.ToLowerInvariant() }
         default {
-            if ($Reading -match 'Framerate') { return [math]::Round(120 + 20 * $wave, 1) }
-            if ($Reading -match 'Frame Time|Busy|Wait') { return [math]::Round(8 + 1 * $wave, 2) }
-            if ($Reading -match 'Load$|Usage') { return [math]::Round(40 + 10 * $wave, 1) }
-            if ($Reading -match 'Recovery Count') { return [double]$Step }
-            if ($Reading -match 'Link Speed') { return 32.0 }
-            return 0.0
+            if ($Reading -match 'Framerate') { return 'fps' }
+            if ($Reading -match 'Frame Time|Busy|Wait') { return 'frametime' }
+            if ($Reading -match 'Load$|Usage') { return 'load' }
+            if ($Reading -match 'Recovery Count') { return 'count' }
+            if ($Reading -match 'Link Speed') { return 'link' }
+            return 'zero'
         }
+    }
+}
+function Get-FixtureValue([string]$Kind, [int]$Step) {
+    $wave = [math]::Sin($Step / 6.0)
+    switch ($Kind) {
+        'temp'      { return [math]::Round(55 + 10 * $wave, 1) }
+        'power'     { return [math]::Round(250 + 80 * $wave, 1) }
+        'clock'     { return [math]::Round(2400 + 200 * $wave) }
+        'usage'     { return [math]::Round(60 + 30 * $wave, 1) }
+        '12v'       { return [math]::Round(12.05 + 0.05 * $wave, 3) }
+        'volt'      { return [math]::Round(1.0 + 0.05 * $wave, 3) }
+        'fan'       { return [math]::Round(1200 + 200 * $wave) }
+        'current'   { return [math]::Round(6 + 2 * $wave, 2) }
+        'fps'       { return [math]::Round(120 + 20 * $wave, 1) }
+        'frametime' { return [math]::Round(8 + 1 * $wave, 2) }
+        'load'      { return [math]::Round(40 + 10 * $wave, 1) }
+        'count'     { return [double]$Step }
+        'link'      { return 32.0 }
+        'zero'      { return 0.0 }
+        default     { throw "no such kind of fixture value: $Kind" }
     }
 }
 
@@ -35,24 +59,32 @@ function New-FixtureTelemetry {
     $lines = New-Object Collections.Generic.List[string]
     $steps = [int]($Minutes * 60 / $StepSeconds)
     $readings = @($HardwareProfile.Readings | Where-Object { $_.Field -and $_.Field -ne 'none' })
-    for ($i = 0; $i -lt $steps; $i++) {
-        $ts = $End.AddSeconds(-($steps - $i) * $StepSeconds)
-        foreach ($r in $readings) {
-            $v = Get-FixtureValue $r.Field $r.Reading $i
-            $lines.Add((ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $HostName; sensorName = $r.Sensor; readingName = $r.Reading; unit = "$($r.Unit)" }) `
-                -Fields @{ $r.Field = [double]$v } -Timestamp $ts))
-        }
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'nvidia_smi' -Tags ([ordered]@{ host = $HostName; index = '0'; name = 'Test GPU' }) -Fields ([ordered]@{
-            temperature_gpu = 60.0; power_draw = 300.0; power_limit = 575.0; temperature_slow_threshold = 90.0; memory_total = 32607.0
-            pcie_link_gen_current = 5.0; pcie_link_width_current = 16.0 }) -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'win_system' -Tags @{ host = $HostName } -Fields @{ System_Up_Time = [double](3600 + $i * $StepSeconds) } -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'win_cpu' -Tags @{ host = $HostName; instance = '_Total' } -Fields @{ Percent_Processor_Time = 25.0 } -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'cpu' -Tags @{ host = $HostName; cpu = 'cpu-total' } -Fields @{ usage_user = 20.0; usage_system = 5.0 } -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $HostName } -Fields @{ metrics_gathered = [long](1000 * $i); metrics_written = [long](1000 * $i); metrics_dropped = [long]0; gather_errors = [long]0 } -Timestamp $ts))
+    # Each reading's line up to its value, and the curve the value follows.
+    $heads = [string[]]@(foreach ($r in $readings) {
+            (ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $HostName; sensorName = $r.Sensor; readingName = $r.Reading; unit = "$($r.Unit)" }) `
+                -Fields @{ $r.Field = [double]$mark }) -replace "$mark`$", '' })
+    $kinds = [string[]]@(foreach ($r in $readings) { Get-FixtureKind $r.Field $r.Reading })
+    $allKinds = @($kinds | Select-Object -Unique)
+    # Telegraf's own inputs: a line each, and what a step adds to the changing value (nothing: a constant line).
+    $own = @(
+        , @((ConvertTo-LineProtocol -Measurement 'nvidia_smi' -Tags ([ordered]@{ host = $HostName; index = '0'; name = 'Test GPU' }) -Fields ([ordered]@{
+                        temperature_gpu = 60.0; power_draw = 300.0; power_limit = 575.0; temperature_slow_threshold = 90.0; memory_total = 32607.0
+                        pcie_link_gen_current = 5.0; pcie_link_width_current = 16.0 })), 0, 0)
+        , @((ConvertTo-LineProtocol -Measurement 'win_system' -Tags @{ host = $HostName } -Fields @{ System_Up_Time = [double]$mark }), 3600, $StepSeconds)
+        , @((ConvertTo-LineProtocol -Measurement 'win_cpu' -Tags @{ host = $HostName; instance = '_Total' } -Fields @{ Percent_Processor_Time = 25.0 }), 0, 0)
+        , @((ConvertTo-LineProtocol -Measurement 'cpu' -Tags @{ host = $HostName; cpu = 'cpu-total' } -Fields @{ usage_user = 20.0; usage_system = 5.0 }), 0, 0)
+        , @((ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $HostName } -Fields @{ metrics_gathered = $mark; metrics_written = $mark; metrics_dropped = [long]0; gather_errors = [long]0 }), 0, 1000)
         # Per-input health: the HWiNFO plugin keeps delivering, no input reports errors.
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'execd'; alias = 'hwinfo' }) -Fields @{ metrics_gathered = [long](400 * $i); errors = [long]0 } -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'win_perf_counters' }) -Fields @{ metrics_gathered = [long](50 * $i); errors = [long]0 } -Timestamp $ts))
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'internal_write' -Tags @{ host = $HostName; output = 'influxdb' } -Fields @{ buffer_size = [long]100; buffer_limit = [long]140000; metrics_dropped = [long]0; write_errors = [long]0 } -Timestamp $ts))
+        , @((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'execd'; alias = 'hwinfo' }) -Fields @{ metrics_gathered = $mark; errors = [long]0 }), 0, 400)
+        , @((ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $HostName; input = 'win_perf_counters' }) -Fields @{ metrics_gathered = $mark; errors = [long]0 }), 0, 50)
+        , @((ConvertTo-LineProtocol -Measurement 'internal_write' -Tags @{ host = $HostName; output = 'influxdb' } -Fields @{ buffer_size = [long]100; buffer_limit = [long]140000; metrics_dropped = [long]0; write_errors = [long]0 }), 0, 0)
+    )
+    for ($i = 0; $i -lt $steps; $i++) {
+        $stamp = Get-LineStamp $End.AddSeconds(-($steps - $i) * $StepSeconds)
+        $text = @{}
+        foreach ($k in $allKinds) { $text[$k] = ([double](Get-FixtureValue $k $i)).ToString('R', [Globalization.CultureInfo]::InvariantCulture) + $stamp }
+        for ($n = 0; $n -lt $heads.Count; $n++) { $lines.Add($heads[$n] + $text[$kinds[$n]]) }
+        foreach ($o in $own) { $lines.Add($o[0].Replace("$mark", "$($o[1] + $i * $o[2])") + $stamp) }
     }
     $mid = $End.AddSeconds(-$Minutes * 30)
     $lines.Add((ConvertTo-LineProtocol -Measurement 'win_eventlog' -Tags ([ordered]@{ host = $HostName; Source = 'nvlddmkm'; EventID = '153'; Level = '2'; LevelText = 'Error'; Channel = 'System' }) `
@@ -139,7 +171,9 @@ function Read-SensorSelection {
     <#
     Each part of an InfluxQL query that reads wtf_sensor, as an object that says which series its WHERE clause selects:
     Matches(tags), a dictionary of a reading's tags (component, sensor, reading and unit too; "$gpu" is what the GPU
-    dropdown is set to). Where is the clause, Rest the query without it. It throws for a clause it does not understand.
+    dropdown is set to), and Matching(list of them), the places in the list of all it selects; with a second argument, that
+    is what the GPU dropdown is set to for all of them.
+    Where is the clause, Rest the query without it. It throws for a clause it does not understand.
     #>
     param([Parameter(Mandatory)][string]$Query)
     if (-not ('Wtf.Tests.Selection' -as [type])) {
@@ -159,8 +193,16 @@ namespace Wtf.Tests
         Func<Dictionary<string, string>, bool> test;
         string s; int p;
         static readonly Dictionary<string, Regex> cache = new Dictionary<string, Regex>();
+        static readonly Dictionary<string, List<Selection>> known = new Dictionary<string, List<Selection>>();
 
+        // Read once per query text: the tests ask for the same queries again and again.
         public static List<Selection> Read(string query)
+        {
+            List<Selection> found;
+            lock (known) { if (!known.TryGetValue(query, out found)) known[query] = found = Parse(query); }
+            return found;
+        }
+        static List<Selection> Parse(string query)
         {
             var found = new List<Selection>();
             const string from = "FROM \"wtf_sensor\" WHERE ";
@@ -180,6 +222,19 @@ namespace Wtf.Tests
             return found;
         }
         public bool Matches(Dictionary<string, string> tags) { return test(tags); }
+        // The places of the matching ones in a list of tags.
+        public int[] Matching(Dictionary<string, string>[] all)
+        {
+            var hit = new List<int>();
+            for (int i = 0; i < all.Length; i++) if (test(all[i])) hit.Add(i);
+            return hit.ToArray();
+        }
+        // The same, with the GPU dropdown set to this one for all of them.
+        public int[] Matching(Dictionary<string, string>[] all, string gpu)
+        {
+            foreach (var tags in all) tags["$gpu"] = gpu;
+            return Matching(all);
+        }
 
         bool Take(string text)
         {
@@ -243,6 +298,12 @@ function Read-SensorQuery {
     tags. Test-SensorQueryMatch applies the filters to a reading, so a test can say which readings a query covers.
     #>
     param([Parameter(Mandatory)][string]$Query)
+    # Read once per query text: the tests ask for the same queries again and again.
+    if (-not $script:Queries.ContainsKey($Query)) { $script:Queries[$Query] = @(ConvertFrom-SensorQuery $Query) }
+    $script:Queries[$Query]
+}
+$script:Queries = New-Object 'Collections.Generic.Dictionary[string,object[]]' ([StringComparer]::Ordinal)
+function ConvertFrom-SensorQuery([string]$Query) {
     $value = '''(?:[^''\\]|\\.)*''|/(?:[^/\\]|\\.)*/'
     foreach ($m in [regex]::Matches($Query, "SELECT (?<select>(?:(?!SELECT ).)*?) FROM ""wtf_sensor"" WHERE (?<where>(?:$value|[^'/)]|\)(?= AND| GROUP BY|$))*?)(?: GROUP BY (?<by>[^()]*(?:\([^()]*\)[^()]*)*))?(?=\)(?! AND| GROUP BY|$)|$)")) {
         $filters = @(foreach ($f in [regex]::Matches($m.Groups['where'].Value, "(?:^| )""(?<key>\w+)"" (?<op>=~|!~|=|!=) (?<value>$value)")) {
@@ -259,12 +320,17 @@ function Get-SensorTag($Reading, [string]$Key) {
     $p = @($Reading.tags.PSObject.Properties | Where-Object { $_.Name -ceq $Key })
     if ($p.Count) { "$($p[0].Value)" } else { '' }
 }
+function Get-SensorTagTable($Reading) {
+    <# The tags InfluxDB has for a reading, component, sensor, reading and unit too: what Read-SensorSelection's objects match. #>
+    $tags = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($Reading.$k)" }
+    foreach ($p in $Reading.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+    , $tags
+}
 function Test-SensorQueryMatch($Part, $Reading, [string]$Gpu = '0') {
     # A dashboard with hidden sensors has conditions with OR (Get-HiddenFilter): the list of filters is not enough.
     if ($Part.Where.Contains(' OR ')) {
-        $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-        foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($Reading.$k)" }
-        foreach ($p in $Reading.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+        $tags = Get-SensorTagTable $Reading
         $tags['$gpu'] = $Gpu
         return @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($Part.Where)")[0].Matches($tags)
     }
@@ -290,21 +356,24 @@ function New-SensorFixtureTelemetry {
     param([Parameter(Mandatory)][object[]]$Readings, [string]$HostName = 'IT-TEST-PC', [double]$Base = 1000, [int]$Minutes = 10, [int]$StepSeconds = 10, [datetime]$End = (Get-Date))
     $lines = New-Object Collections.Generic.List[string]
     $steps = [int]($Minutes * 60 / $StepSeconds)
-    for ($i = 0; $i -lt $steps; $i++) {
-        $ts = $End.AddSeconds(-($steps - 1 - $i) * $StepSeconds)
+    # The lines every step repeats, without their time.
+    $same = [string[]]@(
         for ($n = 0; $n -lt $Readings.Count; $n++) {
             $r = $Readings[$n]
             if (-not $r.hasValue) { continue }
             $tags = [ordered]@{ host = $HostName; component = $r.component; sensor = $r.sensor; reading = $r.reading; unit = $r.unit; source = $r.source }
             foreach ($p in $r.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
-            $lines.Add((ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $tags -Fields @{ value = [double]($Base + $n) } -Timestamp $ts))
+            ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $tags -Fields @{ value = [double]($Base + $n) }
         }
-        $lines.Add((ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $HostName; source = $Readings[0].source } -Fields @{
-            readings = [long]$Readings.Count; written = [long]$Readings.Count; errors = [long]0; poll_ms = [long]300; state = 'ok' } -Timestamp $ts))
+        ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $HostName; source = $Readings[0].source } -Fields @{
+            readings = [long]$Readings.Count; written = [long]$Readings.Count; errors = [long]0; poll_ms = [long]300; state = 'ok' }
         foreach ($nic in 'Test Ethernet') {
-            $lines.Add((ConvertTo-LineProtocol -Measurement 'win_net' -Tags @{ host = $HostName; instance = $nic } -Fields @{ Bytes_Received_persec = 1000000.0; Bytes_Sent_persec = 100000.0
-                Packets_Received_Errors = 0.0; Packets_Outbound_Errors = 0.0; Packets_Received_Discarded = 0.0; Packets_Outbound_Discarded = 0.0; Current_Bandwidth = 1000000000.0 } -Timestamp $ts))
-        }
+            ConvertTo-LineProtocol -Measurement 'win_net' -Tags @{ host = $HostName; instance = $nic } -Fields @{ Bytes_Received_persec = 1000000.0; Bytes_Sent_persec = 100000.0
+                Packets_Received_Errors = 0.0; Packets_Outbound_Errors = 0.0; Packets_Received_Discarded = 0.0; Packets_Outbound_Discarded = 0.0; Current_Bandwidth = 1000000000.0 }
+        })
+    for ($i = 0; $i -lt $steps; $i++) {
+        $ts = $End.AddSeconds(-($steps - 1 - $i) * $StepSeconds); $stamp = Get-LineStamp $ts
+        foreach ($line in $same) { $lines.Add($line + $stamp) }
         $lines.Add((ConvertTo-LineProtocol -Measurement 'diskio' -Tags @{ host = $HostName; name = 'C:' } -Fields @{ read_bytes = [long](1000000 * $i); write_bytes = [long](500000 * $i) } -Timestamp $ts))
     }
     # A setting changed and a benchmark, for the tables of changes and sessions.
@@ -319,5 +388,5 @@ function Get-FreeTcpPort {
     $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p
 }
 
-Export-ModuleMember -Function New-FixtureTelemetry, Get-FreeTcpPort, New-SensorReading, New-SensorFixtureProfile, Get-HwinfoSensorReading, Get-HostileSensorReading,
-    Read-SensorSelection, Read-SensorQuery, Get-SensorTag, Test-SensorQueryMatch, New-SensorFixtureTelemetry
+Export-ModuleMember -Function New-FixtureTelemetry, Get-LineStamp, Get-FreeTcpPort, New-SensorReading, New-SensorFixtureProfile, Get-HwinfoSensorReading, Get-HostileSensorReading,
+    Read-SensorSelection, Read-SensorQuery, Get-SensorTag, Get-SensorTagTable, Test-SensorQueryMatch, New-SensorFixtureTelemetry

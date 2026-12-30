@@ -11,9 +11,9 @@ internal sealed record TrayPaths(string Root, string UserFolder)
 
     public string StateFile => Path.Combine(UserFolder, "tray-state.json");
 
-    /// <summary>Whether benchmarks capture frames: the installer's own copy of PresentMon (Get-FrameCaptureDirectory) is there. Everybody can see
-    /// that it is, and only administrators can put it there.</summary>
-    public bool CapturesFrames => Directory.Exists(Path.Combine(Root, "presentmon"));
+    /// <summary>The installer's own copy of PresentMon (Get-FrameCaptureDirectory) is there. Everybody can see that it is, and only
+    /// administrators can put it there. In an install whose tray.json does not say whether benchmarks capture frames, they do then.</summary>
+    public bool HasPresentMon => Directory.Exists(Path.Combine(Root, "presentmon"));
 
     public string ExportFolder => Path.Combine(UserFolder, "exports");
 

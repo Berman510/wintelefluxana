@@ -7,11 +7,14 @@ name: Release
 # Fast path: on the push to master, a merge whose exact file tree a pull request's CI run tested is
 # released from that run right away; otherwise that run does nothing and the CI-completion run releases.
 #
-# From 1.14.0 on a release also has a signed Windows Installer package, and then the whole release waits for it:
-#   prepare   trust, build, decide. Every merge gets this far; one that does not change VERSION ends here.
-#   msi       .github/workflows/signed-msi.yml: the two signing jobs (the owner approves each), build and verify. Skipped
-#             for a version without the package, and when an earlier attempt already made this version's package.
-#   publish   publishes what prepare built and msi verified. Not reached when anything before it failed or was rejected.
+# From 1.14.0 on a release also has a signed Windows Installer package, and from 2.0.0 on the signed app and collector in it
+# and in the ZIP. Then the whole release waits for them:
+#   prepare   trust, build (the app and the collector too, unsigned), decide. Every merge gets this far; one that does not
+#             change VERSION ends here.
+#   msi       .github/workflows/signed-msi.yml: the two signing jobs (the owner approves each), build and verify, which also
+#             makes the release's files. Skipped for a version without the package, and when an earlier attempt already made
+#             this version's package: prepare then makes the release's files with the programs in that one.
+#   publish   publishes what msi (or prepare) made and verified. Not reached when anything before it failed or was rejected.
 # docs/development.md#releases: the approvals, and what to do when a step fails.
 on:
   push:
@@ -48,7 +51,7 @@ jobs:
        github.event.workflow_run.head_branch == 'master' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write          # only to see draft releases, which GitHub lists for nobody else; publishes nothing
       actions: read            # read the CI run, its jobs and its checksum artifact, and an earlier attempt's package
@@ -61,6 +64,7 @@ jobs:
       payload-sha256: ${{ steps.prepare.outputs.payload-sha256 }}
       scripts-sha256: ${{ steps.prepare.outputs.scripts-sha256 }}
       msi-sha256: ${{ steps.prepare.outputs.msi-sha256 }}
+      previous-tag: ${{ steps.prepare.outputs.previous-tag }}
     steps:
       - name: Resolve the CI run
         id: run
@@ -86,6 +90,9 @@ jobs:
           ref: ${{ steps.run.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/app/global.json
       - name: Verify, build, decide
         id: prepare
         shell: powershell
@@ -100,8 +107,9 @@ jobs:
           if (-not $?) { exit 1 }
           exit 0      # GitHub ends the step with $LASTEXITCODE otherwise: 1 after a git or gh question answered with no
       # Artifacts live as long as the repository keeps them, so an approval must come before that (docs/development.md).
+      # With something to sign, the signing workflow makes this one instead, with the signed programs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.prepare.outputs.action != 'skip'
+        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi != 'sign'
         with:
           name: release-files
           path: handoff/release
@@ -139,6 +147,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       payload-sha256: ${{ needs.prepare.outputs.payload-sha256 }}
       scripts-sha256: ${{ needs.prepare.outputs.scripts-sha256 }}
+      previous-tag: ${{ needs.prepare.outputs.previous-tag }}
 
   publish:
     name: Publish
@@ -177,7 +186,7 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          FILES: ${{ needs.prepare.outputs.files-sha256 }}
+          FILES: ${{ needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256 }}
           MSI: ${{ needs.prepare.outputs.msi }}
           MSI_SHA256: ${{ needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.msi-sha256 || needs.prepare.outputs.msi-sha256 }}
         run: |
@@ -189,8 +198,8 @@ jobs:
       - name: Build provenance for the published files
         # Signed statement that these exact bytes came from this workflow, this commit and this repository:
         # gh attestation verify <file> --repo <owner>/wintelefluxana (docs/security.md). The files were
-        # already checked against the CI package job's hashes (the package: signed and verified by this run, or an
-        # earlier one for this commit) and against the uploaded assets.
+        # already checked against the CI package job's hashes (the package and the programs: signed and verified by this
+        # run, or an earlier one for this commit) and against the uploaded assets.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |

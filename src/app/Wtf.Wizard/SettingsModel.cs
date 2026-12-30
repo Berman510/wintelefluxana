@@ -161,7 +161,6 @@ internal sealed class SettingsModel
     public string? WhyNot(string setting) => setting switch
     {
         nameof(SetupModel.Source) when !Edited.AsksSource => "Another source needs the 2.0 collector, which these setup files do not have.",
-        nameof(SetupModel.PresentMon) when Edited.EffectiveSource == SetupModel.Lhm => "Not with LibreHardwareMonitor: game FPS comes from HWiNFO.",
         nameof(SetupModel.WireView) when Edited.EffectiveSource.Length > 0 => "Nothing to choose: the 2.0 collector adds these panels when it finds the device.",
         nameof(SetupModel.InstallPawnIO) when Edited.EffectiveSource != SetupModel.Lhm => "Only LibreHardwareMonitor uses it.",
         nameof(SetupModel.InstallPawnIO) when State.PawnIOInstalled => "It is installed.",

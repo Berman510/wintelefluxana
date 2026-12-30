@@ -648,7 +648,7 @@ internal sealed class TrayController(TrayPaths paths, ITrayUi ui, ITrayPlatform 
             return;
         }
 
-        if (ui.AskBenchmark(memory.Benchmark with { CapturesFrames = paths.CapturesFrames }) is { } request)
+        if (ui.AskBenchmark(memory.Benchmark with { CapturesFrames = Model.Settings?.CapturesFrames ?? paths.HasPresentMon }) is { } request)
         {
             askGameOf = null;      // whatever was left to ask about the last one
             memory.SaveBenchmark(request);

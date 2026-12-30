@@ -1,8 +1,9 @@
 name: Signing pilot
 
-# Tries the release's signing before a release needs it: signs the scripts of master as it is, builds a test package from
-# them, signs and checks it (docs/development.md#trying-the-signing-without-a-release). Started by hand, on master only.
-# It cannot publish: no job can write to the repository, and the result is a workflow artifact. The test package has the
+# Tries the release's signing before a release needs it: builds the app and the collector of master as it is, signs them
+# and the scripts, builds a test package from them, signs and checks it, and makes the ZIP with the signed programs: all of
+# a release but the publishing (docs/development.md#trying-the-signing-without-a-release). Started by hand, on master
+# only. It cannot publish: no job can write to the repository, and the results are workflow artifacts. The test package has the
 # version 0.0.<run number>, lower than every release, so it can never be taken for one. Do not install it on a real PC.
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ jobs:
     name: Build the test package's files
     if: github.ref == 'refs/heads/master'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -29,6 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/app/global.json
       - name: Build
         id: build
         shell: powershell
@@ -37,7 +41,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           .\tools\Build-Release.ps1 -Version $env:VERSION -OutDir dist
-          $null = .\tools\New-MsiSigningInput.ps1 -ReleaseStage "dist\wintelefluxana-$env:VERSION" -HandoffDir handoff -WriteOutput
+          $programs = .\tools\Build-Programs.ps1 -Version $env:VERSION -OutDir programs
+          $null = .\tools\New-MsiSigningInput.ps1 -ReleaseStage "dist\wintelefluxana-$env:VERSION" -HandoffDir handoff @programs -WriteOutput
           "version=$env:VERSION" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

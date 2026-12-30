@@ -21,8 +21,7 @@ internal static class Wording
     /// <summary>The checklist for these answers: what does not apply is not offered.</summary>
     public static IEnumerable<WizardOption> Options(SetupModel m) => AllOptions(m).Where(o => o.Key switch
     {
-        nameof(SetupModel.PresentMon) => m.EffectiveSource != SetupModel.Lhm,      // game FPS comes from HWiNFO
-        nameof(SetupModel.WireView) or nameof(SetupModel.DiskBuffer) => true,
+        nameof(SetupModel.PresentMon) or nameof(SetupModel.WireView) or nameof(SetupModel.DiskBuffer) => true,
         nameof(SetupModel.TrayStartup) => false,      // only the settings window has it: a new tray starts with Windows
         nameof(SetupModel.RemoveLocalStack) => (m.Action == SetupAction.Remote || m.ChangesRemote) && m.State.LocalStack,
         _ => m.Installs,
@@ -33,7 +32,9 @@ internal static class Wording
 
     private static IEnumerable<WizardOption> AllOptions(SetupModel m)
     {
-        yield return new("PresentMon", "Gaming panels (FPS, frame times)", "needs HWiNFO PresentMon support; kept even if no game is running now", x => x.PresentMon, (x, on) => x.PresentMon = on);
+        yield return new("PresentMon", "Gaming panels (FPS, frame times)",
+            m.EffectiveSource == SetupModel.Lhm ? "the collector gets them with Intel PresentMon (MIT, signed; about 1 MB), as LibreHardwareMonitor has none"
+                : "needs HWiNFO PresentMon support; kept even if no game is running now", x => x.PresentMon, (x, on) => x.PresentMon = on);
         yield return new("WireView", "GPU power connector panels", "Thermal Grizzly WireView Pro II (added automatically when detected)", x => x.WireView, (x, on) => x.WireView = on);
         yield return new("DiskBuffer", "Keep unsent data on disk", "survives Telegraf restarts during an InfluxDB outage; more disk writes", x => x.DiskBuffer, (x, on) => x.DiskBuffer = on);
         yield return new("Tray", "Tray icon", "collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user", x => x.Tray, (x, on) => x.SetTray(on));
@@ -69,8 +70,8 @@ internal static class Wording
 
     public static (string Title, string Description) Source(string source) => source switch
     {
-        SetupModel.Lhm => ("LibreHardwareMonitor", "works without HWiNFO, but can show fewer sensors, and no game FPS"),
-        SetupModel.Hwinfo => ("HWiNFO", "recommended: the most sensors, and game FPS. HWiNFO must be installed and running"),
+        SetupModel.Lhm => ("LibreHardwareMonitor", "works without HWiNFO, but can show fewer sensors"),
+        SetupModel.Hwinfo => ("HWiNFO", "recommended: the most sensors. HWiNFO must be installed and running"),
         _ => ("HWiNFO, through the 1.x plugin", "as before 2.0"),
     };
 

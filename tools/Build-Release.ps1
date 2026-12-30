@@ -24,12 +24,15 @@ version and bytes, so a retried release finishes instead of making a second one.
 
 -AppDir and -CollectorDir add the compiled 2.0 packages (the package folders of tools/Build-App.ps1 and
 tools/Build-Collector.ps1) as app\ and collector\, where install.ps1 finds them. They must be intact and of this
-version. Whether install.ps1 trusts them is its own check: an unsigned one, for testing, installs only with
--AllowUntrustedApp or -AllowUntrustedCollector, and the build says so. Without them the release is as before.
+version. A release gets the signed ones of its Windows Installer package (tools/Build-SignedRelease.ps1).
+
+From 2.0.0 on a release has both, and install.ps1 must take both without -AllowUntrustedApp or -AllowUntrustedCollector:
+anything else fails the build. -TestBuild is for a build that is not published: it may lack them, as the one CI tests
+and the release compares itself with, or have unsigned ones, which the build then warns about.
 
 .EXAMPLE
-.\tools\Build-Release.ps1 -OutDir .\output\release -SmokeTest
-.\tools\Build-Release.ps1 -OutDir dist                       # what CI and the release workflow run (version from VERSION)
+.\tools\Build-Release.ps1 -OutDir .\output\release -SmokeTest -TestBuild
+.\tools\Build-Release.ps1 -OutDir dist -TestBuild            # what CI runs (version from VERSION)
 .\tools\Build-Release.ps1 -Version 1.1.0 -PreviousTag v1.0.0 -OutDir dist -SmokeTest
 .\tools\Build-Release.ps1 -OutDir dist -AppDir <package folder> -CollectorDir <package folder>
 #>
@@ -40,6 +43,7 @@ param(
     [string]$PreviousTag,        # release notes = commits since this tag
     [string]$AppDir,             # the package folder of tools\Build-App.ps1 (2.0)
     [string]$CollectorDir,       # the package folder of tools\Build-Collector.ps1 (2.0)
+    [switch]$TestBuild,          # not for publishing: from 2.0.0 on the app and the collector may be missing or unsigned
     [switch]$SmokeTest,
     [switch]$KeepSmoke          # keep <OutDir>\smoke (extracted package + generated config) for scanning
 )
@@ -88,6 +92,11 @@ if (-not $Version) {
     $Version = ([IO.File]::ReadAllText($vf)).Trim()
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$Version' is not MAJOR.MINOR.PATCH." }
 }
+if (-not $TestBuild -and (Test-ReleaseHasProgram $Version)) {
+    foreach ($g in @(@('app', $AppDir, '-AppDir'), @('collector', $CollectorDir, '-CollectorDir'))) {
+        if (-not $g[1]) { throw "wintelefluxana $Version is not released without the $($g[0]): pass $($g[2]) with its signed package, or -TestBuild for a build that is not published." }
+    }
+}
 $files = @($tracked | Where-Object { $f = $_; @($allow | Where-Object { $f -match $_ }).Count })
 # src/app/ is source code: it never ships as such, only compiled (-AppDir, -CollectorDir). Deliberate, not silent.
 $unknown = @($tracked | Where-Object { $_ -match $checked -and $_ -notin $files -and $_ -notmatch '^src/app/' -and $_ -notin 'src/VERSION', 'src/get.ps1' })   # written below
@@ -113,7 +122,7 @@ foreach ($f in $files) {
 $expected = $files.Count + 1                       # + VERSION
 $programs = @(foreach ($g in @(@('app', $AppDir), @('collector', $CollectorDir)) | Where-Object { $_[1] }) {
     $k = Get-ProgramKind -Kind $g[0]; $from = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($g[1]))
-    $check = Confirm-CollectorPackage -Path $from -Kind $g[0] -AllowUntrusted
+    $check = Confirm-CollectorPackage -Path $from -Kind $g[0] -AllowUntrusted:($TestBuild -or -not (Test-ReleaseHasProgram $Version))
     if ($check.Problem) { throw "Not adding the $($k.Noun) package in ${from}: $($check.Problem)." }
     if ("$($check.Manifest.version)" -ne $Version) { throw "Not adding the $($k.Noun) package in ${from}: it is version $($check.Manifest.version), and the release is $Version." }
     $to = Join-Path $stage $k.Folder
@@ -240,7 +249,7 @@ Until setup has run, a PC that already has wintelefluxana keeps running its old 
 **A silent install (``msiexec /qn``) opens no setup window, so run both steps: the package, then setup**
 ([commands]($guide#with-the-windows-installer-package)).
 
-The package and the scripts in it are signed. To check the download as well:
+The package and the scripts in it are signed$(if ($programs.Count) { ', and so are the programs, here and in the ZIP: ``wintelefluxana.exe`` and ``Wtf.Collector.exe``' }). To check the download as well:
 
 ``````powershell
 (Get-FileHash .\$name.msi -Algorithm SHA256).Hash   # must equal the hash in $name.msi.sha256
@@ -251,6 +260,9 @@ gh attestation verify .\$name.msi --repo Berman510/wintelefluxana   # built by t
 
 
 "@ }
+# Written notes of this version, if it has any: docs/release-notes-<version>.md.
+$written = Get-ReleaseNoteText -Repo $repo -Version $Version
+if ($written) { $written += "`n`n" }
 $notes = @"
 ## wintelefluxana $Version
 
@@ -267,7 +279,7 @@ Or download **wintelefluxana.zip** (or the identical **$name.zip**), check it, t
 gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # built by this repository's release workflow
 ``````
 
-### Changes$(if ($PreviousTag) { " since $PreviousTag" })
+${written}### $(if ($written) { 'All commits' } else { 'Changes' })$(if ($PreviousTag) { " since $PreviousTag" })
 
 $($log -join "`n")
 

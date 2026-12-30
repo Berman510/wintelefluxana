@@ -14,21 +14,27 @@ build, and every warning fails it.
 .PARAMETER Version
 The package's version; must be the one in the payload's VERSION file (default: that one).
 
+.PARAMETER TestBuild
+The package is for testing and never published: from 2.0.0 on it may then lack the app or the collector, or have unsigned
+ones. Without this switch such a payload is refused.
+
 .EXAMPLE
-.\tools\Build-Release.ps1 -OutDir output\release
+.\tools\Build-Release.ps1 -OutDir output\release -TestBuild
 Import-Module .\tools\Msi.psm1
 New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-1.14.0 -Destination output\msi-payload
-.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi
+.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi -TestBuild
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PayloadDir,
     [string]$Version,
-    [string]$OutDir
+    [string]$OutDir,
+    [switch]$TestBuild
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Msi.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
 if (-not $OutDir) { $OutDir = Join-Path $repo 'output\msi' }
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).TrimEnd('\')
 $payload = (Resolve-Path -LiteralPath $PayloadDir).ProviderPath.TrimEnd('\')
@@ -36,6 +42,10 @@ if (-not $Version) { $Version = "$(Get-Content -LiteralPath (Join-Path $payload 
 $productCode = Get-WtfMsiProductCode -Version $Version       # refuses a version Windows Installer cannot compare
 $why = Get-WtfMsiPayloadProblem -Path $payload -Version $Version
 if ($why) { throw "Not packaging ${payload}: $why." }
+if (-not $TestBuild) {
+    $why = Get-WtfMsiProgramTrustProblem -Path $payload -Required:(Test-ReleaseHasProgram $Version)
+    if ($why) { throw "Not packaging ${payload}: $why. A package of $Version for testing needs -TestBuild." }
+}
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'The .NET SDK (dotnet) is needed to build the package.' }
 
 $name = "wintelefluxana-$Version-unsigned"
