@@ -586,12 +586,12 @@
     {
       "id": "uninstall",
       "claim": "Uninstaller removes only what it installed",
-      "realHardware": "not-tested",
+      "realHardware": "partial",
       "ci": true,
       "docs": "docs/operations.md#what-has-been-verified-and-how",
       "source": {
         "file": "docs/operations.md",
-        "quote": "not on the real PC (it keeps its install)"
+        "quote": "a 2.0 uninstall that keeps the benchmark captures (2026-12-29): HWiNFO and PawnIO left alone"
       }
     },
     {
@@ -668,18 +668,18 @@
       "docs": "docs/operations.md#what-has-been-verified-and-how",
       "source": {
         "file": "docs/operations.md",
-        "quote": "the collector's readings under Telegraf on the reference PC (2026-12-15); an install on a PC without HWiNFO, and the PawnIO install and removal, not yet"
+        "quote": "A PC that never had HWiNFO, and the PawnIO install and removal, not yet"
       }
     },
     {
       "id": "start-with-windows",
       "claim": "Start with Windows and the Start menu entry",
-      "realHardware": "not-tested",
+      "realHardware": "partial",
       "ci": true,
       "docs": "docs/operations.md#what-has-been-verified-and-how",
       "source": {
         "file": "docs/operations.md",
-        "quote": "| 2.0: Start with Windows, the Start menu entry, and the tray running again after an install | not yet on a real PC |"
+        "quote": "entries made and removed, and the tray running after a new install, upgrades and a change of database, 2026-12-29; the start at sign-in not checked separately"
       }
     },
     {
@@ -959,10 +959,10 @@
         "item": "LibreHardwareMonitor, without HWiNFO",
         "level": "partial",
         "label": "Partly on real hardware",
-        "notes": "Readings checked on the reference PC; whole installs in automated tests. An install on a real PC without HWiNFO is still to come. Exposes fewer sensors than HWiNFO; some need the optional PawnIO driver.",
+        "notes": "An install switched to it and back on the reference PC, which has the PawnIO driver, with game FPS. A PC that never had HWiNFO is still to come. Exposes fewer sensors than HWiNFO; some need the optional PawnIO driver.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "the collector's readings under Telegraf on the reference PC (2026-12-15); an install on a PC without HWiNFO, and the PawnIO install and removal, not yet"
+          "quote": "A PC that never had HWiNFO, and the PawnIO install and removal, not yet"
         }
       },
       {
@@ -978,11 +978,11 @@
       {
         "item": "Uninstaller: choosing what it keeps",
         "level": "partial",
-        "label": "Automated tests",
-        "notes": "Tested on GitHub's Windows runners; not yet run on a real PC.",
+        "label": "Partly on real hardware",
+        "notes": "Every choice on GitHub's Windows runners; keeping the benchmark recordings also on a real PC.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "not on the real PC (it keeps its install)"
+          "quote": "a 2.0 uninstall that keeps the benchmark captures (2026-12-29): HWiNFO and PawnIO left alone"
         }
       },
       {

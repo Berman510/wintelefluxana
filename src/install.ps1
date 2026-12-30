@@ -177,6 +177,12 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
     if ($Secure) { Read-Host $Prompt -AsSecureString } else { Read-Host $Prompt }
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
+# A relative path means PowerShell's current folder. .NET would take the one PowerShell was started in: "cd" does not change it.
+foreach ($name in 'OutputDir', 'ProfilePath', 'ExtraProfiles', 'InstallDir', 'DataDir', 'CollectorDir', 'AppDir', 'CaCertificate', 'HWiNFOPath') {
+    if (-not $PSBoundParameters.ContainsKey($name)) { continue }
+    $full = @(foreach ($p in @($PSBoundParameters[$name] | Where-Object { $_ })) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) })
+    if ($full.Count) { Set-Variable -Name $name -Value $(if ($name -eq 'ExtraProfiles') { $full } else { $full[0] }) }
+}
 $LegacyName = 'telegraf'
 $ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1', 'Get-CollectionEvent.ps1', 'Get-DowntimeEvent.ps1')     # run by the service (inputs.exec); live next to telegraf.exe
 $script:Actions = New-Object Collections.Generic.List[string]
@@ -373,6 +379,10 @@ try {
     if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
     if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
     if (-not $Local -and -not $InfluxUrl) { Fail 2 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.' }
+    if ($Local -and -not ($Plan -or $Validate -or $GrafanaAnonymous -or $GrafanaAdminPassword) -and -not (Test-Path -LiteralPath (Join-Path $DataRoot 'grafana\data\grafana.db'))) {
+        # Asked for here, not when Grafana is set up: an unattended install would wait there for ever.
+        $GrafanaAdminPassword = Read-Answer 'Choose a password for signing in to Grafana (the user name is "admin")' -Secure -Flag '-GrafanaAdminPassword, or -GrafanaAnonymous to open the dashboards without signing in'
+    }
     if (-not (Test-SafeRemovalPath -Path $InstallDir) -or -not (Test-SafeRemovalPath -Path $DataDir)) {
         Fail 2 "-InstallDir and -DataDir must be dedicated folders at least two levels deep, not reached through a junction or link (got '$InstallDir', '$DataDir')."
     }

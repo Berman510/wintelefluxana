@@ -35,9 +35,9 @@ function New-WtfRealDashboardSet {
     $script:Scan = New-CollectorProfile -Directory $Collector -Source lhm -WorkDirectory $work -ManifestSha256 (Get-TestManifestSha256 $Collector) -Seconds 1 -TimeoutSec 60 `
         -HostFacts ([pscustomobject]@{ ComputerName = 'TEST-PC'; SystemDrive = 'C:'; LogicalProcessors = 16; NvidiaSmiAvailable = $false })
     $script:Ids = @($Scan.Profile.Readings | ForEach-Object { Get-SensorChoiceId -Reading $_ } | Select-Object -Unique)
-    function Start-Installer([string]$Call, [string]$ProgramData) {
+    function Start-Installer([string]$Call, [string]$ProgramData, [string]$In) {
         # Called as a script, not with -File: only so can a list be passed.
-        $file = Join-Path $Temp "$([guid]::NewGuid().ToString('N')).ps1"; [IO.File]::WriteAllText($file, "`$ids = [IO.File]::ReadAllLines('$Temp\ids.txt')`r`n& '$Setup\install.ps1' -NonInteractive $Call`r`nexit `$LASTEXITCODE", (New-Object Text.UTF8Encoding $true))
+        $file = Join-Path $Temp "$([guid]::NewGuid().ToString('N')).ps1"; [IO.File]::WriteAllText($file, "`$ids = [IO.File]::ReadAllLines('$Temp\ids.txt')`r`n$(if ($In) { "Set-Location -LiteralPath '$In'`r`n" })& '$Setup\install.ps1' -NonInteractive $Call`r`nexit `$LASTEXITCODE", (New-Object Text.UTF8Encoding $true))
         $psi = New-Object Diagnostics.ProcessStartInfo $Shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`""
         $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true
         $psi.EnvironmentVariables['ProgramData'] = $ProgramData; $psi.EnvironmentVariables['TEMP'] = $Temp; $psi.EnvironmentVariables['TMP'] = $Temp
@@ -60,7 +60,7 @@ function New-WtfRealDashboardSet {
                 [IO.File]::WriteAllText("$data\wintelefluxana\telegraf\sensor-choices.json", $Calls[$name].Choices)
             }
             if ($running.Count -ge 3) { & $wait }
-            $started = Start-Installer $Calls[$name].Call $data; $started.Name = $name
+            $started = Start-Installer $Calls[$name].Call $data $Calls[$name].In; $started.Name = $name
             $running.Enqueue($started)
         }
         while ($running.Count) { & $wait }
@@ -78,6 +78,7 @@ Describe 'Choices with -GenerateOnly' -ForEach @(@{ Refused = $refused }) {
             nothing = @{ Call = "$Generate -OutputDir '$TestDrive\out nothing' -ExcludeSensor @() -HidePanel ''"; Choices = (Get-ChoiceText (New-SensorChoice -NotCollected 'x')) }
             games   = @{ Call = "$Generate -OutputDir '$TestDrive\out games'" }
             noGames = @{ Call = "$Generate -OutputDir '$TestDrive\out noGames' -PresentMon:`$false" }
+            relative = @{ Call = "-GenerateOnly -InfluxUrl http://influx.example.lan:8086 -InfluxVersion 1 -SensorSource lhm -ProfilePath '.\$(Split-Path -Leaf $Scan.Path)' -OutputDir '.\out relative'"; In = (Split-Path -Parent $Scan.Path) }
             unknown = @{ Call = "$Generate -OutputDir '$TestDrive\out unknown' -ExcludeSensor 'gone|sensor' -HidePanel p99999" }
         }
         foreach ($c in $Refused) { $calls[$c.Name] = @{ Call = "$Generate -OutputDir '$TestDrive\out $($c.Name)' $($c.Call)" } }
@@ -98,6 +99,11 @@ Describe 'Choices with -GenerateOnly' -ForEach @(@{ Refused = $refused }) {
         (Read-SensorChoice -Path "$($r.Data)\wintelefluxana\telegraf\sensor-choices.json").NotCollected | Should -Be @('x')
         $r.ExitCode | Should -Be 0 -Because $r.Text
         $c = Read-SensorChoice -Path "$Out\sensor-choices.json"; $c.NotCollected.Count + $c.HiddenSensors.Count + $c.HiddenPanels.Count | Should -Be 0
+    }
+    It 'a relative path is one in the folder the person is in, not in the one PowerShell was started in' {
+        $r = $Runs.relative
+        $r.ExitCode | Should -Be 0 -Because $r.Text
+        Join-Path (Split-Path -Parent $Scan.Path) 'out relative\telegraf.conf' | Should -Exist
     }
     It 'game readings are on with LibreHardwareMonitor, also in the dashboard, and -PresentMon:$false leaves both out' {
         $r = $Runs.games; $out = "$TestDrive\out games"
@@ -136,6 +142,7 @@ Describe 'The plan of a 2.0 install with the app (-WhatIf)' {
         $script:Runs = Invoke-InstallerList ([ordered]@{
             fps        = @{ Call = "$Plan -OutputDir '$TestDrive\plan7' -Tray:`$false -FrameCapture:`$false" }
             fpsCapture = @{ Call = "$Plan -OutputDir '$TestDrive\plan8' -Tray:`$false -FrameCapture" }
+            relative   = @{ Call = "-Local -WhatIf -SensorSource lhm -CollectorDir '.\$(Split-Path -Leaf $Collector)' -AllowUntrustedCollector -AppDir '.\$(Split-Path -Leaf $App)' -AllowUntrustedApp -InstallDir '$TestDrive\pf\telegraf' -ProfilePath '$($Scan.Path)' -OutputDir '$TestDrive\plan10' -Tray:`$false"; In = (Split-Path -Parent $Collector) }
             noFps      = @{ Call = "$Plan -OutputDir '$TestDrive\plan9' -Tray:`$false -FrameCapture:`$false -PresentMon:`$false" }
                 startup    = @{ Call = "$Plan -OutputDir '$TestDrive\plan1' -TrayAllUsers -ExcludeSensor `$ids[0]" }
                 menu       = @{ Call = "$Plan -OutputDir '$TestDrive\plan2' -TrayAllUsers -TrayStartup:`$false" }
@@ -155,6 +162,10 @@ Describe 'The plan of a 2.0 install with the app (-WhatIf)' {
         $r.Text | Should -Match 'WhatIf: nothing was changed'
         Join-Path $r.Data 'wintelefluxana' | Should -Not -Exist
         @(Get-ScheduledTask -TaskName 'wintelefluxana*' -ErrorAction SilentlyContinue | ForEach-Object TaskName) | Should -Be $Before
+    }
+    It 'takes the packages from relative folders' {
+        $r = $Runs.relative
+        $r.ExitCode | Should -Be 0 -Because $r.Text; $r.Text | Should -Match 'would: copy the collector package from'; $r.Text | Should -Match 'would: copy the app from'
     }
     It 'gets PresentMon for the games'' readings, unless they are turned off' {
         $r = $Runs.fps

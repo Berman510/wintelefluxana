@@ -94,6 +94,8 @@ and the list of commits.
 - A benchmark started for a launcher, such as 3DMark, recorded the launcher instead of the test it opened.
 - Reading the results of a long frame capture takes less time.
 - When a program still runs from the setup folder, the one-line installer says so, and that nothing was changed.
+- A first `-Local -NonInteractive` install without a Grafana password waited for one for ever. It now stops at once and names the options.
+- Relative folders and files given to `install.ps1` are taken from the folder you are in, also after `cd`.
 
 ### Removed
 

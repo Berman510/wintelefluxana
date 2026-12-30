@@ -1035,6 +1035,14 @@ try {
             Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
             'refused before anything was touched: exit 2, service still running, manifest and plugin unchanged'
         }
+        Test-Step 'a first -Local install that may not ask for a Grafana password is refused at once instead of waiting' {
+            Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\grafana\data\grafana.db'))) 'this machine has a local Grafana already'
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer @('-Local', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-local-nopw')) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'pass -GrafanaAdminPassword, or -GrafanaAnonymous') "exit $code, or another reason than the password"
+            Assert ((Get-Service $svc).Status -eq 'Running' -and (Get-FileHash $manifest).Hash -eq $mHash) 'the refused install changed something'
+            'exit 2, naming -GrafanaAdminPassword and -GrafanaAnonymous; nothing changed'
+        }
         Test-Step '2.0: an intact package that is neither pinned nor signed is refused without -AllowUntrustedCollector' {
             $mHash = (Get-FileHash $manifest).Hash
             $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-untrusted')) + $c20) -ExpectExit 2

@@ -344,11 +344,11 @@ weekly Security workflow.
    a verified publisher (a new download can still get a SmartScreen warning until it has a reputation).
    The installer installs, upgrades, rolls back and removes the compiled app, and the release and MSI can carry it
    and the collector (2026-12-28, [the 2.0 packages](development.md#the-20-packages)); the install steps are in the CI
-   lifecycle run, not yet tried on a real PC. The app is one program: the tray opens its settings window (tabs with every
+   lifecycle run, and were tried on a real PC (2026-12-29). The app is one program: the tray opens its settings window (tabs with every
    setting at once, applied by the same installer; 2026-12-29), setup asks before it
    installs an unsigned build, and `tools/New-TestPackage.ps1` makes a folder to test it by hand (2026-12-28).
    The release workflow builds and signs both, and puts them into the ZIP and the MSI
-   ([the signed package](development.md#the-signed-package), 2026-12-29). Remaining: that test, and a first run of it with real signatures.
+   ([the signed package](development.md#the-signed-package), 2026-12-29). Remaining: a first run of it with real signatures.
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
