@@ -53,21 +53,39 @@ release instead of a hand-kept copy (first published with 1.13.0).
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
-6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
+6. **Customize the dashboard in the settings window** (2.x). A **Customize dashboard** button in the
+   settings window's Dashboard section opens a customizer in its own window, with a mock of how the
+   dashboard will look:
+   - move sections, and panels within a section;
+   - change a panel's type (gauge, time series, bar graph and so on), offering only the types that
+     fit its data;
+   - hide a panel or a whole section: it moves to **All other sensors, by part and unit**, the section
+     that is collapsed by default;
+   - add sections of one's own, and add panels to them by hand;
+   - **Restore dashboard defaults** brings back the dashboard as it was first generated.
+
+   The mock shows made-up example data, never the PC's own, and says so clearly: "The data shown here
+   is not live data from this PC, only examples." The layout has to survive upgrades, **Rescan
+   hardware...** and a change of the sensor source.
+   Decided (2026-12-30): hiding works the same way everywhere. Unticking a panel under **Panels**,
+   which leaves it out completely today, will also move it to the collapsed section; removing it
+   completely becomes a separate choice. When the dashboard was changed in Grafana itself, the
+   customizer asks what to do with those changes before it replaces anything.
+7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
    fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
    a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
    stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
-7. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-8. **Linux in 2.x**, on the 2.0 collector and data model.
-9. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
-   - evidence from real PCs: an install on a PC that never had HWiNFO, changes applied in the settings window, the overhead of 2.0;
-   - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
-   - the offer to delete the 1.x dashboard once its data has expired.
+9. **Linux in 2.x**, on the 2.0 collector and data model.
+10. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
+    - evidence from real PCs: an install on a PC that never had HWiNFO, changes applied in the settings window, the overhead of 2.0;
+    - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
+    - the offer to delete the 1.x dashboard once its data has expired.
 
 ## Later
 
