@@ -347,11 +347,15 @@ function Get-UninstallComponent {
             Default = 'remove'; Folders = $homes; Tasks = $tasks; FirewallRules = $rules; Hwinfo = $null })
     }
 
-    # Their data: the collected history, accounts and Grafana settings and dashboards.
+    # What was collected: InfluxDB's history and accounts, Grafana's settings and dashboards, and the benchmark sessions
+    # kept here (Get-TrayUserStore), which any install can have.
     if ($dataRoot) {
-        $data = & $existing @((Join-Path $dataRoot 'influxdb'), (Join-Path $dataRoot 'grafana'))
+        $data = @(& $existing @((Join-Path $dataRoot 'influxdb'), (Join-Path $dataRoot 'grafana')))
+        $sessions = @(& $existing @((Join-Path $dataRoot 'users')))
+        $what = @($(if ($data.Count) { 'the InfluxDB data, the Grafana settings and dashboards' }), $(if ($sessions.Count) { 'the benchmark sessions' })) | Where-Object { $_ }
+        $data += $sessions
         if ($data.Count) {
-            $out.Add([pscustomobject]@{ Id = 'localData'; Label = 'Local history'; Description = 'the InfluxDB data and the Grafana settings and dashboards on this PC'
+            $out.Add([pscustomobject]@{ Id = 'localData'; Label = 'Local history'; Description = "$($what -join ' and ') on this PC"
                 Default = 'keep'; Folders = $data; Tasks = @(); FirewallRules = @(); Hwinfo = $null })
         }
         $rep = & $existing @($script:ReportFolders.Keys | ForEach-Object { Join-Path $dataRoot $_ })

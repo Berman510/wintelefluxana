@@ -98,8 +98,8 @@ Describe 'Installing the local InfluxDB and Grafana (the real script against dou
     }
     It 'refuses <Name>, and changes nothing' -ForEach @(
         @{ Name = 'planted accounts'; Expected = '*could have changed their data: *influxdb*' }      # not "Cannot read": it is not read
-        @{ Name = 'planted data root'; Expected = '*could have changed their data: *icacls*' }
-        @{ Name = 'open data root'; Expected = '*could have changed their data: *\data: *everything in *\influxdb and *\grafana is yours, move it away first*\data" /setowner*\influxdb" /setowner*\grafana" /setowner*' }
+        @{ Name = 'planted data root'; Expected = '*could have changed their data: *\data: *Move the whole folder away*' }
+        @{ Name = 'open data root'; Expected = '*could have changed their data: *\data: *Move the whole folder away*' }
         @{ Name = 'passed down'; Expected = '*could have changed their data: *icacls*' }
         @{ Name = 'readable accounts'; Expected = '*credentials.json: others can read it*icacls*' }
         @{ Name = 'accounts with another user name'; Expected = '*credentials.json*is not one the installer wrote*' }
@@ -262,8 +262,8 @@ Describe 'Which task is ours' {
 Describe 'InfluxDB''s accounts file' {
     BeforeAll {
         $script:good = 'aB3xyZ0123456789aB3xyZ01'        # 24 letters and digits, as every version since 1.1.0 made them
-        function New-Accounts([string]$User = 'grafana', $Password = $good) {
-            ConvertTo-Json @{ admin = @{ user = 'wtf_admin'; password = $good }; telegraf = @{ user = 'telegraf'; password = $good }; grafana = @{ user = $User; password = $Password } }
+        function New-Accounts([string]$User = 'grafana', $Third = $good) {
+            ConvertTo-Json @{ admin = @{ user = 'wtf_admin'; password = $good }; telegraf = @{ user = 'telegraf'; password = $good }; grafana = @{ user = $User; password = $Third } }
         }
     }
     It 'is read when it is as the installer made it' {
@@ -274,10 +274,10 @@ Describe 'InfluxDB''s accounts file' {
         Read-StackCredential -Path (Join-Path $TestDrive 'none.json') | Should -BeNullOrEmpty
     }
     It 'is refused with <Why>' -ForEach @(
-        @{ Why = 'a quote in a password'; Text = { New-Accounts -Password "aaaaaaaa' WITH ALL PRIVILEGES--" } }
-        @{ Why = 'a line break after a password'; Text = { New-Accounts -Password "$good`n" } }
-        @{ Why = 'an empty password'; Text = { New-Accounts -Password '' } }
-        @{ Why = 'a list for a password'; Text = { New-Accounts -Password @($good, $good) } }
+        @{ Why = 'a quote in a password'; Text = { New-Accounts -Third "aaaaaaaa' WITH ALL PRIVILEGES--" } }
+        @{ Why = 'a line break after a password'; Text = { New-Accounts -Third "$good`n" } }
+        @{ Why = 'an empty password'; Text = { New-Accounts -Third '' } }
+        @{ Why = 'a list for a password'; Text = { New-Accounts -Third @($good, $good) } }
         @{ Why = 'another user name'; Text = { New-Accounts -User 'Grafana' } }
         @{ Why = 'an account less'; Text = { ConvertTo-Json @{ admin = @{ user = 'wtf_admin'; password = $good } } } }
         @{ Why = 'nothing in it'; Text = { '' } }

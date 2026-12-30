@@ -1008,15 +1008,13 @@ try {
         $pcName = [Net.Dns]::GetHostName()
         $uid1x = Get-PcDashboardUid $pcName; $uid20 = Get-PcDashboardUid $pcName -Sensor
         $readLog = { (Get-Content -LiteralPath (Join-Path $work ("run-{0}.log" -f ($results.Count + 1))) -Raw) -replace '\s+', ' ' }     # this step's last installer run
-        # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
-        # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
-        $withWeakFile = {
+        # A failure inside the transaction, after the collector step and with the new service running: the delivery check
+        # with a limit that ends before the first readings can arrive (exit 4), so everything is rolled back.
+        $withLateFailure = {
             param([string[]]$Arguments, [hashtable]$Lists = @{})
-            $weak = Join-Path $installDir 'lifecycle-weak.txt'      # not in the data folder: an install repairs that before it starts
-            Set-Content -LiteralPath $weak -Value 'x'
-            & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
-            try { $code = Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
-            Assert ($code -ne 4 -or (& $readLog) -match 'Rolling back') 'it stopped before it changed anything, so there was no rollback to test'
+            $code = Invoke-Installer (@($Arguments | Where-Object { $_ -ne '-SkipVerify' }) + @('-VerifyTimeoutSec', '1')) -ExpectExit 4 -Lists $Lists
+            $said = & $readLog
+            Assert ($code -ne 4 -or ($said -match 'Verifying that new data reaches InfluxDB' -and $said -match 'Rolling back')) 'it failed before the delivery check, so this was not the rollback to test'
             $code
         }
         $noLeftovers = {
@@ -1127,7 +1125,7 @@ try {
         }
         Test-Step '2.0: a failed upgrade to the collector rolls back: the 1.x plugin comes back, the new collector folder goes' {
             $plugHash = (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash; $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert ((Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) -and (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash -eq $plugHash) 'the rollback did not put the 1.x plugin back'
             Assert (-not (Test-Path $cdir)) 'the rollback left the collector folder this install created'
@@ -1351,7 +1349,7 @@ try {
             Assert ($code -in 0, 10) "exit $code"
             & $testChoices $out
             $files = @($manifest, $choicesFile, $catalogFile, (Join-Path $dataDir 'telegraf.conf')); $hash = { @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ' }; $before = & $hash
-            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
+            $code = & $withLateFailure (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
             Assert ($code -eq 4 -and (& $hash) -eq $before) "a failed upgrade: exit $code (expected 4), or it changed the choices, the catalog, the manifest or the config"
             Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
             $all = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sensors | ForEach-Object id)
@@ -1391,7 +1389,7 @@ try {
         }
         Test-Step '2.0: a failed plain -Upgrade keeps the collector it reused (the rollback deletes nothing it did not create)' {
             $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert (-not (Test-CollectorPackage -Path $cdir)) "the reused collector is not intact after the rollback: $(Test-CollectorPackage -Path $cdir)"
             Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback replaced the reused collector'
@@ -1402,7 +1400,7 @@ try {
         }
         Test-Step '2.0: a failed upgrade that replaces the collector puts the previous one back' {
             $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback did not put the previous collector back'
             Assert (-not (Test-CollectorPackage -Path $cdir)) "the restored collector is not intact: $(Test-CollectorPackage -Path $cdir)"

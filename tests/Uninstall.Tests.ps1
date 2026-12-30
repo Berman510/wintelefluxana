@@ -48,6 +48,16 @@ Describe 'The optional components an install added' {
         $ls.FirewallRules | Should -Be @('wtf-test Grafana (TCP 3000)')
         ($c | Where-Object Id -eq 'reports').Folders | Should -Be @($f.Dirs.incidents, $f.Dirs.captures)
     }
+    It 'names the benchmark sessions with the local history, also where there is no other' {
+        $f = New-FakeInstall; $users = Join-Path $f.Manifest.paths.dataRoot 'users'; $null = New-Item -ItemType Directory -Path $users
+        $d = @(Get-UninstallComponent -Manifest $f.Manifest) | Where-Object Id -eq 'localData'
+        $d.Folders | Should -Contain $users; $d.Folders | Should -HaveCount 3
+        $d.Description | Should -Be 'the InfluxDB data, the Grafana settings and dashboards and the benchmark sessions on this PC'
+        $f = New-FakeInstall -Mode remote -Without presentmon, influxData, grafanaData, incidents, captures
+        $null = New-Item -ItemType Directory -Path (Join-Path $f.Manifest.paths.dataRoot 'users')
+        $d = @(Get-UninstallComponent -Manifest $f.Manifest)
+        $d.Id | Should -Be 'localData'; $d.Default | Should -Be 'keep'; $d.Description | Should -Be 'the benchmark sessions on this PC'
+    }
     It 'lists only what is still on the PC' {
         $f = New-FakeInstall -Mode remote -Without presentmon, influxData, grafanaData, incidents, captures
         @(Get-UninstallComponent -Manifest $f.Manifest) | Should -BeNullOrEmpty

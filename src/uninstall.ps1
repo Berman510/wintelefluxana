@@ -11,7 +11,8 @@ Each optional part the install added is listed and either removed or kept:
   Frame capture        the PresentMon copy in wintelefluxana's folder      removed  (-KeepFrameCapture)
   Local InfluxDB and   the programs, logon tasks and firewall rule         removed  (-KeepLocalStack:
     Grafana            (-Local installs)                                             they keep running)
-  Local history        their data: InfluxDB history, Grafana settings      kept     (-RemoveData)
+  Local history        their data: InfluxDB history, Grafana settings;     kept     (-RemoveData)
+                       and the benchmark sessions kept in ProgramData
   Reports              incident reports, diagnostics exports, raw          removed  (-KeepReports)
                        benchmark captures
   HWiNFO               only if wintelefluxana's installer installed it     kept     (-RemoveHWiNFO:
@@ -44,7 +45,7 @@ options that cannot be used (nothing was changed) | 3 cancelled in the menu (not
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [switch]$RemoveData,                      # also the local history (InfluxDB data, Grafana settings and dashboards)
+    [switch]$RemoveData,                      # also the local history (InfluxDB data, Grafana settings and dashboards, benchmark sessions)
     [switch]$KeepLocalStack,                  # keep the local InfluxDB and Grafana (running, with their data)
     [switch]$KeepFrameCapture,                # keep the PresentMon copy used for frame capture
     [switch]$KeepReports,                     # keep incident reports, diagnostics exports and raw benchmark captures

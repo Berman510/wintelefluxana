@@ -308,7 +308,9 @@ Describe 'Stop-Benchmark.ps1' {
         Mock Send-BenchmarkResult { }
         $res = @{ Results = [ordered]@{ app = '3DMark'; exact = $true; telemetry_window = 'drawing' }; Window = @{ kind = 'drawing' } }
         Mock Get-BenchmarkResult { [pscustomobject]$res }
+        Mock Get-BenchmarkDataRoot { 'D:\WTFA' }
         & $Stop -Id $Id -App 3DMark 6>$null 3>$null
+        Should -Invoke Connect-WtfInflux -Times 1 -Exactly -ParameterFilter { $DataRoot -eq 'D:\WTFA' } -Because 'Start-Benchmark.ps1 goes by the install''s data folder too'
         Should -Invoke Send-BenchmarkResult -Times 1 -Exactly -ParameterFilter { $Replace }
         (& $Read).synced | Should -BeTrue
         $before = [IO.File]::ReadAllText((Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"))

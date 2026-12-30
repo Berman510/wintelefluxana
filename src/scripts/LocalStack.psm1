@@ -446,10 +446,11 @@ function Get-StackDataProblem {
     if ($why) { return (& $say $why "Restrict that folder's permissions, or choose another data folder.") }
     if (-not (Test-Path -LiteralPath $root)) { return $null }
     if ([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) { return (& $say "$root is a link or junction" 'Move it away, or delete it yourself first; then run this again.') }
-    # When others could change the data root, what is in it now is in doubt too, whatever its own permissions say: closing
-    # the root alone would make the files below it look right. So every folder in doubt is named, and dealt with, at once.
-    $open = @(Get-AclTrustProblem -Path $root | Select-Object -First 1 | ForEach-Object { "${root}: $_" })
-    $bad = @($open); $folders = @(if ($open.Count) { $root })
+    # When others could change the data root, everything in it is in doubt, whatever its own permissions say by now, and
+    # they can go on changing it while it is being closed. So no commands to repair it: it is moved away as a whole.
+    $open = Get-AclTrustProblem -Path $root | Select-Object -First 1
+    if ($open) { return (& $say "${root}: $open" "Everything in $root is in doubt. Move the whole folder away and run this again: the installer makes a new one, and starts with an empty InfluxDB and Grafana.") }
+    $bad = @(); $folders = @()
     foreach ($n in 'influxdb', 'grafana') {
         $folder = Join-Path $root $n
         if (-not (Test-Path -LiteralPath $folder)) { continue }
@@ -458,16 +459,13 @@ function Get-StackDataProblem {
         # in the folder the commands would change files somewhere else.
         $link = $found | Where-Object { $_ -match ': (is a link or junction|has a second name)' } | Select-Object -First 1
         if ($link) { return (& $say $link "Move $folder away and start with an empty one, or delete that link yourself first; then run this again.") }
-        if ($open.Count -or $found.Count) { $bad += $found; $folders += $folder }
+        if ($found.Count) { $bad += $found; $folders += $folder }
     }
     if (-not $bad.Count) { return $null }
-    $data = @($folders | Where-Object { $_ -ne $root }) -join ' and '
-    $commands = foreach ($f in $folders) {
-        $deep = if ($f -ne $root) { ' /T /C' } else { '' }
-        "icacls `"$f`" /setowner *S-1-5-32-544$deep"; "icacls `"$f`" /reset$deep"; "icacls `"$f`" /inheritance:r /grant:r `"*S-1-5-18:(OI)(CI)F`" `"*S-1-5-32-544:(OI)(CI)F`""
-    }
-    $first = if ($data) { "If you do not know that everything in $data is yours, move it away first and start with an empty one. If you do, hand it" } else { 'Hand the folder' }
-    & $say $bad[0] "$first to Administrators in an elevated window, then run this again: $($commands -join '; ')."
+    $commands = foreach ($f in $folders) { "icacls `"$f`" /setowner *S-1-5-32-544 /T /C"; "icacls `"$f`" /reset /T /C"; "icacls `"$f`" /inheritance:r /grant:r `"*S-1-5-18:(OI)(CI)F`" `"*S-1-5-32-544:(OI)(CI)F`"" }
+    $what = $folders -join ' and '
+    & $say $bad[0] ("If other people use this PC, or you do not know that everything in $what is yours, move it away and start with an empty one. " +
+        "Otherwise hand it to Administrators in an elevated window, then run this again: $($commands -join '; ').")
 }
 
 function Get-StackStartProblem {

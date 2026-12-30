@@ -70,11 +70,11 @@ icacls "C:\ProgramData\wintelefluxana\influxdb" /reset /T /C
 icacls "C:\ProgramData\wintelefluxana\influxdb" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```
 
-When others could change `C:\ProgramData\wintelefluxana` itself, everything in `influxdb` and `grafana`
-is in doubt, also files that look right by now, so the message names all three.
+**If you do not know**, or other people use this PC, move the folders away and run the installer again.
+It starts with empty ones.
 
-**If you do not know**, or other people use this PC, move `influxdb` and `grafana` away first and run
-the installer again. It starts with empty ones.
+**If the message names `C:\ProgramData\wintelefluxana` itself**, everything in it is in doubt, also files that
+look right by now. Move the whole folder away and run the installer again.
 
 **If the message names a link or a file with a second name**, do not use these commands. They would
 also change files outside the folder. Move the folder away, or delete the link first.

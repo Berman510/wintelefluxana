@@ -1722,6 +1722,10 @@
       "title": "Installation"
     },
     {
+      "path": "docs/release-notes-2.0.1.md",
+      "title": "Release notes: 2.0.1"
+    },
+    {
       "path": "docs/release-notes-2.0.0.md",
       "title": "Release notes: 2.0.0"
     },

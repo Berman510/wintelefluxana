@@ -80,7 +80,7 @@ $s = $s[0]
 $why = Get-BenchmarkSessionProblem -Session $s
 if ($why) { throw "The session file of $($s.id) cannot be used: $why." }
 $set = { param($k, $v) $s | Add-Member -NotePropertyName $k -NotePropertyValue $v -Force }
-$influxArgs = @{ InfluxUrl = $InfluxUrl; InfluxVersion = $InfluxVersion; Database = $Database; Organization = $Organization; Username = $Username; Password = $Password; Token = $Token }
+$influxArgs = @{ DataRoot = (Get-BenchmarkDataRoot); InfluxUrl = $InfluxUrl; InfluxVersion = $InfluxVersion; Database = $Database; Organization = $Organization; Username = $Username; Password = $Password; Token = $Token }
 $connect = { Connect-WtfInflux @influxArgs }
 $excludePattern = @(Get-DefaultPresentMonExclude) -join '|'
 
