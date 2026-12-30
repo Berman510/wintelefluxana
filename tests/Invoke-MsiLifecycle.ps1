@@ -239,6 +239,13 @@ function Assert-PackageFiles([string]$Payload) {
     Assert (-not $diff.Count) "$pkgDir differs from the payload: $(($diff | Select-Object -First 5 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject.Split('|')[0])" }) -join ', ')"
 }
 
+function Get-WindowText([int]$ProcessId) {
+    <# The texts of a program's windows, for the message when it waits for something nobody answers. #>
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $mine = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $ProcessId
+    @([Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine) | ForEach-Object { $_.FindAll('Subtree', [Windows.Automation.Condition]::TrueCondition) } |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique -First 40) -join ' | '
+}
 function Wait-App {
     <# Runs a window of the app until -Done says so or it ends by itself; closes it. Returns its exit code. #>
     param([Parameter(Mandatory)][string]$Program, [Parameter(Mandatory)][string]$Arguments, [scriptblock]$Done = { $false }, [int]$Minutes = 6)
@@ -246,7 +253,7 @@ function Wait-App {
     $null = $p.Handle
     $deadline = (Get-Date).AddMinutes($Minutes)
     while (-not $p.HasExited -and -not (& $Done)) {
-        if ((Get-Date) -gt $deadline) { $p.Kill(); throw "the window of '$Arguments' was still open after $Minutes minutes" }
+        if ((Get-Date) -gt $deadline) { $shows = Get-WindowText $p.Id; $p.Kill(); throw "the window of '$Arguments' was still open after $Minutes minutes. It shows: $shows" }
         Start-Sleep -Seconds 2
     }
     if (-not $p.HasExited) { Start-Sleep -Seconds 5; $null = $p.CloseMainWindow(); if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "the window of '$Arguments' did not close" } }
@@ -462,7 +469,9 @@ try {
         "collector upgraded to $new; nothing left to finish; the app installed as pinned; one Start menu entry each for the app and setup"
     }
     Test-Step 'the package''s collector: -Upgrade -SensorSource lhm takes it from the package folder, without an -AllowUntrusted switch' {
-        Invoke-Installer -Arguments @('-Upgrade', '-SensorSource', 'lhm', '-NonInteractive', '-SkipVerify') -Name 'to-collector'
+        # Without PawnIO, and a recorded no: setup would ask about it at every upgrade otherwise.
+        Invoke-Installer -Arguments @('-Upgrade', '-SensorSource', 'lhm', '-InstallPawnIO', 'false', '-NonInteractive', '-SkipVerify') -Name 'to-collector'
+        Assert ((Read-WtfManifest -Path $manifest).settings.pawnIODeclined) 'the no to PawnIO was not recorded'
         Assert-State -Package $new -Service Running
         $at = Assert-InstalledProgram collector
         Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw).Contains((Join-Path $at 'Wtf.Collector.exe').Replace('\', '\\'))) 'the config does not run the installed collector'
