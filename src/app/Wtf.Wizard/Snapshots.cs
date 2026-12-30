@@ -74,7 +74,7 @@ internal static class Snapshots
         Shot("grafana-password", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; m.GrafanaUsesToken = false; }, WizardPage.Grafana);
         Shot("grafana-saved-token", remote, SetupAction.Remote, m => m.SendDashboard = true, WizardPage.Grafana);
         Shot("summary-local", fresh, SetupAction.Local, null, WizardPage.Summary);
-        Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.3.4: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
+        Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.4.1: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
         Shot("summary-upgrade", remote, SetupAction.Upgrade, null, WizardPage.Summary);
         Shot("summary-development", Sample(app: "untrusted", collector: "untrusted", installed: "local"), SetupAction.Upgrade, m => m.TrustPackages = true, WizardPage.Summary);
         Shot("summary-no-preview", Sample(hwinfo: "missing"), SetupAction.Local, null, WizardPage.Summary);
