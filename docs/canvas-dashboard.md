@@ -1,8 +1,17 @@
-# Canvas overview (prototype)
+# Canvas overview
 
 A dashboard that draws the PC: motherboard, CPU, memory, drives, GPU, fans, power supply and, if there is
-one, the WireView connector, with live values, a status and a few graphs. It is a prototype. No installer
-uses it, it replaces nothing, and it is not the default dashboard.
+one, the WireView connector, with live values, a status and a few graphs. It is new and optional: setup does not
+make it, it replaces nothing, and it is not the default dashboard. It was tried with one real PC and 36 made-up ones, on Grafana 13; older
+versions of Grafana are not tried yet, and below a width of about 1500 pixels long drive names wrap.
+
+![Canvas overview of a made-up PC, everything healthy: the motherboard with CPU, memory, drive and GPU, fans, power supply and WireView connector drawn as a picture with live values, and a status card that says Healthy, all checked parts are within their limits](images/canvas-healthy.png)
+
+What a problem looks like, first warnings, then something critical (all three pictures show example data):
+
+![The same Canvas overview with warnings: CPU at 88 degrees, GPU memory at 93 degrees, warm memory modules and a warm drive have orange frames, and the status card names the GPU memory temperature and 21 more](images/canvas-warning.png)
+
+![The same Canvas overview in a critical state: pin 3 of the GPU power connector carries 9.6 A and is red, the GPU has a warning at 82 degrees, and the status card names the pin](images/canvas-critical.png)
 
 | Dashboard | Is for |
 | --- | --- |
@@ -12,12 +21,22 @@ uses it, it replaces nothing, and it is not the default dashboard.
 
 ## Making one
 
+On the PC, in an **elevated** PowerShell in the setup folder (`C:\Program Files\wintelefluxana\setup` after the quick install):
+
 ```powershell
-.\scripts\New-CanvasDashboard.ps1 -ProfilePath <hardware-profile.json> -OutFile <canvas.json> -HostName <the PC's host tag>
+.\scripts\New-CanvasDashboard.ps1 -ProfilePath C:\ProgramData\wintelefluxana\telegraf\hardware-profile.json -OutFile "$HOME\Desktop\canvas.json" -HostName ([Net.Dns]::GetHostName())
 ```
 
-It needs a 2.0 hardware profile. Import the file in Grafana (**Dashboards > New > Import**), or send it with
-`import-dashboard.ps1 -DashboardPath <canvas.json>`, which puts it into the PC's folder. It has a uid
+If scripts are blocked, run `Set-ExecutionPolicy -Scope Process Bypass` first. `-HostName` is the name the PC has in the
+dashboards; change it if you gave the PC another one. The hardware profile is the one an install with the 2.0 collector writes.
+
+Then import the file in Grafana (**Dashboards > New > Import**). On your own Grafana server this sends it instead, and puts it into the PC's folder:
+
+```powershell
+.\import-dashboard.ps1 -GrafanaUrl https://grafana.example.lan -Token (Read-Host -AsSecureString 'Token') -DashboardPath "$HOME\Desktop\canvas.json"
+```
+
+The dashboard has a uid
 of its own (`wtf-canvas-<host>`), so it stands next to the others, and the full dashboard's **All PCs** menu
 lists it: that is the way back. To remove it, delete it in Grafana; nothing else changes. After a change of
 hardware, make it again and import it over the old one.
