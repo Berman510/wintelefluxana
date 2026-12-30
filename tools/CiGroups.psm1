@@ -1,5 +1,5 @@
 # Which test groups of ci.yml a pull request has to run again. A group is skipped only when it passed before with exactly
-# the files it depends on (docs/development.md, "What CI runs"). Merges to 2.0-beta and master always run every group.
+# the files it depends on (docs/development.md, "What CI runs"). Merges to master always run every group.
 # ASCII on purpose (PowerShell 7 on Linux in CI, Windows PowerShell 5.1 in the tests).
 
 $script:Always = '^\.github/workflows/ci\.yml$', '^tools/CiGroups\.psm1$', '^src/dependencies\.json$'

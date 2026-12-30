@@ -1,5 +1,5 @@
 # The 2.0 program packages, collector and app (-Kind): what tools/Build-Collector.ps1, tools/Build-App.ps1 (build)
-# and tools/Complete-SignedCollector.ps1 (after signing) share, and the checks on a signed single-file build. Reads
+# and tools/Complete-SignedMsi.ps1 (after signing) share, and the checks on a signed single-file build. Reads
 # files; signs nothing. Whether a package may be installed is decided by Confirm-CollectorPackage, and what each kind
 # is called by Get-ProgramKind (both src/scripts/Wtf.Common.psm1).
 Set-StrictMode -Version 2

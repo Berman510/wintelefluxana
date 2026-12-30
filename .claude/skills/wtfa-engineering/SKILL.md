@@ -14,7 +14,7 @@ Read `AGENTS.md`, `.github/CONTRIBUTING.md` and `docs/development.md` first; thi
 - The SYSTEM service (Telegraf) runs everything under the install folder: any file it executes or reads must be administrators-only (`Find-ServiceTrustProblem`, `Protect-Service*` in `Wtf.Common.psm1`).
 
 ## Workflow
-- 2.0 work: feature/fix branches merged into `2.0-beta`, never `master`. Merging and releasing need the owner's approval.
+- Work goes to `master` through pull requests from a branch. Merging and releasing need the owner's approval.
 - `src/VERSION` changes release on merge; docs-only and `website/`-only changes do not.
 - Before a PR: `dotnet test src\app\Wtf.slnx -c Release` (warnings are errors, xUnit analyzers on), `.\tests\Invoke-Tests.ps1 -Analyze` (Pester 5 + PSScriptAnalyzer; set `$env:WTF_TELEGRAF` for the Telegraf-backed tests), the secret scan from the owner's notes, and the website content check when docs or `website/content.json` change.
 - `tests/Invoke-Integration.ps1` runs real InfluxDB 1/2/3 and Grafana (safe locally with `$env:WTF_DOWNLOAD_CACHE`). `tests/Invoke-Lifecycle.ps1` installs a real service: CI or a throw-away VM only, never the owner's workstation.
