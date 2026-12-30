@@ -225,10 +225,10 @@ A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s
 Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
 Pull requests are squash-merged, so each PR is one commit on `master`.
 
-2.0 work integrates on **`2.0-beta`**: feature branches and fixes for 2.0 open PRs against
-`2.0-beta` rather than `master`, which stays the 1.x release channel until 2.0 ships. Merging to
+Since 2.0.0, work goes to `master` again. 2.0 was put together on **`2.0-beta`**, for changes too large to be
+released one by one. Merging to
 `2.0-beta` never triggers a release — `release.yml` runs only for `master` and re-checks through
-the API — and 2.0 work leaves `src/VERSION` alone until it is ready to release. Bring a 1.x release
+the API — and work there leaves `src/VERSION` alone. Bring a release from `master`
 into `2.0-beta` with a PR merged by a merge commit, not a squash; the **Version check** accepts
 `master`'s released version there, and only there.
 
