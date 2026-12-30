@@ -769,6 +769,13 @@
         }
       },
       {
+        "text": "**Customize the dashboard in the settings window** (planned for 2.x): move sections and panels, change panel types, hide what you do not need, add your own sections, and go back to the defaults. A preview with example data shows how it will look.",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**Customize the dashboard in the settings window** (2.x)."
+        }
+      },
+      {
         "text": "**A visual view of the PC:** the PC laid out as a picture with live values, built with Grafana's Canvas panel. A prototype first; it only ships if the prototype is worth it.",
         "source": {
           "file": "docs/roadmap.md",
