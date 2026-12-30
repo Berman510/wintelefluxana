@@ -62,6 +62,10 @@ function Test-Step([string]$Name, [scriptblock]$Body, [bool]$If = $true) {
         Write-Host "  [-] $Name - skipped (an earlier step failed)" -ForegroundColor Red
         return $false
     }
+    $gs = $script:grafanaServer
+    if ($gs -and -not $gs.Process -and -not $gs.StartError -and $gs.Unpacking.IsCompleted -and $conns.ContainsKey('1')) {
+        try { Start-GrafanaServer } catch { $gs.StartError = "$_" }      # reported by the step 'Grafana starts'
+    }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     try { $detail = & $Body; $ok = $true } catch { $ok = $false; $detail = "$_ (at $(Split-Path -Leaf $_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber))" }
     $script:Results.Add([pscustomobject]@{ Name = $Name; Passed = $ok; Detail = "$detail"; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) })
@@ -73,7 +77,7 @@ function Wait-Url([string]$Url, [int]$Seconds = 60, [hashtable]$Headers = @{}) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
         try { $null = Invoke-WebRequest -UseBasicParsing -Uri $Url -Headers $Headers -TimeoutSec 5; return $true }
-        catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { return $true }; Start-Sleep -Milliseconds 500 }
+        catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { return $true }; Start-Sleep -Milliseconds 100 }
     }
     $false
 }
@@ -92,6 +96,17 @@ function Get-Server([string]$Dependency) {
 }
 function Quote([string]$a) { if ($a -match '[\s"]') { '"' + $a.Replace('"', '\"') + '"' } else { $a } }
 
+# Grafana's archive holds 15,000 files, and its first start makes its database: both are done while the InfluxDB steps
+# run. It is downloaded, checked and unpacked in the background; Test-Step starts it once that is done.
+$script:grafanaServer = $null
+if ($Grafana -and $Versions -contains '1') {
+    $script:grafanaServer = [pscustomobject]@{ Shell = [powershell]::Create(); Unpacking = $null; Process = $null; StartError = $null
+        Port = 0; Url = ''; Password = 'It-' + [guid]::NewGuid().ToString('N').Substring(0, 16) }
+    $null = $script:grafanaServer.Shell.AddScript({ param($Common, $Directory)
+            $ErrorActionPreference = 'Stop'; Import-Module $Common
+            (Save-WtfDependency -Name 'grafana' -Directory $Directory).Executable }).AddArgument((Join-Path $repo 'src\scripts\Wtf.Common.psm1')).AddArgument((Join-Path $WorkDir 'dl-grafana'))
+    $script:grafanaServer.Unpacking = $script:grafanaServer.Shell.BeginInvoke()
+}
 # ------------------------------------------------------------------ fixture data and dashboard
 $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
 $hwProfile = Read-HardwareProfile -Path $profilePath
@@ -117,9 +132,7 @@ function New-ItFixture {
     $script:lines += ConvertTo-BenchmarkSpanLine -Session ([pscustomobject]@{ host = $hostName; name = 'IT bench'; id = 'it-1'; status = 'completed'; start = $script:end.AddMinutes(-7).ToUniversalTime().ToString('o'); end = $script:end.AddMinutes(-5).ToUniversalTime().ToString('o') })
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_collection_pause' -Tags ([ordered]@{ host = $hostName; scope = 'remote' }) -Fields ([ordered]@{ title = 'Collection paused'; text = 'Paused from the tray for 2 min (Telegraf stopped).'; time_end = [long]$tEnd }) -Timestamp $t
     $script:lines += ConvertTo-LineProtocol -Measurement 'wtf_downtime' -Tags ([ordered]@{ host = $hostName; kind = 'shutdown' }) -Fields ([ordered]@{ title = 'Off'; text = 'Shut down for 2 min until Windows started again.'; time_end = [long]$tEnd }) -Timestamp $t
-    Write-Host "Fixture: $($script:lines.Count) points for $hostName (and one of each marker for $otherHost)"
 }
-New-ItFixture
 $dashPath = Join-Path $WorkDir 'dashboard.json'
 # Every fixture's hardware in one dashboard (as for several PCs): Intel and AMD GPU queries run too (no data for this host).
 $allProfiles = @($profilePath) + @(Get-ChildItem (Join-Path $PSScriptRoot 'fixtures\profiles') -Filter *.json | Where-Object FullName -ne $profilePath | ForEach-Object FullName)
@@ -173,32 +186,24 @@ $transGameReadings = @(@(Get-Content -LiteralPath $transMapPath -Raw -Encoding U
 $transGameConst = @{}; for ($i = 0; $i -lt $transGameReadings.Count; $i++) { $transGameConst[$transGameReadings[$i].reading] = 2000.0 + $i }
 Write-Host "Transition dashboard: $(@($transPanels | ForEach-Object { $_.targets }).Count) queries in $($transPanels.Count) panels, $($transEntries.Count) 1.x readings"
 function New-TransitionFixture([datetime]$End) {
+    $stamps = @(for ($s = 0; $s -lt 60; $s++) { Get-LineStamp $End.AddSeconds(-1200 + 20 * $s) })
     for ($i = 0; $i -lt $transEntries.Count; $i++) {
         $e = $transEntries[$i]; $c = 10.0 + $i
         $new = [ordered]@{ host = $transHost; component = $e.component; sensor = $e.sensor; reading = $e.reading; unit = $e.unit; source = 'hwinfo' }
         foreach ($p in $e.tags.PSObject.Properties) { $new[$p.Name] = [string]$p.Value }
         $decoy = [ordered]@{}; foreach ($k in $new.Keys) { $decoy[$k] = $new[$k] }; $decoy.hwinfoReading = '0000beef'
-        for ($s = 0; $s -lt 60; $s++) {
-            $ts = $End.AddSeconds(-1200 + 20 * $s)
-            if ($s -lt 30) {
-                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = $e.sensorName; readingName = $e.readingName }) -Fields @{ $e.field = $c } -Timestamp $ts
-            } else {
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c * [double]$e.factor + [double]$e.offset } -Timestamp $ts
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $decoy -Fields @{ value = ($c + 1000) * [double]$e.factor + [double]$e.offset } -Timestamp $ts
-            }
-        }
+        # Constant values: a series' line is made once, and each point is that line with its time.
+        $v1 = ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = $e.sensorName; readingName = $e.readingName }) -Fields @{ $e.field = $c }
+        $v2 = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c * [double]$e.factor + [double]$e.offset }
+        $v2Decoy = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $decoy -Fields @{ value = ($c + 1000) * [double]$e.factor + [double]$e.offset }
+        for ($s = 0; $s -lt 60; $s++) { if ($s -lt 30) { $v1 + $stamps[$s] } else { $v2 + $stamps[$s]; $v2Decoy + $stamps[$s] } }
     }
     for ($i = 0; $i -lt $transGameReadings.Count; $i++) {
         $e = $transGameReadings[$i]; $c = 2000.0 + $i
         $new = [ordered]@{ host = $transHost; component = 'other'; sensor = "other[presentmon_${transGame}_exe]"; reading = $e.reading; unit = $e.unit; source = 'hwinfo'; process = "$transGame.exe" }
-        for ($s = 0; $s -lt 60; $s++) {
-            $ts = $End.AddSeconds(-1200 + 20 * $s)
-            if ($s -lt 30) {
-                ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = "PresentMon [$transGame.exe]"; readingName = $e.readingName }) -Fields @{ other = $c } -Timestamp $ts
-            } else {
-                ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c } -Timestamp $ts
-            }
-        }
+        $v1 = ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $transHost; sensorName = "PresentMon [$transGame.exe]"; readingName = $e.readingName }) -Fields @{ other = $c }
+        $v2 = ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $new -Fields @{ value = $c }
+        for ($s = 0; $s -lt 60; $s++) { $(if ($s -lt 30) { $v1 } else { $v2 }) + $stamps[$s] }
     }
 }
 function Expand-TransitionQuery([string]$q) {
@@ -236,7 +241,7 @@ function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End,
     foreach ($q in @($transPanels | ForEach-Object { $_.targets } | ForEach-Object { $_.query } | Where-Object { $_ -match '"wtf_sensor"' } | Select-Object -Unique)) {
         $q = $q.Replace('/^$host$/', "/^$($pc.Host)$/").Replace('${gpu:regex}', '0').Replace('${gpu}', '0')
         $parts = @(Read-SensorQuery $q.Replace($only, ''))
-        if (-not @($pc.Readings | Where-Object { $_.hasValue } | Where-Object { $r = $_; @($parts | Where-Object { Test-SensorQueryMatch $_ $r '0' }).Count }).Count) { continue }
+        if (-not @($parts | ForEach-Object { Get-MatchingReading $pc $_ '0' }).Count) { continue }
         $n++
         $r = Invoke-WtfQuery -Connection $Connection -Query $q.Replace('$timeFilter', $tf).Replace('$__interval', '30s')
         if (-not ($r.PSObject.Properties['series'] -and $r.series)) { "no data: $q" }
@@ -245,6 +250,14 @@ function Test-LhmOnlyDatabase($Connection, [hashtable]$ConnArgs, [datetime]$End,
     $n
 }
 function Test-Near([double]$a, [double]$b) { [math]::Abs($a - $b) -le 1e-6 * [math]::Max(1, [math]::Abs($b)) }
+function Get-OffValue([double[]]$Values, [double[]]$Want) {
+    <# The values that are near none of the wanted ones (Test-Near, without a call for every point). #>
+    foreach ($v in $Values) {
+        $near = $false
+        foreach ($w in $Want) { if ([math]::Abs($v - $w) -le 1e-6 * [math]::Max(1, [math]::Abs($w))) { $near = $true; break } }
+        if (-not $near) { $v }
+    }
+}
 
 # ------------------------------------------------------------------ 2.0 dashboards (a database that never held 1.x data)
 # Three PCs with the 2.0 collector and a database of their own: the reference machine with LibreHardwareMonitor, one with
@@ -257,6 +270,22 @@ $sensorPcs = @(
     [pscustomobject]@{ Host = 'IT-HWINFO-PC'; Base = 5000.0; Path = Join-Path $WorkDir 'profile-hwinfo.json'; Readings = @(Get-HwinfoSensorReading) }
     [pscustomobject]@{ Host = 'IT-NAMES-PC'; Base = 9000.0; Path = Join-Path $WorkDir 'profile-names.json'; Readings = @(Get-HostileSensorReading) }
 )
+function Invoke-ScriptTogether([Collections.IDictionary]$Runs) {
+    <# Runs scripts at the same time, one per processor: name -> @{ Path; Arguments }. Throws the first error, with the run's name. #>
+    $pool = [runspacefactory]::CreateRunspacePool(1, [math]::Min([Environment]::ProcessorCount, 4)); $pool.Open()
+    try {
+        $started = @(foreach ($name in $Runs.Keys) {
+                $shell = [powershell]::Create(); $shell.RunspacePool = $pool
+                $null = $shell.AddScript({ param($Path, $Arguments) $ErrorActionPreference = 'Stop'; & $Path @Arguments }).AddArgument($Runs[$name].Path).AddArgument($Runs[$name].Arguments)
+                [pscustomobject]@{ Name = $name; Shell = $shell; Running = $shell.BeginInvoke() } })
+        foreach ($run in $started) {
+            try { $null = $run.Shell.EndInvoke($run.Running) } catch { throw "$($run.Name): $($_.Exception.Message)" }
+            if ($run.Shell.Streams.Error.Count) { throw "$($run.Name): $($run.Shell.Streams.Error[0])" }
+        }
+    } finally { foreach ($run in $started) { $run.Shell.Dispose() }; $pool.Dispose() }
+}
+$idFrom = [ordered]@{ Sensor = 0; CaseDisplay = 5000; Choices = 10000 }      # a PC's three dashboards, their panel ids kept apart
+$runs = [ordered]@{}
 foreach ($pc in $sensorPcs) {
     if ($pc.Readings.Count) { New-SensorFixtureProfile -Path $pc.Path -Readings $pc.Readings -NvidiaSmi $true | Out-Null }
     else {
@@ -264,15 +293,20 @@ foreach ($pc in $sensorPcs) {
         $p20 = Get-Content -LiteralPath $pc.Path -Raw -Encoding UTF8 | ConvertFrom-Json
         $pc.Readings = @($p20.Readings) + @($p20.ProcessReadings | ForEach-Object { New-SensorReading $_.component 'other[presentmon_synthetic_game_exe]' $_.reading $_.unit @{ process = $pc.Game } "PresentMon [$($pc.Game)]" })
     }
-    $targets20 = @()
     $choices = Join-Path $WorkDir "$($pc.Host)-choices.json"
     $hide = @(for ($i = 0; $i -lt $pc.Readings.Count; $i += 3) { Get-SensorChoiceId -Reading $pc.Readings[$i] })
     Write-SensorChoice -Path $choices -Choice (New-SensorChoice -HiddenSensors $hide)
-    $idFrom = [ordered]@{ Sensor = 0; CaseDisplay = 5000; Choices = 10000 }      # panel ids of the three kept apart
+    foreach ($kind in $idFrom.Keys) {
+        $made = @{ ProfilePath = $pc.Path; OutFile = Join-Path $WorkDir "$($pc.Host)-$kind.json" }
+        if ($kind -eq 'Choices') { $made.ChoicesPath = $choices }
+        $runs["$($pc.Host) $kind dashboard"] = @{ Path = Join-Path $repo "src\scripts\New-$(if ($kind -eq 'CaseDisplay') { $kind } else { 'Sensor' })Dashboard.ps1"; Arguments = $made }
+    }
+}
+Invoke-ScriptTogether $runs
+foreach ($pc in $sensorPcs) {
+    $targets20 = @()
     foreach ($kind in $idFrom.Keys) {
         $file = Join-Path $WorkDir "$($pc.Host)-$kind.json"
-        $more = if ($kind -eq 'Choices') { @{ ChoicesPath = $choices } } else { @{} }
-        & (Join-Path $repo "src\scripts\New-$(if ($kind -eq 'CaseDisplay') { $kind } else { 'Sensor' })Dashboard.ps1") -ProfilePath $pc.Path -OutFile $file @more | Out-Null
         $made = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($kind -eq 'Sensor') { $pc | Add-Member -NotePropertyName Dashboard -NotePropertyValue $made }
         foreach ($p in @($made.panels) + @($made.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })) {
@@ -281,6 +315,13 @@ foreach ($pc in $sensorPcs) {
         }
     }
     $pc | Add-Member -NotePropertyName Targets -NotePropertyValue $targets20
+    # Each reading's tags as Read-SensorSelection's Matches takes them ($null for a reading without a value, which is never written).
+    $pc | Add-Member -NotePropertyName TagSets -NotePropertyValue @(foreach ($r in $pc.Readings) {
+            if (-not $r.hasValue) { , $null; continue }
+            $tags = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+            foreach ($k in 'component', 'sensor', 'reading', 'unit', 'source') { $tags[$k] = "$($r.$k)" }
+            foreach ($p in $r.tags.PSObject.Properties) { $tags[$p.Name] = "$($p.Value)" }
+            , $tags })
     $pc | Add-Member -NotePropertyName Gpus -NotePropertyValue @(@($pc.Readings | ForEach-Object { Get-SensorTag $_ 'gpuIndex' } | Where-Object { $_ } | Select-Object -Unique) + '0' | Select-Object -Unique)
 }
 Write-Host "2.0 dashboards: $(@($sensorPcs | ForEach-Object { $_.Targets }).Count) queries for $($sensorPcs.Count) PCs"
@@ -289,33 +330,50 @@ function Expand-SensorQuery($Pc, [string]$Query, [string]$Gpu, [long]$FromMs, [l
     # The dashboard variables, as the browser fills them in.
     $Query.Replace('/^$host$/', "/^$($Pc.Host)$/").Replace('${gpu}', $Gpu).Replace('${__from}', "$FromMs").Replace('${__to}', "$ToMs")
 }
+$script:selections = @{}; $script:expectations = @{}
+function Get-MatchingReading($Pc, $Part, [string]$Gpu) {
+    <# The positions of the PC's readings that a part of a query (Read-SensorQuery) selects. Each WHERE clause is read once. #>
+    $selection = $script:selections[$Part.Where]
+    if (-not $selection) { $selection = $script:selections[$Part.Where] = @(Read-SensorSelection "FROM ""wtf_sensor"" WHERE $($Part.Where)")[0] }
+    for ($i = 0; $i -lt $Pc.TagSets.Count; $i++) {
+        $tags = $Pc.TagSets[$i]
+        if ($null -eq $tags) { continue }
+        $tags['$gpu'] = $Gpu
+        if ($selection.Matches($tags)) { $i }
+    }
+}
 function Get-SensorExpectation($Pc, [string]$Query, [string]$Gpu) {
     <#
     What a query on wtf_sensor must answer: one value per series, from the readings its filters select (null when it is not
     a query on wtf_sensor). Exact: whether each value can be compared, which arithmetic such as a unit factor prevents.
+    Worked out once per query: the same queries run against InfluxDB and through Grafana.
     #>
+    $id = "$($Pc.Host)|$Gpu|$Query"
+    if ($script:expectations.ContainsKey($id)) { return $script:expectations[$id] }
     $parts = @(Read-SensorQuery $Query)
-    if (-not $parts.Count) { return }
+    if (-not $parts.Count) { $script:expectations[$id] = $null; return }
     $s = $parts[0]
-    $rows = @(for ($i = 0; $i -lt $Pc.Readings.Count; $i++) {
-        $r = $Pc.Readings[$i]
-        if ($r.hasValue -and (Test-SensorQueryMatch $s $r $Gpu)) { [pscustomobject]@{ Series = @($s.GroupBy | ForEach-Object { Get-SensorTag $r $_ }) -join "`n"; Value = $Pc.Base + $i } }
-    })
     $m = [regex]::Match($Query, '^SELECT (max|min|mean)\("value"\) FROM "wtf_sensor"')
-    [pscustomobject]@{ Exact = $m.Success; Keys = $s.GroupBy
-        Series = @($rows | Group-Object Series | ForEach-Object {
-            $values = $_.Group.Value | Measure-Object -Maximum -Minimum
-            $keep = if ($m.Groups[1].Value -eq 'min') { $values.Minimum } else { $values.Maximum }
-            if ($m.Groups[1].Value -eq 'mean' -and $_.Count -gt 1) { throw "a mean of $($_.Count) readings: $Query" }
-            [double]$keep }) }
+    $kind = $m.Groups[1].Value
+    $series = New-Object 'Collections.Generic.Dictionary[string,double]' ([StringComparer]::Ordinal)
+    foreach ($i in @(Get-MatchingReading $Pc $s $Gpu)) {
+        $name = @(foreach ($k in $s.GroupBy) { "$($Pc.TagSets[$i][$k])" }) -join "`n"
+        $value = [double]($Pc.Base + $i)
+        if (-not $series.ContainsKey($name)) { $series[$name] = $value; continue }
+        if ($kind -eq 'mean') { throw "a mean of several readings: $Query" }
+        $series[$name] = if ($kind -eq 'min') { [math]::Min($series[$name], $value) } else { [math]::Max($series[$name], $value) }
+    }
+    $script:expectations[$id] = [pscustomobject]@{ Exact = $m.Success; Keys = $s.GroupBy; Series = [double[]]@($series.Values) }
+    $script:expectations[$id]
 }
 function Compare-SensorAnswer($Want, [object[]]$Got) {
     <# -Got: per returned series, its values. Returns what is wrong. #>
-    $have = @($Got | ForEach-Object { , @($_ | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) } | Where-Object { $_.Count })
+    $have = New-Object Collections.Generic.List[double[]]
+    foreach ($series in $Got) { $values = [double[]]@(foreach ($x in $series) { if ($null -ne $x) { $x } }); if ($values.Count) { $have.Add($values) } }
     if (-not $Want.Series.Count) { if ($have.Count) { return "$($have.Count) series where none was expected" } else { return } }
     if (-not $have.Count) { return 'no data' }
     if (-not $Want.Exact) { return }
-    foreach ($values in $have) { $first = $values[0]; if (@($values | Where-Object { -not (Test-Near $_ $first) }).Count) { return "one series holds several readings: $(@($values | Select-Object -Unique -First 3) -join ' ')" } }
+    foreach ($values in $have) { if (@(Get-OffValue $values $values[0]).Count) { return "one series holds several readings: $(@($values | Select-Object -Unique -First 3) -join ' ')" } }
     $a = @($Want.Series | Sort-Object | ForEach-Object { [math]::Round($_, 3) }) -join ' '; $b = @($have | ForEach-Object { [math]::Round($_[0], 3) } | Sort-Object) -join ' '
     if ($a -ne $b) { "values $b, expected $a" }
 }
@@ -353,7 +411,9 @@ $mixPcs['both'] = @($mixPcs['1x']) + @($mixPcs['20']) + 'IT-UP'
 function Get-MixKind([string]$Pc) { if ($Pc -eq 'IT-UP') { 'UP' } else { $Pc.Split('-')[-1] } }
 function New-MixFixture([string[]]$Pcs, [datetime]$Now = (Get-Date)) {
     <# Line protocol up to 5 minutes ahead of -Now: what a rule or panel reads stays current while a slow runner gets to it. #>
-    $point = { param($m, $t, $f, [datetime]$at) ConvertTo-LineProtocol -Measurement $m -Tags $t -Fields $f -Timestamp $at }
+    # The points of one time, every 20 s from 120 minutes before -Now; a running collector's counters are that time in s.
+    $times = @(for ($s = 120 * 60; $s -ge -300; $s -= 20) { $at = $Now.AddSeconds(-$s); [pscustomobject]@{ Min = $s / 60.0; Stamp = Get-LineStamp $at; Counter = "$(([DateTimeOffset]$at).ToUnixTimeSeconds())" } })
+    $counter = [long]987654321      # stands for the counter in a series' line
     foreach ($pc in $Pcs) {
         $kind = Get-MixKind $pc
         $level = switch ($kind) { 'HOT' { 9 } 'WARM' { 10 } default { 8 } }
@@ -369,28 +429,32 @@ function New-MixFixture([string[]]$Pcs, [datetime]$Now = (Get-Date)) {
         if ($kind -eq 'STOP' -or $kind -eq 'SILENT') { $gather = @(20, -5); $stuck = $true }
         if ($kind -eq 'NOWRITE') { $written0 = @(29, -5) }
         if ($kind -eq 'OFF') { $gather = $agent = @(120, 110); if ($v1) { $v1 = $gather }; if ($v2) { $v2 = $gather } }
-        for ($s = 120 * 60; $s -ge -300; $s -= 20) {
-            $at = $Now.AddSeconds(-$s); $min = $s / 60.0
-            $in = { param($w) $w -and $min -le $w[0] -and $min -ge $w[1] }
-            $counter = [long]([DateTimeOffset]$at).ToUnixTimeSeconds()
-            if (& $in $agent) { & $point 'internal_agent' @{ host = $pc } @{ metrics_gathered = $counter } $at }
-            if (& $in $gather) {
-                $alias = if ($pc -like 'IT-V1-*' -or ($pc -eq 'IT-UP' -and $min -ge 4)) { 'hwinfo' } else { 'wtf' }
-                & $point 'internal_gather' ([ordered]@{ host = $pc; input = 'execd'; alias = $alias }) @{ metrics_gathered = $(if ($stuck) { [long]5000 } else { $counter }); errors = [long]0 } $at
-            }
-            if (& $in $v1) {
-                foreach ($r in $mixReadings) { & $point 'hwinfo' ([ordered]@{ host = $pc; sensorName = $r[0]; readingName = $r[1] }) @{ $r[2] = [double]$r[$level] } $at }
-            }
-            if (& $in $v2) {
+        # The lines of each series, made once: every point is one of them with its time (and counter).
+        $agentLine = ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $pc } -Fields @{ metrics_gathered = $counter }
+        $gatherLine = @{}
+        foreach ($alias in 'hwinfo', 'wtf') {
+            $gatherLine[$alias] = ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $pc; input = 'execd'; alias = $alias }) -Fields @{ metrics_gathered = $(if ($stuck) { [long]5000 } else { $counter }); errors = [long]0 }
+        }
+        $v1Lines = @(if ($v1) { foreach ($r in $mixReadings) { ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $pc; sensorName = $r[0]; readingName = $r[1] }) -Fields @{ $r[2] = [double]$r[$level] } } })
+        $v2Lines = @(if ($v2) {
                 foreach ($r in $mixReadings) {
                     $tags = [ordered]@{ host = $pc; component = $r[3]; sensor = $r[4]; reading = $r[5]; unit = $r[6]; source = 'hwinfo' }
                     foreach ($k in $r[7].Keys) { $tags[$k] = $r[7][$k] }
                     # The upgraded PC's 2.0 values are 1 higher, so its one line shows where each half is from.
-                    & $point 'wtf_sensor' $tags @{ value = [double]$r[$level] + $(if ($pc -eq 'IT-UP') { 1 } else { 0 }) } $at
+                    ConvertTo-LineProtocol -Measurement 'wtf_sensor' -Tags $tags -Fields @{ value = [double]$r[$level] + $(if ($pc -eq 'IT-UP') { 1 } else { 0 }) }
                 }
-                & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]$mixReadings.Count; written = [long]$mixReadings.Count; errors = [long]0; state = 'ok' } $at
+                ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $pc; source = 'hwinfo' } -Fields @{ readings = [long]$mixReadings.Count; written = [long]$mixReadings.Count; errors = [long]0; state = 'ok' } })
+        $written0Line = ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags @{ host = $pc; source = 'hwinfo' } -Fields @{ readings = [long]0; written = [long]0; errors = [long]1; state = 'failed' }
+        foreach ($t in $times) {
+            $min = $t.Min
+            if ($min -le $agent[0] -and $min -ge $agent[1]) { $agentLine.Replace("$counter", $t.Counter) + $t.Stamp }
+            if ($min -le $gather[0] -and $min -ge $gather[1]) {
+                $alias = if ($pc -like 'IT-V1-*' -or ($pc -eq 'IT-UP' -and $min -ge 4)) { 'hwinfo' } else { 'wtf' }
+                $gatherLine[$alias].Replace("$counter", $t.Counter) + $t.Stamp
             }
-            if (& $in $written0) { & $point 'wtf_collector_health' @{ host = $pc; source = 'hwinfo' } @{ readings = [long]0; written = [long]0; errors = [long]1; state = 'failed' } $at }
+            if ($v1 -and $min -le $v1[0] -and $min -ge $v1[1]) { foreach ($line in $v1Lines) { $line + $t.Stamp } }
+            if ($v2 -and $min -le $v2[0] -and $min -ge $v2[1]) { foreach ($line in $v2Lines) { $line + $t.Stamp } }
+            if ($written0 -and $min -le $written0[0] -and $min -ge $written0[1]) { $written0Line + $t.Stamp }
         }
     }
 }
@@ -461,11 +525,28 @@ function Write-FixtureLine {
         $batch = $Lines[$i..([math]::Min($i + 1999, $Lines.Count - 1))]
         try { Write-WtfPoint -Connection $Connection -Lines $batch }
         catch {
-            if ("$($_.Exception.Message)" -notmatch 'timed out|timeout') { throw }
+            # InfluxDB 2 says it in its answer ("unexpected error writing points to database: timeout"), not in the status.
+            if ("$($_.Exception.Message) $((Get-HttpErrorText $_).Message)" -notmatch 'timed out|timeout') { throw }
             Write-Host "  A write of $($batch.Count) test lines timed out; trying once more."
             Start-Sleep -Seconds 5
             Write-WtfPoint -Connection $Connection -Lines $batch
         }
+    }
+    Wait-WtfPoint $Connection $Lines[-1]
+}
+function Wait-WtfPoint($Connection, [string]$Line) {
+    <#
+    Returns once a written line can be read. InfluxDB 3 makes writes queryable a moment after it has accepted them, in
+    the order they were written; 1.x and 2.x do at once.
+    #>
+    if ($Line -notmatch '^([^, ]+)[, ].* (\d+)$') { throw "Not a line with a time: $Line" }
+    $q = "SELECT * FROM ""$($Matches[1])"" WHERE time >= $($Matches[2])ns AND time <= $($Matches[2])ns LIMIT 1"
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        $r = Invoke-WtfQuery -Connection $Connection -Query $q
+        if ($r.PSObject.Properties['series'] -and $r.series) { return }
+        if ((Get-Date) -gt $deadline) { throw "a written point is not readable after 30 s: $Line" }
+        Start-Sleep -Milliseconds 100
     }
 }
 
@@ -484,6 +565,39 @@ function Get-FreshStatusLine {
         Assert ([bool]$last) "the fixture has no $m for $HostName"
         $last -replace ' \d+$', " $ns"
     }
+}
+
+function Start-GrafanaServer {
+    # Waits for the unpacking, writes the configuration and starts the server, without waiting for its answer.
+    $g = $script:grafanaServer
+    $exe = "$($g.Shell.EndInvoke($g.Unpacking))"      # throws what Save-WtfDependency threw
+    Assert ([bool]$exe) 'the Grafana archive was not unpacked'
+    # Below the ports Windows gives to outgoing connections (49152 and up): the steps open many before Grafana listens on it.
+    for ($try = 0; -not $g.Port; $try++) {
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, (Get-Random -Minimum 20000 -Maximum 45000))
+        try { $l.Start(); $g.Port = $l.LocalEndpoint.Port } catch { if ($try -ge 50) { throw } } finally { $l.Stop() }
+    }
+    $g.Url = "http://127.0.0.1:$($g.Port)"
+    $home_ = Split-Path -Parent (Split-Path -Parent $exe)
+    $gd = Join-Path $WorkDir 'grafana'; foreach ($sub in 'data', 'logs', 'plugins') { New-Item -ItemType Directory -Force -Path (Join-Path $gd $sub) | Out-Null }
+    $f = { param($p) $p.Replace('\', '/') }
+    # Provisioning, as a user would set it up: the datasource and the generated alert file. The
+    # alert file is the generator's output with its folder, group and uids renamed, so it does
+    # not clash with the same rules pushed through the API below.
+    $prov = Join-Path $gd 'provisioning'
+    foreach ($sub in 'datasources', 'alerting', 'dashboards', 'plugins', 'notifiers') { New-Item -ItemType Directory -Force -Path (Join-Path $prov $sub) | Out-Null }
+    $dsYaml = [ordered]@{ apiVersion = 1; datasources = @([ordered]@{ name = 'PC Metrics'; uid = 'wtf-it-influx'; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true
+                jsonData = [ordered]@{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }) }
+    [IO.File]::WriteAllText((Join-Path $prov 'datasources\wtf.yaml'), ($dsYaml | ConvertTo-Json -Depth 6))
+    $fileDoc = ((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n") | ConvertFrom-Json
+    $fileDoc.groups[0].name = 'PC health (file)'; $fileDoc.groups[0].folder = 'wintelefluxana (file)'
+    Assert ($fileDoc.groups[0].interval -eq '1m') "the alert file's interval is $($fileDoc.groups[0].interval)"
+    $fileDoc.groups[0].interval = '10s'      # as $ruleInterval below
+    foreach ($r in $fileDoc.groups[0].rules) { $r.uid = 'f-' + $r.uid }
+    [IO.File]::WriteAllText((Join-Path $prov 'alerting\wintelefluxana-alerts.yaml'), ($fileDoc | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+    $ini = Join-Path $gd 'grafana.ini'
+    [IO.File]::WriteAllText($ini, "[paths]`ndata = $(& $f "$gd\data")`nlogs = $(& $f "$gd\logs")`nplugins = $(& $f "$gd\plugins")`nprovisioning = $(& $f $prov)`n[server]`nhttp_addr = 127.0.0.1`nhttp_port = $($g.Port)`n[analytics]`nreporting_enabled = false`ncheck_for_updates = false`ncheck_for_plugin_updates = false`n[plugins]`npreinstall_disabled = true`n[log]`nmode = file`nlevel = warn`n")
+    $g.Process = Start-Server 'grafana' $exe @('server', '--homepath', (Quote $home_), '--config', (Quote $ini)) @{ GF_SECURITY_ADMIN_PASSWORD = $g.Password }
 }
 
 foreach ($v in $Versions) {
@@ -510,7 +624,7 @@ foreach ($v in $Versions) {
                 while ($true) {
                     try { if ((Invoke-RestMethod "$url/ready" -TimeoutSec 5).status -eq 'ready') { break } } catch { Write-Verbose "not ready yet: $_" }
                     if ((Get-Date) -gt $deadline) { throw 'not ready after 60 s' }
-                    Start-Sleep -Milliseconds 500
+                    Start-Sleep -Milliseconds 100
                 }
                 # Even after /ready, setup can still answer 503 {"status":"starting"} for a moment (seen on CI): retry that only.
                 $deadline = (Get-Date).AddSeconds(60)
@@ -525,7 +639,8 @@ foreach ($v in $Versions) {
             }
             '3' {
                 $exe = Get-Server 'influxdb3-test'
-                $null = Start-Server 'influxdb3' $exe @('serve', '--node-id', 'it', '--object-store', 'file', '--data-dir', (Quote "$data\store"), '--http-bind', "127.0.0.1:$port", '--disable-telemetry-upload')
+                # A write is answered once its log is on the disk, by default once a second: with many small writes that is most of the wait.
+                $null = Start-Server 'influxdb3' $exe @('serve', '--node-id', 'it', '--object-store', 'file', '--data-dir', (Quote "$data\store"), '--http-bind', "127.0.0.1:$port", '--disable-telemetry-upload', '--wal-flush-interval', '100ms')
                 Assert (Wait-Url "$url/health" 90) 'no answer on /health'
                 $script:tk3 = (Invoke-RestMethod -Method Post -Uri "$url/api/v3/configure/token/admin" -ContentType 'application/json' -Body '{}').token
                 Assert ([bool]$script:tk3) 'no admin token'
@@ -548,16 +663,14 @@ foreach ($v in $Versions) {
     if (-not $conn) { continue }
     $conns[$v] = [pscustomobject]@{ Url = $url; Token = $sec; Org = $org; Conn = $conn }
     $null = Test-Step "InfluxDB $v.x: write fixture telemetry" {
-        New-ItFixture 6>$null
+        New-ItFixture
         Write-FixtureLine -Connection $conn -Lines $lines
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })    # 3.x makes writes queryable asynchronously
         $n = (Invoke-WtfQuery -Connection $conn -Query "SELECT count(""System_Up_Time"") FROM ""win_system"" WHERE ""host"" = '$hostName'").series[0].values[0][1]
         Assert ($n -ge 100) "only $n uptime points readable"
         "$($lines.Count) points"
     }
     $null = Test-Step "InfluxDB $v.x: every dashboard query runs" {
-        Write-WtfPoint -Connection $conn -Lines @(Get-FreshStatusLine -Lines $lines -HostName $hostName -Measurement 'hwinfo', 'internal_agent', 'win_cpu')
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        Write-FixtureLine -Connection $conn -Lines @(Get-FreshStatusLine -Lines $lines -HostName $hostName -Measurement 'hwinfo', 'internal_agent', 'win_cpu')
         $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $fromMs = $toMs - 30 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
         $errors = @(); $withData = @{}
@@ -566,7 +679,7 @@ foreach ($v in $Versions) {
             try {
                 $r = Invoke-WtfQuery -Connection $conn -Query (Expand-Query $t.Query $tf $fromMs $toMs)
                 if ($r.PSObject.Properties['series'] -and $r.series) { $withData[$t.Panel] = $true }
-            } catch { $errors += "panel $($t.Panel) '$($t.Title)' $($t.RefId): $(Get-HttpErrorText $_)" }
+            } catch { $errors += "panel $($t.Panel) '$($t.Title)' $($t.RefId): $((Get-HttpErrorText $_).Message)" }
         }
         $noData = @($mustHaveData | Where-Object { $withData.ContainsKey($_) -and -not $withData[$_] })
         Assert (-not $errors.Count) ("$($errors.Count) query errors: " + (($errors | Select-Object -First 5) -join ' | '))
@@ -579,14 +692,13 @@ foreach ($v in $Versions) {
         if ($v -eq '1') { $script:transitionEnd = $tEnd }      # the Grafana step reads this data
         $tl = @(New-TransitionFixture -End $tEnd)
         Write-FixtureLine -Connection $conn -Lines $tl
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $toMs = ([DateTimeOffset]$tEnd.AddMinutes(1)).ToUnixTimeMilliseconds(); $fromMs = $toMs - 25 * 60000
         $tf = "time >= $($fromMs)ms and time <= $($toMs)ms"
         $bad = @(); $n = 0
         # Every other query of the transition dashboard runs too (its GPU dropdown's value is an index there).
         $allTrans = @(@($transDash.panels) + @($transDash.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | ForEach-Object { if ($_.PSObject.Properties['targets']) { $_.targets } } | Where-Object { $_.PSObject.Properties['query'] -and $_.query -notmatch '"wtf_sensor"' })
         foreach ($t in $allTrans) {
-            try { $null = Invoke-WtfQuery -Connection $conn -Query (Expand-Query (Expand-TransitionQuery $t.query) $tf $fromMs $toMs) } catch { $bad += "query $($t.refId) '$($t.alias)': $(Get-HttpErrorText $_)" }
+            try { $null = Invoke-WtfQuery -Connection $conn -Query (Expand-Query (Expand-TransitionQuery $t.query) $tf $fromMs $toMs) } catch { $bad += "query $($t.refId) '$($t.alias)': $((Get-HttpErrorText $_).Message)" }
         }
         foreach ($p in $transPanels) {
             foreach ($t in $p.targets) {
@@ -605,7 +717,7 @@ foreach ($v in $Versions) {
                         $col = @($s.columns | Where-Object { $_ -in 'mean', 'max', 'fps', 'FPS avg', '1% low FPS' })[0]
                         if (-not $col) { continue }      # the samples-only query
                         $at = [array]::IndexOf(@($s.columns), $col)
-                        $off = @($s.values | ForEach-Object { $_[$at] } | Where-Object { $null -ne $_ -and -not (Test-Near ([double]$_) $transGameConst[$reading]) })
+                        $off = @(Get-OffValue @(foreach ($row in $s.values) { if ($null -ne $row[$at]) { $row[$at] } }) $transGameConst[$reading])
                         if ($off.Count) { $bad += "panel $($p.id) $($t.refId) ${reading}: $($off[0]), expected $($transGameConst[$reading])" }
                     }
                     continue
@@ -616,8 +728,8 @@ foreach ($v in $Versions) {
                 $names = @($series | ForEach-Object { $_.name } | Sort-Object)
                 if (($names -join ',') -ne 'hwinfo,wtf_sensor') { $bad += "panel $($p.id) $($t.refId) '$($t.alias)': series $($names -join ',')"; continue }
                 foreach ($s in $series) {
-                    $vals = @($s.values | ForEach-Object { $_[1] } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
-                    $off = @($vals | Where-Object { $x = $_; -not @($want | Where-Object { Test-Near $x $_ }).Count })
+                    $vals = @(foreach ($row in $s.values) { if ($null -ne $row[1]) { [double]$row[1] } })
+                    $off = @(Get-OffValue $vals $want)
                     if (-not $vals.Count -or $off.Count) { $bad += "panel $($p.id) $($t.refId) '$($t.alias)' $($s.name): $($vals.Count) values, $(@($off | Select-Object -First 3) -join ' ') not among $(@($want | Select-Object -First 5) -join ' ')" }
                 }
             }
@@ -631,7 +743,6 @@ foreach ($v in $Versions) {
         $script:end20 = (Get-Date).AddSeconds(-20)
         $script:sl20 = $sl = @(New-SensorItFixture -End $script:end20)
         Write-FixtureLine -Connection $script:conn20 -Lines $sl
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $names = @((Invoke-WtfQuery -Connection $script:conn20 -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
         Assert ($names -ccontains 'wtf_sensor') "measurements: $($names -join ', ')"
         Assert ($names -cnotcontains 'hwinfo') 'the 2.0 database has the 1.x measurement hwinfo'
@@ -643,14 +754,13 @@ foreach ($v in $Versions) {
         $bad = @(); $n = 0; $checked = 0
         foreach ($pc in $sensorPcs) {
             $withData = @{}; $shown = @{}
-            Write-WtfPoint -Connection $script:conn20 -Lines @(Get-FreshStatusLine -Lines $script:sl20 -HostName $pc.Host -Measurement 'wtf_collector_health', 'internal_agent', 'win_cpu')
-            Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+            Write-FixtureLine -Connection $script:conn20 -Lines @(Get-FreshStatusLine -Lines $script:sl20 -HostName $pc.Host -Measurement 'wtf_collector_health', 'internal_agent', 'win_cpu')
             foreach ($t in $pc.Targets) {
                 $withData[$t.Id] = [bool]$withData[$t.Id]
                 foreach ($gpu in @(if ($t.Query.Contains('${gpu}')) { $pc.Gpus } else { '0' })) {
                     $n++
                     $q = (Expand-SensorQuery $pc $t.Query $gpu $fromMs $toMs).Replace('$timeFilter', $tf).Replace('$__interval', '30s')
-                    try { $r = Invoke-WtfQuery -Connection $script:conn20 -Query $q } catch { $bad += "$($pc.Host) $($t.Panel): $(Get-HttpErrorText $_)"; continue }
+                    try { $r = Invoke-WtfQuery -Connection $script:conn20 -Query $q } catch { $bad += "$($pc.Host) $($t.Panel): $((Get-HttpErrorText $_).Message)"; continue }
                     $series = @(if ($r.PSObject.Properties['series']) { $r.series })
                     if ($series.Count) { $withData[$t.Id] = $true }
                     $want = Get-SensorExpectation $pc $t.Query $gpu
@@ -699,7 +809,6 @@ foreach ($v in $Versions) {
         New-ItDatabase $v $url $token $lhmDb
         $c = $conn.PSObject.Copy(); $c.Database = $lhmDb
         Write-FixtureLine -Connection $c -Lines @($script:sl20 | Where-Object { $_ -match '[ ,]host=IT-LHM-PC[, ]' })
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         $cArgs = @{ InfluxUrl = $url; InfluxVersion = $v; Database = $lhmDb }
         if ($org) { $cArgs.Organization = $org }
         if ($sec) { $cArgs.Token = $sec }
@@ -733,7 +842,7 @@ foreach ($v in $Versions) {
         $cov = @($targets | Where-Object Panel -eq 1003)[0].Query; Assert ([bool]$cov) 'no coverage panel'
         $t0 = [DateTimeOffset]::UtcNow.AddMinutes(-40); $t0 = $t0.AddTicks(-($t0.UtcTicks % [TimeSpan]::TicksPerMinute)).AddSeconds(5)
         $pts = foreach ($i in 0..119) { if ($i -lt 60 -or $i -ge 90) { "win_system,host=IT-COVERAGE System_Up_Time=$i $(($t0.AddSeconds(10 * $i)).ToUnixTimeMilliseconds() * 1000000)" } }
-        Write-WtfPoint -Connection $conn -Lines @($pts); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
+        Write-FixtureLine -Connection $conn -Lines @($pts)
         $read = { param([DateTimeOffset]$a, [DateTimeOffset]$b)
             $f = $a.ToUnixTimeMilliseconds(); $e = $b.ToUnixTimeMilliseconds()
             $q = (Expand-Query $cov "time >= $($f)ms and time <= $($e)ms" $f $e) -replace [regex]::Escape("/^$hostName$/"), '/^IT-COVERAGE$/'
@@ -757,7 +866,7 @@ foreach ($v in $Versions) {
         $errors = @()
         foreach ($r in $alertRules) {
             $q = $r.data[0].model.query.Replace('$timeFilter', 'time > now() - 30m')
-            try { $null = Invoke-WtfQuery -Connection $conn -Query $q } catch { $errors += "$($r.uid): $(Get-HttpErrorText $_)" }
+            try { $null = Invoke-WtfQuery -Connection $conn -Query $q } catch { $errors += "$($r.uid): $((Get-HttpErrorText $_).Message)" }
         }
         Assert (-not $errors.Count) ("$($errors.Count) errors: " + ($errors -join ' | '))
         "$($alertRules.Count) rules"
@@ -770,7 +879,6 @@ foreach ($v in $Versions) {
             $ml = @(New-MixFixture $mixPcs[$mix] -Now $now); $n += $ml.Count
             Write-FixtureLine -Connection $c -Lines $ml
         }
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 1 })
         foreach ($check in @(@('20', 'hwinfo'), @('1x', 'wtf_sensor'), @('1x', 'wtf_collector_health'))) {
             $names = @((Invoke-WtfQuery -Connection $script:mixConn[$check[0]] -Query 'SHOW MEASUREMENTS').series | ForEach-Object { $_.values } | ForEach-Object { $_ } | ForEach-Object { "$_" })
             Assert ($names -cnotcontains $check[1]) "mix$($check[0]) has the measurement $($check[1])"
@@ -941,9 +1049,13 @@ foreach ($v in $Versions) {
     }
     $null = Test-Step "InfluxDB $v.x: Add-Annotation writes a readable marker" {
         & (Join-Path $repo 'src\scripts\Add-Annotation.ps1') "IT note $v" -Text 'integration' -Category fix -HostName $hostName @common 6>$null | Out-Null
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
-        $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
-        Assert ($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" })) 'annotation not found'
+        for ($i = 0; $i -lt 50; $i++) {      # 3.x makes writes queryable asynchronously
+            $r = Invoke-WtfQuery -Connection $conn -Query "SELECT ""title"" FROM ""wtf_annotation"" WHERE ""host"" = '$hostName' AND ""kind"" = 'manual'"
+            $found = [bool]($r.series -and ($r.series[0].values | Where-Object { $_[1] -eq "IT note $v" }))
+            if ($found -or $v -ne '3') { break }
+            Start-Sleep -Milliseconds 200
+        }
+        Assert $found 'annotation not found'
     }
     $null = Test-Step "InfluxDB $v.x: every marker query runs and shows only the selected PC's markers" {
         $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 60000; $fromMs = $toMs - 60 * 60000
@@ -974,10 +1086,9 @@ foreach ($v in $Versions) {
         Assert ([bool]$d.series) 'the fixture HWiNFO data should be visible to the data query'
         # Our collector: statistics tagged as the generated config tags them.
         $ours = "IT-VERIFY-$v"
-        Write-WtfPoint -Connection $conn -Lines @(
+        Write-FixtureLine -Connection $conn -Lines @(
             (ConvertTo-LineProtocol -Measurement 'internal_gather' -Tags ([ordered]@{ host = $ours; input = 'execd'; alias = 'hwinfo'; wtf_collector = 'wintelefluxana' }) -Fields @{ metrics_gathered = [long]420 } -Timestamp (Get-Date))
             (ConvertTo-LineProtocol -Measurement 'hwinfo' -Tags ([ordered]@{ host = $ours; sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU Package'; unit = 'C' }) -Fields @{ temp = 55.0 } -Timestamp (Get-Date)))
-        Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
         $q2 = Get-DeliveryCheckQuery -HostName $ours -Seconds 600
         $m2 = Invoke-WtfQuery -Connection $conn -Query $q2.Marker
         Assert ([bool]$m2.series -and [double]$m2.series[0].values[0][1] -eq 420) "this collector's marker not found: $($m2 | ConvertTo-Json -Compress -Depth 5)"
@@ -986,10 +1097,10 @@ foreach ($v in $Versions) {
         $health = { param([long]$Readings, [long]$Written, [string]$State, [int]$Ago) ConvertTo-LineProtocol -Measurement 'wtf_collector_health' -Tags ([ordered]@{ host = $ours; source = 'lhm' }) `
                 -Fields ([ordered]@{ readings = $Readings; written = $Written; errors = [long]0; poll_ms = [long]5; state = $State }) -Timestamp (Get-Date).AddSeconds(-$Ago) }
         Assert ($null -eq (ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh))) 'a health answer before any health line'
-        Write-WtfPoint -Connection $conn -Lines @(& $health 0 0 'failed' 20); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        Write-FixtureLine -Connection $conn -Lines @(& $health 0 0 'failed' 20)
         $h1 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
         Assert ($h1 -and $h1.Written -eq 0 -and $h1.State -eq 'failed') "a collector that wrote nothing: $($h1 | ConvertTo-Json -Compress)"
-        Write-WtfPoint -Connection $conn -Lines @(& $health 9 7 'ok' 5); Start-Sleep -Seconds $(if ($v -eq '3') { 2 } else { 0 })
+        Write-FixtureLine -Connection $conn -Lines @(& $health 9 7 'ok' 5)
         $h2 = ConvertFrom-CollectorHealth (Invoke-WtfQuery -Connection $conn -Query $qh)
         Assert ($h2 -and $h2.Written -eq 7 -and $h2.Readings -eq 9 -and $h2.State -eq 'ok') "a collector that wrote 7 readings: $($h2 | ConvertTo-Json -Compress)"
         'foreign collector ignored; own marker found; the 2.0 collector''s written count read (0, then 7)'
@@ -999,32 +1110,20 @@ foreach ($v in $Versions) {
 # ------------------------------------------------------------------ Grafana (against InfluxDB 1.x)
 if ($Grafana -and $conns.ContainsKey('1')) {
     Write-Host ''; Write-Host 'Grafana' -ForegroundColor Cyan
-    $gport = Get-FreeTcpPort; $gurl = "http://127.0.0.1:$gport"; $gpw = 'It-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+    $gpw = $script:grafanaServer.Password
     $gh = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$gpw")) }
     $gUp = Test-Step 'Grafana starts' {
-        $exe = Get-Server 'grafana'
-        $home_ = Split-Path -Parent (Split-Path -Parent $exe)
-        $gd = Join-Path $WorkDir 'grafana'; foreach ($sub in 'data', 'logs', 'plugins') { New-Item -ItemType Directory -Force -Path (Join-Path $gd $sub) | Out-Null }
-        $f = { param($p) $p.Replace('\', '/') }
-        # Provisioning, as a user would set it up: the datasource and the generated alert file. The
-        # alert file is the generator's output with its folder, group and uids renamed, so it does
-        # not clash with the same rules pushed through the API below.
-        $prov = Join-Path $gd 'provisioning'
-        foreach ($sub in 'datasources', 'alerting', 'dashboards', 'plugins', 'notifiers') { New-Item -ItemType Directory -Force -Path (Join-Path $prov $sub) | Out-Null }
-        $dsYaml = [ordered]@{ apiVersion = 1; datasources = @([ordered]@{ name = 'PC Metrics'; uid = 'wtf-it-influx'; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true
-                    jsonData = [ordered]@{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }) }
-        [IO.File]::WriteAllText((Join-Path $prov 'datasources\wtf.yaml'), ($dsYaml | ConvertTo-Json -Depth 6))
-        $fileDoc = ((Get-Content -LiteralPath $alertPath -Encoding UTF8 | Where-Object { $_ -notmatch '^#' }) -join "`n") | ConvertFrom-Json
-        $fileDoc.groups[0].name = 'PC health (file)'; $fileDoc.groups[0].folder = 'wintelefluxana (file)'
-        foreach ($r in $fileDoc.groups[0].rules) { $r.uid = 'f-' + $r.uid }
-        [IO.File]::WriteAllText((Join-Path $prov 'alerting\wintelefluxana-alerts.yaml'), ($fileDoc | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
-        $ini = Join-Path $gd 'grafana.ini'
-        [IO.File]::WriteAllText($ini, "[paths]`ndata = $(& $f "$gd\data")`nlogs = $(& $f "$gd\logs")`nplugins = $(& $f "$gd\plugins")`nprovisioning = $(& $f $prov)`n[server]`nhttp_addr = 127.0.0.1`nhttp_port = $gport`n[analytics]`nreporting_enabled = false`ncheck_for_updates = false`ncheck_for_plugin_updates = false`n[plugins]`npreinstall_disabled = true`n[log]`nmode = file`nlevel = warn`n")
-        $null = Start-Server 'grafana' $exe @('server', '--homepath', (Quote $home_), '--config', (Quote $ini)) @{ GF_SECURITY_ADMIN_PASSWORD = $gpw }
+        if (-not $script:grafanaServer.Process -and -not $script:grafanaServer.StartError) { Start-GrafanaServer }      # still unpacking until now: waits for it
+        if ($script:grafanaServer.StartError) { throw $script:grafanaServer.StartError }
+        $gurl = $script:grafanaServer.Url
         Assert (Wait-Url "$gurl/api/health" 180) 'no answer on /api/health'
         (Invoke-RestMethod "$gurl/api/health").version
     }
+    $gport = $script:grafanaServer.Port; $gurl = $script:grafanaServer.Url
     $dsUid = 'wtf-it-influx'
+    # The rules are made for one evaluation a minute. How often Grafana evaluates them changes nothing about a rule's query,
+    # reducer, threshold or pending time, only how long the steps wait for the first one: here every 10 s, Grafana's minimum.
+    $ruleInterval = 10
     $gImported = Test-Step 'Grafana: datasource and dashboard import' -If $gUp -Body {
         $ds = @{ name = 'PC Metrics'; uid = $dsUid; type = 'influxdb'; access = 'proxy'; url = $conns['1'].Url; isDefault = $true; jsonData = @{ dbName = 'pcmetrics'; httpMode = 'GET'; version = 'InfluxQL' } }
         # Provisioned at startup (above); created here only if provisioning did not happen.
@@ -1049,11 +1148,37 @@ if ($Grafana -and $conns.ContainsKey('1')) {
                 $r = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))
                 $res = $r.results.A
                 if ($res.PSObject.Properties['error'] -and $res.error) { $errors += "panel $($t.Panel) $($t.RefId): $(if ($res.error -is [string]) { $res.error } else { $res.error | ConvertTo-Json -Compress -Depth 4 })" }
-            } catch { $errors += "panel $($t.Panel) $($t.RefId): $(Get-HttpErrorText $_)" }
+            } catch { $errors += "panel $($t.Panel) $($t.RefId): $((Get-HttpErrorText $_).Message)" }
         }
         Assert (-not $errors.Count) ("$($errors.Count) errors: " + (($errors | Select-Object -First 5) -join ' | '))
         "$($targets.Count) queries, 0 errors"
     }
+}
+
+function Invoke-PanelTransform([Collections.IDictionary]$Panels) {
+    <#
+    Applies panels' transformations to Grafana's answers with Grafana's own code (tests/grafana-data), as the browser does:
+    name -> @{ response; transformations } in, name -> frames out. All in one Node process, which takes longer to start
+    than to transform a panel. A panel whose transformations fail is named.
+    #>
+    $gdata = Join-Path $PSScriptRoot 'grafana-data'
+    Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
+    $node = (Get-Command node -ErrorAction Stop).Source
+    $utf8 = New-Object Text.UTF8Encoding $false
+    $jobs = @(foreach ($name in $Panels.Keys) {
+            $in = Join-Path $WorkDir "$name.json"; [IO.File]::WriteAllText($in, ($Panels[$name] | ConvertTo-Json -Depth 64 -Compress), $utf8)
+            [pscustomobject]@{ name = $name; in = $in; out = (Join-Path $WorkDir "$name-out.json"); error = (Join-Path $WorkDir "$name-error.txt") } })
+    $list = Join-Path $WorkDir "transform-$([guid]::NewGuid().ToString('N')).json"
+    [IO.File]::WriteAllText($list, (ConvertTo-Json -InputObject $jobs -Depth 3), $utf8)
+    & $node (Join-Path $gdata 'transform.cjs') $list
+    $code = $LASTEXITCODE; $frames = @{}
+    foreach ($job in $jobs) {
+        if (-not (Test-Path -LiteralPath $job.out)) { throw "$($job.name): transform.cjs exited $code$(if (Test-Path -LiteralPath $job.error) { ": $([IO.File]::ReadAllText($job.error))" })" }
+        # Windows PowerShell returns a JSON array as one object: unrolled before counting.
+        $frames[$job.name] = @([IO.File]::ReadAllText($job.out) | ConvertFrom-Json | ForEach-Object { $_ })
+    }
+    Assert ($code -eq 0) "transform.cjs exited $code"
+    $frames
 }
 
 if ($Grafana -and $conns.ContainsKey('1')) {
@@ -1086,23 +1211,20 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # The panel's own transformations, applied by Grafana's own code at the version shipped (tests/grafana-data) to
         # Grafana's answer for the panel's queries: each query must become one line, named as in 1.x, with the 1.x
         # half and the 2.0 half, and only its reading's value.
-        $gdata = Join-Path $PSScriptRoot 'grafana-data'
-        Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
-        $node = (Get-Command node -ErrorAction Stop).Source
         # The window follows this fixture's own end, not the clock and not the end of the main fixture ($script:end),
         # which is written earlier: on a slow runner either would cut off a part of the 20 minutes.
         $tEnd = $script:transitionEnd.AddMinutes(1)
         $from = [string](([DateTimeOffset]$tEnd.AddMinutes(-26)).ToUnixTimeMilliseconds()); $to = [string](([DateTimeOffset]$tEnd).ToUnixTimeMilliseconds())
-        $bad = @(); $n = 0
+        $bad = @(); $n = 0; $answers = [ordered]@{}
         foreach ($p in $transPanels) {
             $qs = @(foreach ($t in $p.targets) { @{ refId = $t.refId; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = (Expand-TransitionQuery $t.query); rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
             $req = @{ from = $from; to = $to; queries = $qs }
             $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 10 -Compress)))
-            $in = Join-Path $WorkDir "transition-$($p.id).json"; $out = Join-Path $WorkDir "transition-$($p.id)-out.json"
-            [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($p.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
-            & $node (Join-Path $gdata 'transform.cjs') $in $out
-            Assert ($LASTEXITCODE -eq 0) "panel $($p.id): transform.cjs exited $LASTEXITCODE"
-            $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
+            $answers["transition panel $($p.id)"] = @{ response = $resp; transformations = @($p.transformations) }
+        }
+        $drawn = Invoke-PanelTransform $answers
+        foreach ($p in $transPanels) {
+            $frames = $drawn["transition panel $($p.id)"]
             foreach ($t in @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' -and -not (Test-GameQuery $_.query) })) {
                 $n++; $want = @(Get-TransitionWanted $t.query)
                 $lines = @($frames | ForEach-Object { $f = $_; @($f.fields | Where-Object { $_.type -eq 'number' -and $_.name -ceq "$($t.alias)" }) | ForEach-Object { [pscustomobject]@{ Frame = $f; Field = $_ } } })
@@ -1121,13 +1243,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         }
         # The game panels: one game across the upgrade, named the same from both (a stat's one value, a graph's two lines).
         foreach ($p in $transPanels | Where-Object { @($_.targets | Where-Object { Test-GameQuery $_.query }).Count }) {
-            $qs = @(foreach ($t in $p.targets) { @{ refId = $t.refId; datasource = @{ uid = $dsUid; type = 'influxdb' }; query = (Expand-TransitionQuery $t.query); rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
-            $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ from = $from; to = $to; queries = $qs } | ConvertTo-Json -Depth 10 -Compress)))
-            $in = Join-Path $WorkDir "game-$($p.id).json"; $out = Join-Path $WorkDir "game-$($p.id)-out.json"
-            [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($p.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
-            & $node (Join-Path $gdata 'transform.cjs') $in $out
-            Assert ($LASTEXITCODE -eq 0) "panel $($p.id): transform.cjs exited $LASTEXITCODE"
-            $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json)
+            $frames = $drawn["transition panel $($p.id)"]
             $names = @($frames | ForEach-Object { $_.fields } | Where-Object type -eq 'number' | ForEach-Object name)
             $rows = @($frames | ForEach-Object { $_.fields } | Where-Object name -eq 'sensorName' | ForEach-Object { $_.values } | Sort-Object)
             if ($p.id -in 101, 102) {
@@ -1167,7 +1283,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
                     $req = @{ from = "$fromMs"; to = "$toMs"; queries = @(@{ refId = 'A'; datasource = @{ uid = $ds20; type = 'influxdb' }; query = (Expand-SensorQuery $pc $t.Query $gpu $fromMs $toMs); rawQuery = $true
                                 resultFormat = $t.Format; alias = "$($t.Alias)"; intervalMs = 30000; maxDataPoints = 500 }) }
                     try { $r = (Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 30 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($req | ConvertTo-Json -Depth 8 -Compress)))).results.A }
-                    catch { $bad += "$($pc.Host) $($t.Panel): $(Get-HttpErrorText $_)"; continue }
+                    catch { $bad += "$($pc.Host) $($t.Panel): $((Get-HttpErrorText $_).Message)"; continue }
                     if ($r.PSObject.Properties['error'] -and $r.error) { $bad += "$($pc.Host) $($t.Panel): $($r.error | ConvertTo-Json -Compress -Depth 4)"; continue }
                     $want = Get-SensorExpectation $pc $t.Query $gpu
                     if (-not $want) { continue }
@@ -1353,6 +1469,13 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             }) + @(foreach ($k in 40..60) { ConvertTo-LineProtocol -Measurement 'internal_agent' -Tags @{ host = $bad } -Fields @{ metrics_gathered = [long](1000 * (60 - $k)) } -Timestamp $now.AddMinutes(-$k) })
         Write-WtfPoint -Connection $conns['1'].Conn -Lines $planted
         & (Join-Path $repo 'src\scripts\New-GrafanaAlerts.ps1') -GrafanaUrl $gurl -GrafanaCredential $cred -Datasource 'PC Metrics' -WireView -ExpectOnline 6>$null | Out-Null
+        # The group as Grafana stored it, with only its interval changed.
+        $groupUrl = "$gurl/api/v1/provisioning/folder/wintelefluxana/rule-groups/PC%20health"
+        $group = Invoke-RestMethod -Uri $groupUrl -Headers $gh -TimeoutSec 30
+        Assert ($group.interval -eq 60 -and @($group.rules).Count -eq $alertRules.Count) "the pushed group: interval $($group.interval), $(@($group.rules).Count) rules"
+        $group.interval = $ruleInterval
+        $h = $gh.Clone(); $h['X-Disable-Provenance'] = 'true'
+        $null = Invoke-RestMethod -Method Put -Uri $groupUrl -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($group | ConvertTo-Json -Depth 20))) -TimeoutSec 60
         $want = [ordered]@{ 'GPU driver fault or timeout' = $hostName; 'HWiNFO data stopped' = $bad; 'Telegraf input failing' = $bad; 'Collector offline' = $bad }
         $active = { param($rule) @($rule.alerts | Where-Object { $_.state -match '^(Alerting|Pending|firing|pending)' } | ForEach-Object { $_.labels.host }) }
         $deadline = (Get-Date).AddSeconds(180); $rules = @(); $fileRules = @()
@@ -1363,7 +1486,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             $evaluated = $rules.Count -and $fileRules.Count -and -not @(@($rules) + @($fileRules) | Where-Object { -not $_.lastEvaluation -or $_.lastEvaluation -like '0001-*' }).Count
             $met = -not @($want.Keys | Where-Object { $n = $_; (& $active ($rules | Where-Object name -eq $n)) -notcontains $want[$n] }).Count
             if ($evaluated -and $met) { break }
-            Start-Sleep -Seconds 5
+            Start-Sleep -Seconds 1
         }
         Assert ($rules.Count -eq $alertRules.Count) "API: $($rules.Count) of $($alertRules.Count) rules loaded"
         Assert ($fileRules.Count -eq $alertRules.Count) "provisioning file: $($fileRules.Count) of $($alertRules.Count) rules loaded"
@@ -1392,25 +1515,24 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         "$($mixPcs.Count) datasources"
     }
     $null = Test-Step 'Grafana: All PCs has one row, tile and line per PC, also for an upgraded PC (@grafana/data, as the browser)' -If $gMix -Body {
-        $gdata = Join-Path $PSScriptRoot 'grafana-data'
-        Assert (Test-Path (Join-Path $gdata 'node_modules\@grafana\data\package.json')) "@grafana/data is not installed: npm ci --ignore-scripts in $gdata"
-        $node = (Get-Command node -ErrorAction Stop).Source
-        $bad = @(); $n = 0
+        $bad = @(); $n = 0; $answers = [ordered]@{}; $asked = @{}
         foreach ($mix in $mixPcs.Keys) {
             $pcs = @($mixPcs[$mix] | Sort-Object)
-            $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $from = [string]($toMs - 20 * 60000); $to = [string]$toMs
+            $toMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $from = [string]($toMs - 20 * 60000); $to = [string]$toMs; $asked[$mix] = $toMs
             foreach ($id in $mixOverviewIds) {
-                $n++
                 $panel = @($mixOverview.panels | Where-Object id -eq $id)[0]
                 $qs = @(foreach ($t in $panel.targets) { @{ refId = $t.refId; datasource = @{ uid = "wtf-it-mix$mix"; type = 'influxdb' }; query = $t.query.Replace('/^$host$/', "/^($($pcs -join '|'))$/")
                             rawQuery = $true; resultFormat = $t.resultFormat; alias = "$($t.alias)"; intervalMs = 30000; maxDataPoints = 500 } })
                 $resp = Invoke-RestMethod -Method Post -Uri "$gurl/api/ds/query" -Headers $gh -TimeoutSec 60 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ from = $from; to = $to; queries = $qs } | ConvertTo-Json -Depth 10 -Compress)))
-                $in = Join-Path $WorkDir "mix$mix-$id.json"; $out = Join-Path $WorkDir "mix$mix-$id-out.json"
-                [IO.File]::WriteAllText($in, (@{ response = $resp; transformations = @($panel.transformations) } | ConvertTo-Json -Depth 64 -Compress), (New-Object Text.UTF8Encoding $false))
-                & $node (Join-Path $gdata 'transform.cjs') $in $out
-                Assert ($LASTEXITCODE -eq 0) "$mix panel ${id}: transform.cjs exited $LASTEXITCODE"
-                # Windows PowerShell returns a JSON array as one object: unrolled before counting.
-                $frames = @(Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
+                $answers["mix $mix panel $id"] = @{ response = $resp; transformations = @($panel.transformations) }
+            }
+        }
+        $drawn = Invoke-PanelTransform $answers
+        foreach ($mix in $mixPcs.Keys) {
+            $pcs = @($mixPcs[$mix] | Sort-Object); $toMs = $asked[$mix]
+            foreach ($id in $mixOverviewIds) {
+                $n++
+                $frames = $drawn["mix $mix panel $id"]
                 if ($frames.Count -ne 1) { $bad += "$mix panel ${id}: $($frames.Count) tables"; continue }
                 $fields = @($frames[0].fields)
                 if ($id -eq 2) {
@@ -1455,12 +1577,12 @@ if ($Grafana -and $conns.ContainsKey('1')) {
             $folder = "wtf-it-mix$mix"
             $null = Invoke-RestMethod -Method Post -Uri "$gurl/api/folders" -Headers $gh -ContentType 'application/json' -Body (@{ uid = $folder; title = "IT mix $mix" } | ConvertTo-Json)
             foreach ($r in $rules) { $r.uid = "$mix-$($r.uid)"; $r | Add-Member -NotePropertyName folderUID -NotePropertyValue $folder; $r | Add-Member -NotePropertyName ruleGroup -NotePropertyValue "mix $mix"; $r | Add-Member -NotePropertyName orgID -NotePropertyValue 1 }
-            $body = [ordered]@{ title = "mix $mix"; folderUid = $folder; interval = 60; rules = $rules } | ConvertTo-Json -Depth 20
+            $body = [ordered]@{ title = "mix $mix"; folderUid = $folder; interval = $ruleInterval; rules = $rules } | ConvertTo-Json -Depth 20
             $null = Invoke-RestMethod -Method Put -Uri "$gurl/api/v1/provisioning/folder/$folder/rule-groups/$([uri]::EscapeDataString("mix $mix"))" -Headers $h -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60
         }
         $deadline = (Get-Date).AddSeconds(240); $bad = @('not evaluated'); $n = 0
         while ((Get-Date) -lt $deadline -and $bad.Count) {
-            Start-Sleep -Seconds 5
+            Start-Sleep -Seconds 1
             $groups = (Invoke-RestMethod -Uri "$gurl/api/prometheus/grafana/api/v1/rules" -Headers $gh -TimeoutSec 30).data.groups
             $bad = @(); $n = 0
             foreach ($mix in $mixPcs.Keys) {
@@ -1482,6 +1604,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         "$n rules over 3 mixes: active for the PCs at their limits or stopped, not for healthy, nearly-there or upgraded ones"
     }
 }# ------------------------------------------------------------------ teardown and summary
+if ($script:grafanaServer) { $script:grafanaServer.Shell.Dispose() }      # stops the unpacking too, when no step waited for it
 if (-not $Keep) {
     foreach ($p in $script:Procs) {
         try {
