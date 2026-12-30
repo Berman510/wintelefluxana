@@ -40,7 +40,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Credential')][pscredential]$Credential,
     [Parameter(Mandatory, ParameterSetName = 'Connection')]$Connection,   # the installer's, already checked
     [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json and case-display.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
-    [string]$FolderUid,                       # for a new dashboard (default: the 'wintelefluxana' folder, made if missing); an existing one stays in its folder
+    [string]$FolderUid,                       # for a new dashboard (default: the PC's folder in the folder 'WTFA', and that one for All PCs; made if missing); one that you moved stays where it is
     [string]$Datasource = 'PC Metrics',
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',
     [string]$ShownFolder                      # install.ps1 and rescan-hardware.ps1 read the files from a protected folder that they delete: where their copies are, for the messages
@@ -71,14 +71,19 @@ if (-not $Connection) {
 
 
 $version = Get-WtfVersion
-if (-not $PSBoundParameters.ContainsKey('FolderUid')) { $FolderUid = Initialize-GrafanaFolder $Connection }   # the wintelefluxana folder
+$ownFolders = -not $PSBoundParameters.ContainsKey('FolderUid')
+if ($ownFolders) { $FolderUid = Initialize-GrafanaFolder $Connection }
+$pcFolders = @{}
 # Links only where Grafana is at the address given: behind a redirecting proxy (the Home Assistant add-on) the
 # found root is for the API; a browser that signs in there breaks the add-on in Home Assistant (docs/installation.md).
 $link = { param($uid) if ($Connection.Root -eq "$($Connection.Given)".TrimEnd('/')) { "$($Connection.Root)/d/$uid" } }
 foreach ($path in $DashboardPath) {
     $dash = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
     $state = Get-GrafanaDashboardState $Connection -Uid $dash.uid
-    $folder = Get-DashboardFolderTarget -State $state -Dashboard $dash -FolderUid $FolderUid
+    $place = $FolderUid
+    $pc = if ($ownFolders -and $FolderUid) { Get-DashboardHost $dash }
+    if ($pc) { if (-not $pcFolders[$pc]) { $pcFolders[$pc] = Initialize-GrafanaPcFolder $Connection -HostName $pc -ParentUid $FolderUid }; $place = $pcFolders[$pc] }
+    $folder = Get-DashboardFolderTarget -State $state -Dashboard $dash -FolderUid $place
     $action = 'Replace'
     if ($state.Edited) {
         $action = Select-DashboardUpdate -Title $state.Title -EditedBy $state.LastBy -Version $state.Version -Choice $DashboardUpdate -NewVersion $version

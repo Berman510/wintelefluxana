@@ -372,7 +372,7 @@ Describe 'Kiosk dashboard' {
         $k.Url | Should -Be 'https://graf.lan/grafana/public-dashboards/tok123'
         $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
         $sent.dashboard.uid | Should -Be 'wintelefluxana-kiosk-pc-1'
-        $sent.dashboard.title | Should -Be 'Case (kiosk, PC-1)'
+        $sent.dashboard.title | Should -Be 'Case (kiosk): PC-1'
         $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "sensorName" =~ /^dGPU \[#0\]: /'
         $sent.dashboard.panels[0].datasource.uid | Should -Be 'ds1'
     }
@@ -388,7 +388,7 @@ Describe 'Kiosk dashboard' {
         $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
         $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "gpuIndex" = ''1'''
         $sent.dashboard.uid | Should -Be 'wintelefluxana-kiosk-pc-1' -Because 'the kiosk link stays the same after the upgrade'
-        $sent.dashboard.title | Should -Be 'Case (kiosk, PC-1)' -Because 'a 2.0 PC''s own case display already names the PC'
+        $sent.dashboard.title | Should -Be 'Case (kiosk): PC-1' -Because 'a 2.0 PC''s own case display already names the PC'
     }
     It 'refuses a GPU value that is not a sensor name (such as a whole profile object)' {
         New-FakeGrafana @{}
@@ -411,7 +411,70 @@ Describe 'Per-PC dashboards in a shared Grafana' {
         @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
         New-FakeGrafana @{ 'POST /api/folders' = @{ Status = 200; Body = @{ uid = 'wintelefluxana' } } }
         Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
-        ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json | ForEach-Object { $_.uid + '/' + $_.title } | Should -Be 'wintelefluxana/wintelefluxana'
+        ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json | ForEach-Object { $_.uid + '/' + $_.title } | Should -Be 'wintelefluxana/WTFA'
+    }
+    It 'gives the folder its new name, but not one that the user named' {
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 200; Body = @{ uid = 'wintelefluxana'; title = 'wintelefluxana' } }; 'PUT /api/folders/wintelefluxana' = @{ Status = 200; Body = @{ uid = 'wintelefluxana' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+        (($script:Calls | Where-Object Method -eq 'PUT').Body | ConvertFrom-Json).title | Should -Be 'WTFA'
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 200; Body = @{ uid = 'wintelefluxana'; title = 'My PCs' } } }
+        Initialize-GrafanaFolder (New-TestConnection) | Should -Be 'wintelefluxana'
+        @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0
+    }
+    It 'goes on with the old name when it may not rename the folder' {
+        New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 200; Body = @{ uid = 'wintelefluxana'; title = 'wintelefluxana' } }; 'PUT /api/folders/wintelefluxana' = @{ Status = 403; Body = @{ message = 'denied' } } }
+        Initialize-GrafanaFolder (New-TestConnection) -WarningVariable w 3>$null | Should -Be 'wintelefluxana'
+        "$w" | Should -BeLike '*keeps its name*'
+    }
+    It 'makes a folder for a PC in it, named after the PC' {
+        New-FakeGrafana @{ 'POST /api/folders' = @{ Status = 200; Body = @{ uid = 'x' } }; 'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0' } } }
+        Initialize-GrafanaPcFolder (New-TestConnection) -HostName 'My-PC' -ParentUid 'wintelefluxana' | Should -Be 'wintelefluxana-folder-my-pc'
+        ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json | ForEach-Object { "$($_.uid) $($_.title) $($_.parentUid)" } | Should -Be 'wintelefluxana-folder-my-pc My-PC wintelefluxana'
+        (Get-PcFolderUid 'a-very-long-dns-host-name-for-this-pc').Length | Should -BeLessOrEqual 40
+    }
+    It 'never gives two PCs one folder: <A>, <B>' -TestCases @(@{ A = 'workstation-office-a'; B = 'workstation-office-b' }, @{ A = 'PC_1'; B = 'PC-1' }) {
+        Get-PcFolderUid $A | Should -Not -Be (Get-PcFolderUid $B); Get-PcFolderUid $A | Should -Be (Get-PcFolderUid $A.ToLowerInvariant())
+    }
+    It 'uses the WTFA folder when another folder has the PC''s name' {
+        New-FakeGrafana @{ 'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0' } }; 'POST /api/folders' = @{ Status = 409; Body = @{ message = 'a folder with the same name already exists' } } }
+        Initialize-GrafanaPcFolder (New-TestConnection) -HostName 'My-PC' -ParentUid 'wintelefluxana' 3>$null | Should -Be 'wintelefluxana'
+    }
+    It 'leaves one that was moved back to the WTFA folder there: only what 2.0.1 or earlier saved there moves' {
+        $pc = [pscustomobject]@{ tags = @('wintelefluxana') }; $to = Get-PcFolderUid 'A'
+        foreach ($v in @('2.0.1', $to), @('2.1.0', 'wintelefluxana'), @('1.13.1', $to)) {
+            Get-DashboardFolderTarget -State ([pscustomobject]@{ Exists = $true; FolderUid = 'wintelefluxana'; OursMessage = "wintelefluxana $($v[0])" }) -Dashboard $pc -FolderUid $to | Should -Be $v[1]
+        }
+    }
+    It 'uses the one folder where Grafana has no folders in folders, or it cannot be made' {
+        New-FakeGrafana @{ 'GET /api/health' = @{ Status = 200; Body = @{ version = '10.4.1' } } }
+        Initialize-GrafanaPcFolder (New-TestConnection) -HostName 'My-PC' -ParentUid 'wintelefluxana' | Should -Be 'wintelefluxana'
+        @($script:Calls | Where-Object Method -eq 'POST').Count | Should -Be 0
+        New-FakeGrafana @{ 'GET /api/health' = @{ Status = 200; Body = @{ version = '13.3.0' } }; 'POST /api/folders' = @{ Status = 403; Body = @{ message = 'denied' } } }
+        Initialize-GrafanaPcFolder (New-TestConnection) -HostName 'My-PC' -ParentUid 'wintelefluxana' 3>$null | Should -Be 'wintelefluxana'
+    }
+    It 'moves a PC''s dashboards from the one folder into the PC''s, and no others' {
+        $pc = [pscustomobject]@{ tags = @('wintelefluxana') }; $other = [pscustomobject]@{ tags = @('mine') }; $to = Get-PcFolderUid 'A'
+        $main = [pscustomobject]@{ Exists = $true; FolderUid = 'wintelefluxana' }; $mine = [pscustomobject]@{ Exists = $true; FolderUid = 'my-folder' }
+        Get-DashboardFolderTarget -State $main -Dashboard $pc -FolderUid $to | Should -Be $to
+        Get-DashboardFolderTarget -State $main -Dashboard $other -FolderUid $to | Should -Be 'wintelefluxana'
+        Get-DashboardFolderTarget -State $mine -Dashboard $pc -FolderUid $to | Should -Be 'my-folder'
+        Get-DashboardFolderTarget -State $main -Dashboard $pc -FolderUid 'elsewhere' | Should -Be 'wintelefluxana'
+    }
+    It 'knows whose dashboard it is by its fixed host, and that All PCs is nobody''s' {
+        Get-DashboardHost ('{"templating":{"list":[{"name":"ds","type":"datasource"},{"name":"host","type":"constant","query":"PC-1"}]}}' | ConvertFrom-Json) | Should -Be 'PC-1'
+        Get-DashboardHost ('{"templating":{"list":[{"name":"host","type":"query","query":"SHOW TAG VALUES"}]}}' | ConvertFrom-Json) | Should -BeNullOrEmpty
+        Get-DashboardHost ('{"title":"x"}' | ConvertFrom-Json) | Should -BeNullOrEmpty
+    }
+    It 'moves the kept 1.x dashboard to its PC''s folder; one that was edited still counts as edited (<Edited>)' -TestCases @(@{ Edited = $true }, @{ Edited = $false }) {
+        $live = @{ uid = 'old'; title = 'Gaming PC Health & Performance: PC-1'; version = 2; tags = @('wintelefluxana', 'hwinfo'); panels = @(@{ id = 1; title = 'Mine' }) }
+        $last = if ($Edited) { 'my change' } else { 'wintelefluxana 1.13.1' }
+        New-FakeGrafana @{ 'GET /api/dashboards/uid/old' = @{ Status = 200; Body = @{ dashboard = $live; meta = @{ folderUid = 'wintelefluxana' } } }
+            'GET /api/dashboards/uid/old/versions?limit=100' = @{ Status = 200; Body = @{ versions = @(@{ version = 2; message = $last; createdBy = 'me' }) } }
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'old' } } }
+        Move-GrafanaHistoryDashboard (New-TestConnection) -Uid 'old' -FolderUid (Get-PcFolderUid 'PC-1') -Version '2.1.0' | Should -BeTrue
+        $sent = ($script:Calls | Where-Object Method -eq 'POST').Body | ConvertFrom-Json
+        $sent.folderUid | Should -Be 'wintelefluxana-folder-pc-1'; $sent.dashboard.title | Should -Be 'PC Health & Performance 1.x: PC-1'; $sent.dashboard.panels[0].title | Should -Be 'Mine'
+        $sent.message -match '^wintelefluxana \d' | Should -Be (-not $Edited)
     }
     It 'makes the folder when Grafana will not say it is missing (403 for an Editor), and takes "already exists" as there' {
         New-FakeGrafana @{ 'GET /api/folders/wintelefluxana' = @{ Status = 403; Body = @{ message = 'Permissions needed: folders:read' } }

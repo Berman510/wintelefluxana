@@ -303,6 +303,12 @@ Describe 'The dashboards of a 2.0 PC' {
         $p.From1x | Should -BeTrue; $p.Has1x | Should -BeTrue; $p.Replaces | Should -BeExactly 'wintelefluxana-pc-pc-1'
         $p.CaseUid | Should -BeExactly 'wintelefluxana-case2-pc-1'; $p.CaseHostName | Should -Be 'PC-1'; $p.Problem | Should -BeNullOrEmpty
     }
+    It 'uses the short title for a dashboard that still has one of the names it was made with' {
+        foreach ($t in 'Gaming PC Health & Performance', 'Gaming PC Health & Performance 2.0', 'PC Health & Performance') {
+            (Get-CollectorDashboardPlan -SensorSource lhm -PerPc -Uid 'wintelefluxana-pc-pc-1' -Title $t @Uids).Title | Should -BeExactly 'PC Health & Performance'
+            (Get-CollectorDashboardPlan -SensorSource lhm -Manifest $script:M2 -PerPc -Uid 'wintelefluxana-pc2-pc-1' -Title $t @Uids).Title | Should -BeExactly 'PC Health & Performance'
+        }
+    }
     It 'keeps them on later upgrades, still linked to the 1.x one' {
         $p = Get-CollectorDashboardPlan -SensorSource lhm -Manifest $script:M2 -PerPc -Uid 'wintelefluxana-pc2-pc-1' -Title 'My PC 2.0' @Uids
         $p.Uid | Should -BeExactly 'wintelefluxana-pc2-pc-1'; $p.Title | Should -BeExactly 'My PC 2.0'

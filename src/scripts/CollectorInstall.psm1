@@ -344,11 +344,13 @@ function Get-CollectorDashboardPlan {
         if (-not $UidGiven -and (-not $was2 -or $Uid -in 'wintelefluxana-gaming', 'wintelefluxana-gaming2', $PcUid, $SensorPcUid)) { $r.Uid = $own }
         $of1x = if ($r.From1x) { $recordedUid } else { "$(Get-RecordValue $history 'dashboardUid')" }
         if ($of1x -and $r.Uid -ceq $of1x) { $r.Problem = "-DashboardUid $($r.Uid) is this PC's 1.x dashboard, which is kept for its history. Leave -DashboardUid out, or choose another uid for the 2.0 dashboard." }
+        # The names it was made with until 2.0.1 ("Gaming PC ... 2.0") give way to the shorter one; a title of the user's stays.
+        if (-not $TitleGiven -and $Title -cin 'Gaming PC Health & Performance', 'Gaming PC Health & Performance 2.0') { $r.Title = 'PC Health & Performance' }
         # Two dashboards with one title in a folder are refused by older Grafana versions, and confusing in all.
-        if (-not $TitleGiven -and $Title -notmatch '\b2\.0$' -and -not ($was2 -and $Title -ceq "$(Get-RecordValue $s 'dashboardTitle')")) { $r.Title = "$Title 2.0" }
+        elseif (-not $TitleGiven -and $Title -cne 'PC Health & Performance' -and $Title -notmatch '\b2\.0$' -and -not ($was2 -and $Title -ceq "$(Get-RecordValue $s 'dashboardTitle')")) { $r.Title = "$Title 2.0" }
     } elseif ($was2) {
         if (-not $UidGiven) { $r.Uid = if (Get-RecordValue $history 'dashboardUid') { "$($history.dashboardUid)" } elseif ($PerPc) { $PcUid } else { 'wintelefluxana-gaming' } }
-        if (-not $TitleGiven) { $r.Title = if (Get-RecordValue $history 'dashboardTitle') { "$($history.dashboardTitle)" } else { $Title -replace ' 2\.0$', '' } }
+        if (-not $TitleGiven) { $r.Title = if (Get-RecordValue $history 'dashboardTitle') { "$($history.dashboardTitle)" } elseif ($Title -ceq 'PC Health & Performance') { 'Gaming PC Health & Performance' } else { $Title -replace ' 2\.0$', '' } }
     }
     if (($SensorSource -or $was2) -and $recordedUid -and $recordedUid -cne $r.Uid) { $r.Replaces = $recordedUid }
     $r

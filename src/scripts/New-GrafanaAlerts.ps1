@@ -15,7 +15,7 @@ differently (1.x in hwinfo, 2.0 in wtf_sensor and wtf_collector_health) there is
 titled "(2.0)", with the same thresholds; -Exclude takes both out by the one name. The event and
 Telegraf rules read the same data for both. 'pcie-under-load' has no 2.0 rule: 2.0 does not record it.
 
-Rules go to the "wintelefluxana" folder, group "PC health", and use Grafana's default
+Rules go to the "WTFA" folder, group "PC health", and use Grafana's default
 notification policy: configure where alerts go (e-mail, Discord, Home Assistant webhook...) in
 Grafana under Alerting > Contact points. See docs/alerting.md.
 
@@ -52,7 +52,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
-$folderUid = 'wintelefluxana'; $folderTitle = 'wintelefluxana'; $group = 'PC health'
+$folderUid = 'wintelefluxana'; $folderTitle = 'WTFA'; $group = 'PC health'
 
 # ------------------------------------------------------------------ API connection (to resolve the datasource uid first)
 $headers = @{}

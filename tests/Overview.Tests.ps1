@@ -100,6 +100,12 @@ Describe 'The All PCs overview for 1.x and 2.0 PCs' {
             $x.query | Should -Match 'GROUP BY (time\(\$__interval\), )?"host"( fill\(null\))?$'
         }
     }
+    It 'has one row per PC with its newest values, from both generations' {
+        $p = Get-OverviewPanel 4; $t = @($p.targets); $script:Overview.title | Should -Be 'All PCs'
+        foreach ($x in $t) { $x.resultFormat | Should -Be 'table'; $x.query | Should -Match '"host" =~ /\^\$host\$/'; $x.query | Should -Match 'GROUP BY "host"$'; $x.query | Should -Match '^SELECT \w+\("\w+"\) AS "' }
+        foreach ($c in 'Collecting', 'CPU', 'GPU', 'GPU load', 'Game FPS') { @($t | Where-Object { $_.query -clike "*AS ""$c"" *" }).Count | Should -Be 2 -Because "$c has a 1.x and a 2.0 query" }
+        (@($p.transformations).id -join ',') | Should -Be 'organize,merge,organize,sortBy' -Because 'without the time only the PC is common to all answers'
+    }
     It 'makes one of the two queries'' answers for panel <Id>' -TestCases @(
         @{ Id = 2; Steps = 'seriesToRows,groupBy,organize,sortBy' }, @{ Id = 3; Steps = 'seriesToRows,sortBy,groupingToMatrix' }
         @{ Id = 10; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }, @{ Id = 11; Steps = 'seriesToRows,groupBy,sortBy,groupingToMatrix' }

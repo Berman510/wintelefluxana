@@ -113,7 +113,8 @@ PC; for plain `http` to another machine, use a token.
 .\scripts\New-GrafanaAlerts.ps1 -DatasourceUid <uid> -OutFile .\output\wintelefluxana-alerts.yaml
 ```
 
-Copy the file to Grafana's `provisioning/alerting/` folder and restart Grafana. With Docker,
+Copy the file to Grafana's `provisioning/alerting/` folder and restart Grafana. The rules are in the Grafana folder
+`WTFA`; a file made by 2.0.1 or earlier names the folder `wintelefluxana`, so make it again after an upgrade. With Docker,
 mount it there (see [deploy/](../deploy/)). Provisioned rules are read-only in the UI. To find
 the datasource uid, open the datasource in Grafana: it is the last part of the URL. The local
 stack uses `wintelefluxana-pc-metrics`.

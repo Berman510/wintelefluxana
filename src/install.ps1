@@ -1674,10 +1674,14 @@ try {
         Step "Sending the dashboards to Grafana at $(Protect-Url $GrafanaUrl)"
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $folder = Initialize-GrafanaFolder $grafanaConn
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update -ShownFolder $OutputDir `
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardUpdate $update -ShownFolder $OutputDir `
             -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
         if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
+        }
+        if ($perPc -and $dashPlan.Has1x -and $folder) {
+            try { if (Move-GrafanaHistoryDashboard $grafanaConn -Uid (Get-PcDashboardUid $pcHost) -FolderUid (Initialize-GrafanaPcFolder $grafanaConn -HostName $pcHost -ParentUid $folder)) { Info 'This PC''s 1.x dashboard is now in the PC''s folder as well.' } }
+            catch { Write-Warning "This PC's 1.x dashboard stays where it is: $($_.Exception.Message)" }
         }
         # Grafana's home page still opening a dashboard that does not show every PC: the home moves to this version's All PCs.
         # A 2.0 upgrade does not replace the shared 1.x dashboard, so there only the 1.x overview gives way.
@@ -1685,9 +1689,9 @@ try {
             $oldHome = if ($SensorSource) { @('wintelefluxana-overview') } else { @('wintelefluxana-gaming', 'wintelefluxana-overview') }
             try {
                 switch (Move-GrafanaHomeDashboard $grafanaConn -From $oldHome) {
-                    'Moved' { Ok 'Grafana''s home dashboard was one of an earlier version: it is All PCs (1.x and 2.0) now (Administration > Default preferences)' }
+                    'Moved' { Ok 'Grafana''s home dashboard was one of an earlier version: it is All PCs now (Administration > Default preferences)' }
                     'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still one of an earlier version, and this account may not change it (it needs the Admin role). ' +
-                        'An admin can choose All PCs (1.x and 2.0) in Administration > Default preferences > Home dashboard.') }
+                        'An admin can choose All PCs in Administration > Default preferences > Home dashboard.') }
                 }
             } catch { Write-Warning "Grafana's home dashboard was not checked: $($_.Exception.Message)" }
         }
@@ -1712,7 +1716,7 @@ try {
             return
         }
         $gpu = if ($SensorSource) { $sensorProfile.Gpu } else { (Read-HardwareProfile -Path $profileFile).Gpu }
-        $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaFolder $installGrafana }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+        $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaPcFolder $installGrafana -HostName ([Net.Dns]::GetHostName()) }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
         $kioskUrl = $k.Url
         $m.settings.kioskUrl = $kioskUrl
         Write-WtfManifest -Manifest $m -Path $ManifestPath

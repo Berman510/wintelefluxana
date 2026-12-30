@@ -64,18 +64,34 @@ release instead of a hand-kept copy (first published with 1.13.0).
    - add sections of one's own, and add panels to them by hand;
    - **Restore dashboard defaults** brings back the dashboard as it was first generated.
 
-   The mock shows made-up example data, never the PC's own, and says so clearly: "The data shown here
-   is not live data from this PC, only examples." The layout has to survive upgrades, **Rescan
-   hardware...** and a change of the sensor source.
+   The mock shows made-up example data, never the PC's own, and says so: "Preview only — example data
+   is shown. These readings are not live measurements from your PC." The layout has to survive
+   upgrades, **Rescan hardware...** and a change of the sensor source, so what the owner chose is kept
+   in files of its own, never in the generated dashboard.
    Decided (2026-12-30): hiding works the same way everywhere. Unticking a panel under **Panels**,
    which leaves it out completely today, will also move it to the collapsed section; removing it
    completely becomes a separate choice. When the dashboard was changed in Grafana itself, the
    customizer asks what to do with those changes before it replaces anything.
+   The settings window's **Dashboard** section then has: which dashboard opens first (Canvas overview,
+   full dashboard or case display), **Customize dashboard**, and **Restore generated defaults**. Each
+   kind of dashboard is edited in a way of its own. The list above is for the full dashboard; for the
+   Canvas overview (item 7):
+   - turn parts on and off, and move them;
+   - fans: their names, places, airflow, and which header is which; the kind of CPU cooler;
+   - the GPU shown in full, the drives shown, and optional devices such as the WireView;
+   - the values each part shows, the health rows, and thresholds and colours;
+   - restore the generated layout.
+
+   Groundwork that exists: the Canvas generator reads a settings file for hidden parts, the cooler, the
+   GPU, drives and fans, and makes the preview with example data
+   ([Canvas overview](canvas-dashboard.md#settings)). Still to do: the window itself, moving parts,
+   values per part, thresholds, and choosing the first dashboard.
 7. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
-   fans, WireView) and live values linking to the detailed panels. First a hand-built prototype in
-   a real Grafana for one hardware profile; check small screens and kiosk use, Canvas JSON
-   stability across Grafana 10-13, performance, and text alternatives. Optional (`-Canvas`) at first.
+   fans, WireView) and live values linking to the detailed panels. The prototype exists as a
+   generator that works from any 2.0 hardware profile ([Canvas overview](canvas-dashboard.md)); no
+   installer uses it. Before a release: other Grafana versions (10-12), small screens and kiosk use,
+   text alternatives, a real PC with other hardware, and a decision whether it is worth shipping.
 8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured

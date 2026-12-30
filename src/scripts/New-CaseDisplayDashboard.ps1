@@ -35,7 +35,7 @@ param(
     [ValidateSet('Wide', 'Tall', 'Small')][string]$Shape = 'Wide',
     [ValidateSet('CpuTemp', 'GpuTemp', 'Fps', 'CpuLoad', 'GpuLoad', 'GpuPower', 'CpuPower')][string[]]$Tiles =
         @('CpuTemp', 'GpuTemp', 'Fps', 'CpuLoad', 'GpuLoad', 'GpuPower', 'CpuPower'),
-    [string]$Title = 'Gaming PC - case display',
+    [string]$Title = 'Case Display',
     [string]$Uid = 'wintelefluxana-case',       # 2.0 profiles: wintelefluxana-case2, or the PC's own with -HostName
     [string]$HostName,       # 2.0 profiles: this PC's own case display, the host fixed to this Telegraf host tag
     [switch]$NoPrune,

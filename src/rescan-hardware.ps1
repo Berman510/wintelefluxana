@@ -188,13 +188,12 @@ try {
         $conn = New-GrafanaConnection -Url $url -Token $t
         $check = Test-GrafanaConnection $conn -Datasource $dashArgs.Datasource
         if (-not $check.Ok) { throw "Nothing was sent: $($check.Problems -join ' ') The dashboards are in $outputDir." }
-        $folder = Initialize-GrafanaFolder $conn
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -FolderUid $folder -DashboardUpdate $update -ShownFolder $outputDir `
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -DashboardUpdate $update -ShownFolder $outputDir `
             -DashboardPath (@($files.Dashboard, $files.Overview, $files.Case) | Where-Object { $_ })
         # The case display's kiosk copy follows the hardware too, when the install made one.
         if ($files.Case -and (& $get 'kioskUrl' '') -and $check.CanShare) {
             $gpu = $new.Gpu
-            $null = Publish-KioskDashboard $conn -FolderUid $folder -CaseDisplay $files.Case -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+            $null = Publish-KioskDashboard $conn -FolderUid (Initialize-GrafanaPcFolder $conn -HostName ([Net.Dns]::GetHostName())) -CaseDisplay $files.Case -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
             Ok 'Updated the case display''s kiosk copy (same link)'
         }
     }

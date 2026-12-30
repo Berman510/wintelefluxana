@@ -27,7 +27,7 @@ older Grafana versions refuse two dashboards of one title in a folder.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Title = 'wintelefluxana: All PCs (1.x and 2.0)',
+    [string]$Title = 'All PCs',
     [string]$Uid = 'wintelefluxana-overview2',
     [string]$Datasource = 'PC Metrics',
     [double[]]$IntervalSeconds = @(10, 1)   # this install's Telegraf and HWiNFO intervals: where graph lines break
@@ -76,9 +76,29 @@ $LASTSEEN = @((Step 'seriesToRows'), (GroupStep 'Metric' 'Time' 'max'),
     (Step 'organize' ([ordered]@{ excludeByName = [ordered]@{}; indexByName = [ordered]@{ Metric = 0; 'Time (max)' = 1 }; renameByName = [ordered]@{ Metric = 'PC'; 'Time (max)' = 'Last data' } })), (SortStep 'PC'))
 
 $tag = Get-PcDashboardTag
-$script:list = [ordered]@{ id = 1; type = 'dashlist'; title = 'Dashboard of each PC'
-    description = 'Each PC''s own dashboard, made by its install from its hardware. A PC that is not listed has not sent its dashboard to this Grafana (install.ps1 -Upgrade -GrafanaUrl ..., or import its output\dashboard.json).'
+$script:list = [ordered]@{ id = 1; type = 'dashlist'; title = 'Dashboards of each PC'
+    description = 'Each PC''s own dashboards, made by its install from its hardware. They are in the folder WTFA, in a folder named after the PC. A PC that is not listed has not sent its dashboard to this Grafana (install.ps1 -Upgrade -GrafanaUrl ..., or import its output\dashboard.json).'
     options = [ordered]@{ showStarred = $false; showRecentlyViewed = $false; showSearch = $true; showHeadings = $false; maxItems = 50; query = ''; tags = @($tag); keepTime = $true; includeVars = $false } }
+# One row per PC with its newest values, out of one query per column and generation: without the time, the PC's name is all
+# that the answers have in common, and Merge joins them by it. A PC is on 1.x or on 2.0 at any one moment.
+$NOW5 = "$HOSTF AND time > now() - 5m"; $BYPC = 'GROUP BY "host"'
+$cols = @(
+    , @('Collecting', "SELECT count(""temp"") AS ""Collecting"" FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 3m $BYPC"); , @('Collecting', "SELECT sum(""written"") AS ""Collecting"" FROM ""wtf_collector_health"" WHERE $HOSTF AND time > now() - 3m $BYPC")
+    foreach ($c in @(@('CPU', 'temp', $CPU0, '^CPU \(Tctl\/Tdie\)$|^CPU Package$', "$CPU0_2 AND ""reading"" = 'cpu_package_temperature'"), @('GPU', 'temp', $GPU0, '^GPU Temperature$', "$GPU0_2 AND ""reading"" = 'gpu_temperature'"),
+            @('GPU load', 'usage', $GPU0, '^GPU Core Load$|^GPU Utilization$', "$GPU0_2 AND ""reading"" = 'gpu_core_usage'"))) {
+        , @($c[0], "SELECT last(""$($c[1])"") AS ""$($c[0])"" FROM ""hwinfo"" WHERE $NOW5 AND $($c[2]) AND ""readingName"" =~ /$($c[3])/ $BYPC"); , @($c[0], "SELECT last(""value"") AS ""$($c[0])"" FROM ""wtf_sensor"" WHERE $NOW5 AND $($c[4]) $BYPC")
+    }
+    , @('CPU load', "SELECT last(""Percent_Processor_Time"") AS ""CPU load"" FROM ""win_cpu"" WHERE $NOW5 AND ""instance"" = '_Total' $BYPC")
+    , @('Game FPS', "SELECT last(""other"") AS ""Game FPS"" FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 1m AND $GAME AND ""readingName"" = 'Framerate Presented (avg)' $BYPC"); , @('Game FPS', "SELECT last(""value"") AS ""Game FPS"" FROM ""wtf_sensor"" WHERE $HOSTF AND time > now() - 1m AND ""component"" = 'other' AND ""reading"" = 'framerate_presented_avg' AND $GAME_2 $BYPC")
+    , @('Crashes and faults', "SELECT count(""Message"") AS ""Crashes and faults"" FROM ""win_eventlog"" WHERE $TF AND ""Source"" =~ $CRASHSRC $BYPC")
+)
+$order = [ordered]@{ host = 0; Collecting = 1; CPU = 2; GPU = 3; 'CPU load' = 4; 'GPU load' = 5; 'Game FPS' = 6; 'Crashes and faults' = 7 }
+$units = @(foreach ($u in @('CPU', 'celsius'), @('GPU', 'celsius'), @('CPU load', 'percent'), @('GPU load', 'percent'), @('Game FPS', 'none')) { Ov 'byName' $u[0] ([ordered]@{ unit = $u[1]; decimals = 0 }) })
+TableP 4 'Each PC now' 'Each PC''s newest values (last 5 minutes; frame rate: last minute), and its crashes and faults in the selected range. Click a PC for its folder and dashboards. An empty field: no value. A PC that sent nothing in the last 5 minutes has at most its crashes here: "Last data from each PC" lists it.' @(
+    foreach ($c in $cols) { Q $c[1] '' $true 'table' }
+) @(@(Ov 'byName' 'PC' ([ordered]@{ links = @([ordered]@{ title = 'Dashboards of this PC'; url = 'dashboards?query=${__value.text}' }) })
+        Ov 'byName' 'Collecting' ([ordered]@{ mappings = @((RangeMap 0.5 1000000000000 'Yes' 'green' 0), (ValueMap @{ '0' = @('No readings', 'red') })); 'custom.cellOptions' = [ordered]@{ type = 'color-text' } })) + $units) @(
+    (Step 'organize' ([ordered]@{ excludeByName = [ordered]@{ Time = $true } })), (Step 'merge'), (Step 'organize' ([ordered]@{ indexByName = $order; renameByName = [ordered]@{ host = 'PC' } })), (SortStep 'PC'))
 TableP 2 'Last data from each PC (30 days)' 'When each PC last sent sensor data. A PC missing here sent nothing in 30 days.' @(
     Q "SELECT last(""temp"") FROM ""hwinfo"" WHERE $HOSTF AND time > now() - 30d GROUP BY ""host""" '$tag_host'
     Q "SELECT last(""written"") FROM ""wtf_collector_health"" WHERE $HOSTF AND ""written"" > 0 AND time > now() - 30d GROUP BY ""host""" '$tag_host'
@@ -108,7 +128,7 @@ $p['p1'] = $script:list
 $p['p3'].transformations = $TILES
 foreach ($id in 10, 11, 13, 14, 15, 16) { $p["p$id"].transformations = $LINES }
 $panels = New-DashboardLayout @(
-    @{ Title = 'PCs'; Lines = @(, @(@(1, 6, 8), @(2, 9, 8), @(3, 9, 8))) }
+    @{ Title = 'PCs'; Lines = @(@(, @(4, 24, 7)), @(@(1, 9, 8), @(2, 8, 8), @(3, 7, 8))) }
     @{ Title = 'Side by side (one line per PC)'; Lines = @(@(@(10, 1, 8), @(11, 1, 8)), @(@(12, 1, 8), @(13, 1, 8)), @(@(14, 1, 8), @(15, 1, 8)), @(@(16, 1, 8), @(17, 1, 8))) }
 )
 # A PC with the 2.0 collector that has written no reading yet has a health line only.
