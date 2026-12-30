@@ -20,11 +20,15 @@ then compare the sessions with Compare-Benchmark.ps1.
 - The program runs from, and the capture is written to, an admin-only folder of this session:
   %ProgramData%\wintelefluxana\captures\<session id> (the newest 10 are kept). Capture stops after
   -DurationSeconds, or after -MaxCaptureMinutes (default 120); it needs 1 GB plus 25 MB a minute free, and
-  ends early when its CSV passes -MaxCaptureMB (default 4096) or free space drops below 1 GB.
+  ends early when its CSV passes -MaxCaptureMB (default 4096) or free space drops below 1 GB. A watcher next to it
+  enforces that, and Windows ends the capture if the watcher ends. When the capture or its watcher cannot start,
+  the session goes on without exact FPS and says why.
 - With -DurationSeconds the session stops by itself; otherwise run Stop-Benchmark.ps1.
 
-Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to InfluxDB
-(measurement wtf_benchmark: purple markers on the dashboards, and the Benchmark comparison dashboard).
+Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks, or, with administrator rights, in
+%ProgramData%\wintelefluxana\users\<SID of the account>\benchmarks, which only administrators can change and the
+account can read, as the tray's are. They are written to InfluxDB too (measurement wtf_benchmark:
+purple markers on the dashboards, and the Benchmark comparison dashboard).
 
 .EXAMPLE
 .\scripts\Start-Benchmark.ps1 -Name 'Cyberpunk built-in, RT Overdrive' -Game Cyberpunk2077 -DurationSeconds 70
@@ -58,10 +62,20 @@ Import-Module (Join-Path $PSScriptRoot 'FrameCapture.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Tray.psm1') -Force              # Resolve-TrayBenchmarkGame
 
-$running = @(Get-BenchmarkSession -Active)
-if ($running.Count) { throw "Session '$($running[0].id)' is still running. Stop it first: .\scripts\Stop-Benchmark.ps1" }
-# ---- frame capture: which program (each check here is repeated on the session's own copy before it runs)
+# Said now, not after the run: InfluxDB cannot store such a name (its tag).
+$why = Get-LineProtocolNameProblem $Name
+if ($why) { throw "The benchmark's name cannot be used: $why. Choose another one." }
+$dataRoot = Get-BenchmarkDataRoot; $manifestPath = Get-WtfManifestPath -DataRoot $dataRoot
 $elevated = Test-WtfElevated
+$root = Initialize-BenchmarkStore          # with administrator rights: checked, or nothing starts
+$running = @(Get-BenchmarkSession -Active -Root $root)
+if ($running.Count) { throw "Session '$($running[0].id)' is still running. Stop it first: .\scripts\Stop-Benchmark.ps1" }
+$other = @(Get-BenchmarkSession -Active -Root @(Get-BenchmarkReadRoot))[0]
+if ($other -and -not $elevated) { throw "Session '$($other.id)', started with administrator rights, is still running. Stop it first, from the tray or an elevated PowerShell: .\scripts\Stop-Benchmark.ps1" }
+# Any program of the account can write that file: said, but it does not decide whether this one may start.
+elseif ($other) { Write-Warning "Another session, '$($other.id)', is still marked as running. If it was started without administrator rights, stop it from a PowerShell without them: .\scripts\Stop-Benchmark.ps1" }
+# ---- frame capture: which program (each check here is repeated on the session's own copy before it runs)
+$captureProblem = $null                     # why this session has no exact FPS although it was to have them
 if ($NoCapture) { $PresentMonPath = $null }
 elseif ($PresentMonPath) {
     if (-not (Test-Path -LiteralPath $PresentMonPath -PathType Leaf)) { throw "PresentMon not found: $PresentMonPath" }
@@ -69,28 +83,29 @@ elseif ($PresentMonPath) {
 } elseif ($elevated) {
     # The copy installed with -FrameCapture, from the manifest (admin-only, like the folder it names).
     try {
-        $mf = Read-WtfManifest
+        $mf = Read-WtfManifest -Path $manifestPath
         $rec = if ($mf -and $mf.settings.PSObject.Properties['frameCapture']) { $mf.settings.frameCapture } else { $null }
         if ($rec) {
             $want = Join-Path (Get-FrameCaptureDirectory -InstallRoot $mf.paths.installRoot) 'PresentMon.exe'
             $why = Get-TrustedPresentMonProblem -Path $want
             if (-not $why) { $PresentMonPath = $want }
-            else { Write-Warning "Frame capture is set up, but not usable ($why): no exact FPS. Repair: .\install.ps1 -Repair" }
+            else { $captureProblem = "frame capture is set up, but not usable ($why); repair: .\install.ps1 -Repair" }
         }
-    } catch { Write-Warning "Frame capture: the install manifest could not be read ($($_.Exception.Message)): no exact FPS." }
+    } catch { $captureProblem = "the install manifest could not be read ($($_.Exception.Message))" }
 }
 if ($PresentMonPath -and -not $elevated) {
-    Write-Warning 'Frame capture needs administrator rights: run from an elevated PowerShell (the tray does). This session has no exact FPS.'
+    $captureProblem = 'frame capture needs administrator rights: run from an elevated PowerShell (the tray does)'
     $PresentMonPath = $null
 }
 $captureSeconds = if ($DurationSeconds) { $DurationSeconds } else { $MaxCaptureMinutes * 60 }
 if ($PresentMonPath) {
-    $why = Get-CaptureFreeSpaceProblem -Path $env:ProgramData -Seconds $captureSeconds
-    if ($why) { Write-Warning "No frame capture: $why. This session has no exact FPS."; $PresentMonPath = $null }
+    $why = Get-CaptureFreeSpaceProblem -Path ([Environment]::GetFolderPath('CommonApplicationData')) -Seconds $captureSeconds
+    if ($why) { $captureProblem = $why; $PresentMonPath = $null }
 }
+if ($captureProblem) { Write-Warning "No frame capture: $captureProblem. This session has no exact FPS." }
 $conn = $null
 if (-not $NoInflux) {
-    $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token
+    $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token -DataRoot $dataRoot
 }
 if ($DelaySeconds) { Write-Host "Starting in $DelaySeconds s: switch to the game now."; Start-Sleep -Seconds $DelaySeconds }
 if ($Game) {
@@ -104,14 +119,14 @@ if ($Game) {
 $intervalSource = 'parameter'
 if (-not $HwinfoIntervalSec) {
     $HwinfoIntervalSec = 1; $intervalSource = 'assumed (pass -HwinfoIntervalSec if HWiNFO does not poll every second)'
-    try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.hwinfoInterval) { $HwinfoIntervalSec = ConvertTo-IntervalSeconds $mf.settings.hwinfoInterval; $intervalSource = 'install manifest' } }
+    try { $mf = Read-WtfManifest -Path $manifestPath; if ($mf -and $mf.settings.hwinfoInterval) { $HwinfoIntervalSec = ConvertTo-IntervalSeconds $mf.settings.hwinfoInterval; $intervalSource = 'install manifest' } }
     catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
 }
 
 # 2.0: the collector writes one sample per Telegraf interval, so that is the interval of its data.
 if (-not $SensorIntervalSec) {
     $SensorIntervalSec = 10
-    try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.PSObject.Properties['sensorSource'] -and $mf.settings.sensorSource -and $mf.settings.interval) { $SensorIntervalSec = ConvertTo-IntervalSeconds $mf.settings.interval } }
+    try { $mf = Read-WtfManifest -Path $manifestPath; if ($mf -and $mf.settings.PSObject.Properties['sensorSource'] -and $mf.settings.sensorSource -and $mf.settings.interval) { $SensorIntervalSec = ConvertTo-IntervalSeconds $mf.settings.interval } }
     catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
 }
 
@@ -121,41 +136,42 @@ $session = [ordered]@{
     schemaVersion = 3; id = $id; name = $Name; notes = $Notes; host = $env:COMPUTERNAME
     game = $(if ($Game) { $Game -replace '\.exe$', '' } else { $null }); status = 'running'
     start = $start.ToUniversalTime().ToString('o'); end = $null
-    capture = $null; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false
+    capture = $null; captureProblem = $captureProblem; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false; startSent = $false
     gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource; sensorIntervalSec = $SensorIntervalSec
 }
-$null = Save-BenchmarkSession -Session $session
+# The session first: whatever happens after this, Stop-Benchmark.ps1 finds it, and its capture by its id.
+$null = Save-BenchmarkSession -Session $session -Root $root
+$from = Get-Date                            # the length counts from here: from the start of the capture, if there is one
 if ($PresentMonPath) {
+    $rec = $null
     try {
-        # The session's own copy in its admin-only capture folder, checked there and run from there.
-        $cap = New-BenchmarkCapture -Id $id -SourcePath $PresentMonPath
-        $info = Get-PresentMonInfo -Path $cap.Exe
-        if (-not $info.Supported) { throw "PresentMon is not usable: $($info.Problem)" }
-        $pmArgs = Get-PresentMonCaptureArgument -Capture $cap -Exclude (Get-DefaultPresentMonExclude) -Game $session.game -Seconds $captureSeconds
-        $clock = Get-CaptureClock
-        # One quoted command line: Start-Process would join the arguments unquoted ("NVIDIA App.exe", paths with spaces).
-        $p = Start-Process -FilePath $cap.Exe -ArgumentList ((@($pmArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
-        # The process id and start time identify it later (Stop-Benchmark never kills a reused id); where the
-        # program and capture are follows from the session id, so nothing here is a path.
-        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); clock = $clock; game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
-        Save-BenchmarkCaptureRecord -Capture $cap -Record $rec       # the authority for Stop-Benchmark.ps1, in the admin-only folder
-        # The watcher ends the capture before it fills the disk (size budget, free space); it exits with PresentMon.
-        $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-        $wArgs = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Watch-BenchmarkCapture.ps1'), '-Id', $id, '-MaxCaptureMB', "$MaxCaptureMB")
-        try { $null = Start-Process -FilePath $winPs -ArgumentList ((@($wArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -WindowStyle Hidden -PassThru }
-        catch { Write-Warning "The capture watcher did not start ($($_.Exception.Message)): only the time limit bounds this capture." }
-        $session.capture = $rec                                         # a copy for reading only
-        $null = Save-BenchmarkSession -Session $session
-    } catch { Write-Warning "Frame capture did not start: $($_.Exception.Message). This session has no exact FPS." }
+        $rec = Start-BenchmarkCapture -Id $id -SourcePath $PresentMonPath -Game $session.game -Exclude @(Get-DefaultPresentMonExclude) -Seconds $captureSeconds -MaxMB $MaxCaptureMB
+        $session.capture = $rec                                         # a copy for reading only: the record in the capture's folder counts
+        $null = Save-BenchmarkSession -Session $session -Root $root
+        $from = ConvertTo-LocalTime $rec.startUtc
+    } catch {
+        $captureProblem = "frame capture did not start: $($_.Exception.Message)"
+        # Started, but the session could not say so: ended again, so that nothing runs that no session knows of.
+        if ($rec) { $null = Stop-BenchmarkCaptureProcess -Capture (Get-BenchmarkCapture -Id $id) -Record ([pscustomobject]$rec) }
+        Write-Warning "$captureProblem. The session goes on without exact FPS."
+        $session.capture = $null; $session.captureProblem = $captureProblem
+        $null = Save-BenchmarkSession -Session $session -Root $root
+    }
 }
 if ($conn) {
-    $line = ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $env:COMPUTERNAME; benchmark = $Name; session = $id; status = 'started' }) `
-        -Fields ([ordered]@{ text = "Benchmark started: $Name$(if ($Notes) { " ($Notes)" })" }) -Timestamp $start
-    Write-WtfPoint -Connection $conn -Lines $line
+    # A marker only: without it the session goes on, and Stop-Benchmark.ps1 sends it with the result.
+    try {
+        Write-WtfPoint -Connection $conn -Lines (ConvertTo-BenchmarkStartLine -Session ([pscustomobject]$session))
+        $session.startSent = $true
+        $null = Save-BenchmarkSession -Session $session -Root $root
+    } catch { Write-Warning "InfluxDB did not take the start of the session ($($_.Exception.Message)). The session goes on; its start is sent with the result." }
 }
 Write-Host "Benchmark session $id started$(if ($session.capture) { ', capturing frames with PresentMon' })."
 if ($DurationSeconds) {
-    for ($i = $DurationSeconds; $i -gt 0; $i--) { Write-Progress -Activity "Benchmark: $Name" -Status "$i s left" -PercentComplete (100 * ($DurationSeconds - $i) / $DurationSeconds); Start-Sleep -Seconds 1 }
+    while (($left = $DurationSeconds - ((Get-Date) - $from).TotalSeconds) -gt 0) {
+        Write-Progress -Activity "Benchmark: $Name" -Status "$([math]::Ceiling($left)) s left" -PercentComplete ([math]::Max(0, [math]::Min(100, 100 * (1 - $left / $DurationSeconds))))
+        Start-Sleep -Milliseconds ([int][math]::Max(1, [math]::Min(1000, 1000 * $left)))
+    }
     Write-Progress -Activity "Benchmark: $Name" -Completed
     & (Join-Path $PSScriptRoot 'Stop-Benchmark.ps1') -Id $id -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token -NoInflux:$NoInflux
 } else {

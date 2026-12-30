@@ -360,7 +360,10 @@ function Update-ProvisionedDashboard {
     #>
     param($Connection, [Parameter(Mandatory)][string]$NewFile, [Parameter(Mandatory)][string]$TargetFile,
         [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$Choice = 'Ask', [string]$Version = (Get-WtfVersion))
-    if (-not (Test-Path -LiteralPath $TargetFile)) { Copy-Item -LiteralPath $NewFile $TargetFile -Force; return 'Created' }
+    # Not a copy: that would belong to the account that runs this, and the next upgrade of the local stack refuses data that
+    # an account could change (Get-StackDataProblem).
+    $write = { Write-AtomicBytes -Path $TargetFile -Bytes ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $NewFile).ProviderPath)) -Security $(if (Test-WtfElevated) { New-AdminOnlySecurity }) }
+    if (-not (Test-Path -LiteralPath $TargetFile)) { & $write; return 'Created' }
     $action = 'Replace'
     if ($Connection) {
         $was = Get-Content -LiteralPath $TargetFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -372,7 +375,7 @@ function Update-ProvisionedDashboard {
     switch ($action) {
         'Keep' { 'Kept' }
         'Copy' { $null = Publish-DashboardCopy $Connection -Dashboard (Get-Content -LiteralPath $NewFile -Raw -Encoding UTF8 | ConvertFrom-Json) -Version $Version; 'Copied' }
-        default { Copy-Item -LiteralPath $NewFile $TargetFile -Force; 'Replaced' }
+        default { & $write; 'Replaced' }
     }
 }
 

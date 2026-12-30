@@ -24,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'ConfigSnapshot.psm1') -Force
-$roots = @((Get-BenchmarkSessionRoot); Get-BenchmarkStoreRoot)     # with the tray's store for this account, if any
+$roots = @(Get-BenchmarkReadRoot)          # those started with administrator rights (the tray's), and those in the profile; only read
 function Get-One([string]$id) {
     $s = @(Get-BenchmarkSession -Id $id -Root $roots)
     if ($s.Count -ne 1) { throw $(if ($s.Count) { "'$id' matches $($s.Count) sessions; give more of the id." } else { "No session '$id' (see Get-Benchmark.ps1)." }) }

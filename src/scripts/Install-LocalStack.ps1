@@ -32,7 +32,13 @@ and Administrators. Grafana gets the "PC Metrics" datasource and the dashboard t
 provisioning folder, so nothing has to be imported.
 
 Downloads are checked against pinned SHA-256 hashes (InfluxData and Grafana don't sign their
-Windows binaries).
+Windows binaries). Both programs run as SYSTEM, so they are downloaded and unpacked in an
+administrators-only folder in <InstallRoot> and moved into place from there, with a list of their
+files that a later upgrade checks. Nothing is started before every file and folder they use can be
+changed by administrators only. Folders and tasks with the same names that are not ours are refused.
+
+If anything fails, everything is put back as it was (LocalStack.psm1): by install.ps1 when it calls
+this, else by this script.
 #>
 [CmdletBinding()]
 param(
@@ -83,24 +89,7 @@ function ConvertTo-StackSecureString([string]$Text) {
     $s = New-Object Security.SecureString; foreach ($c in $Text.ToCharArray()) { $s.AppendChar($c) }; $s.MakeReadOnly(); $s
 }
 function Fwd([string]$p) { $p.Replace('\', '/') }
-function Write-Text([string]$path, [string]$text) { Save-StackConfigBackup $tx $path; Write-Utf8File -Path $path -Content $text }
-function Install-Program([string]$name, [string]$version, [string]$srcDir, [string]$dest, [string]$task, [string[]]$roots) {
-    # Replaces a program folder, keeping the old one aside until the new version has started (see Undo-Program).
-    Stop-StackTask $task $roots
-    $old = $null
-    if (Test-Path -LiteralPath $dest) { $old = "$dest.previous"; Remove-SafePath -Path $old -Under @($InstallRoot); Move-Item -LiteralPath $dest $old; if ($tx) { $tx.ProgramPrevious[$dest] = $old } }
-    [void][IO.Directory]::CreateDirectory($dest)
-    Copy-Item (Join-Path $srcDir '*') $dest -Recurse -Force
-    Ok "$name $version installed to $dest (SHA-256 verified)"
-    $old
-}
-function Undo-Program([string]$dest, [string]$old, [string]$task, [string[]]$roots) {
-    if (-not $old -or -not (Test-Path -LiteralPath $old)) { return $false }
-    Stop-StackTask $task $roots
-    Remove-SafePath -Path $dest -Under @($InstallRoot)
-    Move-Item -LiteralPath $old $dest
-    $true
-}
+function Write-Text([string]$path, [string]$text) { Save-StackConfigBackup $tx $path; Write-RestrictedFile -Path $path -Content $text -SkipAcl:$ConfigOnly }
 function Register-StackTask([string]$name, [string]$exe, [string]$arguments, [string]$workDir, [string]$description) {
     $action    = New-ScheduledTaskAction -Execute $exe -Argument $arguments -WorkingDirectory $workDir
     $trigger   = New-ScheduledTaskTrigger -AtStartup
@@ -109,8 +98,17 @@ function Register-StackTask([string]$name, [string]$exe, [string]$arguments, [st
         -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
         -MultipleInstances IgnoreNew -Priority 7
     $task = New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description $description
-    Register-ScheduledTask -TaskName $name -InputObject $task -Force | Out-Null
+    # Made anew, never over another one: a task that is replaced keeps its permissions, whoever made it. One that
+    # someone else adds in between makes this fail.
+    $why = Get-StackTaskProblem -Name $name -Roots @($workDir)
+    if ($why) { throw "Not replaced: $why." }
+    if (Get-StackTask $name) { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
+    Register-ScheduledTask -TaskName $name -InputObject $task | Out-Null
     Start-ScheduledTask -TaskName $name
+}
+function Confirm-StackTrust([string]$name, [string]$programHome) {
+    $why = Get-StackStartProblem -ProgramHome $programHome -DataRoot $DataRoot
+    if ($why) { throw "$name was not started. $why" }
 }
 function Wait-Http([string]$url, [int]$seconds = 60) {
     $deadline = (Get-Date).AddSeconds($seconds)
@@ -122,6 +120,23 @@ function Wait-Http([string]$url, [int]$seconds = 60) {
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $ConfigOnly) { throw 'Run this from an elevated PowerShell (Run as Administrator).' }
+
+if (-not $Transaction -and -not $ConfigOnly) {
+    # Run on its own: the same transaction install.ps1 uses, completed or undone here.
+    $own = @{}; $null = $PSBoundParameters.Remove('Transaction')
+    try { $done = @(& $PSCommandPath @PSBoundParameters -Transaction $own) | Select-Object -Last 1 }
+    catch {
+        $failure = $_
+        if ($own.Tx) {
+            Step 'Rolling back the local InfluxDB and Grafana'
+            $left = @(Undo-LocalStack $own.Tx)
+            if ($left.Count) { $left | ForEach-Object { Write-Warning "Rollback: $_" } } else { Info 'Restored to their previous state' }
+        }
+        throw $failure
+    }
+    try { Complete-LocalStack $own.Tx } catch { Write-Warning "Could not remove the previous files kept for a rollback: $_" }
+    return $done
+}
 
 $influxHome  = Join-Path $InstallRoot 'influxdb'
 $grafanaHome = Join-Path $InstallRoot 'grafana'
@@ -147,26 +162,27 @@ foreach ($p in @($InfluxPort, ($InfluxPort + 2), $GrafanaPort)) {
     }
 }
 $influxSha = (Get-WtfDependency 'influxdb').sha256; $grafanaSha = (Get-WtfDependency 'grafana').sha256
-# Installed and unchanged: the pinned version is already there (stamp written at install), so an
+# ---- before anything is changed: nothing on the way to our folders that others could replace, and no folder or task of
+# someone else's under our names.
+$refused = @(
+    if (-not $ConfigOnly) {
+        foreach ($p in $influxHome, $DataRoot) { Get-AncestorTrustProblem -Path $p }
+        Get-StackTaskProblem -Name $influxTask -Roots @($influxHome)
+        Get-StackTaskProblem -Name $grafanaTask -Roots @($grafanaHome)
+    }
+    Get-StackFolderProblem -ProgramHome $influxHome -Executable $influxExe
+    Get-StackFolderProblem -ProgramHome $grafanaHome -Executable $grafanaExe
+) | Where-Object { $_ }
+if (@($refused).Count) { throw "The local InfluxDB and Grafana would run as SYSTEM, and that is not safe here: $(@($refused)[0]). Nothing was changed. Move it away or restrict its permissions, or choose other folders." }
+# The data, as it was found and before anything in it is read.
+$why = if (-not $ConfigOnly) { Get-StackDataProblem -DataRoot $DataRoot }
+if ($why) { throw "Nothing was changed. $why" }
+if (-not $ConfigOnly) { foreach ($h in $influxHome, $grafanaHome) { if (Restore-InterruptedStackProgram -ProgramHome $h) { Info "Put back $h, which an unfinished install had moved aside" } } }
+# Installed and unchanged: the pinned version is already there, whole and changeable by administrators only, so an
 # upgrade keeps it. -Force (install.ps1 -Repair) reinstalls anyway.
-$influxCurrent = Test-StackProgramCurrent -ProgramHome $influxHome -Executable $influxExe -Version $InfluxVersion -Sha256 $influxSha
-$grafanaCurrent = Test-StackProgramCurrent -ProgramHome $grafanaHome -Executable $grafanaExe -Version $GrafanaVersion -Sha256 $grafanaSha
+$influxWhy = if ($Force) { 'it is reinstalled' } else { Get-StackProgramProblem -ProgramHome $influxHome -Executable $influxExe -Version $InfluxVersion -Sha256 $influxSha -SkipAcl:$ConfigOnly }
+$grafanaWhy = if ($Force) { 'it is reinstalled' } else { Get-StackProgramProblem -ProgramHome $grafanaHome -Executable $grafanaExe -Version $GrafanaVersion -Sha256 $grafanaSha -SkipAcl:$ConfigOnly }
 
-# ---- InfluxDB accounts. Authentication is on, so what Grafana can do is limited by its own account:
-# READ only. Without it, anyone able to query in Grafana (an anonymous viewer too) could send
-# CREATE/DROP/DELETE through the datasource. Kept in an admin-only file; created on the first start.
-$influxCredFile = Join-Path $influxData 'credentials.json'
-$influxCred = $null; $newInfluxCred = $false
-if (Test-Path -LiteralPath $influxCredFile) {
-    try { $influxCred = Get-Content -LiteralPath $influxCredFile -Raw | ConvertFrom-Json } catch { throw "Cannot read $influxCredFile (run elevated): $($_.Exception.Message)" }
-}
-if (-not $influxCred) {
-    $influxCred = [pscustomobject]@{
-        admin = [pscustomobject]@{ user = 'wtf_admin'; password = (New-StackSecret) }      # the installer only
-        telegraf = [pscustomobject]@{ user = 'telegraf'; password = (New-StackSecret) }    # ALL on the database: writes, and the scripts' reads
-        grafana = [pscustomobject]@{ user = 'grafana'; password = (New-StackSecret) } }    # READ on the database
-    $newInfluxCred = $true
-}
 $firstGrafanaStart = -not (Test-Path (Join-Path $grafanaData 'data\grafana.db'))
 $generatedAdminPassword = $false
 $adminPasswordFile = Join-Path $grafanaData 'admin-password.txt'
@@ -184,46 +200,68 @@ if ($firstGrafanaStart -and -not $ConfigOnly) {
     $gp = $null
 }
 
+# ---- InfluxDB accounts. Authentication is on, so what Grafana can do is limited by its own account:
+# READ only. Without it, anyone able to query in Grafana (an anonymous viewer too) could send
+# CREATE/DROP/DELETE through the datasource. Kept in an admin-only file; created on the first start.
+$influxCredFile = Join-Path $influxData 'credentials.json'
+$influxCred = Read-StackCredential -Path $influxCredFile
+$newInfluxCred = -not $influxCred
+if ($newInfluxCred) {
+    $influxCred = [pscustomobject]@{
+        admin = [pscustomobject]@{ user = 'wtf_admin'; password = (New-StackSecret) }      # the installer only
+        telegraf = [pscustomobject]@{ user = 'telegraf'; password = (New-StackSecret) }    # ALL on the database: writes, and the scripts' reads
+        grafana = [pscustomobject]@{ user = 'grafana'; password = (New-StackSecret) } }    # READ on the database
+}
+
 if ($Transaction -and -not $ConfigOnly) {
     # What exists now, so install.ps1 can put it back if the install fails later (Undo-LocalStack).
     $tx = New-LocalStackTransaction -InstallRoot $InstallRoot -DataRoot $DataRoot -FirewallRule "$TaskPrefix Grafana (TCP $GrafanaPort)" `
         -Paths @{ InfluxHome = $influxHome; GrafanaHome = $grafanaHome; InfluxData = $influxData; GrafanaData = $grafanaData } `
         -Tasks @{ Influx = $influxTask; Grafana = $grafanaTask }
-    $Transaction.Tx = $tx
 }
+# ---- the data folders: checked above, so those that are there are used as they are; a missing one is made by us.
+if (-not $ConfigOnly) {
+    $Transaction.Tx = $tx
+    foreach ($d in $DataRoot, $influxData, $grafanaData) { $why = New-ProtectedInstallDirectory -Path $d; if ($why) { throw "Cannot use ${d}: $why." } }
+}
+
 # ------------------------------------------------------------------ downloads (verified before anything running is touched)
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ('wintelefluxana-local-' + [guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($tmp)
-$influxPrev = $null; $grafanaPrev = $null; $influxSrc = $null; $grafanaSrc = $null
+# In <InstallRoot>, administrators-only: what is checked there is renamed into place, so nobody can change it in between.
+$tmp = $null; $ownerBefore = $null
 try {
-    if (-not $influxCurrent -or $Force) {
-        Step "Downloading InfluxDB $InfluxVersion"
-        $d = Save-WtfDependency -Name 'influxdb' -Directory $tmp
-        $influxSrc = Split-Path -Parent $d.Executable
-    } else { Ok "InfluxDB $InfluxVersion already installed in $influxHome (unchanged; -Repair reinstalls it)" }
-    if (-not $grafanaCurrent -or $Force) {
-        Step "Downloading Grafana $GrafanaVersion (about 500 MB)"
-        $d = Save-WtfDependency -Name 'grafana' -Directory $tmp
-        $grafanaSrc = Split-Path -Parent (Split-Path -Parent $d.Executable)     # ...\grafana-x.y.z\bin\grafana.exe
-    } else { Ok "Grafana $GrafanaVersion already installed in $grafanaHome (unchanged; -Repair reinstalls it)" }
-    if (-not $ConfigOnly) {
-        if ($influxSrc) { $influxPrev = Install-Program 'InfluxDB' $InfluxVersion $influxSrc $influxHome $influxTask @($influxHome) }
-        if ($grafanaSrc) { $grafanaPrev = Install-Program 'Grafana' $GrafanaVersion $grafanaSrc $grafanaHome $grafanaTask @($grafanaHome, $grafanaData) }
-    } else {
-        if ($influxSrc) { [void][IO.Directory]::CreateDirectory($influxHome); Copy-Item (Join-Path $influxSrc '*') $influxHome -Recurse -Force }
-        if ($grafanaSrc) { [void][IO.Directory]::CreateDirectory($grafanaHome); Copy-Item (Join-Path $grafanaSrc '*') $grafanaHome -Recurse -Force }
+    if (-not $ConfigOnly) { $ownerBefore = Set-NewFileOwner }       # Administrators, not the account
+    $new = @(
+        foreach ($p in @{ Name = 'InfluxDB'; Dependency = 'influxdb'; Version = $InfluxVersion; Sha256 = $influxSha; Home = $influxHome; Exe = $influxExe; Task = $influxTask; Roots = @($influxHome); Why = $influxWhy; Size = '' },
+                       @{ Name = 'Grafana'; Dependency = 'grafana'; Version = $GrafanaVersion; Sha256 = $grafanaSha; Home = $grafanaHome; Exe = $grafanaExe; Task = $grafanaTask; Roots = @($grafanaHome, $grafanaData); Why = $grafanaWhy; Size = ' (about 500 MB)' }) {
+            if (-not $p.Why) {
+                # What is left of an install that was killed: the program in place is the whole new one.
+                if (-not $ConfigOnly -and (Test-Path -LiteralPath "$($p.Home).previous")) { Remove-SafePath -Path "$($p.Home).previous" -Under @($InstallRoot) }
+                Ok "$($p.Name) $($p.Version) already installed in $($p.Home) (its files are unchanged; -Repair reinstalls it)"
+                continue
+            }
+            Step "Downloading $($p.Name) $($p.Version)$($p.Size)"
+            if (Test-Path -LiteralPath $p.Exe) { Info "Not keeping the installed one: $($p.Why)" }
+            if (-not $tmp) { $tmp = New-StackStagingDirectory -InstallRoot $InstallRoot -SkipAcl:$ConfigOnly }
+            $d = Save-WtfDependency -Name $p.Dependency -Directory $tmp
+            # The folder that becomes the program folder: the release's, without the path of the executable in it.
+            $p.Staged = $d.Executable.Substring(0, $d.Executable.Length - $p.Exe.Substring($p.Home.Length).Length)
+            Write-StackProgramRecord -ProgramHome $p.Staged -Version $p.Version -Sha256 $p.Sha256
+            $p
+        })
+    foreach ($p in $new) {
+        if (-not $ConfigOnly) { Stop-StackTask $p.Task $p.Roots }
+        Install-StackProgram -Staged $p.Staged -ProgramHome $p.Home -InstallRoot $InstallRoot -Transaction $tx -SkipAcl:$ConfigOnly
+        if ($ConfigOnly -and (Test-Path -LiteralPath "$($p.Home).previous")) { Remove-SafePath -Path "$($p.Home).previous" -Under @($InstallRoot) }
+        Ok "$($p.Name) $($p.Version) installed to $($p.Home) (SHA-256 verified)"
     }
-    if ($influxSrc) { Set-StackProgramStamp -ProgramHome $influxHome -Version $InfluxVersion -Sha256 $influxSha }
-    if ($grafanaSrc) { Set-StackProgramStamp -ProgramHome $grafanaHome -Version $GrafanaVersion -Sha256 $grafanaSha }
 } finally {
-    Remove-SafePath -Path $tmp
+    if ($ownerBefore) { $null = Set-NewFileOwner -Sid $ownerBefore }
+    if ($tmp -and (Test-Path -LiteralPath $tmp)) { try { Remove-SafePath -Path $tmp -Under @($InstallRoot) } catch { Write-Warning "Could not remove the staging folder ${tmp}: $_ The next install deletes it." } }
 }
 # ------------------------------------------------------------------ InfluxDB
 Step 'Configuring InfluxDB'
-$null = New-RestrictedDirectory -Path $DataRoot -SkipAcl:$ConfigOnly
-[void][IO.Directory]::CreateDirectory($influxData)
+if ($ConfigOnly) { foreach ($d in $influxData, $grafanaData) { [void][IO.Directory]::CreateDirectory($d) } }
 if ($newInfluxCred -and -not $ConfigOnly) {
-    Save-StackConfigBackup $tx $influxCredFile
     Write-RestrictedFile -Path $influxCredFile -Content ($influxCred | ConvertTo-Json)
 }
 Write-Text $influxConf @"
@@ -267,8 +305,8 @@ Ok "Wrote $influxConf"
 
 # ------------------------------------------------------------------ Grafana
 Step 'Configuring Grafana'
-foreach ($d in 'data', 'logs', 'plugins', 'provisioning\datasources', 'provisioning\dashboards', 'provisioning\plugins', 'provisioning\alerting', 'dashboards') {
-    New-Item -ItemType Directory -Force -Path (Join-Path $grafanaData $d) | Out-Null
+foreach ($d in 'data', 'logs', 'plugins', 'provisioning', 'provisioning\datasources', 'provisioning\dashboards', 'provisioning\plugins', 'provisioning\alerting', 'dashboards') {
+    $null = New-RestrictedDirectory -Path (Join-Path $grafanaData $d) -SkipAcl:$ConfigOnly
 }
 $anonBlock = if ($GrafanaAnonymous) { "`n[auth.anonymous]`n; Dashboards open without signing in, read-only (Viewer). Sign in as admin to change anything.`nenabled = true`norg_role = Viewer`nhide_version = true`n" } else { '' }
 function Write-GrafanaIni {
@@ -357,7 +395,7 @@ providers:
     options:
       path: $(Fwd $dashDir)
 "@
-if ($DashboardPath) { Copy-Item $DashboardPath (Join-Path $dashDir 'wintelefluxana.json') -Force }
+if ($DashboardPath) { Write-Text (Join-Path $dashDir 'wintelefluxana.json') ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $DashboardPath).ProviderPath)) }
 Ok "Wrote $grafanaIni and provisioning for the 'PC Metrics' datasource and dashboard"
 
 $grafanaUrl = "http://127.0.0.1:$GrafanaPort"
@@ -371,17 +409,13 @@ if ($ConfigOnly) {
 # ------------------------------------------------------------------ start
 Step 'Starting InfluxDB and Grafana'
 Stop-StackTask $influxTask @($influxHome)
+Confirm-StackTrust 'InfluxDB' $influxHome
 Register-StackTask $influxTask $influxExe "-config `"$influxConf`"" $influxHome 'wintelefluxana: local InfluxDB for HWiNFO/Telegraf metrics'
 if (-not (Wait-Http "$influxUrl/ping" 60)) {
-    # Note: if the new version already rewrote the data files, starting the previous version may not work (InfluxDB does not
-    # promise downgrades); the data folder is left as it is either way.
-    if (-not $tx -and (Undo-Program $influxHome $influxPrev $influxTask @($influxHome))) {
-        Start-ScheduledTask -TaskName $influxTask
-        throw "InfluxDB $InfluxVersion did not start; the previous InfluxDB program files were restored and started. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
-    }
+    # Note: if the new version already rewrote the data files, the previous version, which the rollback puts back, may not
+    # start either (InfluxDB does not promise downgrades); the data folder is left as it is.
     throw "InfluxDB did not start. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
 }
-if ($influxPrev -and -not $tx) { Remove-SafePath -Path $influxPrev -Under @($InstallRoot) }
 Ok "InfluxDB running at $influxUrl (task '$influxTask')"
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
@@ -416,15 +450,11 @@ Invoke-AdminQL "REVOKE ALL ON $dbq FROM ""$($influxCred.grafana.user)"""   # not
 Invoke-AdminQL "GRANT READ ON $dbq TO ""$($influxCred.grafana.user)"""
 
 Stop-StackTask $grafanaTask @($grafanaHome, $grafanaData)
+Confirm-StackTrust 'Grafana' $grafanaHome
 Register-StackTask $grafanaTask $grafanaExe "server --homepath `"$grafanaHome`" --config `"$grafanaIni`"" $grafanaHome 'wintelefluxana: local Grafana'
 if (-not (Wait-Http "$grafanaUrl/api/health" 120)) {
-    if (-not $tx -and (Undo-Program $grafanaHome $grafanaPrev $grafanaTask @($grafanaHome, $grafanaData))) {
-        Start-ScheduledTask -TaskName $grafanaTask
-        throw "Grafana $GrafanaVersion did not start; the previous Grafana program files were restored and started. See $(Join-Path $grafanaData 'logs\grafana.log')."
-    }
     throw "Grafana did not start. See $(Join-Path $grafanaData 'logs\grafana.log')."
 }
-if ($grafanaPrev -and -not $tx) { Remove-SafePath -Path $grafanaPrev -Under @($InstallRoot) }
 Ok "Grafana running at $grafanaUrl (task '$grafanaTask')"
 if ($firstGrafanaStart) {
     # The admin password only matters for the first start (it creates the admin user): take it out of the file again.

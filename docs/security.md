@@ -8,9 +8,9 @@
 |---|---|---|
 | `install.ps1`, `uninstall.ps1` | Administrator (elevated) | Register services, write to Program Files and ProgramData, set ACLs. `-GenerateOnly`, `-Validate` and `-WhatIf` run without elevation. |
 | Telegraf service (`wintelefluxana-telegraf`) | LocalSystem | Reads HWiNFO's global shared memory, Windows performance counters, the System event log and nvidia-smi without per-user setup. Runs only the pinned Telegraf and plugin binaries, or the checked collector and its PresentMon, from admin-only folders. |
-| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files: Telegraf's allow-listed counters and `tray.json`. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; when another administrator approves the prompt for a standard account, sessions are kept in that account's admin-only store under `%ProgramData%\wintelefluxana\users`, never written into either profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
+| Tray icon (`-Tray`, optional) | the signed-in user, not elevated (refuses to run elevated); with `-TrayAllUsers`, each user who signs in, in their own session | Reads only public files (Telegraf's allow-listed counters, `tray.json`, the pause state) and, in the compiled tray with HWiNFO as the source, HWiNFO's shared memory, to warn when a game is recorded under another program's name; never a credential. Opens http(s) links; checks GitHub for a newer release; starts the installed `install.ps1` (the compiled tray: the installed setup window), `Set-Collection.ps1` (pause/resume, action only: no paths or other input) and `Invoke-TrayBenchmark.ps1` (the action and one validated request: name, notes, game process name, length, delay; or, to measure another recorded program afterwards, a session id and a program name that must be in that session's capture; the benchmark scripts come from the admin-only setup folder; sessions and their outcome are kept in the account's admin-only store under `%ProgramData%\wintelefluxana\users`, whoever approves the prompt, never written into a profile), through the normal UAC prompt after checking that only administrators can change them. No privileged helper runs in the background. See [tray](tray.md). |
 | hwinfo-telegraf-plugin | child of Telegraf (LocalSystem) | Reads HWiNFO shared memory; no network access of its own. |
-| PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how the session ended) from the session id alone (validated: never a path) and trusts only that record, never the session file in the user's profile. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. The session file is still read, and links in its path are refused, but that check cannot rule out a change between the check and the read (the user's account owns that folder): so nothing from it decides what runs elevated or which file is read elevated. |
+| PresentMon (`-FrameCapture`, optional) | Administrator, only during a benchmark (started by `Start-Benchmark.ps1`, elevated from the tray through UAC) | Records frame events (ETW), which needs administrator rights. Each session copies the installed copy (or Intel's signed `-PresentMonPath` copy) into its own admin-only folder, `%ProgramData%\wintelefluxana\captures\<session id>`, checks it there (Intel's signature, admin-only permissions, no links, supported version) and runs it from there; the capture CSV is written and read there too. `Stop-Benchmark.ps1` finds the program, the CSV and the capture's record (process id, start time, clock, game, how the session ended) from the session id alone (validated: never a path) and trusts only that record, never the session file. Before using that folder it checks it, its contents and every folder above it (administrators only, no links) and fails closed. PresentMon runs in a job that ends it when its watcher, which enforces the size and free-space limits, ends. It is ended by process id, start time and path together, never by an id alone. Session files that elevated scripts act on are in the account's admin-only store; their id, times, state and results are checked first, and nothing from them decides what runs elevated or which file is read elevated. |
 | PresentMon for game readings (2.0 with LibreHardwareMonitor; `-PresentMon:$false` turns it off) | child of the collector (LocalSystem), with every privilege removed except `SeDebugPrivilege` and `SeChangeNotifyPrivilege` | Frame events need LocalSystem or an administrator, and without `SeDebugPrivilege` other accounts' programs have no name. The collector starts only the installed copy, after checking it each time (Intel's signature, administrators-only file and folders, no links), with a fixed command line. A job ends it with the collector, limits its memory and lets it start no other program. What it writes is read as untrusted text with fixed limits ([game readings](data-model.md#game-readings)). |
 | Local InfluxDB / Grafana (`-Local`) | SYSTEM scheduled tasks, below-normal priority | Start at boot without a logged-on user. InfluxDB listens on 127.0.0.1 only, with authentication on (since 1.1.0; `-Upgrade` turns it on for older installs): Grafana's datasource uses a READ-only account, so a Grafana user or anonymous viewer cannot create, drop or delete anything; Grafana on 127.0.0.1 unless `-GrafanaLan` (then Private networks only). `-GrafanaAnonymous` lets whoever can reach Grafana view dashboards read-only (Viewer role) without signing in; the generated admin password is in an admin-only file. |
 
@@ -26,6 +26,8 @@ for future hardening (see the [roadmap](roadmap.md)).
 - SecureStrings are converted only at the point of use and the unmanaged copy is zeroed (`ZeroFreeBSTR`).
 - Error messages are scrubbed of the secret before printing; the install manifest refuses credential fields.
 - URLs with embedded credentials (`http://user:pw@host`) are rejected.
+- The installed InfluxDB password or token is used again only for what it was given for: the same address (scheme, host, port and path), InfluxDB version, and user or organization. A trailing slash, the default port and the case of the host name make no difference; `http` instead of `https`, and `localhost` instead of `127.0.0.1`, do. For anything else the installer asks for a new one, or stops with exit code 2 before anything is sent (`-ReuseInfluxCredential` allows it). The incident, benchmark, annotation and diagnostics scripts follow the same rule: pass `-Username`/`-Password` or `-Token` with another `-InfluxUrl`.
+- Redirects: the installer and the scripts follow none from InfluxDB. That includes the diagnostics export's data download. Grafana's address is looked up without signing in, and only redirects to the same scheme, host and port, or from `http` to `https` on the same host, are followed; one that leads anywhere else stops with a message that names both addresses.
 - The local Grafana admin password is written to `grafana.ini` (admin-only ACL) for the first start, then removed from it. With `-GrafanaAnonymous` and no password given, a generated one is kept in `grafana\admin-password.txt` (admin-only).
 - A Grafana token given with `-GrafanaToken` (your own Grafana) is kept with the Grafana address it was given for, in `grafana-token.json` (admin-only), so upgrades and the tray's **Rescan hardware...** (`rescan-hardware.ps1`) can send this PC's dashboard. It is used only for that address, never read by the tray (which runs the installer or the rescan elevated), deleted by `-ForgetGrafanaToken` and by uninstalling. Give a service-account token with the Editor role: it can be revoked in Grafana and does nothing else. A user name and password (`-GrafanaCredential`) are never kept.
 - **Grafana's datasource account limits what every Grafana user can do with InfluxDB**, not only what the panels show: any user who can query (an anonymous viewer too) can send their own InfluxQL through it. The `-Local` datasource therefore uses a READ-only InfluxDB account (generated, in `influxdb\credentials.json`, admin-only). For your own Grafana, connect the datasource with a read-only account as well (`setup-influxdb.ps1` offers one), never with Telegraf's write account or an admin.
@@ -47,7 +49,7 @@ URL, SHA-256 and license. Downloads fail closed:
 | Wtf.Collector (`-SensorSource`) | Built by this project, not downloaded, so not in `dependencies`; a release that has it lists it, and the libraries in it, in its SBOM; see [the 2.0 collector package](#the-20-collector-package) |
 | wintelefluxana.exe | Built by this project, not downloaded; see [the 2.0 app package](#the-20-app-package) |
 | PresentMon console app (`-FrameCapture`, optional; and for game readings with LibreHardwareMonitor) | SHA-256 **and** a valid Intel Corporation Authenticode signature. A copy already on the PC is accepted only with that signature and a supported version, and is copied into an admin-only folder before benchmarks run it elevated; the manifest records the version, SHA-256 and source of the installed copy |
-| InfluxDB, Grafana (`-Local`) | SHA-256 |
+| InfluxDB, Grafana (`-Local`) | SHA-256 of the download, which stays locked until it is unpacked, in a folder only administrators can change; then the SHA-256 of every installed file at each upgrade ([details](#the-local-influxdb-and-grafana)) |
 | HWiNFO (optional, only after you agree or with `-InstallHWiNFO`) | Not a download of this project and not in `dependencies.json` or the SBOM: WinGet installs the official package `REALiX.HWiNFO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Before the installer starts an `HWiNFO64.exe`, it requires a valid Authenticode signature by REALiX. |
 | PawnIO driver (2.0 on LibreHardwareMonitor; optional, only after you agree or with `-InstallPawnIO`) | Like HWiNFO: WinGet installs the package `namazso.PawnIO` (`--exact --source winget --interactive`) and checks its installer against the hash in the package manifest. Afterwards the installer checks that PawnIO's library carries a valid signature by `namazso.eu`, and warns if not. An existing PawnIO is never upgraded or replaced. |
 
@@ -190,9 +192,10 @@ Windows Installer writes and only administrators can change.
 
 From 1.3.0, each release's ZIP, `get.ps1` and SBOM carry a signed **build provenance attestation**:
 a statement, signed through GitHub (Sigstore), that these exact bytes were built by this
-repository's release workflow from a given commit. Before a release is published, the workflow also
-rebuilds the ZIP and checks that it is byte-identical to the one CI tested. With the
-[GitHub CLI](https://cli.github.com/):
+repository's release workflow from a given commit. From 1.14.0 on the Windows Installer package has one
+too. Before a release is published, the workflow also rebuilds the ZIP and checks that it is
+byte-identical to the one CI tested (from 2.0.0 on, both without the signed app and collector, which the
+published ZIP adds). With the [GitHub CLI](https://cli.github.com/):
 
 ```powershell
 gh attestation verify .\wintelefluxana.zip --repo Berman510/wintelefluxana   # or the versioned ZIP you downloaded
@@ -240,11 +243,13 @@ the signature.
 | Path | Contents | Access |
 |---|---|---|
 | `C:\Program Files\wintelefluxana` | the folders below | Users read; SYSTEM + Administrators change |
+| `C:\ProgramData\wintelefluxana` | the data folder | SYSTEM + Administrators only, set by every install; folders and files below it that say otherwise can also be read |
 | `C:\Program Files\wintelefluxana\setup` | the installer and its scripts, which the tray runs elevated (only files of a release, no secrets) | Users read; SYSTEM + Administrators change (checked). A file someone added to it stays unreadable to users when an upgrade repairs the folder's permissions |
 | `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin, the PowerShell helpers the service runs | SYSTEM + Administrators only (checked before use) |
 | `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer; in 2.0 also which sensors and panels are off (`sensor-choices.json`) and the list to choose from (`dashboard-catalog.json`) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
-| `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only |
+| `C:\Program Files\wintelefluxana\influxdb`, `grafana` (`-Local`) | the programs, and the list of their files (`wintelefluxana-files.txt`) | SYSTEM + Administrators only (checked before each start by the installer) |
+| `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only (checked before anything in it is used) |
 | `C:\ProgramData\wintelefluxana\grafana-token.json` | the Grafana token given with `-GrafanaToken`, and its Grafana address (remote installs) | SYSTEM + Administrators only |
 | `C:\Program Files\wintelefluxana\tray` (`-Tray`) | the tray's scripts and `tray.json` (version, dashboard links, sensor source, the kinds of readings missing, and in 2.0 whose tray it is, as an account's SID; no secrets) | Users read; SYSTEM + Administrators change (checked) |
 | `C:\ProgramData\wintelefluxana\status` (`-Tray`) | Telegraf's own counters for the tray: allow-listed fields and plugin names only, at most 2 x 256 KB | Users read; SYSTEM + Administrators change (checked) |
@@ -252,12 +257,59 @@ the signature.
 | `C:\ProgramData\wintelefluxana\diagnostics` | diagnostics exports while they are made (`work\`, deleted by the next export if one was interrupted), the newest 10 finished ZIPs (`exports\`), the tray's outcome records (`tray\`) | SYSTEM + Administrators only (checked before each export, links refused); the tray's account may read its own ZIP and outcome |
 | `C:\ProgramData\wintelefluxana\incidents` | incident reports of an installed copy (they name events, programs and serial numbers) | SYSTEM + Administrators only |
 | `%LOCALAPPDATA%\wintelefluxana\exports\` | the tray's copies of diagnostics exports (checked against the export's SHA-256) | the user's (written by the tray, not elevated) |
-| `%LOCALAPPDATA%\wintelefluxana\tray-benchmark.json` | the outcome of the last tray benchmark action (message only), for the tray to show | the user's (written by the elevated script, which refuses links in that folder) |
-| `output\` (next to the scripts) | generated files, no secrets | the user's; in the setup folder, Users read and SYSTEM + Administrators change |
+| `C:\ProgramData\wintelefluxana\users\<SID>` | the sessions of an account's elevated benchmarks (`benchmarks\`), and the outcome of its last tray benchmark action (`tray-benchmark.json`) | SYSTEM + Administrators only (checked with everything in it before each use, links refused); that account may read it |
+| `%LOCALAPPDATA%\wintelefluxana\benchmarks` | benchmark sessions started without administrator rights, or before 2.0.1 | the user's; elevated scripts only list them, and take one over only when asked (`Stop-Benchmark.ps1 -ImportFromProfile`), after checking it |
+| `output\` (next to the scripts) | copies of the generated files, no secrets | the user's; in the setup folder, Users read and SYSTEM + Administrators change |
+
+An install and a rescan make the hardware profile, `telegraf.conf` and the dashboards in a new folder
+in the install folder that only administrators can change, and delete it at the end. What the
+service runs and what is sent to Grafana comes from there, and the credentials are put into the config after that. The output
+folder gets copies, and nothing is taken from it.
+
+`install.ps1`, `uninstall.ps1` and `rescan-hardware.ps1` read the install manifest and the record of kept
+parts once, and check them before they use anything in them: the permissions of the file and the folders above it, and that
+the folders, service, tasks and firewall rules in it are ones an install creates. While
+it is checked and read, the file cannot be changed or replaced.
+`-GenerateOnly`, `-Validate` and `-WhatIf` warn about the permissions instead. They change no permissions and move or delete
+nothing of an install.
+
+"Administrators" above means the Windows identities SYSTEM, the Administrators group and
+TrustedInstaller, never a single account, also one that is a member of Administrators: its programs that
+are not elevated share it. So a file or folder that an account owns or can change counts as changeable by
+non-administrators. When the install manifest, the record of kept parts or their folder is like that,
+nothing is used and nothing is changed (`install.ps1` exit code 6, `uninstall.ps1` exit code 1); an
+install from before 1.1.1 can be in that state. A data folder without a manifest that others can change
+is made anew when it is empty, and otherwise refused (exit code 4). Files in its `telegraf` folder that
+belong to an account get the administrators-only permissions on the next install or upgrade.
 
 The tray is not elevated, and checks its own folder and the setup folder before it starts anything
 elevated from them. It must be able to read them to do that, so both, and the folder above, are
 readable by users. If a user could change one, the tray would refuse it.
+
+### The local InfluxDB and Grafana
+
+With `-Local`, both run as SYSTEM, so the installer makes sure that nobody else can change what they
+run or read:
+
+- **Installing:** the downloads are unpacked in a new folder next to the program folders, which only
+  administrators can change, and that folder is then renamed into place. Nothing goes through `%TEMP%`.
+- **Upgrading:** each program folder has a list of its files with their SHA-256, written when it was
+  installed. A program is kept only if it is the pinned version, every file is as in the list, no
+  file was added, and only administrators can change it. Otherwise it is installed again. This shows
+  that the files are still the ones the installer unpacked. It does not protect against another
+  administrator, who could change the list too.
+- Programs installed by 2.0.0 or earlier have no such list, so the next upgrade downloads them once more.
+- **Data:** before an install or upgrade reads, stops or changes anything, everything in the two data
+  folders must belong to Administrators or SYSTEM, and only they may read or change it. Links and
+  files with a second name (hard links) are not allowed. If anything is not right, the installer
+  stops, names it and changes nothing. It repairs nothing, because new permissions would not show
+  what was changed before ([how to go on](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused)).
+- **Starting:** programs and data are checked again right before each of the two is started, also in
+  a rollback. What does not pass is not started, and its task is disabled.
+- **Accounts:** InfluxDB's accounts (`influxdb\credentials.json`) are used only if they have the names
+  and the kind of passwords that the installer makes.
+- **Tasks:** a scheduled task with one of our names is stopped, replaced or removed only if it runs
+  our program as SYSTEM. Otherwise the installer stops before it changes anything.
 
 ### An installer that Windows Installer owns
 
@@ -283,7 +335,8 @@ service runs as SYSTEM and anything it runs or reads (`telegraf.conf` can start 
 be changeable by a user. A problem there stops the install and rolls it back. The folders above them
 (`C:\Program Files`, `C:\ProgramData`, the drive root) are checked for rights that would let a
 user delete or replace what is below; creating new files there, as `C:\ProgramData` allows, is
-harmless. Problems there are shown as warnings, because those folders belong to Windows or to you.
+harmless. The installer stops when it
+finds one there, before it creates or changes anything (exit code 4).
 
 Deletions (uninstall, rollback, cleanup) only touch paths recorded in the manifest and pass a
 safety check first (no drive roots, system or profile folders or their parents, UNC paths or

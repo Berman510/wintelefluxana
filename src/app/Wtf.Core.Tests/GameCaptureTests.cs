@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Xunit;
 
@@ -26,6 +27,9 @@ public sealed class GameCaptureTests
         public Stream Output => output;
 
         public Stream Messages => messages;
+
+        /// <summary>Waits until the capture has read every line.</summary>
+        public void WaitUntilRead() => Assert.True(SpinWait.SpinUntil(() => output.Used, Patience));
 
         public Fake Write(params string[] lines)
         {
@@ -75,18 +79,30 @@ public sealed class GameCaptureTests
         {
             if (!parts.IsAddingCompleted)
             {
+                Interlocked.Increment(ref given);
                 parts.Add(part);
             }
         }
 
         public void End() => parts.CompleteAdding();
 
+        int given, taken, used;
+
+        /// <summary>Everything was read, and what was read was used: its reader is back for more.</summary>
+        public bool Used => Volatile.Read(ref used) == Volatile.Read(ref given);
+
         public override int Read(Span<byte> buffer)
         {
-            if (rest.Length == 0 && !parts.TryTake(out rest!, Timeout.Infinite))
+            if (rest.Length == 0)
             {
-                rest = [];
-                return 0;
+                Volatile.Write(ref used, taken);
+                if (!parts.TryTake(out rest!, Timeout.Infinite))
+                {
+                    rest = [];
+                    return 0;
+                }
+
+                taken++;
             }
 
             var n = Math.Min(buffer.Length, rest.Length);
@@ -107,10 +123,23 @@ public sealed class GameCaptureTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    static string[] Frames(int count, string program = "game.exe") => Enumerable.Repeat(PresentMonCsvTests.Line(program), count).ToArray();
+    // The performance counter, and what a test let pass.
+    long skipped;
 
-    /// <summary>Polls until a poll is as wanted, and gives that poll.</summary>
-    static (IReadOnlyList<CanonicalReading> Readings, string? Problem) Until(GameCapture games, Func<(IReadOnlyList<CanonicalReading> Readings, string? Problem), bool> wanted)
+    TimeSpan Now() => Stopwatch.GetElapsedTime(0) + TimeSpan.FromTicks(Interlocked.Read(ref skipped));
+
+    void Skip(TimeSpan time) => Interlocked.Add(ref skipped, time.Ticks);
+
+    /// <summary>Lines of frames drawn at this time (without: now), one right after the other.</summary>
+    string[] Frames(int count, string program = "game.exe", TimeSpan? at = null)
+    {
+        var first = (long)((at ?? Now()).TotalSeconds * Stopwatch.Frequency);
+        return Enumerable.Range(0, count).Select(i => PresentMonCsvTests.Line(program, time: (first + (at is null ? 0 : i)).ToString(CultureInfo.InvariantCulture))).ToArray();
+    }
+
+    /// <summary>Polls until a poll is as wanted, and gives that poll. A frame's gather comes after the time its line may take
+    /// (<see cref="GameFrameWindow.Delivery"/>): a test does not wait for it.</summary>
+    (IReadOnlyList<CanonicalReading> Readings, string? Problem) Until(GameCapture games, Func<(IReadOnlyList<CanonicalReading> Readings, string? Problem), bool> wanted)
     {
         var watch = Stopwatch.StartNew();
         while (true)
@@ -126,11 +155,22 @@ public sealed class GameCaptureTests
         }
     }
 
+    /// <summary>The first poll that has readings, once every line was read.</summary>
+    (IReadOnlyList<CanonicalReading> Readings, string? Problem) Readings(GameCapture games, Func<Fake?> capture)
+    {
+        games.Poll();
+        Assert.True(SpinWait.SpinUntil(() => capture() is not null, Patience));
+        capture()!.WaitUntilRead();
+        Skip(GameFrameWindow.Delivery);
+        return Until(games, p => p.Readings.Count > 0);
+    }
+
     [Fact]
     public void Gives_the_readings_of_the_game_and_leaves_out_programs_that_are_none()
     {
-        using var games = new GameCapture(() => new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50, "firefox.exe")).Write(Frames(50, "<unknown>")).Write(Frames(50)), firstRetry: Never);
-        var (readings, problem) = Until(games, p => p.Readings.Count > 0);
+        Fake? fake = null;
+        using var games = new GameCapture(() => fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50, "firefox.exe")).Write(Frames(50, "<unknown>")).Write(Frames(50)), Now, Never);
+        var (readings, problem) = Readings(games, () => fake);
         Assert.Null(problem);
         Assert.Equal(23, readings.Count);
         Assert.All(readings, r => Assert.Equal(("game.exe", "other[presentmon_game_exe]", SensorSource.Lhm), (r.Tags["process"], r.Sensor, r.Source)));
@@ -166,9 +206,11 @@ public sealed class GameCaptureTests
     public void One_that_cannot_start_is_said_and_tried_again()
     {
         var starts = 0;
-        using var games = new GameCapture(() => ++starts < 3 ? throw new IOException(@"C:\x\PresentMon.exe is missing") : new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), firstRetry: Soon);
+        Fake? fake = null;
+        using var games = new GameCapture(() => ++starts < 3 ? throw new IOException(@"C:\x\PresentMon.exe is missing") : fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), Now, Soon);
         Assert.Contains("PresentMon.exe is missing", Until(games, p => p.Problem is not null).Problem);
-        Assert.Null(Until(games, p => p.Readings.Count > 0).Problem);
+        Readings(games, () => fake);
+        Assert.Null(games.Poll().Problem);
         Assert.Equal(3, starts);
     }
 
@@ -179,11 +221,12 @@ public sealed class GameCaptureTests
         using var games = new GameCapture(() =>
         {
             var fake = new Fake();
+            fake = made.IsEmpty ? fake.Say("error: failed to start trace session\r\n(access denied)").End(6) : fake.Write(PresentMonCsvTests.Header).Write(Frames(50));
             made.Enqueue(fake);
-            return made.Count == 1 ? fake.Say("error: failed to start trace session\r\n(access denied)").End(6) : fake.Write(PresentMonCsvTests.Header).Write(Frames(50));
-        }, firstRetry: TimeSpan.FromMilliseconds(200));
+            return fake;
+        }, Now, TimeSpan.FromMilliseconds(200));
         Assert.Contains("PresentMon ended (exit code 6): error: failed to start trace session (access denied) (trying again in ", Until(games, p => p.Problem is not null).Problem);
-        Until(games, p => p.Readings.Count > 0);
+        Readings(games, () => made.ElementAtOrDefault(1));
         Assert.True(made.TryDequeue(out var first) && first.Disposed);
     }
 
@@ -222,9 +265,11 @@ public sealed class GameCaptureTests
     [Fact]
     public void Lines_that_are_no_frames_are_skipped_but_not_without_end()
     {
-        var fake = new Fake().Write(PresentMonCsvTests.Header).Write([.. Enumerable.Repeat("junk", GameCapture.MaxBadLines - 1), new string('y', GameCapture.MaxLineLength * 3), .. Frames(50)]);
-        using var games = new GameCapture(() => fake, firstRetry: Never);
-        Assert.Null(Until(games, p => p.Readings.Count > 0).Problem);
+        var fake = new Fake();
+        using var games = new GameCapture(() => fake, Now, Never);
+        games.Poll();
+        fake.Write(PresentMonCsvTests.Header).Write([.. Enumerable.Repeat("junk", GameCapture.MaxBadLines - 1), new string('y', GameCapture.MaxLineLength * 3), .. Frames(50)]);
+        Assert.Null(Readings(games, () => fake).Problem);
         fake.Write([.. Enumerable.Repeat("junk", GameCapture.MaxBadLines)]);
         Assert.Contains("lines that are no frames: junk", Until(games, p => p.Problem is not null).Problem);
     }
@@ -234,7 +279,7 @@ public sealed class GameCaptureTests
     {
         var fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(GameCapture.MaxLinesPerSecond + 100));
         using var games = new GameCapture(() => fake, now: () => TimeSpan.Zero, firstRetry: Never);      // all of them in the same second
-        Assert.Contains("more than 20000 frames a second", Until(games, p => p.Problem is not null).Problem);
+        Until(games, p => p.Problem?.Contains("more than 20000 frames a second", StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -246,8 +291,10 @@ public sealed class GameCaptureTests
             fake.Say(new string('z', 1000));
         }
 
-        using var games = new GameCapture(() => fake.Write(PresentMonCsvTests.Header).Write(Frames(50)), firstRetry: Never);
-        Until(games, p => p.Readings.Count > 0);
+        using var games = new GameCapture(() => fake, Now, Never);
+        games.Poll();
+        fake.Write(PresentMonCsvTests.Header).Write(Frames(50));
+        Readings(games, () => fake);
         fake.Say(" the end").End(3);
         var problem = Until(games, p => p.Problem is not null).Problem!;
         Assert.Contains("the end", problem);
@@ -257,11 +304,11 @@ public sealed class GameCaptureTests
     [Fact]
     public void Ends_the_capture_when_the_collector_ends()
     {
-        var fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50));
-        var games = new GameCapture(() => fake, firstRetry: Never);
-        Until(games, p => p.Readings.Count > 0);
+        Fake? fake = null;
+        var games = new GameCapture(() => fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), Now, Never);
+        Readings(games, () => fake);
         games.Dispose();
-        Assert.True(fake.Stops > 0);
+        Assert.True(fake!.Stops > 0);
         Assert.True(fake.Disposed);
         games.Dispose();
         Assert.Empty(games.Poll().Readings);
@@ -278,6 +325,89 @@ public sealed class GameCaptureTests
         var watch = Stopwatch.StartNew();
         games.Dispose();
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"{watch.Elapsed}");
+    }
+
+    // ---- frames that are in no reading, or no longer
+
+    /// <summary>What it gave until then counts, in the gather for that time; then nothing, whatever the last values were.</summary>
+    [Fact]
+    public void Readings_stop_with_the_capture()
+    {
+        Fake? fake = null;
+        using var games = new GameCapture(() => fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), Now, Never);
+        Readings(games, () => fake);
+        fake!.Write(Frames(80)).WaitUntilRead();
+        fake.End(1);
+        Until(games, p => p.Problem is not null);
+        Skip(GameFrameWindow.Delivery);
+        var (readings, problem) = games.Poll();
+        Assert.Equal(23, readings.Count);
+        Assert.Contains("PresentMon ended (exit code 1)", problem);
+        for (var i = 0; i < 5; i++)
+        {
+            Skip(TimeSpan.FromSeconds(1));
+            (readings, problem) = games.Poll();
+            Assert.Empty(readings);
+            Assert.Contains("PresentMon ended (exit code 1)", problem);
+        }
+    }
+
+    [Fact]
+    public void Frames_that_come_too_late_are_said()
+    {
+        var fake = new Fake();
+        using var games = new GameCapture(() => fake, Now, Never);
+        games.Poll();
+        var drawn = Now();
+        Skip(TimeSpan.FromSeconds(10));
+        Assert.Null(games.Poll().Problem);
+        fake.Write(PresentMonCsvTests.Header).Write(Frames(70, at: drawn)).Write(Frames(50)).WaitUntilRead();
+        Assert.Contains("game readings: frames not counted: 70 (they came more than 2 s late", games.Poll().Problem);
+        Skip(GameFrameWindow.Delivery);
+        var (readings, problem) = games.Poll();
+        Assert.Equal(23, readings.Count);
+        Assert.Null(problem);
+    }
+
+    [Fact]
+    public void Frames_there_was_no_room_for_are_said()
+    {
+        // 200 programs' frames of a moment: fewer lines than a second may have, over several seconds of the test's clock.
+        var fake = new Fake().Write(PresentMonCsvTests.Header);
+        using var games = new GameCapture(() => fake, Now, Never);
+        games.Poll();
+        for (var written = 0; written < GameFrameWindow.MaxFrames + 100; written += 16_409)
+        {
+            Skip(TimeSpan.FromSeconds(2));
+            fake.Write(Frames(16_409)).WaitUntilRead();
+        }
+
+        Assert.Contains($"frames not counted: 100 (more than {GameFrameWindow.MaxFrames} between two gathers)", games.Poll().Problem);
+    }
+
+    /// <summary>A gather a minute: a capture that ended and runs again in between leaves a gap in the frames, which must not pass in silence.</summary>
+    [Fact]
+    public void A_capture_that_ended_between_two_polls_is_said_and_its_frames_count()
+    {
+        var made = new ConcurrentQueue<Fake>();
+        using var games = new GameCapture(() =>
+        {
+            var fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50));
+            made.Enqueue(fake);
+            return fake;
+        }, Now, Soon);
+        games.Poll();
+        Assert.True(SpinWait.SpinUntil(() => made.Count == 1, Patience));
+        made.First().WaitUntilRead();
+        made.First().End(9);
+        Assert.True(SpinWait.SpinUntil(() => made.Count == 2, Patience));
+        made.Last().WaitUntilRead();
+        Skip(GameFrameWindow.Delivery);
+        var (readings, problem) = games.Poll();
+        Assert.Equal(23, readings.Count);
+        Assert.Contains("PresentMon ended (exit code 9)", problem);
+        Assert.Contains("it runs again", problem);
+        Assert.Null(games.Poll().Problem);
     }
 
     /// <summary>Starting can take long (a virus scanner): the sensors do not wait for it.</summary>
@@ -315,8 +445,9 @@ public sealed class GameCaptureTests
     [Fact]
     public void Writes_the_games_lines_next_to_the_sensors_as_choices_say()
     {
-        using var games = new GameCapture(() => new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), firstRetry: Never);
-        Until(games, p => p.Readings.Count > 0);      // these frames stay in the shortest window for a second
+        Fake? fake = null;
+        using var games = new GameCapture(() => fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), Now, Never);
+        Readings(games, () => fake);      // these frames stay in the shortest window for a second
         var (lines, errors) = Gather(new SourceWithGames(new Sensors(new SourcePoll([Cpu], [])), games),
             """{ "schemaVersion": 1, "notCollected": ["presentmon|animation_error_avg|ms"], "hiddenSensors": [], "hiddenPanels": [] }""");
         Assert.Equal("", errors);
@@ -342,8 +473,9 @@ public sealed class GameCaptureTests
     [Fact]
     public void Sensors_that_fail_stay_failed_with_a_game_running()
     {
-        using var games = new GameCapture(() => new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), firstRetry: Never);
-        Until(games, p => p.Readings.Count > 0);
+        Fake? fake = null;
+        using var games = new GameCapture(() => fake = new Fake().Write(PresentMonCsvTests.Header).Write(Frames(50)), Now, Never);
+        Readings(games, () => fake);
         var (lines, _) = Gather(new SourceWithGames(new Sensors(new SourcePoll([], ["no driver"])), games));
         Assert.Contains("state=\"failed\"", lines);
         Assert.DoesNotContain("wtf_sensor", lines);

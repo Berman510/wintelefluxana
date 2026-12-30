@@ -4,8 +4,8 @@ The installer and scripts are Windows PowerShell 5.1 (the version built into Win
 external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`);
 nothing needs building except a release, [the Windows Installer package](#the-windows-installer-package)
 and the 2.0 app. The app (`src/app/`) is not PowerShell: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
-(needs the .NET 10 SDK) — it does not ship yet, the scripts remain the shipping mechanism until the
-app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)). Its NuGet packages are pinned
+(needs the .NET 10 SDK). Releases from 2.0.0 on ship it as the collector and the app; the installer itself
+is still the PowerShell scripts (the [2.0 plan](roadmap.md#20-plan)). Its NuGet packages are pinned
 in each project's `packages.lock.json` (CI restores with `--locked-mode`): after changing a package,
 run `dotnet restore src\app\Wtf.slnx` and commit the lock files. Compiler warnings are errors
 (`src/app/Directory.Build.props`). CI's **App build and tests (.NET)** job builds and tests it.
@@ -23,7 +23,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Path | What |
 |---|---|
 | `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `SensorChoices` (which sensors are off, 2.0), `AppStartup` (the app's startup item, Start menu entry and start after an install), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Uninstall` (what an uninstall may remove, and reading the manifest and the other records with their checks), `GeneratedFiles` (where generated files are made and where the copies go), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `SensorChoices` (which sensors are off, 2.0), `AppStartup` (the app's startup item, Start menu entry and start after an install), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
 | `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-SensorDashboard` for a 2.0 profile, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
 | `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
@@ -31,7 +31,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `src/THIRD-PARTY-NOTICES.txt`, `src/licenses/` | Third-party software in a release or downloaded by the installer, with its licenses: [the one copy](#the-20-packages) |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
-| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx` ([how the parts fit](app-design.md), [the setup wizard](#the-setup-wizard-20)). The source never ships; the [compiled packages](#the-20-packages) can |
+| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx` ([how the parts fit](app-design.md), [the setup wizard](#the-setup-wizard-20)). The source never ships; the [compiled packages](#the-20-packages) do |
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
@@ -97,6 +97,8 @@ After changing a generator, regenerate the examples and review the diff:
 in step with the scan (`$env:WTF_UPDATE_SENSOR_PROFILE = '1'` rewrites it). Review the diff.
 `tests/SensorDashboard.Tests.ps1` checks that `examples/sensor-dashboard-lhm.json` is what the
 generator makes from that profile.
+Its links name the version, so raising `src/VERSION` needs the third command too. Run it in Windows
+PowerShell: PowerShell 7 lays out the whole file differently.
 
 ## CI
 

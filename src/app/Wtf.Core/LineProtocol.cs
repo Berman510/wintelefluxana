@@ -131,19 +131,37 @@ public static class LineProtocol
     /// parser (checked on 1.40.4, the same rule as InfluxDB's) turns a backslash before a comma, equals
     /// sign or space into that character and keeps every other backslash as it is: so those three take
     /// a backslash and nothing else is escaped (<c>a\b</c> is written as is; <c>a\,b</c> becomes
-    /// <c>a\\,b</c>). Control characters (line breaks end the line, a tab is a separator) and a
-    /// trailing backslash (it would escape the separator after it) cannot be carried; such a tag is
-    /// refused with the reason rather than altered.</summary>
+    /// <c>a\\,b</c>). Control characters (line breaks end the line, a tab is a separator), a
+    /// trailing backslash (it would escape the separator after it) and half a surrogate pair (UTF-8 has none: it would
+    /// be stored as another character) cannot be carried; such a tag is refused with the reason rather than altered.
+    /// The scripts' ConvertTo-LineProtocol (Influx.psm1) has the same rule; tests/fixtures/line-protocol-cases.json is
+    /// run through both.</summary>
     static void Escape(StringBuilder sb, string s, CanonicalReading reading)
     {
-        foreach (var c in s)
+        if (s.Length == 0)
         {
+            throw new InvalidOperationException($"Reading '{reading.SourceSensorName}' / '{reading.SourceReadingName}' has a tag without a name, which line protocol cannot carry; it is not written.");
+        }
+
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
             if (char.IsControl(c))
             {
                 throw new InvalidOperationException($"Reading '{reading.SourceSensorName}' / '{reading.SourceReadingName}' has a tag with a control character (U+{(int)c:X4}), which line protocol cannot carry; it is not written.");
             }
 
-            if (c is ',' or '=' or ' ')
+            if (char.IsSurrogate(c))
+            {
+                if (i + 1 == s.Length || !char.IsSurrogatePair(c, s[i + 1]))
+                {
+                    throw new InvalidOperationException($"Reading '{reading.SourceSensorName}' / '{reading.SourceReadingName}' has a tag that is not valid Unicode (U+{(int)c:X4} alone), which line protocol cannot carry; it is not written.");
+                }
+
+                sb.Append(c);
+                c = s[++i];
+            }
+            else if (c is ',' or '=' or ' ')
             {
                 sb.Append('\\');
             }

@@ -231,10 +231,14 @@ function Get-HwinfoSessionContext {
 }
 
 function Test-SameAccount {
-    <# True when two account names are the same account: "PC\gamer", "gamer" and "PC\GAMER" match; a SID is not compared. #>
+    <# True when two account names are the same account: "PC\gamer", "gamer" and "PC\GAMER" match, and a SID its account. A SID and a name Windows cannot resolve: taken as the same. #>
     param([string]$A, [string]$B)
     if (-not $A -or -not $B) { return $false }
-    if ($A -match '^S-1-' -or $B -match '^S-1-') { return $true }
+    if ($A -match '^S-1-' -or $B -match '^S-1-') {
+        try { $sids = @($A.Trim(), $B.Trim() | ForEach-Object { if ($_ -match '^S-1-') { $_ } else { ([Security.Principal.NTAccount]$_).Translate([Security.Principal.SecurityIdentifier]).Value } }) }
+        catch [Security.Principal.IdentityNotMappedException] { return $true }      # nothing to compare: no warning about a guess
+        return $sids[0] -ieq $sids[1]
+    }
     $a1 = $A.Trim(); $b1 = $B.Trim()
     if ($a1 -like '*\*' -and $b1 -like '*\*') { return $a1 -ieq $b1 }
     ($a1 -split '\\')[-1] -ieq ($b1 -split '\\')[-1]
@@ -290,12 +294,6 @@ function Get-HwinfoAutostart {
         }
     }
     [pscustomobject]@{ Ok = [bool]@($entries | Where-Object { -not $_.Problems.Count }).Count; Found = [bool]$entries.Count; Entries = $entries.ToArray() }
-}
-
-function Test-HwinfoAutostart {
-    <# True when HWiNFO should come back after a reboot (see Get-HwinfoAutostart). #>
-    param([string[]]$InstalledPaths = @(), [string]$ConsoleUser = '')
-    (Get-HwinfoAutostart -InstalledPaths $InstalledPaths -ConsoleUser $ConsoleUser).Ok
 }
 
 function Get-HwinfoAutostartMessage {
@@ -559,6 +557,6 @@ function Invoke-HwinfoPrerequisite {
 }
 
 Export-ModuleMember -Function Get-HwinfoUninstallEntry, Get-HwinfoProcess, Get-HwinfoFileInfo, Find-HwinfoInstallation, Read-HwinfoIni, Set-HwinfoIniValue,
-    Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-SameAccount, Get-CommandExecutable, Get-HwinfoAutostartProblem, Get-HwinfoAutostart, Test-HwinfoAutostart, Get-HwinfoAutostartMessage, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
+    Get-HwinfoSharedMemoryState, Get-HwinfoSessionContext, Test-SameAccount, Get-CommandExecutable, Get-HwinfoAutostartProblem, Get-HwinfoAutostart, Get-HwinfoAutostartMessage, Test-WingetAvailable, Get-HwinfoHealthState, Get-HwinfoStatus,
     Get-HwinfoStateMessage, Get-HwinfoConfigChange, Install-HwinfoPackage, Uninstall-HwinfoPackage, Invoke-HwinfoWinget, Start-HwinfoProcess, Wait-HwinfoReading, Wait-HwinfoExit,
     Invoke-HwinfoPrerequisite

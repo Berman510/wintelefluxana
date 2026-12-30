@@ -68,6 +68,23 @@ public class PathTrustTests
     }
 
     [Fact]
+    public void Entries_for_new_children_count_in_the_folder_but_not_above_it()
+    {
+        var s = Security(Administrators, (Users, FileSystemRights.Modify, PropagationFlags.InheritOnly));
+        Assert.StartsWith("x can be changed by ", PathTrust.Judge("x", s));
+        Assert.Null(PathTrust.Judge("x", s, PathTrust.Replace));
+    }
+
+    [Fact]
+    public void Deleting_a_drives_root_is_no_way_to_replace_what_is_on_it()
+    {
+        var s = Security(Administrators, (Users, FileSystemRights.Modify, PropagationFlags.None));       // as on a data drive
+        Assert.Null(PathTrust.Judge(@"D:\", s, PathTrust.Replace));
+        Assert.NotNull(PathTrust.Judge(@"D:\Apps", s, PathTrust.Replace));
+        Assert.NotNull(PathTrust.Judge(@"D:\", Security(Administrators, (Users, FileSystemRights.FullControl, PropagationFlags.None)), PathTrust.Replace));
+    }
+
+    [Fact]
     public void Looks_at_everything_in_the_folder_and_every_folder_above_it()
     {
         using var d = new TemporaryFolder();

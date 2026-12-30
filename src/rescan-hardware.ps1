@@ -40,6 +40,8 @@ $ErrorActionPreference = 'Stop'
 $Scripts = Join-Path $PSScriptRoot 'scripts'
 Import-Module (Join-Path $Scripts 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $Scripts 'HardwareProfile.psm1') -Force
+Import-Module (Join-Path $Scripts 'Uninstall.psm1') -Force             # the install manifest, checked before it is used
+Import-Module (Join-Path $Scripts 'GeneratedFiles.psm1') -Force
 Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force
@@ -53,7 +55,10 @@ function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
 
 if (-not (Test-WtfElevated)) { throw 'Run this from an elevated PowerShell (as administrator): it reads the install''s Grafana token and writes the setup folder.' }
-$manifest = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot)
+# It says which folders are written to and which programs run, so it must be one only administrators could have written.
+$recorded = Read-InstallRecord -Path (Get-WtfManifestPath -DataRoot $DataRoot) -Kind manifest -TrustedOnly
+if ($recorded -and $recorded.Problem) { throw "$($recorded.Problem). It is not used, and nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." }
+$manifest = if ($recorded) { $recorded.Record }
 if (-not $manifest) { throw "No wintelefluxana installation is recorded in $DataRoot. Install first (install.ps1)." }
 $s = $manifest.settings
 $get = { param([string]$n, $default) $p = $s.PSObject.Properties[$n]; if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $p.Value } else { $default } }
@@ -71,20 +76,25 @@ $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['ins
 # Changeable only by administrators, as the rest of the setup folder the tray runs elevated (again at the end, for the new files).
 $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
 if ($why) { throw "Cannot protect ${outputDir}: $why" }
+$genDir = $null
 try {
-    $profileFile = Join-Path $outputDir 'hardware-profile.json'
+    # The files are made in a folder only administrators can change, and what the install keeps or Grafana gets is taken from
+    # there. $outputDir gets copies: nothing is read back from it, except to say what changed since the last scan.
+    $genDir = New-CollectorStagingDirectory -InstallRoot $installRoot
+    $say = { process { if ($_ -is [Management.Automation.InformationRecord]) { Write-Host "$_".Replace($genDir, $outputDir) } } }
+    $profileFile = Join-Path $genDir 'hardware-profile.json'
 
     Step "Scanning the hardware ($(if ($sensorSource -eq 'lhm') { 'the collector, LibreHardwareMonitor' } elseif ($sensorSource) { 'the collector, HWiNFO' } else { 'HWiNFO sensors' }))"
     # Compared with the install's copy (the last install, upgrade or rescan), else this folder's last scan.
     $dataDir = "$(& $get 'dataDir' '')"
     $installed = if ($dataDir) { Join-Path $dataDir 'hardware-profile.json' } else { $null }
     $old = $null
-    foreach ($f in @($installed, $profileFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+    foreach ($f in @($installed, (Join-Path $outputDir 'hardware-profile.json')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
         try { $old = & $readProfile $f; break } catch { Write-Verbose "Earlier profile $f not readable: $_" }
     }
     if ($ProfilePath) {
         $null = & $readProfile $ProfilePath          # validates (a readable error)
-        if ([IO.Path]::GetFullPath($ProfilePath) -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
+        Copy-Item -LiteralPath $ProfilePath $profileFile -Force
         Info "Using the profile $ProfilePath"
     } elseif ($sensorSource) {
         $collector = Get-InstalledCollector -InstallDir "$($manifest.paths.installDir)" -Recorded (& $get 'collector' $null)
@@ -95,7 +105,7 @@ try {
         } catch { throw "$($_.Exception.Message) The dashboards and the recorded hardware profile were not changed." }
         finally { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
         foreach ($w in $scan.Warnings) { Info "Collector: $w" }
-    } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
+    } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile 6>&1 | & $say }
     # As the install chose (install.ps1 -PresentMon): a scan lists the games' readings, whether or not they are wanted.
     $games = if ($sensorSource -eq 'lhm') { Set-ProfileGameReading -Path $profileFile -Enabled (Get-GameReadingChoice -Settings $s) } else { [bool](& $get 'presentMon' $false) }
     $new = & $readProfile $profileFile
@@ -118,7 +128,7 @@ try {
 
     Step 'Building the dashboards'
     $perPc = -not $local
-    $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $outputDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
+    $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $genDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
         PresentMon = $games; FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
         Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
@@ -129,9 +139,10 @@ try {
         $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
             -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
         $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
-        $dashArgs.ChoicesPath = $choicesFile; $dashArgs.CatalogPath = Join-Path $outputDir 'dashboard-catalog.json'
+        $dashArgs.ChoicesPath = $choicesFile; $dashArgs.CatalogPath = Join-Path $genDir 'dashboard-catalog.json'
     }
-    $files = New-WtfDashboardSet @dashArgs
+    $files = New-WtfDashboardSet @dashArgs 6>&1 | ForEach-Object { if ($_ -is [Management.Automation.InformationRecord]) { $_ | & $say } else { $_ } }
+    Publish-GeneratedFile -From $genDir -To $outputDir
     if ($sensorSource) {
         # What there is to choose from now, for the settings window.
         $catalog = Join-Path (Split-Path -Parent $choicesFile) 'dashboard-catalog.json'
@@ -157,7 +168,7 @@ try {
             if (-not $pair[0]) { continue }
             $title = (Get-Content -LiteralPath $pair[0] -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $conn -NewFile $pair[0] -TargetFile (Join-Path $dashDir $pair[1]) -Choice $update) {
-                'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $($pair[0]))" }
+                'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $(Join-Path $outputDir (Split-Path -Leaf $pair[0])))" }
                 'Copied' { Info "'$title' was edited in Grafana, so it was left alone; the new one is '$title (wintelefluxana $(Get-WtfVersion))'" }
                 default { Ok "Updated '$title' (Grafana loads it within 30 seconds)" }
             }
@@ -166,9 +177,9 @@ try {
         $url = "$(& $get 'grafanaUrl' '')"
         $tokenFile = Join-Path $DataRoot 'grafana-token.json'
         $saved = if (Test-Path -LiteralPath $tokenFile) { Get-Content -LiteralPath $tokenFile -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
-        if (-not $url -or -not $saved -or "$($saved.url)".TrimEnd('/') -ne $url.TrimEnd('/') -or -not "$($saved.token)") {
+        if (-not $url -or -not $saved -or -not (Test-SameServer "$($saved.url)" $url) -or -not "$($saved.token)") {
             Step 'Done: import the dashboards'
-            Info "No saved Grafana token for this install: import $(@($files.Dashboard, $files.Overview) -join ' and ') in Grafana (Dashboards > New > Import),"
+            Info "No saved Grafana token for this install: import $(@($files.Dashboard, $files.Overview | Where-Object { $_ } | ForEach-Object { Join-Path $outputDir (Split-Path -Leaf $_) }) -join ' and ') in Grafana (Dashboards > New > Import),"
             Info 'or give a token once: .\install.ps1 -Upgrade -GrafanaUrl <address> -GrafanaToken (Read-Host -AsSecureString ''Token''), kept for next time.'
             exit 3      # done, with something to do (Invoke-TrayAction.ps1 keeps the tray's window open)
         }
@@ -178,7 +189,7 @@ try {
         $check = Test-GrafanaConnection $conn -Datasource $dashArgs.Datasource
         if (-not $check.Ok) { throw "Nothing was sent: $($check.Problems -join ' ') The dashboards are in $outputDir." }
         $folder = Initialize-GrafanaFolder $conn
-        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -FolderUid $folder -DashboardUpdate $update `
+        $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $conn -FolderUid $folder -DashboardUpdate $update -ShownFolder $outputDir `
             -DashboardPath (@($files.Dashboard, $files.Overview, $files.Case) | Where-Object { $_ })
         # The case display's kiosk copy follows the hardware too, when the install made one.
         if ($files.Case -and (& $get 'kioskUrl' '') -and $check.CanShare) {
@@ -190,6 +201,7 @@ try {
     Step 'Done'
     Info "The hardware profile and dashboards are in $outputDir."
 } finally {
+    if ($genDir) { try { Remove-SafePath -Path $genDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${genDir}: $_ The next install deletes it." } }
     # New files are owned by whoever wrote them: protected again, also when the rescan stopped early.
     $why = Initialize-OutputDirectory -Path $outputDir -InstallRoot $installRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The files in $outputDir could not be protected: $why" }

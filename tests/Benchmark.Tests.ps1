@@ -1,8 +1,9 @@
 # Unit tests for what a benchmark measures: which recorded program, over which time, and how a result is replaced
 # (no admin, no network, no PresentMon: made-up captures).
+BeforeDiscovery { $script:isAdminDiscovery = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
-    foreach ($m in 'Influx', 'HardwareProfile', 'Wtf.Common', 'FrameCapture', 'Benchmark') { Import-Module (Join-Path $script:Repo "src\scripts\$m.psm1") -Force }
+    foreach ($m in 'Influx', 'HardwareProfile', 'Wtf.Common', 'ConfigSnapshot', 'FrameCapture', 'Benchmark', 'Tray') { Import-Module (Join-Path $script:Repo "src\scripts\$m.psm1") -Force }
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $script:Dir = New-TestDirectory 'bench'
     $script:Ex = @(Get-DefaultPresentMonExclude) -join '|'
@@ -267,7 +268,11 @@ Describe 'Stop-Benchmark.ps1' {
         Mock Read-BenchmarkCaptureRecord { Get-Content -LiteralPath $theCap.Record -Raw | ConvertFrom-Json }
         Mock Stop-BenchmarkCaptureProcess { $true }
         Mock Test-WtfElevated { $true }
+        Mock Initialize-BenchmarkStore { $env:WINTELEFLUXANA_BENCHMARK_ROOT }       # its checks are tested on their own
         Mock Out-Host { }
+        # On a PC with an install these would reach its real InfluxDB. A test that needs one says so.
+        Mock Connect-WtfInflux { throw 'a test without its own InfluxDB' }
+        Mock Send-BenchmarkResult { throw 'a test without its own InfluxDB' }
         Mock Get-CimInstance { [pscustomobject]@{ LastBootUpTime = (Get-Date).AddDays(-3) } }
     }
     AfterEach { Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue }
@@ -284,7 +289,7 @@ Describe 'Stop-Benchmark.ps1' {
     It 'measures another program afterwards, on the tags and times of the stored result, whatever the session file says by then' {
         & $Stop -Id $Id 6>$null 3>$null
         $was = & $Read
-        $forged = & $Read; $forged.host = 'PC2'; $forged.name = 'x'; $forged.status = 'aborted'; $forged.end = '2026-01-01T00:00:00Z'; $forged.candidates = @()
+        $forged = & $Read; $forged.host = 'PC2'; $forged.name = 'x'; $forged.status = 'aborted'; $forged.end = [DateTime]::UtcNow.AddHours(1).ToString('o'); $forged.candidates = @()
         [IO.File]::WriteAllText((Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"), ($forged | ConvertTo-Json -Depth 8))
         & $Stop -Id $Id -App 3DMark 6>$null 3>$null
         $s = & $Read
@@ -303,7 +308,9 @@ Describe 'Stop-Benchmark.ps1' {
         Mock Send-BenchmarkResult { }
         $res = @{ Results = [ordered]@{ app = '3DMark'; exact = $true; telemetry_window = 'drawing' }; Window = @{ kind = 'drawing' } }
         Mock Get-BenchmarkResult { [pscustomobject]$res }
+        Mock Get-BenchmarkDataRoot { 'D:\WTFA' }
         & $Stop -Id $Id -App 3DMark 6>$null 3>$null
+        Should -Invoke Connect-WtfInflux -Times 1 -Exactly -ParameterFilter { $DataRoot -eq 'D:\WTFA' } -Because 'Start-Benchmark.ps1 goes by the install''s data folder too'
         Should -Invoke Send-BenchmarkResult -Times 1 -Exactly -ParameterFilter { $Replace }
         (& $Read).synced | Should -BeTrue
         $before = [IO.File]::ReadAllText((Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"))
@@ -331,8 +338,350 @@ Describe 'Stop-Benchmark.ps1' {
         { & $Stop -Id $Id -App 3DMark 6>$null } | Should -Throw '*cannot be measured*newest 10*'
         [IO.File]::ReadAllText((Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json")) | Should -BeExactly $before
     }
+    It 'refuses a session file that does not say what a session does, before it stops or writes anything' {
+        $file = Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"
+        $s = & $Read; $s.start = [DateTime]::UtcNow.AddYears(3).ToString('o'); $text = $s | ConvertTo-Json -Depth 4; [IO.File]::WriteAllText($file, $text)
+        { & $Stop -Id $Id } | Should -Throw '*cannot be used: its start*cannot be*'
+        [IO.File]::ReadAllText($file) | Should -BeExactly $text
+        Should -Invoke Stop-BenchmarkCaptureProcess -Times 0 -Exactly
+    }
+    It 'keeps the end of the first try when a stop did not get to the end: <Why>' -TestCases @(
+        @{ Why = 'PresentMon could not be ended'; Fail = { Mock Stop-BenchmarkCaptureProcess { throw 'PresentMon (process 1) could not be ended.' } }; Heal = { Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }; Mock Send-BenchmarkResult { }; Mock Stop-BenchmarkCaptureProcess { $true } } }
+        @{ Why = 'InfluxDB could not be reached'; Fail = { Mock Connect-WtfInflux { throw 'no answer' } }
+            Heal = { Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }; Mock Send-BenchmarkResult { }; Mock Stop-BenchmarkCaptureProcess { $false }; Mock Stop-CaptureTrace { $true } } }
+    ) {
+        $file = Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"
+        $s = & $Read; $s.influx = $true; [IO.File]::WriteAllText($file, ($s | ConvertTo-Json -Depth 4))
+        $res = @{ Results = [ordered]@{ app = '3DMark'; exact = $true; telemetry_window = 'drawing' }; Window = @{ kind = 'drawing' } }
+        Mock Get-BenchmarkResult { [pscustomobject]$res }
+        . $Fail
+        { & $Stop -Id $Id 6>$null 3>$null } | Should -Throw
+        $first = & $Read; $first.status | Should -Be 'running'; $first.stopRequestedAt | Should -Not -BeNullOrEmpty
+        Start-Sleep -Milliseconds 1200
+        . $Heal
+        & $Stop -Id $Id 6>$null 3>$null
+        $s = & $Read; $s.status | Should -Be 'completed'
+        (ConvertTo-LocalTime $s.end) | Should -Be (ConvertTo-LocalTime $first.stopRequestedAt)
+        $s.capture.state | Should -Be 'ended'
+        # PresentMon was ended by the first try, not by itself.
+        (Read-BenchmarkCaptureEnd -Capture $Cap).endedBy | Should -BeNullOrEmpty
+    }
+    It 'a restart after the end that was asked for does not make the session an interrupted one; one before it does' {
+        $file = Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"
+        Mock Stop-BenchmarkCaptureProcess { $false }; Mock Stop-CaptureTrace { $true }
+        Mock Get-CimInstance { [pscustomobject]@{ LastBootUpTime = (Get-Date).AddSeconds(-100) } }
+        $s = & $Read; $s | Add-Member stopRequestedAt ([DateTime]::UtcNow.AddSeconds(-150).ToString('o')); $before = $s | ConvertTo-Json -Depth 4; [IO.File]::WriteAllText($file, $before)
+        & $Stop -Id $Id 6>$null 3>$null
+        (& $Read).status | Should -Be 'completed'
+        $s.stopRequestedAt = [DateTime]::UtcNow.AddSeconds(-50).ToString('o'); [IO.File]::WriteAllText($file, ($s | ConvertTo-Json -Depth 4))
+        Remove-Item -LiteralPath (Join-Path $Cap.Directory 'ended.json')
+        & $Stop -Id $Id 6>$null 3>$null
+        (& $Read).status | Should -Be 'interrupted'; (& $Read).restartedAt | Should -Not -BeNullOrEmpty
+    }
+    It 'ends a session whose capture cannot be read, without exact values' {
+        Mock Measure-BenchmarkCapture { throw 'not a PresentMon CSV' }
+        & $Stop -Id $Id 6>$null 3>$null
+        $s = & $Read; $s.status | Should -Be 'completed'; $s.results.notes | Should -Match 'no frame capture: the capture could not be read \(not a PresentMon CSV\)'
+        $s.results.PSObject.Properties.Name | Should -Not -Contain 'fps_avg'
+    }
+    It 'cancels a session while InfluxDB cannot be reached' {
+        $file = Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json"
+        $s = & $Read; $s.influx = $true; [IO.File]::WriteAllText($file, ($s | ConvertTo-Json -Depth 4))
+        Mock Connect-WtfInflux { throw 'no answer' }
+        & $Stop -Id $Id -Status aborted 6>$null 3>$null
+        (& $Read).status | Should -Be 'aborted'; (& $Read).synced | Should -BeFalse
+    }
     It 'keeps the result of a session that ends with a name that was not recorded' {
         & $Stop -Id $Id -App nothere 6>$null 3>$null
         (& $Read).results.app | Should -Be '3DMarkTimeSpy'
+    }
+}
+
+Describe 'What a session file must say to be acted on (Get-BenchmarkSessionProblem)' {
+    BeforeAll {
+        $script:Good = { param([string]$Status = 'completed')
+            $s = [ordered]@{ schemaVersion = 3; id = '20261208-200000-run'; name = 'Time Spy'; notes = ''; host = 'PC1'; game = '3DMark'; status = $Status; start = '2026-12-08T20:00:00.0000000Z'; end = '2026-12-08T20:05:00.0000000Z'
+                influx = $true; synced = $false; gpu = -1; hwinfoIntervalSec = 1; sensorIntervalSec = 10; results = [ordered]@{ fps_avg = 90.5; exact = $true; app = '3DMark' } }
+            if ($Status -eq 'running') { $s.end = $null; $s.results = $null }
+            $s | ConvertTo-Json -Depth 5 | ConvertFrom-Json }
+    }
+    It 'accepts what the benchmark scripts write, of every version' {
+        foreach ($st in 'running', 'completed', 'aborted', 'interrupted') { Get-BenchmarkSessionProblem -Session (& $Good $st) -HostName 'pc1' | Should -BeNullOrEmpty -Because $st }
+        $old = '{"schemaVersion":1,"id":"20261208-200000-run","name":"2026-12-08T20:00:00Z","host":"PC1","status":"completed","start":"2026-12-08T20:00:00Z","end":"2026-12-08T20:01:00Z","results":null}' | ConvertFrom-Json
+        Get-BenchmarkSessionProblem -Session $old | Should -BeNullOrEmpty -Because 'PowerShell 7 reads that name as a time'
+    }
+    It 'refuses <Why>' -TestCases @(
+        @{ Why = 'another id'; Change = { $s.id = '..\x' }; Says = 'id' }
+        @{ Why = 'an unknown schema'; Change = { $s.schemaVersion = 4 }; Says = 'schema' }
+        @{ Why = 'a name of two lines'; Change = { $s.name = "a`nb" }; Says = 'name' }
+        @{ Why = 'a name that is no text'; Change = { $s.name = @{ a = 1 } }; Says = 'name' }
+        @{ Why = 'a host that is no name'; Change = { $s.host = '' }; Says = 'host' }
+        @{ Why = 'another PC'; Change = { $s.host = 'PC2' }; Says = 'another PC' }
+        @{ Why = 'a state that is none'; Change = { $s.status = 'done' }; Says = 'state' }
+        @{ Why = 'a start that is no time'; Change = { $s.start = 'yesterday' }; Says = 'start' }
+        @{ Why = 'an end before the start'; Change = { $s.end = '2026-12-08T19:00:00Z' }; Says = 'end' }
+        @{ Why = 'an end in the future'; Change = { $s.end = [DateTime]::UtcNow.AddYears(2).ToString('o') }; Says = 'end' }
+        @{ Why = 'a finished one without an end'; Change = { $s.end = $null }; Says = 'no end' }
+        @{ Why = 'a running one with results'; Change = { $s.status = 'running'; $s.end = $null }; Says = 'running, but' }
+        @{ Why = 'a flag that is text'; Change = { $s.influx = 'http://elsewhere' }; Says = 'influx' }
+        @{ Why = 'a GPU that is none'; Change = { $s.gpu = 99 }; Says = 'GPU' }
+        @{ Why = 'a result name that is none'; Change = { $s.results = [pscustomobject]@{ 'a b' = 1 } }; Says = 'result' }
+        @{ Why = 'a result that is no value'; Change = { $s.results.fps_avg = @{ a = 1 } }; Says = 'fps_avg' }
+    ) {
+        $s = & $Good; . $Change
+        Get-BenchmarkSessionProblem -Session $s -HostName 'PC1' | Should -Match $Says
+    }
+    It 'refuses what is no session at all' {
+        foreach ($x in @(1, 2), 'text', @{ id = '20261208-200000-run' }) { Get-BenchmarkSessionProblem -Session $x | Should -Match 'not a session' }
+    }
+}
+
+Describe 'Where sessions are kept with administrator rights (needs admin)' -Skip:(-not $isAdminDiscovery) {
+    BeforeAll {
+        $script:Me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $script:Mod = Join-Path $script:Repo 'src\scripts\Benchmark.psm1'
+        $script:WasLocal = $env:LOCALAPPDATA
+    }
+    BeforeEach {
+        $script:Root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('wtf-bench-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-DirectoryWithSecurity $Root (New-AdminOnlySecurity -Directory)
+        $script:Prof = New-TestDirectory 'wtf-bench-profile'; $env:LOCALAPPDATA = $Prof
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Root "users\$Me\benchmarks"
+        Import-Module $Mod -Force
+        $script:Old = [ordered]@{ schemaVersion = 3; id = '20261208-200000-old'; name = 'Old run'; notes = ''; host = [Environment]::MachineName; status = 'completed'; start = '2026-12-08T20:00:00Z'; end = '2026-12-08T20:05:00Z'
+            results = @{ fps_avg = 90 }; influx = $true; synced = $false; evil = 'C:\x.exe' }
+        $script:Plant = { $null = New-Item -ItemType Directory -Force -Path (Join-Path $Prof "wintelefluxana\benchmarks\$($Old.id)"); [IO.File]::WriteAllText((Join-Path $Prof "wintelefluxana\benchmarks\$($Old.id)\session.json"), ($Old | ConvertTo-Json -Depth 5)) }
+    }
+    AfterEach {
+        $env:LOCALAPPDATA = $WasLocal; Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue
+        foreach ($d in $Root, $Prof) { Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+    AfterAll { $env:LOCALAPPDATA = $WasLocal; Import-Module $Mod -Force }
+    It 'is a store only administrators can change; every file in it too' {
+        Initialize-BenchmarkStore | Should -Be $env:WINTELEFLUXANA_BENCHMARK_ROOT
+        $dir = Save-BenchmarkSession -Session $Old -Root (Initialize-BenchmarkStore)
+        @(Find-ServiceTrustProblem -Path $Root -Ancestors).Count | Should -Be 0
+        $acl = Get-Acl -LiteralPath (Join-Path $dir 'session.json')
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value | Should -Be 'S-1-5-32-544'
+        @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $Me -and $_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData }).Count | Should -BeGreaterThan 0
+        Initialize-BenchmarkStore | Should -Be $env:WINTELEFLUXANA_BENCHMARK_ROOT -Because 'what it wrote passes its own check'
+    }
+    It 'refuses a place that is no store, and a store somebody else can change' {
+        foreach ($bad in (Join-Path $Prof 'wintelefluxana\benchmarks'), (Join-Path $Root 'users\S-1-5-18\benchmarks'), (Join-Path $Root "users\$Me\benchmarks\..\x")) {
+            $env:WINTELEFLUXANA_BENCHMARK_ROOT = $bad; Import-Module $Mod -Force
+            { Initialize-BenchmarkStore } | Should -Throw '*not a benchmark store*' -Because $bad
+        }
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Prof "users\$Me\benchmarks"; Import-Module $Mod -Force
+        { Initialize-BenchmarkStore } | Should -Throw '*cannot be used*' -Because 'the folders above it are the account''s'
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Root "users\$Me\benchmarks"; Import-Module $Mod -Force
+        $null = Save-BenchmarkSession -Session $Old -Root (Initialize-BenchmarkStore)
+        $null = & icacls.exe (Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$($Old.id)\session.json") /grant "*$($Me):(M)" /Q
+        { Initialize-BenchmarkStore } | Should -Throw '*can be changed by non-administrators*'
+    }
+    It 'lists the history of the profile, but does not stop or change it there' {
+        & $Plant; $was = [IO.File]::ReadAllText((Join-Path $Prof "wintelefluxana\benchmarks\$($Old.id)\session.json"))
+        @(Get-BenchmarkSession -Root @(Get-BenchmarkReadRoot)).id | Should -Contain $Old.id
+        { & (Join-Path $Repo 'src\scripts\Stop-Benchmark.ps1') -Id $Old.id -Resync } | Should -Throw '*in your profile*-ImportFromProfile*'
+        [IO.File]::ReadAllText((Join-Path $Prof "wintelefluxana\benchmarks\$($Old.id)\session.json")) | Should -BeExactly $was
+        Test-Path -LiteralPath $env:WINTELEFLUXANA_BENCHMARK_ROOT | Should -BeFalse
+    }
+    It 'takes a session over from the profile when asked: checked, only what a session has, once' {
+        & $Plant; $file = Join-Path $Prof "wintelefluxana\benchmarks\$($Old.id)\session.json"; $was = [IO.File]::ReadAllText($file)
+        $store = Initialize-BenchmarkStore
+        Import-BenchmarkSession -Id '20261208' -Root $store | Should -Be $Old.id
+        $s = Get-BenchmarkSession -Id $Old.id -Root $store
+        $s.importedFrom | Should -Be 'profile'; $s.results.fps_avg | Should -Be 90; $s.PSObject.Properties.Name | Should -Not -Contain 'evil'
+        { Import-BenchmarkSession -Id $Old.id -Root $store } | Should -Throw '*already has the session*'
+        [IO.File]::ReadAllText($file) | Should -BeExactly $was
+    }
+    It 'does not take over a session of another PC, or one that is not one' {
+        $store = Initialize-BenchmarkStore
+        $Old.host = 'OTHER-PC'; & $Plant
+        { Import-BenchmarkSession -Id $Old.id -Root $store } | Should -Throw '*another PC*'
+        $Old.host = [Environment]::MachineName; $Old.end = '2020-01-01T00:00:00Z'; & $Plant
+        { Import-BenchmarkSession -Id $Old.id -Root $store } | Should -Throw '*Not importing*its end*'
+        { Import-BenchmarkSession -Id '20200101' -Root $store } | Should -Throw '*no such session*'
+        Test-Path -LiteralPath (Join-Path $store $Old.id) | Should -BeFalse
+    }
+}
+
+Describe 'Start-Benchmark.ps1' {
+    BeforeAll {
+        $script:Start = Join-Path $script:Repo 'src\scripts\Start-Benchmark.ps1'
+        $script:Session = { Get-Content -LiteralPath (Get-ChildItem -LiteralPath $script:Sessions -Recurse -Filter session.json)[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json }
+    }
+    BeforeEach {
+        $script:Sessions = Join-Path $script:Dir ([guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $Sessions
+        $script:Pm = Join-Path $Sessions 'PresentMon.exe'; [IO.File]::WriteAllText($Pm, 'x')
+        $theSessions = $Sessions
+        Mock Initialize-BenchmarkStore { $theSessions }
+        Mock Get-BenchmarkReadRoot { $theSessions }
+        Mock Test-WtfElevated { $true }
+        Mock Test-PresentMonConsole { $true }
+        Mock Get-CaptureFreeSpaceProblem { }
+        Mock Get-ConfigSnapshot { @{} }
+        Mock Read-WtfManifest { }
+        Mock Resolve-TrayBenchmarkGame { $Game }
+        Mock Start-BenchmarkCapture { [ordered]@{ id = $Id; state = 'running'; pid = 1; startUtc = [DateTime]::UtcNow.ToString('o'); game = $Game } }
+        Mock Stop-BenchmarkCaptureProcess { $true }
+    }
+    It 'says in the session that its frames are captured' {
+        & $Start -Name 'Run' -PresentMonPath $Pm -NoInflux 6>$null
+        $s = & $Session; $s.status | Should -Be 'running'; $s.capture.state | Should -Be 'running'; $s.captureProblem | Should -BeNullOrEmpty
+        Get-BenchmarkSessionProblem -Session $s | Should -BeNullOrEmpty
+    }
+    It 'goes on without exact FPS when the capture does not start, and says so in the session and to the user' {
+        Mock Start-BenchmarkCapture { throw 'the capture watcher ended at once' }
+        $w = & $Start -Name 'Run' -PresentMonPath $Pm -NoInflux 3>&1 6>$null
+        "$w" | Should -Match 'the capture watcher ended at once.*without exact FPS'
+        $s = & $Session; $s.status | Should -Be 'running'; $s.capture | Should -BeNullOrEmpty; $s.captureProblem | Should -Match 'the capture watcher ended at once'
+        Should -Invoke Stop-BenchmarkCaptureProcess -Times 0 -Exactly
+    }
+    It 'saves the session before the capture starts, and ends the capture when the session cannot say that it runs' {
+        $script:Saves = 0
+        Mock Save-BenchmarkSession { $script:Saves++; if ($script:Saves -eq 2) { throw 'disk full' }; $d = Join-Path $Root $Session.id; $null = New-Item -ItemType Directory -Force -Path $d; [IO.File]::WriteAllText((Join-Path $d 'session.json'), ($Session | ConvertTo-Json -Depth 5)) }
+        Mock Start-BenchmarkCapture { if ($script:Saves -ne 1) { throw 'no session yet' }; [ordered]@{ id = $Id; pid = 1; startUtc = [DateTime]::UtcNow.ToString('o') } }
+        & $Start -Name 'Run' -PresentMonPath $Pm -NoInflux 3>$null 6>$null
+        Should -Invoke Stop-BenchmarkCaptureProcess -Times 1 -Exactly
+        $s = & $Session; $s.capture | Should -BeNullOrEmpty; $s.captureProblem | Should -Match 'disk full'
+    }
+    It 'goes on when InfluxDB does not take the start; the result brings it' {
+        Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }
+        Mock Write-WtfPoint { throw 'InfluxDB is away' }
+        $w = & $Start -Name 'Run' -PresentMonPath $Pm 3>&1 6>$null
+        "$w" | Should -Match 'InfluxDB is away.*sent with the result'
+        $s = & $Session; $s.status | Should -Be 'running'; $s.startSent | Should -BeFalse; $s.capture.state | Should -Be 'running'
+        Should -Invoke Stop-BenchmarkCaptureProcess -Times 0 -Exactly
+        $s.status = 'completed'; $s.end = [DateTime]::UtcNow.ToString('o'); $s.results = [pscustomobject]@{ fps_avg = 90 }
+        $script:Sent = $null
+        Mock -ModuleName Benchmark Write-WtfPoint { $script:Sent = $Lines }
+        Send-BenchmarkResult -Session $s -Connection ([pscustomobject]@{ Major = 2 })
+        $script:Sent.Count | Should -Be 3; $script:Sent[0] | Should -Match 'status=started'
+        $s.startSent = $true; Send-BenchmarkResult -Session $s -Connection ([pscustomobject]@{ Major = 2 })
+        $script:Sent.Count | Should -Be 2
+    }
+    It 'starts nothing next to a session that is running, or with a name of two lines' {
+        { & $Start -Name "a`nb" -NoInflux } | Should -Throw '*line break*'
+        & $Start -Name 'Run' -NoCapture -NoInflux 6>$null
+        { & $Start -Name 'Next' -NoCapture -NoInflux 6>$null } | Should -Throw '*still running*'
+    }
+}
+
+Describe 'The start of a capture: completely or not at all' {
+    BeforeAll {
+        # Stand-ins: a copy of ping.exe for PresentMon, and a watcher that runs the real one's functions on the test's folder.
+        $script:Ping = Join-Path $env:WINDIR 'System32\PING.EXE'
+        $script:Procs = { param([string]$Under) @(Get-Process -Name PresentMon -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Under\*" }) }
+        $script:Watch = Join-Path $script:Dir 'watch.ps1'
+        [IO.File]::WriteAllText($Watch, @"
+param([string]`$Dir)
+`$ErrorActionPreference = 'Stop'
+Import-Module '$(Join-Path $script:Repo 'src\scripts\FrameCapture.psm1')'
+`$cap = [pscustomobject]@{ Directory = `$Dir; Exe = (Join-Path `$Dir 'PresentMon.exe'); Csv = (Join-Path `$Dir 'presentmon.csv'); Record = (Join-Path `$Dir 'capture.json'); SessionName = 'x' }
+`$rec = Get-Content -LiteralPath `$cap.Record -Raw | ConvertFrom-Json
+`$job = Enter-BenchmarkCaptureWatch -Capture `$cap -Record `$rec
+try { `$null = Invoke-BenchmarkCaptureWatch -Capture `$cap -Record `$rec -MaxBytes 1MB -IntervalSeconds 1 -FreeBytes 50GB } finally { `$job.Dispose() }
+"@)
+    }
+    BeforeEach {
+        $script:Base = New-TestDirectory 'wtf-capture'; $script:CapDir = Join-Path $Base '20261208-200000-run'; $null = New-Item -ItemType Directory -Path $CapDir
+        $script:Cap = [pscustomobject]@{ Id = '20261208-200000-run'; Directory = $CapDir; Exe = (Join-Path $CapDir 'PresentMon.exe'); Csv = (Join-Path $CapDir 'presentmon.csv'); Record = (Join-Path $CapDir 'capture.json'); SessionName = 'wtf_test' }
+        Copy-Item $Ping $Cap.Exe
+        # Somebody else's program of the same name: never touched.
+        $script:Other = Join-Path $Base 'other'; $null = New-Item -ItemType Directory -Path $Other; Copy-Item $Ping (Join-Path $Other 'PresentMon.exe')
+        $script:Bystander = Start-Process (Join-Path $Other 'PresentMon.exe') -ArgumentList '-n', '120', '127.0.0.1' -PassThru -WindowStyle Hidden
+        $script:Shared = @{ Cap = $Cap; Watch = $Watch; Fail = ''; Trace = 0; Watcher = $null; Seconds = 120 }       # for the mocks
+        Mock -ModuleName FrameCapture New-BenchmarkCapture { $script:Shared.Cap }
+        Mock -ModuleName FrameCapture Get-PresentMonInfo { [pscustomobject]@{ Supported = $true; Version = '2.6.1'; Problem = $null } }
+        Mock -ModuleName FrameCapture Get-PresentMonCaptureArgument { @('-n', "$($script:Shared.Seconds)", '127.0.0.1') }
+        Mock -ModuleName FrameCapture Stop-CaptureTrace { $script:Shared.Trace++; $false }
+        Mock -ModuleName FrameCapture Start-CaptureWatcher {
+            if ($script:Shared.Fail -eq 'watcher') { throw 'the watcher cannot start' }
+            $what = if ($script:Shared.Fail -eq 'watcher ends') { '-Command "exit 3"' } elseif ($script:Shared.Fail -eq 'watcher hangs') { '-Command "Start-Sleep 60"' } else { '-File "{0}" -Dir "{1}"' -f $script:Shared.Watch, $script:Shared.Cap.Directory }
+            $w = Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass $what" -PassThru -WindowStyle Hidden
+            $null = $w.Handle
+            $script:Shared.Watcher = Get-Process -Id $w.Id; $null = $script:Shared.Watcher.Handle       # its own object: the code closes the other one
+            $w
+        }
+        $script:Go = { param([int]$Timeout = 60) Start-BenchmarkCapture -Id $Cap.Id -SourcePath 'x' -Seconds 60 -WatchTimeoutSeconds $Timeout }
+    }
+    AfterEach {
+        foreach ($p in @(& $Procs $Base) + @($Shared.Watcher)) { if ($p -and -not $p.HasExited) { $p.Kill(); $null = $p.WaitForExit(5000) } }
+        Start-Sleep -Milliseconds 200; Remove-Item -LiteralPath $Base -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'returns the record once the watcher has the capture, and the capture ends with the watcher' {
+        $r = & $Go
+        $r.state | Should -Be 'running'
+        $p = @(& $Procs $CapDir); $p.Count | Should -Be 1; $p[0].Id | Should -Be $r.pid
+        $saved = Get-Content -LiteralPath $Cap.Record -Raw | ConvertFrom-Json; $saved.pid | Should -Be $r.pid; $saved.state | Should -Be 'running'; $saved.maxMB | Should -Be 4096
+        # However the watcher ends: nobody would enforce the limits then.
+        $Shared.Watcher.Kill()
+        $p[0].WaitForExit(10000) | Should -BeTrue
+        $Bystander.HasExited | Should -BeFalse
+    }
+    It 'the watcher it starts keeps the size limit' {
+        $null = & $Go; $p = @(& $Procs $CapDir)[0]
+        [IO.File]::WriteAllBytes($Cap.Csv, (New-Object byte[] (2MB)))
+        $p.WaitForExit(15000) | Should -BeTrue
+        (Read-BenchmarkCaptureStop -Capture $Cap).reason | Should -Match 'size budget'
+    }
+    It 'leaves nothing running and no folder when it fails: <Stage>' -TestCases @(
+        @{ Stage = 'the first record is not saved'; Fail = ''; Break = { Mock -ModuleName FrameCapture Save-BenchmarkCaptureRecord { throw 'disk full' } }; Says = 'disk full'; Ran = $false }
+        @{ Stage = 'the program is not usable'; Fail = ''; Break = { Mock -ModuleName FrameCapture Get-PresentMonInfo { [pscustomobject]@{ Supported = $false; Problem = 'too old' } } }; Says = 'too old'; Ran = $false }
+        @{ Stage = 'the CSV is not made'; Fail = ''; Break = { Mock -ModuleName FrameCapture Write-CaptureFile { if ($Path -like '*.csv') { throw 'no csv' } } }; Says = 'no csv'; Ran = $false }
+        @{ Stage = 'the job is not made'; Fail = ''; Break = { Mock -ModuleName FrameCapture Initialize-CaptureJob { throw 'no job' } }; Says = 'no job'; Ran = $false }
+        @{ Stage = 'PresentMon does not start'; Fail = ''; Break = { Mock -ModuleName FrameCapture Start-CaptureProgram { throw 'blocked' } -ParameterFilter { $Path -like '*PresentMon.exe' } }; Says = 'blocked'; Ran = $false }
+        @{ Stage = 'PresentMon ends at once'; Fail = 'watcher hangs'; Break = { $Shared.Seconds = 1 }; Says = 'PresentMon ended at once|Access is denied'; Ran = $true }
+        @{ Stage = 'the second record is not saved'; Fail = ''; Break = { Mock -ModuleName FrameCapture Save-BenchmarkCaptureRecord { if ($Record.pid) { throw 'disk full now' } } }; Says = 'disk full now'; Ran = $true }
+        @{ Stage = 'the watcher does not start'; Fail = 'watcher'; Break = { }; Says = 'watcher cannot start'; Ran = $true }
+        @{ Stage = 'the watcher ends at once'; Fail = 'watcher ends'; Break = { }; Says = 'watcher ended at once \(exit code 3\)'; Ran = $true }
+        @{ Stage = 'the watcher does not say that it watches'; Fail = 'watcher hangs'; Break = { }; Says = 'did not start within 3 s'; Ran = $true }
+    ) {
+        $Shared.Fail = $Fail; . $Break
+        $e = $null; try { $null = & $Go 3 } catch { $e = "$_" }
+        $e | Should -Match $Says
+        @(& $Procs $CapDir).Count | Should -Be 0
+        if ($Shared.Watcher) { $Shared.Watcher.WaitForExit(5000) | Should -BeTrue }
+        Test-Path -LiteralPath $CapDir | Should -BeFalse
+        [bool]$Shared.Trace | Should -Be $Ran -Because 'a killed PresentMon leaves its trace session in Windows'
+        $Bystander.HasExited | Should -BeFalse
+    }
+    It 'saves what it is about to start before it starts it, and that is enough to stop it' {
+        Mock -ModuleName FrameCapture Start-CaptureProgram { $script:Shared.Intent = [IO.File]::ReadAllText($script:Shared.Cap.Record); throw 'stop here' } -ParameterFilter { $Path -like '*PresentMon.exe' }
+        { & $Go } | Should -Throw '*stop here*'
+        $rec = $Shared.Intent | ConvertFrom-Json; $rec.state | Should -Be 'starting'; $rec.pid | Should -BeNullOrEmpty; $rec.maxSeconds | Should -Be 60
+        # As after a crash right then: PresentMon runs, and its process id was not noted.
+        $null = New-Item -ItemType Directory -Path $CapDir; Copy-Item $Ping $Cap.Exe
+        $p = Start-Process $Cap.Exe -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+        Stop-BenchmarkCaptureProcess -Capture $Cap -Record $rec | Should -BeTrue
+        $p.WaitForExit(5000) | Should -BeTrue
+        $Bystander.HasExited | Should -BeFalse
+        Stop-BenchmarkCaptureProcess -Capture $Cap -Record $rec | Should -BeFalse
+    }
+    It 'does not end a process that got the id of the recorded one, and says when its own cannot be ended' {
+        $reused = [pscustomobject]@{ id = $Cap.Id; pid = $Bystander.Id; startUtc = $Bystander.StartTime.ToUniversalTime().ToString('o'); maxSeconds = 60 }
+        Stop-BenchmarkCaptureProcess -Capture $Cap -Record $reused | Should -BeFalse
+        $Bystander.HasExited | Should -BeFalse
+        InModuleScope FrameCapture {
+            $stuck = [pscustomobject]@{ Id = 7; HasExited = $false } | Add-Member -PassThru ScriptMethod Kill { throw 'no' } | Add-Member -PassThru ScriptMethod WaitForExit { $false }
+            { Stop-CaptureProgram -Process $stuck } | Should -Throw '*process 7*could not be ended*'
+        }
+    }
+    It 'the watcher ends a capture that goes on past its time limit' {
+        $p = Start-Process $Cap.Exe -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+        $rec = [pscustomobject]@{ id = $Cap.Id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); maxSeconds = 1 }
+        Invoke-BenchmarkCaptureWatch -Capture $Cap -Record $rec -MaxBytes 1MB -IntervalSeconds 1 -FreeBytes 50GB -GraceSeconds 0 | Should -Match 'past its time limit'
+        $p.WaitForExit(5000) | Should -BeTrue
+    }
+    It 'trusts only a record that names a process, its start and a limit' {
+        InModuleScope FrameCapture {
+            $r = { param($h) Get-CaptureRecordProblem -Record ([pscustomobject]$h) }
+            & $r @{ id = '20261208-200000-run'; pid = 5; startUtc = '2026-12-08T20:00:00Z'; maxSeconds = 60 } | Should -BeNullOrEmpty
+            & $r @{ id = '20261208-200000-run'; pid = $null; state = 'starting'; maxSeconds = 60 } | Should -BeNullOrEmpty
+            & $r @{ id = '..\x'; pid = 5; startUtc = '2026-12-08T20:00:00Z'; maxSeconds = 60 } | Should -Match 'session id'
+            & $r @{ id = '20261208-200000-run'; pid = 5; startUtc = 'x'; maxSeconds = 60 } | Should -Match 'start time'
+            & $r @{ id = '20261208-200000-run'; pid = $null; state = 'running'; maxSeconds = 60 } | Should -Match 'no process'
+            & $r @{ id = '20261208-200000-run'; pid = 5; startUtc = '2026-12-08T20:00:00Z' } | Should -Match 'time limit'
+        }
     }
 }

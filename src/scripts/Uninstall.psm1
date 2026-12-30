@@ -1,7 +1,7 @@
 # What uninstall.ps1 may remove or keep: the optional components an install added, the user's choice
 # for each, the record of what an uninstall kept (so a later uninstall can still remove it, and a later
 # install takes it over), and the ownership checks every removal goes through. Planning and checks
-# only: nothing here changes the PC. Needs Wtf.Common.psm1 (Find-ReparsePointInPath, Get-AdminEquivalentSid).
+# only: nothing here changes the PC. Needs Wtf.Common.psm1 (Find-ReparsePointInPath, Get-AdminEquivalentSid, Read-WtfManifest).
 #
 # Ownership rule: a name, a substring or a path alone never proves that something is wintelefluxana's.
 # A task or firewall rule must point at a program inside the component's own folders, a service must run
@@ -10,6 +10,8 @@
 # be shown, the thing is kept and the reason is given.
 
 $script:KeptSchema = 1
+$script:MaxRecordBytes = 4MB
+$script:PlainName = '^[^\\/"*?\[\]\x00-\x1f]{1,256}\z'      # no path, no wildcard
 $script:TrayTask = 'wintelefluxana-tray'
 $script:ReportFolders = [ordered]@{ incidents = 'incident reports'; diagnostics = 'diagnostics exports'; captures = 'raw benchmark captures' }
 $script:ComponentIds = @('frameCapture', 'localStack', 'localData', 'reports', 'hwinfo', 'pawnio')
@@ -46,29 +48,22 @@ function Test-PathWithin {
 function Get-ProtectedFileProblem {
     <#
     Why a file that says what wintelefluxana installed cannot be trusted ('' if it can): it and its folder
-    must be owned and changeable by administrators only, and not reached through a junction or link.
-    Otherwise a standard user could write one (C:\ProgramData lets anyone create a folder) and point the
-    elevated uninstaller at anything. Administrators are as for the collector service's files
-    (Get-AdminEquivalentSid): SYSTEM, the Administrators group, TrustedInstaller and its members, so the
-    folders of installs made before 1.1.1 (owned by the administrator account that ran them) still count.
+    must be owned and changeable by administrators only, no folder above may let others replace them, and it is not
+    reached through a junction or link. Otherwise a standard user could write one (C:\ProgramData lets anyone create a
+    folder) and point the elevated uninstaller at anything. The rule is Get-AclTrustProblem's: an administrator's own
+    account does not count, because its programs that are not elevated could change the file too.
     #>
     param([Parameter(Mandatory)][string]$Path, $AdminSid = (Get-AdminEquivalentSid))
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "$Path does not exist" }
     $link = Find-ReparsePointInPath -Path $Path
     if ($link) { return "$Path is reached through a junction or link ($link)" }
-    $writeRights = [Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, ChangePermissions, TakeOwnership, Delete, CreateFiles, AppendData, DeleteSubdirectoriesAndFiles'
-    $sidOf = { param($id) try { $id.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$id" } }
-    foreach ($p in $Path, (Split-Path -Parent $Path)) {
-        try { $acl = Get-Acl -LiteralPath $p } catch { return "the permissions of $p cannot be read ($($_.Exception.Message))" }
-        $owner = & $sidOf (New-Object Security.Principal.NTAccount $acl.Owner)
-        if ($owner -notin $AdminSid) { return "$p can be changed by non-administrators (owned by $($acl.Owner))" }
-        foreach ($r in $acl.Access) {
-            if ($r.AccessControlType -ne 'Allow' -or ($r.FileSystemRights -band $writeRights) -eq 0) { continue }
-            $sid = & $sidOf $r.IdentityReference
-            if ($sid -notin $AdminSid -and $sid -ne 'S-1-3-0') { return "$p can be changed by non-administrators ($($r.IdentityReference) has $($r.FileSystemRights))" }
-        }
+    $folder = Split-Path -Parent ([IO.Path]::GetFullPath($Path))
+    foreach ($p in $Path, $folder) {
+        try { $why = @(Get-AclTrustProblem -Path $p -AdminSid $AdminSid) | Select-Object -First 1 }
+        catch { return "the permissions of $p cannot be read ($($_.Exception.Message))" }
+        if ($why) { return "$p can be changed by non-administrators ($why)" }
     }
-    ''
+    try { "$(Get-AncestorTrustProblem -Path $folder -AdminSid $AdminSid)" } catch { "the permissions of the folders above $folder cannot be read ($($_.Exception.Message))" }
 }
 
 function Read-KeptRecord {
@@ -78,9 +73,12 @@ function Read-KeptRecord {
     folder must be the folder it is in, and the local InfluxDB and Grafana must be the influxdb and
     grafana folders inside its install folder.
     #>
-    param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $r = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    param([Parameter(Mandatory)][string]$Path, [string]$Json)      # -Json: its text, when the caller has read the file already
+    if (-not $PSBoundParameters.ContainsKey('Json')) {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $Json = Get-Content -LiteralPath $Path -Raw
+    }
+    $r = $Json | ConvertFrom-Json
     if ($r.product -ne 'wintelefluxana') { throw "$Path is not a wintelefluxana record." }
     if ([int]$r.schemaVersion -gt $script:KeptSchema) { throw "$Path was written by a newer wintelefluxana (schema $($r.schemaVersion)); use that version's uninstall.ps1." }
     $here = ConvertTo-FullPath (Split-Path -Parent ([IO.Path]::GetFullPath($Path)))
@@ -95,6 +93,110 @@ function Read-KeptRecord {
             $v = "$(Get-RecordValue $ls $k.Key)"
             if ($v -and (ConvertTo-FullPath $v) -ine (Join-Path $installRoot $k.Value)) { throw "$Path names $v as the local $($k.Value), not $installRoot\$($k.Value); it is not used." }
         }
+        $why = Get-RecordNameProblem -Tasks @(Get-RecordValue $ls 'tasks') -Rules @(Get-RecordValue $ls 'firewallRules')
+        if ($why) { throw "$Path is not used: $why." }
+    }
+    $r
+}
+
+function Get-RecordNameProblem {
+    <# Why the tasks and firewall rules a record lists cannot be those of the local InfluxDB and Grafana ('' if they can). #>
+    param([object[]]$Tasks = @(), [object[]]$Rules = @())
+    foreach ($t in @($Tasks | Where-Object { $_ })) {
+        if ("$t" -notmatch $script:PlainName -or "$t" -notmatch ' (InfluxDB|Grafana)\z') { return "it names a scheduled task '$t', which is none of wintelefluxana's" }
+    }
+    foreach ($f in @($Rules | Where-Object { $_ })) {
+        if ("$f" -notmatch $script:PlainName -or "$f" -notmatch ' Grafana \(TCP \d{1,5}\)\z') { return "it names a firewall rule '$f', which is none of wintelefluxana's" }
+    }
+    ''
+}
+
+function Get-ManifestProblem {
+    <#
+    Why an install manifest cannot be one install.ps1 wrote in the folder it is in ('' if it can). Its paths say what an
+    upgrade replaces and an uninstall removes, so they must be local, fit together as every version since 1.0.0 recorded
+    them, and name the folder the manifest is in as the data folder. Its service, task and firewall rule names must be plain names.
+    #>
+    param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Path)
+    $schema = Get-RecordValue $Manifest 'schemaVersion'
+    if (($schema -isnot [int] -and $schema -isnot [long]) -or $schema -lt 1) { return 'it has no valid schema version' }
+    if ("$(Get-RecordValue $Manifest 'mode')" -notin 'local', 'remote') { return "its mode is '$(Get-RecordValue $Manifest 'mode')', not local or remote" }
+    $paths = Get-RecordValue $Manifest 'paths'; $settings = Get-RecordValue $Manifest 'settings'
+    if ($paths -isnot [Management.Automation.PSCustomObject]) { return 'it lists no folders' }
+    if ($settings -isnot [Management.Automation.PSCustomObject]) { return 'it has no settings' }
+    $full = @{}
+    foreach ($k in 'installRoot', 'dataRoot', 'installDir', 'dataDir', 'config', 'trayDir', 'statusDir', 'appDir', 'localInfluxDb', 'localGrafana', 'localData') {
+        $v = Get-RecordValue $paths $k
+        if ($null -eq $v -or "$v" -eq '') { if ($k -in 'installRoot', 'dataRoot', 'installDir', 'dataDir') { return "it does not say what its $k is" }; continue }
+        $full[$k] = if ($v -is [string]) { ConvertTo-FullPath $v.Replace('/', '\') }
+        if (-not $full[$k]) { return "its $k '$v' is not a full path on this PC" }
+    }
+    $here = ConvertTo-FullPath (Split-Path -Parent $Path)
+    if ($full.dataRoot -ine $here) { return "it names another data folder ($($full.dataRoot)) than the one it is in" }
+    if ((Split-Path -Parent $full.dataDir) -ine $full.dataRoot) { return "its dataDir $($full.dataDir) is not a folder in $($full.dataRoot)" }
+    if ((Split-Path -Parent $full.installDir) -ine $full.installRoot) { return "its installDir $($full.installDir) is not a folder in $($full.installRoot)" }
+    $want = @{ config = (Join-Path $full.dataDir 'telegraf.conf'); trayDir = (Join-Path $full.installRoot 'tray'); appDir = (Join-Path $full.installRoot 'app')
+        statusDir = (Join-Path $full.dataRoot 'status'); localData = $full.dataRoot }
+    foreach ($k in $want.Keys) { if ($full[$k] -and $full[$k] -ine $want[$k]) { return "its $k is $($full[$k]), not $($want[$k])" } }
+    # The install root can have changed since (-InstallDir), while an InfluxDB and Grafana that were kept stay where they are.
+    foreach ($k in @{ localInfluxDb = 'influxdb'; localGrafana = 'grafana' }.GetEnumerator()) {
+        if ($full[$k.Key] -and (Split-Path -Leaf $full[$k.Key]) -ine $k.Value) { return "its $($k.Key) $($full[$k.Key]) is not a folder named $($k.Value)" }
+    }
+    # -Upgrade takes the folders from the settings, uninstall from the paths: the same ones.
+    foreach ($k in 'installDir', 'dataDir') {
+        $v = "$(Get-RecordValue $settings $k)"
+        if ($v -and (ConvertTo-FullPath $v.Replace('/', '\')) -ine $full[$k]) { return "its settings name another $k ($v) than its paths ($($full[$k]))" }
+    }
+    $ca = "$(Get-RecordValue $settings 'caCertificate')"
+    if ($ca -and -not (Test-PathWithin -Path $ca.Replace('/', '\') -Roots $full.dataDir)) { return "its CA certificate $ca is not in $($full.dataDir)" }
+    $services = @(@(Get-RecordValue $Manifest 'services') | Where-Object { $_ })
+    foreach ($s in $services) {
+        if ("$(Get-RecordValue $s 'name')" -notmatch $script:PlainName) { return "it names a service '$(Get-RecordValue $s 'name')'" }
+        $exe = "$(Get-RecordValue $s 'binary')"
+        if ((ConvertTo-FullPath $exe.Replace('/', '\')) -ine (Join-Path $full.installDir 'telegraf.exe')) { return "its service '$($s.name)' runs '$exe', not the telegraf.exe in $($full.installDir)" }
+    }
+    $name = "$(Get-RecordValue $settings 'serviceName')"
+    if ($name -and $name -notin @($services | ForEach-Object { "$($_.name)" })) { return "its settings name a service '$name' that it does not list" }
+    Get-RecordNameProblem -Tasks @(@(Get-RecordValue $Manifest 'scheduledTasks') | Where-Object { $_ -cne $script:TrayTask }) -Rules @(Get-RecordValue $Manifest 'firewallRules')
+}
+
+function Read-InstallRecord {
+    <#
+    What a file in the data folder says about an install: the manifest, what an uninstall kept, or the journal of an
+    install that did not finish. $null when there is no such file, else Path, Record and Problem: why somebody who is not
+    an administrator could have written it (Get-ProtectedFileProblem; '' when only administrators could).
+    The file is opened once: while it is open nobody can change, replace or move it, so what is checked is what is
+    used. Do not read it again. -TrustedOnly: with a Problem nothing in it is looked at, and Record stays $null.
+    Throws when it cannot be read (an UnauthorizedAccessException when this account may not), or says what no install of this folder can have recorded.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('manifest', 'kept', 'journal')][string]$Kind, [switch]$TrustedOnly,
+          [scriptblock]$TrustProblem = { param($file) Get-ProtectedFileProblem -Path $file })
+    $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    $r = [pscustomobject]@{ Path = $full; Record = $null; Problem = '' }
+    try { $file = [IO.File]::Open($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read) }
+    catch {
+        $e = $_.Exception.GetBaseException()
+        if ($e -is [IO.FileNotFoundException] -or $e -is [IO.DirectoryNotFoundException]) { return $null }
+        $text = "$full cannot be read ($($e.Message.TrimEnd('.')))."
+        if ($e -is [UnauthorizedAccessException]) { throw (New-Object UnauthorizedAccessException $text) }
+        throw $text
+    }
+    try {
+        $r.Problem = "$(& $TrustProblem $full)"
+        if ($r.Problem -and $TrustedOnly) { return $r }
+        if ($file.Length -gt $script:MaxRecordBytes) { throw "$full is larger than $script:MaxRecordBytes bytes; it is not used." }
+        $text = (New-Object IO.StreamReader($file, (New-Object Text.UTF8Encoding $false), $true)).ReadToEnd()
+    } finally { $file.Dispose() }
+    try { $json = $text | ConvertFrom-Json } catch { throw "$full is damaged: it is not valid JSON ($($_.Exception.Message)). It is not used." }
+    if ($json -isnot [Management.Automation.PSCustomObject]) { throw "$full is damaged: it holds no record. It is not used." }
+    switch ($Kind) {
+        'manifest' {
+            $r.Record = Read-WtfManifest -Path $full -Json $text
+            $why = Get-ManifestProblem -Manifest $r.Record -Path $full
+            if ($why) { throw "$full is not a manifest this install can have written: $why. It is not used." }
+        }
+        'kept' { $r.Record = Read-KeptRecord -Path $full -Json $text }
+        'journal' { $r.Record = $json }
     }
     $r
 }
@@ -229,7 +331,7 @@ function Get-UninstallComponent {
         }
     }
 
-    # The local InfluxDB and Grafana programs, their logon tasks and firewall rule.
+    # The local InfluxDB and Grafana programs, their startup tasks and firewall rule.
     if ($Manifest) {
         $homes = @((Get-RecordValue $paths 'localInfluxDb'), (Get-RecordValue $paths 'localGrafana') | Where-Object { $_ })
         $tasks = @(@($Manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $script:TrayTask })
@@ -241,15 +343,19 @@ function Get-UninstallComponent {
         $rules = @(@(Get-RecordValue $ls 'firewallRules') | Where-Object { $_ })
     }
     if ($homes.Count) {
-        $out.Add([pscustomobject]@{ Id = 'localStack'; Label = 'Local InfluxDB and Grafana'; Description = 'the programs, their logon tasks and firewall rule (kept: they keep running)'
+        $out.Add([pscustomobject]@{ Id = 'localStack'; Label = 'Local InfluxDB and Grafana'; Description = 'the programs, their startup tasks and firewall rule'
             Default = 'remove'; Folders = $homes; Tasks = $tasks; FirewallRules = $rules; Hwinfo = $null })
     }
 
-    # Their data: the collected history, accounts and Grafana settings and dashboards.
+    # What was collected: InfluxDB's history and accounts, Grafana's settings and dashboards, and the benchmark sessions
+    # kept here (Get-TrayUserStore), which any install can have.
     if ($dataRoot) {
-        $data = & $existing @((Join-Path $dataRoot 'influxdb'), (Join-Path $dataRoot 'grafana'))
+        $data = @(& $existing @((Join-Path $dataRoot 'influxdb'), (Join-Path $dataRoot 'grafana')))
+        $sessions = @(& $existing @((Join-Path $dataRoot 'users')))
+        $what = @($(if ($data.Count) { 'the InfluxDB data, the Grafana settings and dashboards' }), $(if ($sessions.Count) { 'the benchmark sessions' })) | Where-Object { $_ }
+        $data += $sessions
         if ($data.Count) {
-            $out.Add([pscustomobject]@{ Id = 'localData'; Label = 'Local history'; Description = 'the InfluxDB data and the Grafana settings and dashboards on this PC'
+            $out.Add([pscustomobject]@{ Id = 'localData'; Label = 'Local history'; Description = "$($what -join ' and ') on this PC"
                 Default = 'keep'; Folders = $data; Tasks = @(); FirewallRules = @(); Hwinfo = $null })
         }
         $rep = & $existing @($script:ReportFolders.Keys | ForEach-Object { Join-Path $dataRoot $_ })
@@ -279,6 +385,13 @@ function Get-UninstallComponent {
         } elseif ($null -ne $Notes) { $Notes.Add("PawnIO is not offered for removal: $($own.Reason). Remove it in Settings > Apps > Installed apps if you want to.") }
     }
     $out.ToArray()
+}
+
+function Get-UninstallComponentLine {
+    <# One component and what happens to it, for the plan: "Keep    <label>: <what it is>". #>
+    param([Parameter(Mandatory)]$Component, [Parameter(Mandatory)][ValidateSet('keep', 'remove')][string]$Choice)
+    $also = if ($Choice -eq 'keep' -and $Component.Id -eq 'localStack') { '. They keep running' }
+    "$(if ($Choice -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($Component.Label): $($Component.Description)$also"
 }
 
 function Resolve-UninstallChoice {
@@ -347,6 +460,6 @@ function Get-DataRootEntry {
     [pscustomobject]@{ Owned = $owned.ToArray(); Foreign = $foreign.ToArray() }
 }
 
-Export-ModuleMember -Function Get-UninstallOptionProblem, Test-UninstallMenu, Get-KeptRecordPath, Read-KeptRecord, Get-UninstallComponent, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
+Export-ModuleMember -Function Get-UninstallOptionProblem, Test-UninstallMenu, Get-KeptRecordPath, Read-KeptRecord, Read-InstallRecord, Get-ManifestProblem, Get-UninstallComponent, Get-UninstallComponentLine, Resolve-UninstallChoice, New-KeptRecord, Get-KeptStack,
     Get-HwinfoOwnership, Get-ProtectedFileProblem, Test-PathWithin, Get-ServiceExecutablePath, Test-OwnedServiceBinary, Get-TaskActionTarget,
     Get-TaskOwnershipProblem, Get-FirewallRuleOwnershipProblem, Get-DataRootEntry

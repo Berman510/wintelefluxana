@@ -25,7 +25,8 @@ public interface ICaptureProcess : IDisposable
 /// neither waits for it nor fails with it: it is told in one message, and tried again after <see cref="FirstRetry"/>,
 /// doubling to <see cref="MaxRetry"/>. What it writes is read in fixed amounts of memory.</summary>
 /// <param name="start">Starts a capture; throws when it cannot.</param>
-/// <param name="now">A clock that is never set back.</param>
+/// <param name="now">Instead of the performance counter, which is never set back, goes on while the PC sleeps, and is the clock of the
+/// frames' own times (tests).</param>
 /// <param name="firstRetry">Instead of <see cref="FirstRetry"/> (tests).</param>
 /// <param name="pause">Instead of waiting before the next try; true ends the captures (tests).</param>
 public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now = null, TimeSpan? firstRetry = null, Func<TimeSpan, bool>? pause = null) : IDisposable
@@ -47,7 +48,7 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
 
     const int MaxMessageLength = 500;
 
-    readonly Func<TimeSpan> now = now ?? SinceStart();
+    readonly Func<TimeSpan> now = now ?? (() => Stopwatch.GetElapsedTime(0));
     readonly TimeSpan firstRetry = firstRetry ?? FirstRetry;
     readonly ManualResetEventSlim stopping = new();
     readonly Lock gate = new();
@@ -55,10 +56,13 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
     Thread? thread;
     ICaptureProcess? current;
     string? problem;
+    string? ended;      // a problem no poll has said yet
     TimeSpan retryAt;
     bool flooded;
 
-    /// <summary>The games' readings since the last poll, and what is wrong with the capture, if anything. The first poll starts it.</summary>
+    /// <summary>The games' readings since the last poll, and what is wrong with the capture, if anything. The first poll starts it.
+    /// A capture that ended leaves the frames it gave until then, each in the poll for its own time, and no reading after them. Frames
+    /// that are in no reading are said.</summary>
     public (IReadOnlyList<CanonicalReading> Readings, string? Problem) Poll()
     {
         var time = now();
@@ -78,14 +82,39 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
         }
 
         var readings = window.Take(time).SelectMany(g => GameStatistics.Readings(g.Program, g.Frames)).ToList();
+        var (late, lost) = window.TakeUncounted();
+        var said = new List<string>();
         lock (gate)
         {
-            var said = problem is not null
-                ? string.Create(CultureInfo.InvariantCulture, $"game readings: {problem} (trying again in {Math.Max(0, (retryAt - time).TotalSeconds):0} s)")
-                : flooded ? $"game readings: more than {MaxLinesPerSecond} frames a second; not all of them are counted" : null;
+            if (problem is not null)
+            {
+                said.Add(string.Create(CultureInfo.InvariantCulture, $"{problem} (trying again in {Math.Max(0, (retryAt - time).TotalSeconds):0} s)"));
+            }
+            else if (ended is not null)
+            {
+                said.Add($"{ended} (it runs again; the time between has no frames)");
+            }
+
+            if (flooded)
+            {
+                said.Add($"more than {MaxLinesPerSecond} frames a second; not all of them are counted");
+            }
+
+            ended = null;
             flooded = false;
-            return (readings, said);
         }
+
+        if (late > 0)
+        {
+            said.Add(string.Create(CultureInfo.InvariantCulture, $"frames not counted: {late} (they came more than {GameFrameWindow.Delivery.TotalSeconds:0} s late, or with a time that cannot be)"));
+        }
+
+        if (lost > 0)
+        {
+            said.Add($"frames not counted: {lost} (more than {GameFrameWindow.MaxFrames} between two gathers)");
+        }
+
+        return (readings, said.Count == 0 ? null : "game readings: " + string.Join("; ", said));
     }
 
     public void Dispose()
@@ -131,7 +160,6 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
                         }
                     }
 
-                    window!.Restart(started);
                     why = Follow(process);
                 }
                 finally
@@ -150,7 +178,7 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
             delay = now() - started >= Stable ? firstRetry : delay;
             lock (gate)
             {
-                problem = why;
+                problem = ended = why;
                 retryAt = now() + delay;
             }
 
@@ -331,12 +359,6 @@ public sealed class GameCapture(Func<ICaptureProcess> start, Func<TimeSpan>? now
         {
             // it is ended by its job when it is disposed of, or when this process ends
         }
-    }
-
-    static Func<TimeSpan> SinceStart()
-    {
-        var watch = Stopwatch.StartNew();
-        return () => watch.Elapsed;
     }
 }
 

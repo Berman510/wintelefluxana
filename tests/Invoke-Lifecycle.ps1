@@ -261,6 +261,7 @@ try {
         $LASTEXITCODE
     }
     $kept = Join-Path $env:ProgramData 'wintelefluxana\kept-components.json'
+    $sessions = Join-Path $env:ProgramData 'wintelefluxana\users'      # benchmarks run with administrator rights
     $report = Join-Path $env:ProgramData 'wintelefluxana\incidents\lifecycle-report.txt'
     $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'
     $output = Join-Path $env:ProgramData 'wintelefluxana\output'
@@ -412,7 +413,8 @@ try {
     }
     Test-Step 'benchmark from the tray: the tray runs an admin-only copy of the installer (not the checkout it ran from); refused from an unprotected folder; a timed session runs, stops itself, is saved and marked' {
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
-        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
+        $mine = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $outcome = Join-Path $mine 'tray-benchmark.json'
         # A refusal is reported on stderr too: judged by the exit code and the outcome file, not as an error here.
         $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-$($results.Count)-$(Get-Random).log"); $LASTEXITCODE }
         $name = "lifecycle tray benchmark $(Get-Random)"
@@ -437,7 +439,9 @@ try {
             $code = & $run @('-Action', 'Start', '-Request', $req)
             $o = Get-Content $outcome -Raw | ConvertFrom-Json
             Assert ($code -eq 0 -and $o.ok) "timed session: exit $code, $($o.message)"
-            $rec = Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)\session.json"
+            $rec = Join-Path $mine "benchmarks\$($o.session)\session.json"
+            Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)"))) 'the session is in the profile'
+            $bad = @(Find-ServiceTrustProblem -Path $mine -Ancestors); Assert (-not $bad.Count) "store not admin-only: $($bad | ForEach-Object { "$($_.Path): $($_.Problem)" })"
             $s = Get-Content $rec -Raw | ConvertFrom-Json
             Assert ($s.status -eq 'completed' -and $s.name -eq $name) "session $($s.status) / $($s.name)"
             $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query "SELECT count(""text"") FROM ""wtf_benchmark"" WHERE ""benchmark"" = '$name'"
@@ -501,37 +505,38 @@ try {
         Assert ($code -in 0, 10) "exit $code (upgrade keeping it)"
         Test-TrayInstalled -AllUsers
         $bs = Join-Path $trayDir 'Invoke-TrayBenchmark.ps1'
-        $outcome = Join-Path $env:LOCALAPPDATA 'wintelefluxana\tray-benchmark.json'
+        $mine = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $outcome = Join-Path $mine 'tray-benchmark.json'
         $run = { param([string[]]$a) $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $bs @a *> (Join-Path $work "bench-all-$(Get-Random).log"); $LASTEXITCODE }
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $other = ($me -replace '-\d+$', '-') + '999999'
         $name = "lifecycle all-users benchmark $(Get-Random)"
         $req = ConvertTo-TrayBenchmarkRequest -Request @{ name = $name; durationSeconds = 5 }
-        # No account named: refused.
+        # No account named: refused, and there is no store to say so in.
+        $before = if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc }
         $code = & $run @('-Action', 'Start', '-Request', $req)
-        $o = Get-Content $outcome -Raw | ConvertFrom-Json
-        Assert ($code -eq 1 -and -not $o.ok -and $o.message -like '*which account asked*') "no account: exit $code, $($o.message)"
+        Assert ($code -eq 1) "no account: exit $code"
+        Assert ($before -eq $(if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc })) 'an outcome was written for a request of nobody'
         # Another account's tray (a standard account; this administrator approved the prompt): it runs, kept in that
         # account's store, which only administrators can change and it can read; nothing is written in either profile.
-        $before = (Get-Item $outcome).LastWriteTimeUtc
         $store = Get-TrayUserStore -DataRoot (Split-Path -Parent $manifest) -Sid $other
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $other)
         $o = Get-Content (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json
         Assert ($code -eq 0 -and $o.ok) "another account: exit $code, $($o.message)"
         $rec = Join-Path $store "benchmarks\$($o.session)\session.json"
         Assert ((Get-Content $rec -Raw | ConvertFrom-Json).status -eq 'completed') 'store session not completed'
-        Assert ((Get-Item $outcome).LastWriteTimeUtc -eq $before) 'the outcome in this profile changed'
+        Assert ($before -eq $(if (Test-Path $outcome) { (Get-Item $outcome).LastWriteTimeUtc })) 'the outcome of this account changed'
         Assert (-not (Test-Path (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)"))) 'the session is in this profile'
         $bad = @(Find-ServiceTrustProblem -Path $store -Ancestors) + @(Find-ServiceTrustProblem -Path $rec)
         Assert (-not $bad.Count) "store not admin-only: $($bad | ForEach-Object { "$($_.Path): $($_.Problem)" })"
         $reads = @((Get-Acl -LiteralPath $rec).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $other -and $_.AccessControlType -eq 'Allow' })
         Assert ($reads.Count) 'the account cannot read its session'
         Remove-Item -LiteralPath $store -Recurse -Force
-        # This account's tray asked and this account approved: it runs, saved in this account's profile.
+        # This account's tray asked and this account approved: it runs, saved in this account's store.
         $code = & $run @('-Action', 'Start', '-Request', $req, '-User', $me)
         $o = Get-Content $outcome -Raw | ConvertFrom-Json
         Assert ($code -eq 0 -and $o.ok) "own account: exit $code, $($o.message)"
-        $rec = Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$($o.session)\session.json"
+        $rec = Join-Path $mine "benchmarks\$($o.session)\session.json"
         Assert ((Get-Content $rec -Raw | ConvertFrom-Json).status -eq 'completed') 'session not completed'
         Remove-Item (Split-Path -Parent $rec) -Recurse -Force
         # Back to one account.
@@ -744,7 +749,7 @@ try {
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Status aborted -NoInflux *>&1
             Assert (-not (Get-Process -Id $s.capture.pid -ErrorAction SilentlyContinue)) 'PresentMon still running after Stop-Benchmark'
         } finally {
-            foreach ($i in $ids) { Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$i") -Recurse -Force -ErrorAction SilentlyContinue }
+            foreach ($i in $ids) { Remove-Item (Join-Path (Get-BenchmarkSessionRoot) $i) -Recurse -Force -ErrorAction SilentlyContinue }
         }
         # A plain upgrade keeps the copy as it is (same file: not downloaded again).
         $hash = (Get-FileHash $pmExe).Hash
@@ -752,8 +757,9 @@ try {
         Assert ($code -in 0, 10 -and (Get-FileHash $pmExe).Hash -eq $hash -and (& $script:ExactColumns (Join-Path $work 'out-fc2'))) "plain upgrade: exit $code, kept $(Test-Path $pmExe)"
         "installed and recorded (PresentMon $($pin.version)); $frames; stopped its own PresentMon; kept; $physical"
     }
-    Test-Step 'untrusted session files: no program or capture path from them is used, no unrelated process is stopped, links are refused' {
+    Test-Step 'untrusted session files: no program or capture path from them is used, no unrelated process is stopped, links are refused; one in the profile is used only when asked' {
         $bm = Join-Path $repo 'src\scripts'
+        Import-Module (Join-Path $bm 'Benchmark.psm1') -Force
         $root = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
         $marker = Join-Path $work 'planted-ran.txt'; $planted = Join-Path $work 'planted.cmd'
         Set-Content -LiteralPath $planted -Encoding ascii -Value "@echo ran > `"$marker`""
@@ -768,8 +774,12 @@ try {
                 capture = @{ pid = $victim.Id; startUtc = $victim.StartTime.ToUniversalTime().ToString('o') }
                 presentMon = @{ path = $planted; pid = $victim.Id; csv = $secret; sessionName = 'EventLog-System' }; results = $null; influx = $false } |
                 ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $d 'session.json') -Encoding UTF8
-            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -NoInflux *>&1
-            $r = Get-Content -LiteralPath (Join-Path $d 'session.json') -Raw | ConvertFrom-Json
+            $text = [IO.File]::ReadAllText((Join-Path $d 'session.json'))
+            $out = & { $ErrorActionPreference = 'Continue'; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -NoInflux 2>&1 } | Out-String
+            Assert ($out -match 'ImportFromProfile' -and -not (Test-Path (Join-Path (Get-BenchmarkSessionRoot) $id))) "a session from the profile was used without asking: $out"
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $id -ImportFromProfile -NoInflux *>&1
+            $r = Get-BenchmarkSession -Id $id
+            Assert ([IO.File]::ReadAllText((Join-Path $d 'session.json')) -ceq $text) 'the session in the profile was changed'
             Assert (-not (Test-Path $marker)) 'the program named in the session file ran'
             Assert (-not $victim.HasExited) 'an unrelated process named in the session file was stopped'
             Assert ($r.status -eq 'completed' -and -not $r.results.exact) "the CSV named in the session file was used: status $($r.status), exact $($r.results.exact)"
@@ -784,7 +794,7 @@ try {
         } finally {
             Stop-Process -Id $victim.Id -Force -ErrorAction SilentlyContinue
             if (Test-Path (Join-Path $root $link)) { [IO.Directory]::Delete((Join-Path $root $link)) }
-            Remove-Item (Join-Path $root $id) -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($x in $root, (Get-BenchmarkSessionRoot)) { Remove-Item (Join-Path $x $id) -Recurse -Force -ErrorAction SilentlyContinue }
         }
         'planted program not run, unrelated process untouched, planted CSV not read, junction refused'
     }
@@ -850,14 +860,17 @@ try {
     Test-Step 'uninstall keeping frame capture and reports: the rest removed, what is kept recorded' {
         Assert (Test-Path $pmDir) 'frame capture is not installed at this point (test order changed?)'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $report) | Out-Null; Set-Content -LiteralPath $report -Value 'kept'
+        $session = Join-Path $sessions 'S-1-5-21-1-2-3-1001\benchmarks\lifecycle\session.json'      # the steps before removed theirs
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $session) | Out-Null; Set-Content -LiteralPath $session -Value 'kept'
         $code = & $uninstall @('-KeepFrameCapture', '-KeepReports') 'uninstall-keep.log'
         Assert ($code -eq 0) "exit $code"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $manifest)) 'wintelefluxana itself not removed'
         Assert ((Test-Path (Join-Path $pmDir 'PresentMon.exe')) -and (Test-Path $report)) 'frame capture or the report not kept'
+        Assert (Test-Path $session) 'the benchmark sessions (local history) were not kept'
         $rec = Read-KeptRecord -Path $kept
-        Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
+        Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,localData,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
         Assert (Test-AdminOnlyAcl $kept) 'the record is writable by non-administrators'
-        'service, program files and manifest gone; frame capture and reports kept and recorded'
+        'service, program files and manifest gone; frame capture, benchmark sessions and reports kept and recorded'
     }
     Test-Step 'a new install takes over what an uninstall kept' {
         # With the tray this time, so the ownership steps below have its task to check.
@@ -962,16 +975,18 @@ try {
         try {
             $code = & $uninstall @('-NonInteractive', '-KeepReports') 'uninstall-keep2.log'
             $log = (Get-Content -LiteralPath (Join-Path $work 'uninstall-keep2.log') -Raw) -replace '\s+', ' '
-            Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
+            Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'localData,reports') "first run: exit $code"
             Assert (-not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Test-Path $trayDir)) 'the interrupted uninstall was not finished'
             Assert ((Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) -and $log -match "Kept scheduled task '$trayTask' runs .*notepad\.exe") 'the other program''s task was removed, or no reason given'
         } finally { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false -ErrorAction SilentlyContinue }
         $code = & $uninstall @() 'uninstall-again.log'
         Assert ($code -eq 0) "second run: exit $code"
-        Assert (-not (Test-Path $report) -and -not (Test-Path $kept)) 'the kept report or the record is still there'
+        Assert (-not (Test-Path $report) -and (Test-Path $sessions) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'localData') 'the kept report is still there, or the local history is not kept'
+        $code = & $uninstall @('-RemoveData') 'uninstall-data.log'
+        Assert ($code -eq 0 -and -not (Test-Path $sessions) -and -not (Test-Path $kept)) "with -RemoveData: exit $code, or the benchmark sessions or the record are still there"
         $code = & $uninstall @() 'uninstall-nothing.log'
-        Assert ($code -eq 0 -and (Get-Content -LiteralPath (Join-Path $work 'uninstall-nothing.log') -Raw) -match 'No wintelefluxana installation found') "third run (nothing left): exit $code"
-        'finished after the interruption; the other task kept with its reason; kept report removed by a second run; a third run finds nothing and exits 0'
+        Assert ($code -eq 0 -and (Get-Content -LiteralPath (Join-Path $work 'uninstall-nothing.log') -Raw) -match 'No wintelefluxana installation found') "last run (nothing left): exit $code"
+        'finished after the interruption; the other task kept with its reason; kept report removed by a second run, benchmark sessions by one with -RemoveData; one more finds nothing and exits 0'
     }
     Test-Step 'nothing of the install is left' { & $nothingLeft }
     Test-Step 'uninstalling left the package''s folder to Windows Installer' {
@@ -999,14 +1014,14 @@ try {
         $pcName = [Net.Dns]::GetHostName()
         $uid1x = Get-PcDashboardUid $pcName; $uid20 = Get-PcDashboardUid $pcName -Sensor
         $readLog = { (Get-Content -LiteralPath (Join-Path $work ("run-{0}.log" -f ($results.Count + 1))) -Raw) -replace '\s+', ' ' }     # this step's last installer run
-        # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
-        # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
-        $withWeakFile = {
+        # A failure inside the transaction, after the collector step and with the new service running: the delivery check
+        # with a limit that ends before the first readings can arrive (exit 4), so everything is rolled back.
+        $withLateFailure = {
             param([string[]]$Arguments, [hashtable]$Lists = @{})
-            $weak = Join-Path $dataDir 'logs\lifecycle-weak.txt'
-            Set-Content -LiteralPath $weak -Value 'x'
-            & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
-            try { Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
+            $code = Invoke-Installer (@($Arguments | Where-Object { $_ -ne '-SkipVerify' }) + @('-VerifyTimeoutSec', '1')) -ExpectExit 4 -Lists $Lists
+            $said = & $readLog
+            Assert ($code -ne 4 -or ($said -match 'Verifying that new data reaches InfluxDB' -and $said -match 'Rolling back')) 'it failed before the delivery check, so this was not the rollback to test'
+            $code
         }
         $noLeftovers = {
             Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'
@@ -1116,7 +1131,7 @@ try {
         }
         Test-Step '2.0: a failed upgrade to the collector rolls back: the 1.x plugin comes back, the new collector folder goes' {
             $plugHash = (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash; $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert ((Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) -and (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash -eq $plugHash) 'the rollback did not put the 1.x plugin back'
             Assert (-not (Test-Path $cdir)) 'the rollback left the collector folder this install created'
@@ -1340,7 +1355,7 @@ try {
             Assert ($code -in 0, 10) "exit $code"
             & $testChoices $out
             $files = @($manifest, $choicesFile, $catalogFile, (Join-Path $dataDir 'telegraf.conf')); $hash = { @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ' }; $before = & $hash
-            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
+            $code = & $withLateFailure (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
             Assert ($code -eq 4 -and (& $hash) -eq $before) "a failed upgrade: exit $code (expected 4), or it changed the choices, the catalog, the manifest or the config"
             Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
             $all = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sensors | ForEach-Object id)
@@ -1380,7 +1395,7 @@ try {
         }
         Test-Step '2.0: a failed plain -Upgrade keeps the collector it reused (the rollback deletes nothing it did not create)' {
             $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert (-not (Test-CollectorPackage -Path $cdir)) "the reused collector is not intact after the rollback: $(Test-CollectorPackage -Path $cdir)"
             Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback replaced the reused collector'
@@ -1391,7 +1406,7 @@ try {
         }
         Test-Step '2.0: a failed upgrade that replaces the collector puts the previous one back' {
             $mHash = (Get-FileHash $manifest).Hash
-            $code = & $withWeakFile (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
+            $code = & $withLateFailure (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
             Assert ($code -eq 4) "exit $code, expected 4"
             Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback did not put the previous collector back'
             Assert (-not (Test-CollectorPackage -Path $cdir)) "the restored collector is not intact: $(Test-CollectorPackage -Path $cdir)"

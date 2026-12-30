@@ -22,14 +22,6 @@ public sealed class LhmContext
     readonly Dictionary<string, int> _gpuIndex;
     readonly HashSet<string> _sharedDriveNames;
 
-    /// <summary>Builds a context from GPU indices keyed the way <see cref="FromReadings(IEnumerable{SensorReading})"/> keys them:
-    /// a GPU's hardware name and the instance number from its sensor id, joined with a NUL. Prefer
-    /// <see cref="FromReadings(IEnumerable{SensorReading})"/>; this constructor is for tests and tools holding their own map.</summary>
-    public LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey)
-        : this(gpuIndexByKey, [])
-    {
-    }
-
     LhmContext(IReadOnlyDictionary<string, int> gpuIndexByKey, IEnumerable<string> sharedDriveNames)
     {
         _gpuIndex = new Dictionary<string, int>(gpuIndexByKey, StringComparer.Ordinal);

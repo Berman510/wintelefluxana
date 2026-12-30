@@ -126,11 +126,13 @@ works. Everything else stops before anything is downloaded.
     }
     # A reason why someone other than an administrator could change $p ($Rights), or nothing.
     $aclProblem = { param([string]$p, $Rights)
+        $above = $Rights -eq $replaceRights      # entries for new children do not matter there, and a drive's root cannot be deleted or renamed
+        if ($above -and [IO.Path]::GetPathRoot($p) -ieq $p) { $Rights = $Rights -band -bnot 0x10000 }
         $acl = Get-Acl -LiteralPath $p
         $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
         if ($owner -notin $adminSids) { return "$p is owned by $($acl.Owner)" }
         foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-            if ($r.AccessControlType -ne 'Allow' -or ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+            if ($r.AccessControlType -ne 'Allow' -or ($above -and ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly))) { continue }
             if ($r.IdentityReference.Value -in $adminSids -or $r.IdentityReference.Value -eq 'S-1-3-0') { continue }   # CREATOR OWNER: new children only
             if (([int]$r.FileSystemRights -band $Rights) -ne 0) {
                 $who = try { $r.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $r.IdentityReference.Value }

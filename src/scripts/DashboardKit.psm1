@@ -248,9 +248,6 @@ function ValueMap([hashtable]$values) {
 function RangeMap([double]$from, [double]$to, [string]$text, [string]$color, [int]$index = 0) {
     [ordered]@{ type = 'range'; options = [ordered]@{ from = $from; to = $to; result = [ordered]@{ text = $text; color = $color; index = $index } } }
 }
-function NullMap([string]$text, [string]$color, [int]$index = 0) {
-    [ordered]@{ type = 'special'; options = [ordered]@{ match = 'null+nan'; result = [ordered]@{ text = $text; color = $color; index = $index } } }
-}
 
 # ------------------------------------------------------------------ panels
 function Add-Panel([int]$id, [string]$title, [string]$desc, [object[]]$queries, [string]$type, $options, $defaults, [object[]]$overrides = @(), [string]$key) {
@@ -450,4 +447,4 @@ function New-HistoryDashboardLink {
 }
 
 Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Set-TimeFieldName, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
-    ValueMap, RangeMap, NullMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable
+    ValueMap, RangeMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

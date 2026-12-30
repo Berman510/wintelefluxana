@@ -195,11 +195,37 @@ public class SetupModelTests
 
     [Theory]
     [InlineData("https://influx.example.lan:8086", 1, true)]
-    [InlineData("https://INFLUX.example.lan", 1, true)]
+    [InlineData("https://INFLUX.example.lan:8086/", 1, true)]
+    [InlineData("https://influx.example.lan", 1, false)]
+    [InlineData("http://influx.example.lan:8086", 1, false)]
     [InlineData("https://other.example.lan:8086", 1, false)]
     [InlineData("https://influx.example.lan:8086", 2, false)]
     public void The_saved_password_is_only_for_the_server_it_belongs_to(string url, int major, bool expected) =>
         Assert.Equal(expected, Model(SetupAction.Remote, m => { m.InfluxUrl = url; m.InfluxMajor = major; }, Snapshots.Sample(installed: "remote")).HasSavedCredential);
+
+    [Theory]        // the installer refuses a saved one for another account, and nobody can answer it from the window
+    [InlineData(1, "telegraf", null)]
+    [InlineData(1, " telegraf ", null)]
+    [InlineData(1, "", null)]
+    [InlineData(1, "Telegraf", "Password")]
+    [InlineData(1, "bob", "Password")]
+    [InlineData(2, "home", null)]
+    [InlineData(2, "Home", "Token")]
+    [InlineData(2, "work", "Token")]
+    public void The_saved_credential_is_only_for_its_user_or_organization(int major, string account, string? asksFor)
+    {
+        var m = Model(SetupAction.Remote, state: Snapshots.Sample(installed: "remote", change: d =>
+        {
+            d["settings"]!["influxVersion"] = major == 1 ? "1" : "2";
+            d["settings"]!["organization"] = "home";
+        }));
+        m.InfluxMajor = major;
+        if (major == 1) m.Username = account; else m.Organization = account;
+        Assert.Equal(asksFor is null, m.HasSavedCredential);
+        Assert.Equal(asksFor, m.Check(WizardPage.Account)?.Field);
+        if (major == 1) m.Password = "x"; else m.Token = "x";
+        Assert.Null(m.Check(WizardPage.Account));
+    }
 
     [Fact]
     public void The_tray_for_everyone_is_still_the_tray()

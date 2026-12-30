@@ -225,9 +225,6 @@ internal sealed class ChoiceTree : TreeView
         Draw(node, picture);
     }
 
-    /// <summary>What <see cref="Show"/> drew last (tests).</summary>
-    public (CheckState State, bool Possible) Shown(TreeNode node) => (_shown[node] switch { On => CheckState.Checked, Some => CheckState.Indeterminate, _ => CheckState.Unchecked }, _shown[node] != Never);
-
     private void Draw(TreeNode node, int picture)
     {
         if (!IsHandleCreated || node.TreeView != this) return;

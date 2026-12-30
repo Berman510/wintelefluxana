@@ -114,6 +114,19 @@ public class BenchmarkTests : IDisposable
     }
 
     [Fact]
+    public void A_session_of_the_store_is_not_changed_by_one_of_the_same_id_in_the_profile()
+    {
+        Session("store", "20261209-100000-a", "completed", "2026-12-09T10:00:00Z", new { fps_avg = 90 });
+        Session("profile", "20261209-100000-a", "running", "2026-12-09T10:00:00Z");
+        var s = BenchmarkState.Read([folder["store"], folder["profile"]], Morning);
+        Assert.Null(s.Running);
+        Assert.Contains("90 fps", s.LastSummary);
+        // Without a readable record in the store, the other place counts.
+        folder.Write(@"store\20261209-100000-a\session.json", "{");
+        Assert.NotNull(BenchmarkState.Read([folder["store"], folder["profile"]], Morning).Running);
+    }
+
+    [Fact]
     public void A_place_that_cannot_be_listed_does_not_hide_the_other()
     {
         Session("profile", "20261209-120000-b", "running", "2026-12-09T12:00:00Z");
@@ -144,6 +157,8 @@ public class BenchmarkTests : IDisposable
     public void Looks_in_the_accounts_store_for_a_persons_account_only()
     {
         Assert.Equal(@"C:\D\users\S-1-5-21-1-2-3-1001", BenchmarkPlaces.Of(@"C:\U", @"C:\D", "S-1-5-21-1-2-3-1001").Store);
+        Assert.Equal(@"C:\D\users\S-1-12-1-1-2-3-4", BenchmarkPlaces.Of(@"C:\U", @"C:\D", "S-1-12-1-1-2-3-4").Store);
+        Assert.Equal([@"C:\D\users\S-1-12-1-1-2-3-4\benchmarks", @"C:\U\benchmarks"], BenchmarkPlaces.Of(@"C:\U", @"C:\D", "S-1-12-1-1-2-3-4").Sessions);
         Assert.All(["S-1-5-18", "", @"S-1-5-21-1-2\..\x"], sid => Assert.Null(BenchmarkPlaces.Of(@"C:\U", @"C:\D", sid).Store));
         Assert.Equal([@"C:\U\benchmarks"], BenchmarkPlaces.Of(@"C:\U", null, "S-1-5-21-1-2-3-1001").Sessions);
     }

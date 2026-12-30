@@ -4,7 +4,8 @@ Local stack test: really downloads, installs and starts InfluxDB and Grafana (in
 part), checks them, and rolls back. For CI runners; needs an elevated shell.
 
 .DESCRIPTION
-Everything goes to throw-away folders under %TEMP%, on other ports (18086, 13000) and with its own
+Everything goes to a throw-away folder in %ProgramData% (the installer refuses to run programs as
+SYSTEM from one that is not protected, such as %TEMP%), on other ports (18086, 13000) and with its own
 task prefix, so it never touches a real -Local install. Steps:
 1. fresh install inside a transaction: InfluxDB answers, the database is created with the
    retention asked for (regression: a fresh InfluxDB has no databases at all, which crashed the
@@ -31,7 +32,7 @@ Import-Module (Join-Path $repo 'src\scripts\LocalStack.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
 
 $prefix = 'wtf-localtest'
-$work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-ls-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$work = Join-Path $env:ProgramData ('wtf-ls-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $args0 = @{ InstallRoot = (Join-Path $work 'program'); DataRoot = (Join-Path $work 'data'); InfluxPort = 18086; GrafanaPort = 13000
     TaskPrefix = $prefix; RetentionDays = 7; Database = 'pcmetrics' }
 $influx = 'http://127.0.0.1:18086'; $grafana = 'http://127.0.0.1:13000'

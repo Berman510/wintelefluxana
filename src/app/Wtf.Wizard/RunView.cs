@@ -60,7 +60,6 @@ internal sealed class RunView : TableLayoutPanel
     public SetupResult? Result { get; private set; }
 
     public string TitleText => _title.Text;
-    public string BodyText => _text.Text;
 
     private int Px(int logical) => logical.Px(_dpi);
 

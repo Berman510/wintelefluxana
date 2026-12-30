@@ -42,7 +42,8 @@ param(
     [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json and case-display.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$FolderUid,                       # for a new dashboard (default: the 'wintelefluxana' folder, made if missing); an existing one stays in its folder
     [string]$Datasource = 'PC Metrics',
-    [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask'
+    [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',
+    [string]$ShownFolder                      # install.ps1 and rescan-hardware.ps1 read the files from a protected folder that they delete: where their copies are, for the messages
 )
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path $PSScriptRoot 'scripts'
@@ -58,7 +59,8 @@ if (-not $DashboardPath) {
     $case = Join-Path $output 'case-display.json'
     if (Test-Path -LiteralPath $case) { $DashboardPath += $case }
 }
-$manual = "Import it by hand instead: in Grafana, Dashboards > New > Import, and upload $($DashboardPath -join ' and ')."
+$shown = { param([string]$file) if ($ShownFolder) { Join-Path $ShownFolder (Split-Path -Leaf $file) } else { $file } }
+$manual = "Import it by hand instead: in Grafana, Dashboards > New > Import, and upload $(@($DashboardPath | ForEach-Object { & $shown $_ }) -join ' and ')."
 
 if (-not $Connection) {
     $Connection = if ($Token) { New-GrafanaConnection -Url $GrafanaUrl -Token $Token } else { New-GrafanaConnection -Url $GrafanaUrl -Credential $Credential }
@@ -83,7 +85,7 @@ foreach ($path in $DashboardPath) {
     }
     switch ($action) {
         'Keep' {
-            Write-Host "Kept '$($state.Title)' as edited in Grafana; the new dashboard is in $path" -ForegroundColor Yellow
+            Write-Host "Kept '$($state.Title)' as edited in Grafana; the new dashboard is in $(& $shown $path)" -ForegroundColor Yellow
             [pscustomobject]@{ Uid = $dash.uid; Action = 'Kept'; Url = $null }
         }
         'Copy' {

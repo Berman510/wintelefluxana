@@ -38,7 +38,11 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 | The tray refuses **Settings**, **Rescan hardware** or a benchmark: the setup folder `does not exist`, or `Attempted to perform an unauthorized operation` | Installs made from the ZIP or a checkout by 1.13.1 or earlier could leave the folders in `C:\Program Files\wintelefluxana` unreadable to your account, so the tray could not check them. An upgrade repairs the permissions. |
 | Exit code 6 | Another service or an older install is in the way; the message explains the choice (`-MigrateLegacy`, `-KeepLegacy`, `-Force`). Nothing was changed. |
 | Exit code 10 | Installed, but delivery could not be confirmed (often: the write user cannot read). Check the dashboard's Pipeline status, or re-run with `-ReadUsername`/`-ReadToken`. |
+| Installer: `someone other than an administrator could have changed their data` | The installer refuses the data of the local InfluxDB and Grafana, and changed nothing. See [how to go on](#the-data-of-the-local-influxdb-and-grafana-is-refused). |
 | Exit code 4 / 5 | The install failed and was rolled back (4), or the rollback was incomplete (5; the message names the backup folder). |
+| Installer or uninstaller: `... can be changed by non-administrators` (or `non-administrators could change it`) | The named file or folder is owned by, or can be changed by, a user account (an administrator's own account counts too). Set its owner to the Administrators group and remove other accounts' right to change it, or move it away, then run again ([files and folders](security.md#files-and-folders)). |
+| `The installed InfluxDB password ... not sent` (or `token`) | It is used only for the server, version and user or organization it was given for. Give the one for this server, or add `-ReuseInfluxCredential` to `install.ps1` ([credentials](security.md#credentials)). |
+| `InfluxDB's address ... leads to another one` or `Grafana's address ... leads to another one` | The redirect is not followed. Give the address the server itself answers at (Grafana's message names it). |
 | Pipeline status: HWiNFO stale, Telegraf OK | HWiNFO closed, hung, or shared memory expired. |
 | Pipeline status: everything stale | The PC is off/asleep, the service stopped (`Get-Service wintelefluxana-telegraf`), or InfluxDB/network is down (check the log for output errors). |
 | "Dropped / failed writes" not zero | An outage outlasted the buffer. See [durability](operations.md#durability-and-buffering). |
@@ -50,6 +54,30 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 | FPS panels show a desktop app | Add it to `PresentMon.Exclude` in the profile and regenerate. |
 | FPS lines are gappy | The game was not drawing frames (loading, minimized, paused). Gaps under 15 s are bridged. |
 | See what Telegraf collects | As Administrator: `& 'C:\Program Files\wintelefluxana\telegraf\telegraf.exe' --config 'C:\ProgramData\wintelefluxana\telegraf\telegraf.conf' --test` |
+
+## The data of the local InfluxDB and Grafana is refused
+
+Both run as SYSTEM, so the installer uses their data only if nobody but administrators could have
+changed it. The message names the first file or folder that is not right. Installs made by 2.0.0 or
+earlier can have files that belong to the account that installed them, for example without UAC.
+
+**If you know that the files are yours**, hand the folders that the message names to Administrators.
+Run its commands in an elevated window (here for `influxdb`), then run the installer again. Your history stays:
+
+```
+icacls "C:\ProgramData\wintelefluxana\influxdb" /setowner *S-1-5-32-544 /T /C
+icacls "C:\ProgramData\wintelefluxana\influxdb" /reset /T /C
+icacls "C:\ProgramData\wintelefluxana\influxdb" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
+**If you do not know**, or other people use this PC, move the folders away and run the installer again.
+It starts with empty ones.
+
+**If the message names `C:\ProgramData\wintelefluxana` itself**, everything in it is in doubt, also files that
+look right by now. Move the whole folder away and run the installer again.
+
+**If the message names a link or a file with a second name**, do not use these commands. They would
+also change files outside the folder. Move the folder away, or delete the link first.
 
 When asking for help, attach a redacted profile (`Get-HardwareProfile.ps1 -Redact`) and the
 relevant part of `telegraf.log`, never the installed `telegraf.conf` (it contains the credential).

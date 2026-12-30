@@ -22,7 +22,7 @@ The window shows the progress and closes by itself when the export worked; on a 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateLength(1, 1024)][string]$Request,
-    [ValidatePattern('^(S-1-5-21-\d+(-\d+)+)?$')][string]$User         # the account whose tray asked (the tray for every user)
+    [ValidatePattern('^(S-1-(5-21|12-1)-\d+(-\d+)+)?\z')][string]$User         # the account whose tray asked (the tray for every user)
 )
 $ErrorActionPreference = 'Stop'
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()

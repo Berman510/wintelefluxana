@@ -342,7 +342,7 @@
       "flag": "-KeepLocalStack",
       "source": {
         "file": "docs/installation.md",
-        "quote": "| Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |"
+        "quote": "| Local InfluxDB and Grafana | the programs, their startup tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |"
       }
     },
     {
@@ -696,6 +696,13 @@
   ],
   "roadmap": {
     "recent": [
+      {
+        "text": "**Security and reliability hardening** (2.0.1): stricter checks of who can change what runs with administrator rights, the installed InfluxDB credential is used only for its own server, and benchmarks run with administrator rights keep their sessions in an administrators-only folder.",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**Security and reliability hardening.** What runs or is read with administrator rights must be changeable by Windows' administrator identities only, not by a single account"
+        }
+      },
       {
         "text": "**WTFA 2.0** (2.0.0): HWiNFO is no longer required. LibreHardwareMonitor can supply the sensors instead, with fewer of them; HWiNFO stays the default. Setup, settings and the tray are one Windows program, sensors and panels can be turned off, benchmarks find the game by themselves, and the dashboard is new; the 1.x dashboard stays as history ([release notes](docs/release-notes-2.0.0.md)).",
         "source": {
@@ -1713,6 +1720,10 @@
     {
       "path": "docs/installation.md",
       "title": "Installation"
+    },
+    {
+      "path": "docs/release-notes-2.0.1.md",
+      "title": "Release notes: 2.0.1"
     },
     {
       "path": "docs/release-notes-2.0.0.md",

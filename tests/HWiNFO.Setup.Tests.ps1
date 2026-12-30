@@ -225,6 +225,21 @@ Describe 'Auto Start check (does HWiNFO come back after a reboot?)' {
         @{ a = 'S-1-5-21-1-2-3-1001'; b = 'PC\gamer'; want = $true }
     ) { Test-SameAccount $a $b | Should -Be $want }
 
+    It 'a task that names its account by SID is compared too' {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        Test-SameAccount $id.User.Value $id.Name | Should -BeTrue
+        Test-SameAccount 'S-1-5-18' $id.Name | Should -Be ($id.User.Value -eq 'S-1-5-18')
+        Test-SameAccount 'S-1-5-18' 'S-1-5-19' | Should -BeFalse
+        @(Get-HwinfoAutostartProblem -Command 'C:\H\HWiNFO64.exe' -RunAs 'S-1-5-19' -ConsoleUser $id.Name) | Should -Match 'it starts HWiNFO for S-1-5-19, not for'
+    }
+    It 'the case display refuses an address that would add options to Edge''s command line' {
+        Mock Register-ScheduledTask { }; Mock Start-ScheduledTask { }; Mock Start-Process { }; Mock Test-Path { $true }
+        foreach ($a in @{ Url = 'http://127.0.0.1/public-dashboards/a" --x "' }, @{ GrafanaUrl = 'http://127.0.0.1/a" --x "' }) {
+            { & (Join-Path $PSScriptRoot '..\src\scripts\Register-CaseDisplay.ps1') @a -Screen 1 -NoStart } | Should -Throw '*quotation mark*'
+        }
+        Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    }
+
     It 'HWiNFO''s own logon task, as it registers it: no problems' {
         @(Get-HwinfoAutostartProblem -Command '"C:\Program Files\HWiNFO64\HWiNFO64Launcher.exe"' -TimeLimit 'PT0S' -RunAs 'gamer' -ConsoleUser 'PC\gamer' `
             -InstalledPaths 'C:\Program Files\HWiNFO64\HWiNFO64.exe').Count | Should -Be 0

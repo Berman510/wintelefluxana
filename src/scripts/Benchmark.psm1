@@ -15,10 +15,32 @@ Set-StrictMode -Version 2
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1')
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Tray.psm1')                 # Get-TrayUserStore, Initialize-TrayUserStore
 
-# Invoke-TrayBenchmark.ps1 sets WINTELEFLUXANA_BENCHMARK_ROOT (in its own process only) when an administrator
-# approved a standard account's tray: the sessions then go to that account's store (Get-TrayUserStore).
-$script:SessionRoot = if ($env:WINTELEFLUXANA_BENCHMARK_ROOT) { $env:WINTELEFLUXANA_BENCHMARK_ROOT } else { Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks' }
+function Get-BenchmarkDataRoot {
+    <#
+    The data folder of the install: the one in the installed tray.json (two folders above this script's), else
+    <ProgramData>\wintelefluxana. ProgramData as Windows has it, not from the environment: an account can set that
+    variable for itself, and what runs elevated gets it too.
+    #>
+    param([string]$TraySettings = (Join-Path $PSScriptRoot '..\..\tray\tray.json'))
+    try {
+        if ([IO.File]::Exists($TraySettings) -and (New-Object IO.FileInfo $TraySettings).Length -lt 64KB) {
+            $sf = "$(([IO.File]::ReadAllText($TraySettings) | ConvertFrom-Json).statusFile)"
+            if ($sf -and [IO.Path]::IsPathRooted($sf) -and $sf -notmatch '^\\\\') { return (Split-Path -Parent (Split-Path -Parent $sf)) }
+        }
+    } catch { Write-Verbose "tray.json: $_" }
+    Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'wintelefluxana'
+}
+
+# Where this process keeps sessions. With administrator rights: the store of the account that runs it, or of the one
+# Invoke-TrayBenchmark.ps1 names in WINTELEFLUXANA_BENCHMARK_ROOT (in its own process), which only administrators can change
+# (Initialize-BenchmarkStore checks that, wherever the name came from). Without: the account's profile.
+$script:ProfileRoot = Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks'
+$script:SessionRoot = if ($env:WINTELEFLUXANA_BENCHMARK_ROOT) { $env:WINTELEFLUXANA_BENCHMARK_ROOT }
+    elseif (-not (Test-WtfElevated)) { $script:ProfileRoot }
+    else { try { Join-Path (Get-TrayUserStore -DataRoot (Get-BenchmarkDataRoot) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) 'benchmarks' } catch { Write-Verbose "No benchmark store for this account: $_" } }
+$script:MaxSessionBytes = 2MB           # a session file larger than this is nobody's session (as the trays read them)
 
 # A stretch without a frame that counts as a gap (loading, a pause): as long as a frame that is left out of the statistics.
 $script:IdleSeconds = 10
@@ -447,34 +469,44 @@ function Get-BenchmarkResult {
     [pscustomobject]@{ Results = $results; Window = [ordered]@{ kind = $kind; start = $from.ToUniversalTime().ToString('o'); end = $to.ToUniversalTime().ToString('o') } }
 }
 
-function Read-PresentMonCsv {
-    <#
-    Frame times (ms) from a PresentMon CSV: -ProcessName's, or the application with the most frames
-    (one stream of it: see Read-PresentMonCapture).
-    #>
-    param([Parameter(Mandatory)][string]$Path, [string]$ProcessName)
-    (Read-PresentMonCapture -Path $Path -ProcessName $ProcessName).FrameTimesMs
-}
-
 function Get-BenchmarkSessionRoot { $script:SessionRoot }
 
 function Get-BenchmarkStoreRoot {
     <#
-    The sessions the tray kept for this account when another administrator approved its prompt (a standard
-    account): <data root>\users\<SID>\benchmarks, read-only for it. The data root is the one in the installed
-    tray.json (two folders above this script's), else %ProgramData%\wintelefluxana. $null when there is none.
+    The sessions this account's benchmarks with administrator rights made: <data root>\users\<SID>\benchmarks
+    (Get-BenchmarkDataRoot), read-only for the account. $null when there is none.
     #>
     param([string]$TraySettings = (Join-Path $PSScriptRoot '..\..\tray\tray.json'), [string]$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    if ($Sid -notmatch '^S-1-5-21-\d+(-\d+)+$') { return $null }
-    $dataRoot = Join-Path $env:ProgramData 'wintelefluxana'
-    try {
-        if ([IO.File]::Exists($TraySettings) -and (New-Object IO.FileInfo $TraySettings).Length -lt 64KB) {
-            $sf = "$(([IO.File]::ReadAllText($TraySettings) | ConvertFrom-Json).statusFile)"
-            if ($sf -and [IO.Path]::IsPathRooted($sf) -and $sf -notmatch '^\\\\') { $dataRoot = Split-Path -Parent (Split-Path -Parent $sf) }
-        }
-    } catch { Write-Verbose "tray.json: $_" }
-    $root = Join-Path $dataRoot "users\$Sid\benchmarks"
+    $root = try { Join-Path (Get-TrayUserStore -DataRoot (Get-BenchmarkDataRoot -TraySettings $TraySettings) -Sid $Sid) 'benchmarks' } catch { return $null }     # not a person's account
     if ([IO.Directory]::Exists($root)) { $root } else { $null }
+}
+
+function Get-BenchmarkReadRoot {
+    <#
+    Every place with sessions of this account, to list and compare them: the store first (what it says about a session
+    counts), then the profile, which has those started without administrator rights or before 2.0.1.
+    #>
+    @(Get-BenchmarkStoreRoot; $script:SessionRoot; $script:ProfileRoot) | Where-Object { $_ } | Select-Object -Unique
+}
+
+function Get-BenchmarkStoreSid([string]$Root) {
+    # The account whose store a sessions folder is in (<data root>\users\<SID>\benchmarks), or nothing: another folder.
+    if ("$Root".TrimEnd('\') -match '^[A-Za-z]:\\.+\\users\\(S-1-(5-21|12-1)-\d+(-\d+)+)\\benchmarks\z') { $Matches[1] }
+}
+
+function Initialize-BenchmarkStore {
+    <#
+    Where this process may write sessions and which ones it may act on; returns the folder. With administrator rights only
+    an account's store: made if it is missing, and checked every time, with every file in it and every folder above it
+    (Initialize-TrayUserStore). Throws for any other place, and for a store somebody else could change.
+    #>
+    if (-not (Test-WtfElevated)) { return $script:SessionRoot }
+    if (-not $script:SessionRoot) { throw 'Benchmarks keep their sessions per person: run this as a person''s account, not as a service account.' }
+    $sid = Get-BenchmarkStoreSid $script:SessionRoot
+    if (-not $sid) { throw "Not using $($script:SessionRoot) with administrator rights: it is not a benchmark store." }
+    $data = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $script:SessionRoot.TrimEnd('\')))
+    try { $null = Initialize-TrayUserStore -DataRoot $data -Sid $sid } catch { throw "The benchmark store cannot be used: $($_.Exception.Message)" }
+    $script:SessionRoot
 }
 
 function ConvertTo-LocalTime($Value) {
@@ -504,6 +536,13 @@ function ConvertTo-BenchmarkSpanLine {
         -Tags ([ordered]@{ host = "$(& $prop 'host')"; benchmark = $name; session = "$(& $prop 'id')"; status = $status }) `
         -Fields ([ordered]@{ title = "Benchmark: $name"; text = "$name ($status, $length)"; time_end = [long][DateTimeOffset]::new($end.ToUniversalTime()).ToUnixTimeMilliseconds() }) `
         -Timestamp $start
+}
+
+function ConvertTo-BenchmarkStartLine {
+    <# The "started" marker of a session. Same tags and timestamp every time: sending it again overwrites it. #>
+    param([Parameter(Mandatory)]$Session)
+    ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $Session.host; benchmark = $Session.name; session = $Session.id; status = 'started' }) `
+        -Fields ([ordered]@{ text = "Benchmark started: $($Session.name)$(if ($Session.notes) { " ($($Session.notes))" })" }) -Timestamp (ConvertTo-LocalTime $Session.start)
 }
 
 # Results that are whole numbers in InfluxDB; every other number is a float. A session read back from its file does not say
@@ -558,13 +597,15 @@ function Send-BenchmarkResult {
     <#
     Writes a stopped session's result and its span. Same tags and timestamp every time: sending it again overwrites the point
     instead of duplicating it. -Replace: InfluxDB may have an earlier result of this session, with fields this one lacks.
+    The "started" marker goes with it when it could not be written at the start (startSent is false).
     #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Connection, [switch]$Replace)
     $fields = Get-BenchmarkField -Session $Session
     if ($Replace) { $stale = Clear-BenchmarkPoint -Session $Session -Connection $Connection -Fields $fields; foreach ($k in $stale.Keys) { $fields[$k] = $stale[$k] } }
     $line = ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $Session.host; benchmark = $Session.name; session = $Session.id; status = $Session.status }) `
         -Fields $fields -Timestamp (ConvertTo-LocalTime $Session.end)
-    Write-WtfPoint -Connection $Connection -Lines @($line, (ConvertTo-BenchmarkSpanLine -Session $Session))
+    $started = if ($Session.PSObject.Properties['startSent'] -and $Session.startSent -eq $false) { ConvertTo-BenchmarkStartLine -Session $Session }
+    Write-WtfPoint -Connection $Connection -Lines @(@($started; $line; ConvertTo-BenchmarkSpanLine -Session $Session) | Where-Object { $_ })
 }
 
 function New-BenchmarkSessionId([string]$Name, [datetime]$Start) {
@@ -588,36 +629,118 @@ function Find-BenchmarkSessionPathProblem {
     $null
 }
 
+function Get-BenchmarkSessionProblem {
+    <#
+    Why a session read from a file must not be acted on (stopped, measured again, sent to InfluxDB, imported), or $null:
+    its id, host, times, state and results must be what Start-Benchmark.ps1 and Stop-Benchmark.ps1 write. A running
+    session has no end and no results; a finished one ends after it started. -HostName: it must be this PC's.
+    #>
+    param([Parameter(Mandatory)]$Session, [string]$HostName)
+    if ($Session -isnot [Management.Automation.PSCustomObject]) { return 'it is not a session' }
+    $h = @{}; foreach ($x in $Session.PSObject.Properties) { $h[$x.Name] = $x.Value }
+    $isTime = { param($v) $v -is [datetime] -or ($v -is [string] -and $v -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?(Z|[+-]\d\d:\d\d)\z' -and $null -ne ($v -as [DateTimeOffset])) }
+    $isNumber = { param($v) $v -is [ValueType] -and $v -isnot [bool] -and $v -isnot [datetime] -and -not [double]::IsNaN([double]$v) -and -not [double]::IsInfinity([double]$v) }
+    $isLine = { param($v, $max) ($v -is [string] -or $v -is [datetime]) -and "$v".Length -ge 1 -and "$v".Length -le $max -and "$v" -notmatch '\p{Cc}' }      # PowerShell 7 reads a text that is a time as one
+    if ($h['id'] -isnot [string] -or -not (Test-BenchmarkSessionId $h['id'])) { return 'its id is not one' }
+    if (-not (& $isNumber $h['schemaVersion']) -or $h['schemaVersion'] -notin 1, 2, 3) { return "its schema version '$($h['schemaVersion'])' is not supported" }
+    if (-not (& $isLine $h['name'] 100)) { return 'its name is not one line of 1 to 100 characters' }
+    if (-not (& $isLine $h['host'] 255)) { return 'its host is not a name' }
+    if ($HostName -and "$($h['host'])" -ne $HostName) { return "it is a session of another PC ($($h['host']))" }
+    if ($null -ne $h['notes'] -and $h['notes'] -isnot [string] -and $h['notes'] -isnot [datetime]) { return 'its notes are not text' }
+    if ($null -ne $h['game'] -and "$($h['game'])" -ne '' -and -not (& $isLine $h['game'] 260)) { return 'its game is not a name' }
+    foreach ($k in 'influx', 'synced', 'startSent') { if ($null -ne $h[$k] -and $h[$k] -isnot [bool]) { return "its '$k' is not true or false" } }
+    if ($null -ne $h['gpu'] -and (-not (& $isNumber $h['gpu']) -or [double]$h['gpu'] -lt -1 -or [double]$h['gpu'] -gt 15)) { return 'its GPU is not an index' }
+    foreach ($k in 'hwinfoIntervalSec', 'sensorIntervalSec') { if ($null -ne $h[$k] -and (-not (& $isNumber $h[$k]) -or [double]$h[$k] -le 0 -or [double]$h[$k] -gt 3600)) { return "its '$k' is not a number of seconds" } }
+    if (-not (& $isTime $h['start'])) { return 'its start is not a time' }
+    foreach ($k in 'end', 'restartedAt', 'stopRequestedAt') { if ($null -ne $h[$k] -and -not (& $isTime $h[$k])) { return "its '$k' is not a time" } }
+    # A day of tolerance: the clock may have been set meanwhile.
+    $start = ConvertTo-LocalTime $h['start']; $latest = (Get-Date).AddDays(1)
+    if ($start -gt $latest -or $start.Year -lt 2020) { return "its start ($start) cannot be" }
+    if ($h['status'] -ceq 'running') {
+        if ($null -ne $h['end'] -or $null -ne $h['results']) { return 'it is running, but has an end or results' }
+        return $null
+    }
+    if ($h['status'] -cnotin 'completed', 'aborted', 'interrupted') { return "its state '$($h['status'])' is not one" }
+    if ($null -eq $h['end']) { return "it is $($h['status']), but has no end" }
+    $end = ConvertTo-LocalTime $h['end']
+    if ($end -lt $start -or $end -gt $latest) { return "its end ($end) cannot be" }
+    if ($null -ne $h['results']) {
+        if ($h['results'] -isnot [Management.Automation.PSCustomObject]) { return 'its results are not a list of values' }
+        $r = @($h['results'].PSObject.Properties)
+        if ($r.Count -gt 100) { return 'it has more results than any benchmark' }
+        foreach ($x in $r) {
+            if ($x.Name -cnotmatch '^[a-z][a-z0-9_]{0,63}\z') { return 'the name of a result is not one' }
+            $v = $x.Value
+            if ($null -ne $v -and $v -isnot [bool] -and $v -isnot [datetime] -and -not ($v -is [string] -and $v.Length -le 10000) -and -not (& $isNumber $v)) { return "its result '$($x.Name)' is not a value" }
+        }
+    }
+    $null
+}
+
+function Import-BenchmarkSession {
+    <#
+    Takes a session from this account's profile into the store, because the person asked for it (Stop-Benchmark.ps1
+    -ImportFromProfile): never by itself, as any program of the account can write there. Only a session of this PC that
+    passes Get-BenchmarkSessionProblem, only the fields a session has, and never over one the store has. The file in the
+    profile stays as it is. Returns the id.
+    #>
+    param([string]$Id, [Parameter(Mandatory)][string]$Root)
+    $found = @(if ($Id) { Get-BenchmarkSession -Id $Id -Root $script:ProfileRoot } else { Get-BenchmarkSession -Active -Root $script:ProfileRoot })
+    if ($found.Count -ne 1) { throw "There $(if ($found.Count) { "are $($found.Count) sessions like that" } else { 'is no such session' }) in $($script:ProfileRoot)$(if ($found.Count) { '; give more of the id' })." }
+    $why = Get-BenchmarkSessionProblem -Session $found[0] -HostName ([Environment]::MachineName)
+    if ($why) { throw "Not importing the session $($found[0].id): $why." }
+    if (Test-Path -LiteralPath (Join-Path $Root $found[0].id)) { throw "The store already has the session $($found[0].id): leave out -ImportFromProfile." }
+    $new = [ordered]@{}
+    foreach ($k in 'schemaVersion', 'id', 'name', 'notes', 'host', 'game', 'status', 'start', 'end', 'restartedAt', 'stopRequestedAt', 'config', 'results', 'window', 'candidates', 'influx', 'synced', 'startSent',
+        'gpu', 'hwinfoIntervalSec', 'hwinfoIntervalSource', 'sensorIntervalSec') { if ($found[0].PSObject.Properties[$k]) { $new[$k] = $found[0].$k } }
+    $new['importedFrom'] = 'profile'; $new['importedAt'] = [DateTime]::UtcNow.ToString('o')
+    $null = Save-BenchmarkSession -Session $new -Root $Root
+    $found[0].id
+}
+
 function Save-BenchmarkSession {
+    <# Writes a session's file. In an account's store it gets the store's own permissions: a new file otherwise belongs to whoever wrote it. #>
     param([Parameter(Mandatory)]$Session, [string]$Root = $script:SessionRoot)
     $why = Find-BenchmarkSessionPathProblem -Id "$($Session.id)" -Root $Root
     if ($why) { throw "Not saving the session: $why." }
     $dir = Join-Path $Root $Session.id
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Write-Utf8File -Path (Join-Path $dir 'session.json') -Content ($Session | ConvertTo-Json -Depth 8)   # atomic: never a half-written session
+    $file = Join-Path $dir 'session.json'; $json = $Session | ConvertTo-Json -Depth 8        # written atomically: never a half-written session
+    $sid = Get-BenchmarkStoreSid $Root
+    if ($sid -and (Test-WtfElevated)) {
+        if (-not [IO.Directory]::Exists($dir)) { New-DirectoryWithSecurity $dir (New-TrayStoreSecurity -Sid $sid -Directory) }
+        Write-AtomicBytes -Path $file -Bytes ((New-Object Text.UTF8Encoding $false).GetBytes($json)) -Security (New-TrayStoreSecurity -Sid $sid)
+    } else {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Write-Utf8File -Path $file -Content $json
+    }
     $dir
 }
 
 function Get-BenchmarkSession {
     <#
     Sessions saved on this PC, newest first. -Id accepts an id, a unique id prefix, or 'latest'. -Root may name
-    several folders (the listing scripts add Get-BenchmarkStoreRoot); the scripts that write use one.
+    several folders (the listing scripts pass Get-BenchmarkReadRoot): a session that is in more than one counts as the
+    first has it. The scripts that write use one, Initialize-BenchmarkStore's.
     #>
     param([string]$Id, [string]$Name, [string[]]$Root = $script:SessionRoot, [switch]$Active)
     # Only folders named by a valid id, reached through no link, whose session.json has that id.
+    $n = 0
     $dirs = foreach ($r in @($Root | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
-        foreach ($d in Get-ChildItem -LiteralPath $r -Directory) { [pscustomobject]@{ Name = $d.Name; FullName = $d.FullName; Root = $r } }
+        $n++; foreach ($d in Get-ChildItem -LiteralPath $r -Directory) { [pscustomobject]@{ Name = $d.Name; FullName = $d.FullName; Root = $r; Order = $n } }
     }
-    $all = @($dirs | Sort-Object Name -Descending | ForEach-Object {
+    $seen = @{}
+    $all = @($dirs | Sort-Object @{ Expression = 'Name'; Descending = $true }, @{ Expression = 'Order' } | ForEach-Object {
+        if ($seen[$_.Name]) { return }
         $why = Find-BenchmarkSessionPathProblem -Id $_.Name -Root $_.Root
         $f = Join-Path $_.FullName 'session.json'
+        if (-not $why -and (Test-Path -LiteralPath $f) -and (New-Object IO.FileInfo $f).Length -gt $script:MaxSessionBytes) { $why = 'its file is larger than any session''s' }
         if ($why) { Write-Verbose "Skipping $($_.FullName): $why" }
         elseif (Test-Path -LiteralPath $f) {
             $s = try { Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Write-Verbose "Skipping ${f}: $_"; $null }
-            if ($s -and $s.PSObject.Properties['id'] -and "$($s.id)" -ceq $_.Name) { $s } elseif ($s) { Write-Verbose "Skipping ${f}: its id is not its folder's name" }
+            if ($s -and $s.PSObject.Properties['id'] -and "$($s.id)" -ceq $_.Name) { $seen[$_.Name] = $true; $s } elseif ($s) { Write-Verbose "Skipping ${f}: its id is not its folder's name" }
         }
     })
-    if ($Active) { $all = @($all | Where-Object { $_.status -eq 'running' }) }
+    if ($Active) { $all = @($all | Where-Object { $_.PSObject.Properties['status'] -and $_.status -eq 'running' }) }
     if ($Name) { $all = @($all | Where-Object { $_.name -like $Name }) }
     if ($Id -and $Id -ne 'latest') { $all = @($all | Where-Object { $_.id -eq $Id -or $_.id -like "$Id*" }) }
     if ($Id -eq 'latest') { $all = @($all | Select-Object -First 1) }
@@ -923,6 +1046,6 @@ function Compare-BenchmarkResult {
     }
 }
 
-Export-ModuleMember -Function Get-BenchmarkStoreRoot, ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Read-PresentMonCsv, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
+Export-ModuleMember -Function Get-BenchmarkDataRoot, Get-BenchmarkStoreRoot, Get-BenchmarkReadRoot, Initialize-BenchmarkStore, Get-BenchmarkSessionProblem, Import-BenchmarkSession, ConvertTo-BenchmarkStartLine, ConvertTo-LocalTime, ConvertTo-BenchmarkSpanLine, Get-FrameTimeStats, Get-BenchmarkSessionRoot, New-BenchmarkSessionId, Save-BenchmarkSession,
     Get-BenchmarkSession, Get-BenchmarkTelemetry, Get-WtfReadingFilter, Select-WtfFirstReading, Get-WtfMergedValue, Get-WtfSampledApp, Compare-BenchmarkResult, ConvertTo-IntervalSeconds, Get-TelemetryCoverage, Select-BenchmarkGpu, Read-PresentMonCapture, Find-BenchmarkSessionPathProblem, Get-BenchmarkComparisonWarning,
     Select-BenchmarkApp, Test-BenchmarkCaptureProcess, Select-CaptureApp, Measure-BenchmarkCapture, Get-BenchmarkResult, Get-BenchmarkField, Send-BenchmarkResult

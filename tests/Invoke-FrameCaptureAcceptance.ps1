@@ -94,7 +94,7 @@ try {
     if (-not $win.HasExited) { Stop-Process -Id $win.Id -Force -ErrorAction SilentlyContinue }
     if (-not $KeepSession) {
         foreach ($i in $ids) {
-            Remove-Item (Join-Path $env:LOCALAPPDATA "wintelefluxana\benchmarks\$i") -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path (Get-BenchmarkSessionRoot) $i) -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item (Get-BenchmarkCapture -Id $i).Directory -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

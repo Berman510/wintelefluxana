@@ -638,15 +638,18 @@ Describe 'Whose tray asked (Get-TrayAccount)' {
         }
         ([regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Start-Tray.ps1')), '''-User'', \$script:mySid')).Count | Should -Be 2
     }
-    It 'keeps a benchmark another administrator approved out of both profiles: in the account''s store' {
-        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\scripts\Invoke-TrayBenchmark.ps1'))
-        $src | Should -Match '(?s)if \(\$me\.User\.Value -ne \$trayUser\) \{.*Initialize-TrayUserStore .*\$resultFile = .*\$env:WINTELEFLUXANA_BENCHMARK_ROOT = '
-        $src | Should -Not -Match 'different account'
+    It 'acts for an account of Microsoft Entra ID too' {
+        $entra = 'S-1-12-1-1111111111-1222222222-3333333333-4444444444'
+        Get-TrayAccount -Settings ([pscustomobject]@{ trayAllUsers = $true }) -Requester $entra | Should -Be $entra
+        Get-TrayUserStore -DataRoot 'C:\x' -Sid $entra | Should -Be "C:\x\users\$entra"
     }
 }
 
-Describe 'The store of an account whose tray an administrator approved' {
-    BeforeAll { $script:bob = 'S-1-5-21-1111111111-2222222222-3333333333-1002' }
+Describe 'The store of an account''s elevated benchmarks' {
+    BeforeAll {
+        $script:bob = 'S-1-5-21-1111111111-2222222222-3333333333-1002'
+        $script:isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
     It 'is a folder per account under the data root, for a person''s account only' {
         Get-TrayUserStore -DataRoot 'C:\ProgramData\wintelefluxana' -Sid $bob | Should -Be "C:\ProgramData\wintelefluxana\users\$bob"
         foreach ($s in 'S-1-5-18', 'S-1-5-32-544', '..\x', "$bob\..") { { Get-TrayUserStore -DataRoot 'C:\x' -Sid $s } | Should -Throw }
@@ -661,7 +664,9 @@ Describe 'The store of an account whose tray an administrator approved' {
             Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue
             Import-Module $bm -Force
         }
-        Get-BenchmarkSessionRoot | Should -Be (Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks')
+        # By hand: the profile, but never with administrator rights.
+        $own = if ($isAdmin) { Join-Path (Get-TrayUserStore -DataRoot (Get-BenchmarkDataRoot) -Sid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) 'benchmarks' } else { Join-Path $env:LOCALAPPDATA 'wintelefluxana\benchmarks' }
+        Get-BenchmarkSessionRoot | Should -Be $own
     }
     It 'is listed by the benchmark scripts with this account''s profile, found from the installed tray.json' {
         Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Benchmark.psm1') -Force
@@ -677,9 +682,22 @@ Describe 'The store of an account whose tray an administrator approved' {
         Get-BenchmarkStoreRoot -TraySettings $tj -Sid $sid | Should -Be $store
         Get-BenchmarkStoreRoot -TraySettings $tj -Sid 'S-1-5-18' | Should -BeNullOrEmpty
         @(Get-BenchmarkSession -Root @($prof, $store)).id | Should -Be @('20261209-120000-approved', '20261209-100000-mine')
+        # A session of the same id in the profile does not hide or change the store's.
+        $d = Join-Path $prof '20261209-120000-approved'; New-Item -ItemType Directory -Force -Path $d | Out-Null
+        @{ id = '20261209-120000-approved'; name = 'forged'; status = 'running'; start = '2026-12-09T10:00:00Z' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $d 'session.json')
+        @(Get-BenchmarkSession -Root @($store, $prof)).name | Should -Be @('20261209-120000-approved', '20261209-100000-mine')
+        @(Get-BenchmarkSession -Root @($store, $prof) -Active).Count | Should -Be 0
+        (Get-TrayBenchmarkState -Root @($store, $prof)).Running | Should -BeNullOrEmpty
+        (Get-TrayBenchmarkState -Root @($prof, $store)).Running.Name | Should -Be 'forged' -Because 'the first place counts'
+        Remove-Item -LiteralPath $d -Recurse -Force
+        # Nobody's session is that large.
+        [IO.File]::WriteAllText((Join-Path $prof '20261209-100000-mine\session.json'), ('{"id":"20261209-100000-mine","status":"running","notes":"' + ('x' * 2100000) + '"}'))
+        @(Get-BenchmarkSession -Root @($prof) -Id '20261209-100000-mine').Count | Should -Be 0
+        @{ id = '20261209-100000-mine'; name = 'mine'; status = 'completed'; start = '2026-12-09T10:00:00Z' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $prof '20261209-100000-mine\session.json')
         (Get-BenchmarkSession -Root @($prof, $null) -Id latest).id | Should -Be '20261209-100000-mine'
         foreach ($f in 'Get-Benchmark.ps1', 'Compare-Benchmark.ps1') {
-            [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f")) | Should -Match '\(Get-BenchmarkSessionRoot\); Get-BenchmarkStoreRoot\)' -Because $f
+            [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f")) | Should -Match '-Root \$roots' -Because $f
+            [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\src\scripts\$f")) | Should -Match '\$roots = @\(Get-BenchmarkReadRoot\)' -Because $f
         }
         Remove-Module Benchmark -ErrorAction SilentlyContinue
     }
@@ -702,6 +720,101 @@ Describe 'The store of an account whose tray an administrator approved' {
             { Initialize-TrayUserStore -DataRoot $root -Sid $bob } | Should -Throw '*link or junction*'
             [IO.Directory]::Delete($d, $false); Remove-Item -LiteralPath $elsewhere -Recurse -Force
         } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+    Context 'Invoke-TrayBenchmark.ps1 in a made-up install (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        BeforeAll {
+            Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Wtf.Common.psm1')
+            Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Benchmark.psm1') -Force
+            $script:me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $script:src = Join-Path $PSScriptRoot '..\src\scripts'
+            # As the tray runs it: Windows PowerShell, for the account that approved the prompt itself. Its profile is a folder of the test.
+            $script:RunTray = {
+                param([string[]]$Arguments)
+                $was = $env:LOCALAPPDATA; $eap = $ErrorActionPreference
+                try {
+                    $env:LOCALAPPDATA = $prof; $ErrorActionPreference = 'Continue'
+                    $out = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tray\Invoke-TrayBenchmark.ps1') @Arguments 2>&1 | Out-String
+                    [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+                } finally { $env:LOCALAPPDATA = $was; $ErrorActionPreference = $eap }
+            }
+        }
+        BeforeEach {
+            $script:prof = New-TestDirectory 'wtf-tray-profile'
+            $script:root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('wtf-tray-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-DirectoryWithSecurity $root (New-AdminOnlySecurity -Directory)
+            foreach ($d in 'tray', 'setup\scripts', 'data\status') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $root $d) }
+            Copy-Item -Path (Join-Path $src '*.ps*1') -Destination (Join-Path $root 'setup\scripts')
+            foreach ($f in 'Invoke-TrayBenchmark.ps1', 'Tray.psm1', 'Wtf.Common.psm1', 'HWiNFO.psm1') { Copy-Item (Join-Path $src $f) (Join-Path $root 'tray') }
+            $script:data = Join-Path $root 'data'
+            [IO.File]::WriteAllText((Join-Path $root 'tray\tray.json'), (@{ version = '2.0.1'; statusFile = (Join-Path $data 'status\collector.json'); setupDir = (Join-Path $root 'setup') } | ConvertTo-Json))
+            [IO.File]::WriteAllText((Join-Path $data 'install-manifest.json'), (@{ product = 'wintelefluxana'; schemaVersion = 1; settings = @{ trayUser = $me } } | ConvertTo-Json))
+            $script:store = Join-Path $data "users\$me"
+            $script:Own = { $null = & icacls.exe $root /setowner '*S-1-5-32-544' /T /C /Q }          # on a PC where new files belong to the account
+            & $Own
+        }
+        AfterEach { foreach ($d in $root, $prof) { Remove-Item -LiteralPath $d -Recurse -Force } }
+        It 'keeps the sessions of the account that approved its own prompt in the store too, and leaves the profile alone' {
+            $null = Initialize-TrayUserStore -DataRoot $data -Sid $me
+            $id = '20261209-100000-own'; $begin = [DateTime]::UtcNow.AddMinutes(-2).ToString('o')
+            $null = Save-BenchmarkSession -Root (Join-Path $store 'benchmarks') -Session ([ordered]@{ schemaVersion = 3; id = $id; name = 'Own run'; notes = ''; host = 'PC1'; game = $null; status = 'running'; start = $begin
+                    end = $null; capture = $null; captureProblem = 'the capture watcher did not start'; config = $null; results = $null; influx = $false; synced = $false; gpu = -1 })
+            $r = & $RunTray @('-Action', 'Stop', '-User', $me)
+            $r.Code | Should -Be 0 -Because $r.Out
+            $o = Get-Content -LiteralPath (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json
+            $o.ok | Should -BeTrue; $o.session | Should -Be $id; $o.message | Should -Match 'completed: Own run.*no exact FPS: the capture watcher did not start'
+            (Get-Content -LiteralPath (Join-Path $store "benchmarks\$id\session.json") -Raw | ConvertFrom-Json).status | Should -Be 'completed'
+            @(Find-ServiceTrustProblem -Path $store).Count | Should -Be 0
+            @(Get-ChildItem -LiteralPath $prof -Recurse -Force -File | Where-Object { $_.FullName -match 'tray-benchmark|session\.json' }).Count | Should -Be 0
+        }
+        It 'keeps a session started and stopped by hand in that store too, where the tray finds it' {
+            $was = $env:LOCALAPPDATA; $eap = $ErrorActionPreference; $ps = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+            try {
+                $env:LOCALAPPDATA = $prof; $ErrorActionPreference = 'Continue'
+                $out = & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'setup\scripts\Start-Benchmark.ps1') -Name 'By hand' -NoCapture -NoInflux 2>&1 | Out-String
+                $LASTEXITCODE | Should -Be 0 -Because $out
+                $b = Get-TrayBenchmarkState -Root @((Join-Path $store 'benchmarks'), (Join-Path $prof 'wintelefluxana\benchmarks'))
+                $b.Running.Name | Should -Be 'By hand'
+                $out = & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'setup\scripts\Stop-Benchmark.ps1') -NoInflux 2>&1 | Out-String
+                $LASTEXITCODE | Should -Be 0 -Because $out
+            } finally { $env:LOCALAPPDATA = $was; $ErrorActionPreference = $eap }
+            $s = @(Get-BenchmarkSession -Root (Join-Path $store 'benchmarks')); $s.Count | Should -Be 1; $s[0].status | Should -Be 'completed'
+            Test-Path -LiteralPath (Join-Path $prof 'wintelefluxana\benchmarks') | Should -BeFalse
+            @(Find-ServiceTrustProblem -Path $store).Count | Should -Be 0
+        }
+        It 'does not take a session from the profile, and says so in the store' {
+            $d = Join-Path $prof 'wintelefluxana\benchmarks\20261209-100000-planted'; $null = New-Item -ItemType Directory -Force -Path $d
+            $planted = @{ schemaVersion = 3; id = '20261209-100000-planted'; name = 'planted'; host = 'PC1'; status = 'running'; start = [DateTime]::UtcNow.AddMinutes(-2).ToString('o') } | ConvertTo-Json
+            [IO.File]::WriteAllText((Join-Path $d 'session.json'), $planted)
+            (& $RunTray @('-Action', 'Stop')).Code | Should -Be 1
+            $o = Get-Content -LiteralPath (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json
+            $o.ok | Should -BeFalse; $o.message | Should -Match 'No benchmark session is running that the tray can stop.*ImportFromProfile'
+            [IO.File]::ReadAllText((Join-Path $d 'session.json')) | Should -BeExactly $planted
+        }
+        It 'writes nothing at all, also not the outcome, when the store is refused' {
+            $null = New-Item -ItemType Directory -Path (Join-Path $data 'users'); & $Own
+            $elsewhere = New-TestDirectory 'wtf-tray-elsewhere'
+            $null = & cmd.exe /c mklink /J "$store" "$elsewhere"
+            try {
+                $r = & $RunTray @('-Action', 'Stop')
+                $r.Code | Should -Be 1; $r.Out | Should -Match 'link or junction'
+                @(Get-ChildItem -LiteralPath $elsewhere -Recurse -Force).Count | Should -Be 0
+                @(Get-ChildItem -LiteralPath $prof -Recurse -Force -Filter 'tray-benchmark*').Count | Should -Be 0
+            } finally { [IO.Directory]::Delete($store, $false); Remove-Item -LiteralPath $elsewhere -Recurse -Force }
+        }
+        It 'pauses nothing by way of a status folder others can change' {
+            Copy-Item (Join-Path $src 'Set-Collection.ps1') (Join-Path $root 'tray')
+            Remove-Item -LiteralPath (Join-Path $data 'install-manifest.json')          # nothing here to pause in any case
+            $run = { $eap = $ErrorActionPreference; try { $ErrorActionPreference = 'Continue'; & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tray\Set-Collection.ps1') -Action Pause 2>&1 | Out-String } finally { $ErrorActionPreference = $eap } }
+            & $run | Should -Match 'No wintelefluxana installation'
+            $null = & icacls.exe (Join-Path $data 'status') /grant '*S-1-5-32-545:(OI)(CI)M' /Q
+            & $run | Should -Match 'is not protected'
+        }
+        It 'records a refusal that comes after the store was checked there' {
+            $null = & icacls.exe (Join-Path $root 'setup') /grant '*S-1-5-32-545:(OI)(CI)M' /Q
+            (& $RunTray @('-Action', 'Stop')).Code | Should -Be 1
+            (Get-Content -LiteralPath (Join-Path $store 'tray-benchmark.json') -Raw | ConvertFrom-Json).message | Should -Match 'setup folder is not protected'
+            @(Get-ChildItem -LiteralPath $prof -Recurse -Force -Filter 'tray-benchmark*').Count | Should -Be 0
+        }
     }
 }
 

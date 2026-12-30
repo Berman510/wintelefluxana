@@ -235,14 +235,32 @@ internal sealed class SetupModel
 
     /// <summary>The install here already holds the password or token for this server: not for another one, which must not get it unasked.</summary>
     public bool HasSavedCredential =>
-        (State.Installed is { IsLocal: false } && State.Setting("influxVersion") == InfluxMajor.ToString(CultureInfo.InvariantCulture) && SameHost(State.Setting("influxUrl"), InfluxUrl)) ||
-        (State.Legacy && MigrateLegacy);
+        (HasCredentialForServer && !SavedIsForAnotherAccount) || (State.Legacy && MigrateLegacy);
 
-    /// <summary>The same for the Grafana token. As the installer does it: only for exactly the address it was given for.</summary>
-    public bool HasSavedGrafanaToken => State.GrafanaTokenSaved && string.Equals(State.Setting("grafanaUrl")?.TrimEnd('/'), GrafanaUrl.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    private bool HasCredentialForServer =>
+        State.Installed is { IsLocal: false } && State.Setting("influxVersion") == InfluxMajor.ToString(CultureInfo.InvariantCulture) && SameServer(State.Setting("influxUrl"), InfluxUrl);
 
-    private static bool SameHost(string? a, string b) =>
-        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b.Trim(), UriKind.Absolute, out var y) && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// As the installer decides it (Get-InfluxCredentialProblem in Influx.psm1): a saved password is for one user, and a
+    /// saved 2.x token for one organization. One that is not given, or was not recorded, is not compared.
+    /// </summary>
+    private bool SavedIsForAnotherAccount => HasCredentialForServer && InfluxMajor switch
+    {
+        1 => Differs(State.Setting("username"), Username),
+        2 => Differs(State.Setting("organization"), Organization),
+        _ => false,
+    };
+
+    private static bool Differs(string? saved, string given) =>
+        !string.IsNullOrWhiteSpace(saved) && !string.IsNullOrWhiteSpace(given) && !string.Equals(saved.Trim(), given.Trim(), StringComparison.Ordinal);
+
+    /// <summary>The same for the Grafana token: only for the address it was given for.</summary>
+    public bool HasSavedGrafanaToken => State.GrafanaTokenSaved && SameServer(State.Setting("grafanaUrl"), GrafanaUrl);
+
+    /// <summary>As the installer decides it (Test-SameServer in Wtf.Common.psm1): the same scheme, host, port and path.</summary>
+    private static bool SameServer(string? a, string b) =>
+        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b.Trim(), UriKind.Absolute, out var y) &&
+        x.GetLeftPart(UriPartial.Authority) == y.GetLeftPart(UriPartial.Authority) && x.AbsolutePath.TrimEnd('/') == y.AbsolutePath.TrimEnd('/');
 
     /// <summary>The first sign-in to a Grafana setup installs: its password is chosen here.</summary>
     public bool NeedsAdminPassword => IsLocal && !GrafanaAnonymous && !State.GrafanaExists;
@@ -288,9 +306,6 @@ internal sealed class SetupModel
         _ => [],
     };
 
-    /// <summary>Starts from the first of them, as the installer's own menu does.</summary>
-    public void ResetHwinfoChoice() => _hwinfoChoice = null;
-
     /// <summary>The tray for every user is still the tray: one follows the other.</summary>
     public void SetTray(bool on) { Tray = on; if (!on) TrayAllUsers = false; }
 
@@ -309,6 +324,8 @@ internal sealed class SetupModel
                 return null;
             case WizardPage.Account:
                 if (InfluxMajor == 2 && Organization.Trim().Length == 0) return new("Enter the organization's name.", nameof(Organization));
+                if (InfluxMajor == 2 && Token.Length == 0 && SavedIsForAnotherAccount) return new("Enter the API token of this organization: the saved one is for the organization before.", nameof(Token));
+                if (InfluxMajor <= 1 && Password.Length == 0 && SavedIsForAnotherAccount) return new("Enter the password of this user: the saved one is for the user before.", nameof(Password));
                 if (InfluxMajor >= 2 && Token.Length == 0 && !HasSavedCredential) return new("Enter an API token that may write to it.", nameof(Token));
                 return null;
             case WizardPage.Local:

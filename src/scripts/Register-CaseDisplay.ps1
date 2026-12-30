@@ -79,6 +79,7 @@ if ($Url) {
 } else {
     $url = $GrafanaUrl.TrimEnd('/') + '/d/wintelefluxana-case?kiosk&autofitpanels' + $(if ($HostName) { '&var-host=' + [uri]::EscapeDataString($HostName) })
 }
+if ($url.Contains('"')) { throw 'The address of the case display must not contain a quotation mark.' }      # it would end the argument for Edge
 $b = $screens[$Screen - 1].Bounds
 $arguments = "--kiosk `"$url`" --edge-kiosk-type=fullscreen --no-first-run --user-data-dir=`"$profileDir`" --window-position=$(if ($Position) { $Position } else { "$($b.X),$($b.Y)" })"
 

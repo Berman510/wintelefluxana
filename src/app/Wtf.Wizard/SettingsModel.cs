@@ -127,8 +127,6 @@ internal sealed class SettingsModel
             {
                 if (New(WizardPage.Influx) is { } i) return (SettingsTab.Database, i);
                 if (New(WizardPage.Account) is { } a) return (SettingsTab.Database, a);
-                if (Edited.InfluxMajor <= 1 && Edited.HasSavedCredential && Edited.Password.Length == 0 && Edited.Username.Trim().Length > 0 && Edited.Username.Trim() != Saved.Username.Trim())
-                    return (SettingsTab.Database, new("Enter the password of this user: the saved one is for the user before.", nameof(SetupModel.Password)));
                 if (New(WizardPage.Grafana) is { } g) return (SettingsTab.Grafana, g);
             }
             else if (New(WizardPage.Local) is { } l) return (l.Field == nameof(SetupModel.RetentionDays) ? SettingsTab.Database : SettingsTab.Grafana, l);

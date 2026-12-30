@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Xunit;
 
 namespace Wtf.Core.Tests;
@@ -63,6 +65,79 @@ public class LineProtocolTests
             new Dictionary<string, string?> { ["driveId"] = value });
         var ex = Assert.Throws<InvalidOperationException>(() => LineProtocol.Format(r));
         Assert.Contains("cannot carry", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_tag_with_half_a_character_is_refused()
+    {
+        // UTF-8 has none: two such names would both be stored with a replacement character, as one series.
+        foreach (var value in new[] { "a\ud83d", "\ude00b", "\ude00\ud83d" })      // not InlineData: an attribute's text is UTF-8
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => LineProtocol.Format(Reading(("driveId", value))));
+            Assert.Contains("not valid Unicode", ex.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_tag_without_a_name_is_refused() =>
+        Assert.Contains("without a name", Assert.Throws<InvalidOperationException>(() => LineProtocol.Format(Reading(("", "x")))).Message, StringComparison.Ordinal);
+
+    static CanonicalReading Reading((string Key, string? Value) tag, double value = 1.5) =>
+        new(ComponentKind.Drive, "drive", "drive_temp", CanonicalUnit.Celsius, SensorSource.Lhm, value, "Drive", "Temp", new Dictionary<string, string?> { [tag.Key] = tag.Value });
+
+    /// <summary>tests/fixtures/line-protocol-cases.json, which the scripts' writer (ConvertTo-LineProtocol) is tested with too: one policy.</summary>
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("de-DE")]
+    [InlineData("sv-SE")]      // has a minus sign of its own
+    public void Writes_the_shared_cases_as_the_scripts_do(string culture)
+    {
+        using var cases = JsonDocument.Parse(File.ReadAllText(ReferenceData.RepoPath("tests", "fixtures", "line-protocol-cases.json")));
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            foreach (var c in cases.RootElement.GetProperty("names").EnumerateArray())
+            {
+                var name = c.GetProperty("name").GetString()!;
+                if (c.TryGetProperty("refused", out var why))
+                {
+                    foreach (var tag in new[] { ("driveId", name), (name, "v") })
+                    {
+                        Assert.Contains(why.GetString()!, Assert.Throws<InvalidOperationException>(() => LineProtocol.Format(Reading(tag))).Message, StringComparison.Ordinal);
+                    }
+                }
+                else
+                {
+                    var written = c.GetProperty("written").GetString();
+                    Assert.Contains($",driveId={written},reading=", LineProtocol.Format(Reading(("driveId", name))), StringComparison.Ordinal);
+                    Assert.Contains($",{written}=v", LineProtocol.Format(Reading((name, "v"))), StringComparison.Ordinal);
+                }
+            }
+
+            foreach (var c in cases.RootElement.GetProperty("numbers").EnumerateArray())
+            {
+                var line = LineProtocol.Format(Reading(("driveId", "x"), double.Parse(c.GetProperty("value").GetString()!, CultureInfo.InvariantCulture)));
+                Assert.Equal(c.GetProperty("written").GetString(), line?.Split(" value=")[1]);
+            }
+
+            foreach (var c in cases.RootElement.GetProperty("times").EnumerateArray())
+            {
+                var at = DateTimeOffset.UnixEpoch.AddTicks(long.Parse(c.GetProperty("ticks").GetString()!, CultureInfo.InvariantCulture));
+                if (c.GetProperty("written").GetString() is { } written)
+                {
+                    Assert.EndsWith(" value=1.5 " + written, LineProtocol.Format(Reading(("driveId", "x")), at), StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Throws<ArgumentOutOfRangeException>(() => LineProtocol.Format(Reading(("driveId", "x")), at));
+                }
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
     }
 
     [Fact]

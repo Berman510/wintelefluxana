@@ -9,9 +9,10 @@ InfluxDB credentials), logs and backups, the tray and the installer copy it uses
 
 Each optional part the install added is listed and either removed or kept:
   Frame capture        the PresentMon copy in wintelefluxana's folder      removed  (-KeepFrameCapture)
-  Local InfluxDB and   the programs, logon tasks and firewall rule         removed  (-KeepLocalStack:
+  Local InfluxDB and   the programs, startup tasks and firewall rule       removed  (-KeepLocalStack:
     Grafana            (-Local installs)                                             they keep running)
-  Local history        their data: InfluxDB history, Grafana settings      kept     (-RemoveData)
+  Local history        their data: InfluxDB history, Grafana settings;     kept     (-RemoveData)
+                       and the benchmark sessions kept in ProgramData
   Reports              incident reports, diagnostics exports, raw          removed  (-KeepReports)
                        benchmark captures
   HWiNFO               only if wintelefluxana's installer installed it     kept     (-RemoveHWiNFO:
@@ -44,7 +45,7 @@ options that cannot be used (nothing was changed) | 3 cancelled in the menu (not
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [switch]$RemoveData,                      # also the local history (InfluxDB data, Grafana settings and dashboards)
+    [switch]$RemoveData,                      # also the local history (InfluxDB data, Grafana settings and dashboards, benchmark sessions)
     [switch]$KeepLocalStack,                  # keep the local InfluxDB and Grafana (running, with their data)
     [switch]$KeepFrameCapture,                # keep the PresentMon copy used for frame capture
     [switch]$KeepReports,                     # keep incident reports, diagnostics exports and raw benchmark captures
@@ -76,10 +77,17 @@ if ($NonInteractive) { $ConfirmPreference = 'None' }      # also when the sessio
 $manifestPath = Get-WtfManifestPath -DataRoot $DataRoot
 $keptPath = Get-KeptRecordPath -DataRoot $DataRoot
 $m = $null; $kept = $null
+# The manifest or record decides what is shown, offered and deleted, so it must be one only administrators could have written.
+# That is checked before anything in it is used, and the file is read once: what was checked is what is used.
 try {
-    $m = Read-WtfManifest -Path $manifestPath
-    if (-not $m) { $kept = Read-KeptRecord -Path $keptPath }
-} catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+    $recorded = Read-InstallRecord -Path $manifestPath -Kind manifest -TrustedOnly:(-not $WhatIfPreference)
+    if ($recorded) { $m = $recorded.Record }
+    else { $recorded = Read-InstallRecord -Path $keptPath -Kind kept -TrustedOnly:(-not $WhatIfPreference); if ($recorded) { $kept = $recorded.Record } }
+} catch { Write-Host "ERROR: $($_.Exception.Message) Nothing was changed." -ForegroundColor Red; exit 1 }
+if ($recorded -and $recorded.Problem) {
+    if (-not $WhatIfPreference) { Write-Host "ERROR: $($recorded.Problem). It may not have been written by wintelefluxana's installer, so nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." -ForegroundColor Red; exit 1 }
+    Write-Warning "$($recorded.Problem). A real run would refuse to use it; this only shows what it lists."
+}
 $hwRecord = if ($m -and $m.settings -and $m.settings.PSObject.Properties['hwinfoInstalled']) { $m.settings.hwinfoInstalled } elseif ($kept -and $kept.PSObject.Properties['hwinfo']) { $kept.hwinfo } else { $null }
 $hwEntries = @(if ($hwRecord) { Get-HwinfoUninstallEntry })
 $pawnRecorded = ($m -and $m.settings -and $m.settings.PSObject.Properties['pawnIOInstalled'] -and $m.settings.pawnIOInstalled) -or ($kept -and $kept.PSObject.Properties['pawnio'] -and $kept.pawnio)
@@ -131,16 +139,6 @@ if (Test-UninstallMenu -NonInteractive:$NonInteractive -Interactive:$Interactive
 }
 try { $choice = Resolve-UninstallChoice -Components $components -Choices $choices }
 catch { Write-Host "ERROR: $($_.Exception.Message) Nothing was changed." -ForegroundColor Red; exit 1 }
-
-# The manifest or record decides what is deleted, so it must be one only administrators could have written.
-$recordFile = if ($m) { $manifestPath } elseif ($kept) { $keptPath } else { $null }
-if ($recordFile) {
-    $why = Get-ProtectedFileProblem -Path $recordFile
-    if ($why) {
-        if (-not $WhatIfPreference) { Write-Host "ERROR: $why. It may not have been written by wintelefluxana's installer, so nothing was changed. If it is yours, make it and its folder changeable by administrators only and run this again." -ForegroundColor Red; exit 1 }
-        Write-Warning "$why. A real run would refuse to use it; this only shows what it lists."
-    }
-}
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $WhatIfPreference) { Write-Host 'Run from an elevated PowerShell.' -ForegroundColor Red; exit 2 }
@@ -281,7 +279,7 @@ $failed = $false
 try {
     if ($m) {
         Write-Host "Removing wintelefluxana $($m.version) ($($m.mode) install, recorded $($m.installedAt))" -ForegroundColor Cyan
-        foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
+        foreach ($c in $components) { Info (Get-UninstallComponentLine $c $choice[$c.Id]) }
         $installRoot = $m.paths.installRoot; $dataRoot = $m.paths.dataRoot
         $rec = if ($KeepFiles) { $null } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($m.version)" }
         Save-KeptRecord $rec
@@ -317,7 +315,7 @@ try {
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
             }
-            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(collector|app)\.staging-[0-9a-f]{32}$' })) {
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^((collector|app)\.staging-[0-9a-f]{32}|stack-[0-9a-f]{12})$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'staging folder left by an unfinished install'
             }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
@@ -338,7 +336,7 @@ try {
         # ---- what an earlier uninstall kept
         Write-Host "Removing what the uninstall of wintelefluxana $($kept.version) kept on $($kept.keptAt)" -ForegroundColor Cyan
         if (-not $components.Count) { Info 'None of it is still there.' }
-        foreach ($c in $components) { Info "$(if ($choice[$c.Id] -eq 'keep') { 'Keep  ' } else { 'Remove' })  $($c.Label): $($c.Description)" }
+        foreach ($c in $components) { Info (Get-UninstallComponentLine $c $choice[$c.Id]) }
         $installRoot = "$($kept.installRoot)"; $dataRoot = "$($kept.dataRoot)"
         $rec = if ($KeepFiles) { $kept } else { New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version "$($kept.version)" }
         if (-not $KeepFiles) { Save-KeptRecord $rec }
