@@ -261,6 +261,7 @@ try {
         $LASTEXITCODE
     }
     $kept = Join-Path $env:ProgramData 'wintelefluxana\kept-components.json'
+    $sessions = Join-Path $env:ProgramData 'wintelefluxana\users'      # benchmarks run with administrator rights
     $report = Join-Path $env:ProgramData 'wintelefluxana\incidents\lifecycle-report.txt'
     $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'
     $output = Join-Path $env:ProgramData 'wintelefluxana\output'
@@ -863,10 +864,11 @@ try {
         Assert ($code -eq 0) "exit $code"
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $manifest)) 'wintelefluxana itself not removed'
         Assert ((Test-Path (Join-Path $pmDir 'PresentMon.exe')) -and (Test-Path $report)) 'frame capture or the report not kept'
+        Assert (@(Get-ChildItem -LiteralPath $sessions -Recurse -Filter session.json -ErrorAction SilentlyContinue).Count) 'the benchmark sessions (local history) were not kept, or there were none'
         $rec = Read-KeptRecord -Path $kept
-        Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
+        Assert ($rec -and (@($rec.kept) -join ',') -eq 'frameCapture,localData,reports') "record: $(if ($rec) { $rec | ConvertTo-Json -Compress })"
         Assert (Test-AdminOnlyAcl $kept) 'the record is writable by non-administrators'
-        'service, program files and manifest gone; frame capture and reports kept and recorded'
+        'service, program files and manifest gone; frame capture, benchmark sessions and reports kept and recorded'
     }
     Test-Step 'a new install takes over what an uninstall kept' {
         # With the tray this time, so the ownership steps below have its task to check.
@@ -971,16 +973,18 @@ try {
         try {
             $code = & $uninstall @('-NonInteractive', '-KeepReports') 'uninstall-keep2.log'
             $log = (Get-Content -LiteralPath (Join-Path $work 'uninstall-keep2.log') -Raw) -replace '\s+', ' '
-            Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'reports') "first run: exit $code"
+            Assert ($code -eq 0 -and (Test-Path $report) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'localData,reports') "first run: exit $code"
             Assert (-not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Test-Path $trayDir)) 'the interrupted uninstall was not finished'
             Assert ((Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) -and $log -match "Kept scheduled task '$trayTask' runs .*notepad\.exe") 'the other program''s task was removed, or no reason given'
         } finally { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false -ErrorAction SilentlyContinue }
         $code = & $uninstall @() 'uninstall-again.log'
         Assert ($code -eq 0) "second run: exit $code"
-        Assert (-not (Test-Path $report) -and -not (Test-Path $kept)) 'the kept report or the record is still there'
+        Assert (-not (Test-Path $report) -and (Test-Path $sessions) -and (@((Read-KeptRecord -Path $kept).kept) -join ',') -eq 'localData') 'the kept report is still there, or the local history is not kept'
+        $code = & $uninstall @('-RemoveData') 'uninstall-data.log'
+        Assert ($code -eq 0 -and -not (Test-Path $sessions) -and -not (Test-Path $kept)) "with -RemoveData: exit $code, or the benchmark sessions or the record are still there"
         $code = & $uninstall @() 'uninstall-nothing.log'
-        Assert ($code -eq 0 -and (Get-Content -LiteralPath (Join-Path $work 'uninstall-nothing.log') -Raw) -match 'No wintelefluxana installation found') "third run (nothing left): exit $code"
-        'finished after the interruption; the other task kept with its reason; kept report removed by a second run; a third run finds nothing and exits 0'
+        Assert ($code -eq 0 -and (Get-Content -LiteralPath (Join-Path $work 'uninstall-nothing.log') -Raw) -match 'No wintelefluxana installation found') "last run (nothing left): exit $code"
+        'finished after the interruption; the other task kept with its reason; kept report removed by a second run, benchmark sessions by one with -RemoveData; one more finds nothing and exits 0'
     }
     Test-Step 'nothing of the install is left' { & $nothingLeft }
     Test-Step 'uninstalling left the package''s folder to Windows Installer' {

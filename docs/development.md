@@ -97,6 +97,8 @@ After changing a generator, regenerate the examples and review the diff:
 in step with the scan (`$env:WTF_UPDATE_SENSOR_PROFILE = '1'` rewrites it). Review the diff.
 `tests/SensorDashboard.Tests.ps1` checks that `examples/sensor-dashboard-lhm.json` is what the
 generator makes from that profile.
+Its links name the version, so raising `src/VERSION` needs the third command too. Run it in Windows
+PowerShell: PowerShell 7 lays out the whole file differently.
 
 ## CI
 
