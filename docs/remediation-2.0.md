@@ -151,7 +151,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   self-contained collector publish restores `--locked-mode` and publishes `--no-restore`
   (`tools/Build-Collector.ps1`, #74). CI app job downloads the pinned, verified Telegraf.
 - Done (feat/2.0-collector-signing): `.github/workflows/sign-collector.yml` signs the collector with
-  Azure Artifact Signing ([signing](development.md#signing-the-20-collector)): build without an identity,
+  Azure Artifact Signing: build without an identity,
   sign without a checkout behind the `release-signing` environment, verify without an identity. Manual,
   `2.0-beta` only, artifact only. `Build-Collector.ps1 -SingleFile` makes the form signed trust needs
   (one program file; the multi-file package for CI and the lifecycle test is unchanged apart from the

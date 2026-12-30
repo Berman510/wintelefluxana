@@ -291,7 +291,7 @@ weekly Security workflow.
    rescan. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
    counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these
    tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
-   merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
+   merge; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
@@ -317,10 +317,9 @@ weekly Security workflow.
    accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
    `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
    release is pinned or signed, `-AllowUntrustedCollector` installs development builds
-   ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
-   ([signing](development.md#signing-the-20-collector)) signs a single-file build in CI, by hand and
-   with the owner's approval; its first real run is still to come. Remaining in this phase: that run
-   and the tray's collector health. The setup wizard asks for the source when the collector is installed or given.
+   ([security](security.md#the-20-collector-package)). The release workflow builds and signs the collector
+   ([the signed package](development.md#the-signed-package)). Remaining in this phase: the tray's collector
+   health. The setup wizard asks for the source when the collector is installed or given.
    The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
    (`SensorProfile.psm1`), and the Telegraf config and the dashboards are generated from it. The installer
    does this (2026-12-28): with `-SensorSource` it scans the PC with the checked collector, so `lhm` needs no
@@ -348,7 +347,7 @@ weekly Security workflow.
    setting at once, applied by the same installer; 2026-12-29), setup asks before it
    installs an unsigned build, and `tools/New-TestPackage.ps1` makes a folder to test it by hand (2026-12-28).
    The release workflow builds and signs both, and puts them into the ZIP and the MSI
-   ([the signed package](development.md#the-signed-package), 2026-12-29). Remaining: a first run of it with real signatures.
+   ([the signed package](development.md#the-signed-package), 2026-12-29).
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,

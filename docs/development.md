@@ -35,7 +35,7 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`), app (`Build-App.ps1`) and a [folder to test both](#the-20-packages) (`New-TestPackage.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
+| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`), app (`Build-App.ps1`) and a [folder to test both](#the-20-packages) (`New-TestPackage.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
 | `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
@@ -144,8 +144,6 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   The collector itself runs from `.github/workflows/traffic-stats.yml`, daily and on the default
   branch only, and writes to the `traffic-stats` branch, never to `master`.
 
-`.github/workflows/sign-collector.yml` is started by hand only ([signing the 2.0 collector](#signing-the-20-collector)).
-
 Repository settings (Settings > Actions > General):
 
 - the default `GITHUB_TOKEN` is read-only;
@@ -224,13 +222,6 @@ A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s
 `master` only changes through pull requests (branch protection: a PR, with every CI check green).
 Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
 Pull requests are squash-merged, so each PR is one commit on `master`.
-
-Since 2.0.0, work goes to `master` again. 2.0 was put together on **`2.0-beta`**, for changes too large to be
-released one by one. Merging to
-`2.0-beta` never triggers a release — `release.yml` runs only for `master` and re-checks through
-the API — and work there leaves `src/VERSION` alone. Bring a release from `master`
-into `2.0-beta` with a PR merged by a merge commit, not a squash; the **Version check** accepts
-`master`'s released version there, and only there.
 
 The version is the `src/VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
 should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
@@ -350,6 +341,43 @@ may not be valid on every PC.
 Nothing is published then. In practice the limit is shorter: the files wait as workflow artifacts, which
 this repository keeps for 14 days (Settings > Actions > General). Approve within that time.
 
+#### The signing identity
+
+`signed-msi.yml` is the only workflow with a cloud identity. No secret is stored: a signing job exchanges
+GitHub's token (`id-token: write`) for a short-lived Azure one, and that identity can only sign with the
+project's one certificate profile. The repository variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+`AZURE_SUBSCRIPTION_ID` name it. `tests/ReleaseSigning.Tests.ps1` fails when the triggers, permissions,
+environment, steps or signing inputs change, or when a workflow uses an action without a full commit SHA.
+Changing the design means changing that test in the same pull request.
+
+The Azure app registration's federated credential must name the subject GitHub really sends. This
+repository uses GitHub's immutable form, which includes the owner's and the repository's numeric ids:
+
+```powershell
+(gh api repos/Berman510/wintelefluxana/actions/oidc/customization/sub --jq .sub_claim_prefix) + ':environment:release-signing'
+```
+
+A credential for `repo:Berman510/wintelefluxana:environment:release-signing` does not match it, and
+the login fails with `AADSTS700213`.
+
+**The publisher** is `collector.signature.publisher` in `src/dependencies.json`, exactly the CN or O of
+the certificates' subject. Artifact Signing issues a new certificate about every day, each valid for
+three days (which is why the timestamp is required), all with the same subject:
+
+```powershell
+az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].[subjectName, enhancedKeyUsage]"
+```
+
+Someone else can have the same name, so `collector.signature.publisherEku` must match too: the ID
+(`1.3.6.1.4.1.311.97.` and four more numbers) that Artifact Signing puts in every certificate of one
+certificate profile, unchanged across renewals
+([Microsoft's description](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management)).
+**Do not delete the certificate profile:** a new one gets a new ID, and installers already released
+would refuse everything signed with it.
+
+**What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
+Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.
+
 #### Trying the signing without a release
 
 The **Signing pilot** workflow (by hand, on `master` only) builds the app and the collector of `master` and sends them and
@@ -465,85 +493,17 @@ ones above. The installer then needs `-AllowUntrustedApp` and `-AllowUntrustedCo
 builds and signs both ([the signed package](#the-signed-package)); `New-MsiSigningInput.ps1` takes them only unsigned, to be
 signed there, and refuses a release folder that has them already.
 
+**Third-party code in the collector.** The signed executable contains LibreHardwareMonitorLib and its
+dependencies exactly as published: the build compares each with its NuGet package, so trimming,
+ReadyToRun and compression, which would change them, stay off. They are not signed one by one. Their
+licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next to the executable;
+`src/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test checks).
+`Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference, is left out.
+
 **Third-party notices.** `src/THIRD-PARTY-NOTICES.txt` and `src/licenses/` are the only copy, for the whole release.
 The release ZIP, the Windows Installer package and both compiled packages take them from there
 (`src/app/ThirdPartyNotices.targets`). `tests/CollectorSigning.Tests.ps1` fails when a library in the collector's lock
 file, a pinned download or the WiX version is not in them.
-
-## Signing the 2.0 collector
-
-`install.ps1` takes a collector package without `-AllowUntrustedCollector` when it is a signed
-single-file build ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
-(`.github/workflows/sign-collector.yml`) makes one, with Azure Artifact Signing. It and
-[the signed package](#the-signed-package)'s `signed-msi.yml` are the only workflows with a cloud identity. It is started by hand, runs on `2.0-beta` only, never for a push or a
-pull request, and its result is a workflow artifact, not a release. Its three jobs keep the project's
-code and the identity apart:
-
-| Job | Has | Does |
-|---|---|---|
-| **build** | read access to the code | `tools/Build-Collector.ps1 -SingleFile`: one unsigned executable and the license texts, smoke-tested; records their SHA-256 |
-| **sign** | the `release-signing` environment and GitHub's OIDC token (`id-token: write`); no checkout | after the owner's approval: checks that the one file it got has the build job's hash, signs it with an RFC 3161 timestamp, records the new hash |
-| **verify** | read access to the code | `tools/Complete-SignedCollector.ps1`: the file is the built one plus a signature and nothing else, Windows finds the signature valid and timestamped, `collector-manifest.json` is written over the signed files, `Confirm-CollectorPackage` accepts it as signed, smoke test; then uploads `wtf-collector-signed` |
-
-No secret is stored: the job exchanges GitHub's token for a short-lived Azure one, and that identity
-can only sign with the project's one certificate profile. The repository variables `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` name it. `tests/CollectorSigning.Tests.ps1` fails when the
-triggers, permissions, environment, steps or signing inputs change, or when any workflow uses an
-action without a full commit SHA. Changing the design means changing that test in the same pull request.
-
-**The publisher** is `collector.signature.publisher` in `src/dependencies.json`, exactly the CN or O of
-the certificates' subject. Artifact Signing issues a new certificate about every day, each valid for
-three days (which is why the timestamp is required), all with the same subject:
-
-```powershell
-az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].[subjectName, enhancedKeyUsage]"
-```
-
-Someone else can have the same name, so `collector.signature.publisherEku` must match too: the ID
-(`1.3.6.1.4.1.311.97.` and four more numbers) that Artifact Signing puts in every certificate of one
-certificate profile, unchanged across renewals
-([Microsoft's description](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management)).
-**Do not delete the certificate profile:** a new one gets a new ID, and installers already released
-would refuse everything signed with it.
-
-**Before the first run** (once, by the owner):
-
-1. GitHub starts a workflow by hand only when its file is on the default branch too. Put the same
-   file on `master` in a pull request of its own; its jobs still run on `2.0-beta` only.
-2. The Azure app registration's federated credential must name the subject GitHub really sends. This
-   repository uses GitHub's immutable form, which includes the owner's and the repository's numeric ids:
-
-   ```powershell
-   (gh api repos/Berman510/wintelefluxana/actions/oidc/customization/sub --jq .sub_claim_prefix) + ':environment:release-signing'
-   ```
-
-   A credential for `repo:Berman510/wintelefluxana:environment:release-signing` does not match it, and
-   the login fails with `AADSTS700213`.
-
-**Each run:** wait until CI is green on the `2.0-beta` commit, then
-
-```powershell
-gh workflow run sign-collector.yml --ref 2.0-beta
-```
-
-The build job runs; the run then waits for approval (**Review deployments** on its page). Check there
-that it is the commit you mean before approving. `wtf-collector-signed` holds the ZIP and its
-`.sha256`.
-
-**Third-party code in the signed file.** The executable contains LibreHardwareMonitorLib and its
-dependencies exactly as published: the build compares each with its NuGet package, so trimming,
-ReadyToRun and compression, which would change them, stay off. They are not signed one by one. Their
-licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next to the executable;
-`src/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test
-checks). `Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference,
-is left out.
-
-**Not used for a release.** This workflow signs the collector alone, for testing. A release signs the app and the collector
-together in [the signed package](#the-signed-package)'s first approval.
-
-**What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
-Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.
-Signed packages have no build provenance attestation yet: that needs `id-token` in another job.
 
 ## Updating a dependency
 

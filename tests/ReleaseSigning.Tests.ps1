@@ -301,18 +301,15 @@ Describe 'Every workflow' {
     }
     It '<Name> has no signing identity unless it signs' -ForEach $script:Workflows {
         $t = [IO.File]::ReadAllText($Path) -replace '(?m)(^|\s)#.*$', ''        # what it does, not what its comments say
-        if ($Name -in 'signed-msi.yml', 'sign-collector.yml') { $t | Should -Match 'environment: release-signing'; return }
+        if ($Name -eq 'signed-msi.yml') { $t | Should -Match 'environment: release-signing'; return }
         $t | Should -Not -Match '(?i)release-signing|azure/|vars\.AZURE_|aws-actions/|google-github-actions/|write-all|pull_request_target'
         # GitHub's OIDC token: the release's build provenance (Sigstore), and the two callers of the signing workflow.
         if ($Name -notin 'release.yml', 'signing-pilot.yml') { $t | Should -Not -Match 'id-token' }
     }
-    It 'signs the package with the same action, account and profile as the collector' {
-        $c = [IO.File]::ReadAllText((Join-Path $script:Repo '.github\workflows\sign-collector.yml')).Replace("`r`n", "`n")
+    It 'signs the programs and the package with the same action, account and profile' {
         foreach ($pattern in 'uses: azure/login@.*', 'uses: azure/artifact-signing-action@.*', 'endpoint: .*', 'signing-account-name: .*', 'certificate-profile-name: .*', 'timestamp-rfc3161: .*') {
-            $want = @([regex]::Matches($c, $pattern) | ForEach-Object Value | Select-Object -Unique)
-            $want | Should -HaveCount 1
             $have = @([regex]::Matches($script:Text['signed-msi'], $pattern) | ForEach-Object Value)
-            $have | Should -HaveCount 2; @($have | Select-Object -Unique) | Should -Be $want
+            $have | Should -HaveCount 2; @($have | Select-Object -Unique) | Should -HaveCount 1
         }
     }
 }
