@@ -13,10 +13,10 @@
 - [Data reference](#data-reference)
 
 > [!NOTE]
-> The pictures in this guide show the 1.x dashboard. The 2.0 dashboard (its title ends in " 2.0") has the same rows, built from the
+> The pictures in this guide show the 1.x dashboard. The 2.0 dashboard ("PC Health & Performance: *PC name*") has the same rows, built from the
 > readings of the 2.0 collector, with the differences listed under [the 2.0 dashboard](#the-20-dashboard).
 
-The dashboard (**Gaming PC Health & Performance**) is for everyday monitoring and for working out,
+The dashboard (**PC Health & Performance**) is for everyday monitoring and for working out,
 afterwards, what happened. Every panel has an **(i)** tooltip saying how to read it and what "bad"
 looks like.
 
@@ -100,7 +100,7 @@ With the 2.0 collector, panels and single sensors can be left out, in the settin
 ## Case display
 
 A second, small dashboard for a screen inside the PC case, a bar monitor, a wall tablet or a kiosk:
-**Gaming PC - case display** (uid `wintelefluxana-case`). Large live tiles with a short sparkline,
+**Case Display** (uid `wintelefluxana-case`). Large live tiles with a short sparkline,
 readable from a distance, refreshed every 5 seconds over the last 5 minutes: CPU and GPU temperature,
 game FPS (`no game` when none runs), CPU and GPU load, GPU and CPU power. Tiles a PC has no readings
 for are left out.
@@ -134,7 +134,7 @@ A kiosk screen (a monitor in the case, a wall tablet) shows the case display wit
 in. The installer sets this up by itself; the only manual step is choosing the screen.
 
 1. **The kiosk link (automatic).** The installer saves a copy of the case display for this PC
-   ("*title* (kiosk, *PC name*)", uid `wintelefluxana-kiosk-<pc>`) with the PC, its GPU and the
+   ("*title* (kiosk): *PC name*", uid `wintelefluxana-kiosk-<pc>`) with the PC, its GPU and the
    datasource written in, and shares that copy as a Grafana **public dashboard**: a secret link that
    opens it without an account. Nothing else in Grafana becomes visible, and the rest of Grafana
    still needs a sign-in. It does this:
@@ -321,17 +321,35 @@ NVIDIA cards, even at idle; it is drawn in blue and is not a problem.
 Every PC writes with its own `host` tag (the Windows computer name), so data never mixes.
 
 **Your own Grafana (remote installs): one dashboard per PC.** Each install builds its PC's own
-dashboard from that PC's hardware ("Gaming PC Health & Performance: *PC name*", uid
+dashboard from that PC's hardware ("PC Health & Performance: *PC name*", uid
 `wintelefluxana-pc-<name>`): the PC is fixed (no Host dropdown), and every panel is one this PC's
 hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a WireView on one of
 them), each dashboard has the panels for its own hardware, and installing another PC never
-removes any. The shared **All PCs (1.x and 2.0)** overview (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
+removes any. The shared **All PCs** overview (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
 dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
 which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without
 writing readings shows **NO RECENT DATA**. The **All PCs**
-menu at the top of every one of them opens the others. They all go to a
-`wintelefluxana` folder. After a hardware change, **Rescan hardware...** in the
+menu at the top of every one of them opens the others.
+
+They go to a folder of their own in Grafana:
+
+```text
+WTFA
+  All PCs
+  <PC name>
+    PC Health & Performance: <PC name>
+    Case Display: <PC name>
+    Case Display (kiosk): <PC name>
+    PC Health & Performance 1.x: <PC name>     (only a PC upgraded from 1.x)
+  <another PC>
+    ...
+```
+
+An upgrade from 2.0.1 or earlier renames the folder `wintelefluxana` and moves the dashboards. Addresses stay the
+same, so links, bookmarks and a kiosk screen go on working. A folder that you renamed keeps your name, and a
+dashboard that you moved to another folder stays there. Folders in folders need Grafana 11; before that,
+everything is in `WTFA`. A local install has one PC, and its dashboards have no folder. After a hardware change, **Rescan hardware...** in the
 [tray](tray.md) (or `rescan-hardware.ps1`) rebuilds this PC's dashboard
 ([sending it](installation.md#4-import-the-dashboard)).
 

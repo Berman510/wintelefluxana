@@ -25,7 +25,7 @@ if ($PesterPath) { Import-Module $PesterPath -Force } else { Import-Module Peste
 
 $c = New-PesterConfiguration
 $parts = @{
-    dashboards = 'SensorDashboard', 'SensorDashboardChoices', 'InstallChoices'
+    dashboards = 'SensorDashboard', 'SensorDashboardChoices', 'InstallChoices', 'CanvasDashboard'
     setup      = 'Setup', 'Uninstall', 'CollectorInstall', 'Common', 'Features', 'Tray', 'Diagnostics', 'Benchmark'
 }
 $c.Run.Path = @(foreach ($f in Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File) {

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Generates a PC's 2.0 "Gaming PC Health & Performance" Grafana dashboard (classic JSON model, Grafana 10+)
+Generates a PC's 2.0 "PC Health & Performance" Grafana dashboard (classic JSON model, Grafana 10+)
 from its 2.0 hardware profile (hardware-profile.json with SchemaVersion 2, SensorProfile.psm1).
 
 .DESCRIPTION
@@ -38,7 +38,7 @@ Variables:
 param(
     [Parameter(Mandatory)][string[]]$ProfilePath,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Title = 'Gaming PC Health & Performance 2.0',
+    [string]$Title = 'PC Health & Performance',
     [string]$Uid   = 'wintelefluxana-gaming2',
     [string]$HostName,       # this PC's own dashboard: the host fixed to this Telegraf host tag
     [switch]$LinkHistory,    # this PC was upgraded from 1.x: link the 1.x dashboards, which keep its history

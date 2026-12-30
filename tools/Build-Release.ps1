@@ -62,6 +62,7 @@ $allow = @(
     '^src/(install|uninstall|setup-influxdb|import-dashboard|rescan-hardware)\.ps1$', '^src/dependencies\.json$'
     '^README\.md$', '^LICENSE$', '^src/THIRD-PARTY-NOTICES\.txt$', '^src/licenses/[^/]+\.txt$', '^\.github/(SECURITY|CONTRIBUTING)\.md$'
     '^src/scripts/[^/]+\.(ps1|psm1|star|cs)$'
+    '^src/scripts/canvas/[a-z-]+\.svg$'
     '^docs/[^/]+\.md$', '^docs/images/[^/]+\.png$'
     '^examples/(dashboard\.json|telegraf\.conf|hardware-profile\.json|transition-map\.json|sensor-profile-lhm\.json|sensor-dashboard-lhm\.json)$'
     '^deploy/README\.md$'

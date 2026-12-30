@@ -111,13 +111,13 @@ function New-SensorReading {
 }
 function New-SensorFixtureProfile {
     <# Writes the 2.0 hardware profile of a PC with these readings to -Path, made by the module that makes real ones. #>
-    param([Parameter(Mandatory)][string]$Path, [object[]]$Readings = @(), [bool]$NvidiaSmi = $false, [string]$ComputerName = 'IT-TEST-PC')
+    param([Parameter(Mandatory)][string]$Path, [object[]]$Readings = @(), [bool]$NvidiaSmi = $false, [string]$ComputerName = 'IT-TEST-PC', [int]$LogicalProcessors = 16)
     Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\scripts\SensorProfile.psm1')
     $scan = "$Path.scan"
     $doc = [ordered]@{ schemaVersion = 1; kind = 'scan'; generatedUtc = '2026-12-27T12:00:00.0000000+00:00'; readings = [object[]]$Readings }
     [IO.File]::WriteAllText($scan, (ConvertTo-Json -InputObject $doc -Depth 8), (New-Object Text.UTF8Encoding $false))
     try {
-        $facts = Get-SensorProfileHostFact -ComputerName $ComputerName -SystemDrive 'C:' -LogicalProcessors 16 -NvidiaSmiAvailable $NvidiaSmi
+        $facts = Get-SensorProfileHostFact -ComputerName $ComputerName -SystemDrive 'C:' -LogicalProcessors $LogicalProcessors -NvidiaSmiAvailable $NvidiaSmi
         Write-SensorProfile -Profile (New-SensorProfile -ScanPath $scan -HostFacts $facts) -Path $Path
     } finally { Remove-Item -LiteralPath $scan }
 }

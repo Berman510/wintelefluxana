@@ -68,7 +68,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 
 ## Dashboards and visualization
 
-- Automatically generated **Gaming PC Health & Performance** dashboard, using available sensor families to omit unsupported panels and queries.
+- Automatically generated **PC Health & Performance** dashboard, using available sensor families to omit unsupported panels and queries.
 - Overview of the selected time range: sampled FPS and lows, fault counts, best PCIe link, peak power and temperatures, time spent limited/throttling, peak VRAM/RAM/commit charge and other available limit gauges.
 - Dedicated collector/pipeline, gaming, GPU, optional GPU connector, CPU, memory/DRAM, power/board/cooling, storage, network and Windows event/configuration sections.
 - Historical time range selection, time-series charts, stats, gauges, peak bars, state timelines and tables; per-panel descriptions explain units, normal behavior and limitations.
@@ -244,7 +244,7 @@ See [Alerting](alerting.md) for evaluation windows, provisioning and notificatio
 
 ## Case displays and kiosk mode
 
-- Separate compact **Gaming PC - case display** dashboard with large, readable live tiles and sparklines.
+- Separate compact **Case Display** dashboard with large, readable live tiles and sparklines.
 - Available CPU/GPU temperatures, CPU/GPU load, CPU/GPU power and game FPS (with a no-game state).
 - Hardware-aware tile selection; configurable tile selection/order and custom UID when generating variants.
 - Wide, Tall and Small layouts for bar displays, portrait screens, small case monitors and tablets; can disable generation with `-CaseDisplay None`.

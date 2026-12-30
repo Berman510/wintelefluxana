@@ -1381,7 +1381,7 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         Remove-Item -LiteralPath $file -Force
         "wrong token and Viewer refused before sending; time range alone not an edit; Keep, Copy (it-edits-new) and Replace (edit kept in history)"
     }
-    $null = Test-Step 'Grafana: per-PC dashboards: each PC''s own and the All PCs overview go to the wintelefluxana folder, link each other, and the old shared one is marked replaced' -If ([bool]$gImported) -Body {
+    $null = Test-Step 'Grafana: per-PC dashboards: each PC''s own and the All PCs overview go to their folders, link each other, and the old shared one is marked replaced' -If ([bool]$gImported) -Body {
         Import-Module (Join-Path $repo 'src\scripts\Grafana.psm1') -Force
         Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force
         $c = New-GrafanaConnection -Url $gurl -Credential (New-Object pscredential 'admin', (ConvertTo-SecureString $gpw -AsPlainText -Force))
@@ -1400,7 +1400,12 @@ if ($Grafana -and $conns.ContainsKey('1')) {
         # Each one's own record says where it is (the search index may lag behind a save).
         $want = @('wintelefluxana-overview', 'wintelefluxana-overview2', (Get-PcDashboardUid $hostName), (Get-PcDashboardUid $otherHost))
         $where = @(foreach ($u in $want) { "$u=$((Invoke-RestMethod "$gurl/api/dashboards/uid/$u" -Headers $gh).meta.folderUid)" })
-        Assert (-not @($where | Where-Object { $_ -notlike '*=wintelefluxana' }).Count) "folders: $($where -join ', ')"
+        # A PC's own go to the PC's folder in it (Grafana 11), the overviews to the folder itself.
+        $nested = [int]("$((Invoke-RestMethod "$gurl/api/health").version)" -replace '\..*') -ge 11
+        $wantIn = @('wintelefluxana', 'wintelefluxana') + @(foreach ($h in $hostName, $otherHost) { if ($nested) { Get-PcFolderUid $h } else { 'wintelefluxana' } })
+        Assert (($where -join ' ') -ceq (@(for ($i = 0; $i -lt 4; $i++) { "$($want[$i])=$($wantIn[$i])" }) -join ' ')) "folders: $($where -join ', ')"
+        Assert ((Invoke-RestMethod "$gurl/api/folders/wintelefluxana" -Headers $gh).title -ceq 'WTFA') 'the folder is not called WTFA'
+        if ($nested) { $f = Invoke-RestMethod "$gurl/api/folders/$(Get-PcFolderUid $otherHost)" -Headers $gh; Assert ($f.parentUid -eq 'wintelefluxana' -and $f.title -ceq $otherHost) "the PC's folder: $($f.title) in $($f.parentUid)" }
         # The menu and the overview's list find the dashboards by tag: the overviews and both PCs.
         # Windows PowerShell returns a JSON array as one object: unrolled before counting.
         $tagged = 0

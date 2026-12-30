@@ -234,7 +234,7 @@ function Get-GrafanaDashboardState {
         Exists = $true; Version = [int]$d.Data.dashboard.version; Title = "$($d.Data.dashboard.title)"
         FolderUid = $(if ($meta.PSObject.Properties['folderUid']) { "$($meta.folderUid)" } else { $null })
         LastMessage = $(if ($last) { "$($last.message)" }); LastBy = $(if ($last) { "$($last.createdBy)" })
-        OursVersion = $(if ($ours) { [int]$ours.version } else { 0 })
+        OursVersion = $(if ($ours) { [int]$ours.version } else { 0 }); OursMessage = $(if ($ours) { "$($ours.message)" })
         Provisioned = [bool]($meta.PSObject.Properties['provisioned'] -and $meta.provisioned)
         Edited = [bool]$edited
         Difference = $difference          # where the live dashboard first differs from what wintelefluxana sent
@@ -400,16 +400,25 @@ function New-GrafanaServiceAccountToken {
     $s = New-Object Security.SecureString; foreach ($ch in "$($t.Data.key)".ToCharArray()) { $s.AppendChar($ch) }; $s.MakeReadOnly(); $s
 }
 
+# The folder of all of wintelefluxana's dashboards, and the start of the uid of a PC's folder in it.
+$script:MainFolder = 'wintelefluxana'; $script:PcFolder = 'wintelefluxana-folder-'
 function Initialize-GrafanaFolder {
     <#
     .SYNOPSIS
-    The folder wintelefluxana's dashboards go to (uid and title "wintelefluxana"), created when missing, so
-    they do not crowd Grafana's dashboard list. Returns its uid, or $null when it cannot be made (the
-    dashboards then go to Grafana's top level, with a warning).
+    The folder wintelefluxana's dashboards go to (title "WTFA"), created when missing, so they do not crowd
+    Grafana's dashboard list. It holds All PCs, and a folder for each PC (Initialize-GrafanaPcFolder). Until 2.0.1
+    its title was "wintelefluxana", like its uid: that title changes, one of the user's own stays. Returns its uid,
+    or $null when it cannot be made (the dashboards then go to Grafana's top level, with a warning).
     #>
-    param([Parameter(Mandatory)]$Connection, [string]$Uid = 'wintelefluxana', [string]$Title = 'wintelefluxana')
+    param([Parameter(Mandatory)]$Connection, [string]$Uid = $script:MainFolder, [string]$Title = 'WTFA')
     $g = Invoke-GrafanaApi $Connection "api/folders/$Uid"
-    if ($g.Status -eq 200) { return $Uid }
+    if ($g.Status -eq 200) {
+        if ($Uid -ceq $script:MainFolder -and $g.Data.PSObject.Properties['title'] -and "$($g.Data.title)" -ceq 'wintelefluxana') {
+            $r = Invoke-GrafanaApi $Connection "api/folders/$Uid" -Method PUT -Body @{ title = $Title; overwrite = $true }
+            if ($r.Status -ne 200) { Write-Warning "The Grafana folder 'wintelefluxana' could not be renamed to '$Title' ($(Get-GrafanaErrorText $r)): it keeps its name." }
+        }
+        return $Uid
+    }
     # Missing: 404, or 403 for an Editor (Grafana 13 does not say a folder it may not read is missing). Either way,
     # try to make it; "already exists" (409, 412) means it is there.
     $c = Invoke-GrafanaApi $Connection 'api/folders' -Method POST -Body @{ uid = $Uid; title = $Title }
@@ -418,16 +427,82 @@ function Initialize-GrafanaFolder {
     $null
 }
 
+function Get-PcFolderUid([Parameter(Mandatory)][string]$HostName) {
+    # Folders and dashboards share their uids, at most 40 characters.
+    $name = $HostName.ToLowerInvariant(); $h = $name -replace '[^a-z0-9-]', '-'; $room = 40 - $script:PcFolder.Length
+    # A name that was cut or changed could be another PC's too: part of its hash tells them apart.
+    if ($h -cne $name -or $h.Length -gt $room) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))[0..2] | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+        $h = $h.Substring(0, [Math]::Min($room - 7, $h.Length)) + '-' + $hash
+    }
+    $script:PcFolder + $h
+}
+
+function Initialize-GrafanaPcFolder {
+    <#
+    .SYNOPSIS
+    The folder of one PC's dashboards, in the WTFA folder and named after the PC; created when missing. Returns its uid.
+    Folders in folders need Grafana 11: before that, and when it cannot be made, returns the WTFA folder's uid.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName, [string]$ParentUid = (Initialize-GrafanaFolder $Connection))
+    if (-not $ParentUid) { return $null }
+    $uid = Get-PcFolderUid $HostName
+    if ((Invoke-GrafanaApi $Connection "api/folders/$uid").Status -eq 200) { return $uid }      # wherever it is now, under whatever name
+    $h = Invoke-GrafanaApi $Connection 'api/health'
+    if ($h.Status -eq 200 -and $h.Data -and $h.Data.PSObject.Properties['version'] -and "$($h.Data.version)" -match '^(\d+)\.' -and [int]$Matches[1] -lt 11) { return $ParentUid }
+    $c = Invoke-GrafanaApi $Connection 'api/folders' -Method POST -Body @{ uid = $uid; title = $HostName; parentUid = $ParentUid }
+    if ($c.Status -eq 200) { return $uid }
+    # "Already exists" can also mean another folder with this name: only one that can be read is used.
+    if ((Invoke-GrafanaApi $Connection "api/folders/$uid").Status -eq 200) { return $uid }
+    Write-Warning "Could not create the Grafana folder '$HostName' ($(Get-GrafanaErrorText $c)): its dashboards go to the WTFA folder."
+    $ParentUid
+}
+
+function Get-DashboardHost($Dashboard) {
+    <# The PC a dashboard belongs to: the fixed value of its variable "host"; $null for one that shows every PC. #>
+    if (-not $Dashboard.PSObject.Properties['templating'] -or -not $Dashboard.templating.PSObject.Properties['list']) { return $null }
+    $v = $Dashboard.templating.list | Where-Object { $_ -and $_.name -eq 'host' -and $_.type -eq 'constant' } | Select-Object -First 1
+    if ($v -and "$($v.query)") { "$($v.query)" }
+}
+
 function Get-DashboardFolderTarget {
     <#
     The folder a dashboard is saved to: a new one to -FolderUid; an existing one stays in its folder, except one of
-    wintelefluxana's own (tag wintelefluxana) at the top level, sent before there was a folder, which moves in.
+    wintelefluxana's own (tag wintelefluxana) that was sent before there was a better place: from the top level into the
+    folder, and from the WTFA folder itself into its PC's. A version after 2.0.1 puts it there at once, so one that such a
+    version saved and that is in the WTFA folder was moved there by someone, and stays.
     #>
     param([Parameter(Mandatory)]$State, [Parameter(Mandatory)]$Dashboard, [string]$FolderUid)
     if (-not $State.Exists) { return $FolderUid }
     $ours = @($Dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -contains 'wintelefluxana'
     if (-not $State.FolderUid -and $ours -and $FolderUid) { return $FolderUid }
+    if ($ours -and $State.FolderUid -ceq $script:MainFolder -and "$FolderUid".StartsWith($script:PcFolder, [StringComparison]::Ordinal)) {
+        $by = if ($State.PSObject.Properties['OursMessage'] -and "$($State.OursMessage)" -match 'wintelefluxana (\d+\.\d+\.\d+)') { [version]$Matches[1] }
+        if (-not $by -or $by -le [version]'2.0.1') { return $FolderUid }
+    }
     $State.FolderUid
+}
+
+function Move-GrafanaHistoryDashboard {
+    <#
+    .SYNOPSIS
+    Puts the 1.x dashboard that a PC keeps after its upgrade to 2.0 into the PC's folder, next to the 2.0 one, with
+    "1.x" in its title if that is still the one it was made with. Nothing else in it changes, and edits are kept.
+    One the user moved elsewhere stays. Returns $true when it moved.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$Uid, [Parameter(Mandatory)][string]$FolderUid, [string]$Version = (Get-WtfVersion))
+    $state = Get-GrafanaDashboardState $Connection -Uid $Uid
+    if (-not $state.Exists) { return $false }
+    $dash = (Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid").Data.dashboard
+    $to = Get-DashboardFolderTarget -State $state -Dashboard $dash -FolderUid $FolderUid
+    if (-not $to -or $to -ceq $state.FolderUid) { return $false }
+    if ("$($dash.title)" -cmatch '^Gaming PC Health & Performance(: .+)?$') { $dash.title = "PC Health & Performance 1.x$($Matches[1])" }
+    # An edited dashboard must still count as edited afterwards (Get-GrafanaDashboardState goes by the message).
+    $message = if ($state.Edited) { 'Moved to the folder of its PC' } else { "wintelefluxana ${Version}: moved to the folder of its PC" }
+    $r = Invoke-GrafanaApi $Connection 'api/dashboards/db' -Method POST -Body ([ordered]@{ dashboard = $dash; overwrite = $true; message = $message; folderUid = $to })
+    if ($r.Status -ne 200) { throw "Could not move the dashboard '$($dash.title)': $(Get-GrafanaErrorText $r)" }
+    $true
 }
 
 function Set-GrafanaDashboardReplaced {
@@ -516,11 +591,11 @@ function Publish-KioskDashboard {
         $values.gpu = $Matches[1]
     }
     $name = "$($case.title)"; if ($name.EndsWith(": $HostName")) { $name = $name.Substring(0, $name.Length - $HostName.Length - 2) }      # a 2.0 PC's own already names it
-    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$name (kiosk, $HostName)"
+    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$name (kiosk): $HostName"
     $folder = Get-DashboardFolderTarget -State (Get-GrafanaDashboardState $Connection -Uid $uid) -Dashboard $fixed -FolderUid $FolderUid
     $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -FolderUid $folder -Overwrite
     $p = Set-GrafanaPublicDashboard $Connection -Uid $uid
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
