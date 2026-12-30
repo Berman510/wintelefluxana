@@ -668,7 +668,7 @@
       "docs": "docs/operations.md#what-has-been-verified-and-how",
       "source": {
         "file": "docs/operations.md",
-        "quote": "A PC that never had HWiNFO, and the PawnIO install and removal, not yet"
+        "quote": "A physical PC that never had HWiNFO, not yet"
       }
     },
     {
@@ -962,7 +962,7 @@
         "notes": "An install switched to it and back on the reference PC, which has the PawnIO driver, with game FPS. A PC that never had HWiNFO is still to come. Exposes fewer sensors than HWiNFO; some need the optional PawnIO driver.",
         "source": {
           "file": "docs/operations.md",
-          "quote": "A PC that never had HWiNFO, and the PawnIO install and removal, not yet"
+          "quote": "A physical PC that never had HWiNFO, not yet"
         }
       },
       {

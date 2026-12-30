@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-29 (2.0.0 in preparation).
+Last updated: 2026-12-29 (2.0.0).
 
 ## Next up
 
@@ -56,7 +56,7 @@ release instead of a hand-kept copy (first published with 1.13.0).
    proven by tests and a review. It would also remove the UAC prompt for pausing.
 8. **Linux in 2.x**, on the 2.0 collector and data model.
 9. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
-   - evidence from real PCs: an install without HWiNFO, PawnIO installed and removed by setup, changes applied in the settings window, the overhead of 2.0;
+   - evidence from real PCs: an install on a PC that never had HWiNFO, changes applied in the settings window, the overhead of 2.0;
    - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
    - the offer to delete the 1.x dashboard once its data has expired.
 
@@ -100,7 +100,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
-| 2.0.0 | not released yet | **HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors); setup, settings and the tray are one program, `wintelefluxana.exe`; sensors and panels can be turned off; benchmarks find the game that drew, also one that opens later; a new dashboard built from the PC's own sensors, with the 1.x dashboard kept as history. [Release notes](release-notes-2.0.0.md). |
+| 2.0.0 | 2026-12-29 | **HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors); setup, settings and the tray are one program, `wintelefluxana.exe`; sensors and panels can be turned off; benchmarks find the game that drew, also one that opens later; a new dashboard built from the PC's own sensors, with the 1.x dashboard kept as history. [Release notes](release-notes-2.0.0.md). |
 | 1.15.0 | 2026-12-28 | **Windows updates, Microsoft Store app updates and installed, updated or removed programs** are recorded under Configuration changes & notes and as markers on the graphs (Microsoft Defender's definitions in the table only); closing HWiNFO is no longer recorded as a change. **The tray notices when HWiNFO records a game under another program's name**, which left the Gaming panels empty while everything looked healthy, and says to restart HWiNFO. A benchmark for a game that is not running (often its title instead of its program's name) is asked about before it starts, and a window title typed in full is recognised. The installer runs only Windows' own signed WinGet for HWiNFO, not one found through PATH. When Grafana's certificate is why the dashboard was not sent, the installer says so. |
 | 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
 | 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
@@ -167,7 +167,7 @@ later, as its own decision).
 built with Go 1.19 and has no CPE, so the weekly Security workflow can only match GitHub advisories
 about it ([security scanning](security-scanning.md)). It is replaced rather than kept and patched,
 folded into this plan: phase 1 decides the replacement collector and phase 3 builds it, after which the
-new collector takes over the sensor readings. Until 2.0 ships the plugin stays as today, watched by the
+new collector takes over the sensor readings. Since 2.0.0 the plugin is only for installs that keep it, watched by the
 weekly Security workflow.
 
 ### What was checked (2026-12-09)
