@@ -63,20 +63,26 @@ Describe 'A Grafana whose certificate this PC refuses' {
             New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.Export('Pfx'))
         }
         function Invoke-WithTlsServer($Certificate, [scriptblock]$Test) {
+            # On both addresses "localhost" has: Windows tries ::1 first, and takes two seconds to find that nothing listens there.
             $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $listener.Start()
-            $received = New-Object System.Collections.Generic.List[int]
-            $ps = [powershell]::Create().AddScript({
-                    param($listener, $certificate, $received)
-                    while ($true) {
-                        try { $c = $listener.AcceptTcpClient() } catch { return }
-                        try {
-                            $s = New-Object Net.Security.SslStream($c.GetStream(), $false); $s.AuthenticateAsServer($certificate)
-                            $received.Add($s.Read((New-Object byte[] 4096), 0, 4096))
-                        } catch { $null = $_ } finally { $c.Close() }
-                    }
-                }).AddArgument($listener).AddArgument($Certificate).AddArgument($received)
-            $run = $ps.BeginInvoke()
-            try { & $Test "https://localhost:$($listener.LocalEndpoint.Port)" } finally { $listener.Stop(); $null = $run.AsyncWaitHandle.WaitOne(5000); $ps.Dispose() }
+            $listeners = @($listener)
+            try { $six = New-Object Net.Sockets.TcpListener([Net.IPAddress]::IPv6Loopback, $listener.LocalEndpoint.Port); $six.Start(); $listeners += $six } catch { Write-Verbose "Without IPv6: $($_.Exception.Message)" }
+            $received = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+            $servers = @(foreach ($one in $listeners) {
+                $ps = [powershell]::Create().AddScript({
+                        param($listener, $certificate, $received)
+                        while ($true) {
+                            try { $c = $listener.AcceptTcpClient() } catch { return }
+                            try {
+                                $s = New-Object Net.Security.SslStream($c.GetStream(), $false); $s.AuthenticateAsServer($certificate)
+                                $null = $received.Add($s.Read((New-Object byte[] 4096), 0, 4096))
+                            } catch { $null = $_ } finally { $c.Close() }
+                        }
+                    }).AddArgument($one).AddArgument($Certificate).AddArgument($received)
+                @{ Shell = $ps; Run = $ps.BeginInvoke() }
+            })
+            try { & $Test "https://localhost:$($listener.LocalEndpoint.Port)" }
+            finally { foreach ($one in $listeners) { $one.Stop() }; foreach ($s in $servers) { $null = $s.Run.AsyncWaitHandle.WaitOne(5000); $s.Shell.Dispose() } }
             @($received | Where-Object { $_ -gt 0 }) | Should -HaveCount 0 -Because 'nothing may be sent over a connection that is not trusted'
         }
         $script:Secret = ConvertTo-SecureString 'tok' -AsPlainText -Force
@@ -370,6 +376,20 @@ Describe 'Kiosk dashboard' {
         $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "sensorName" =~ /^dGPU \[#0\]: /'
         $sent.dashboard.panels[0].datasource.uid | Should -Be 'ds1'
     }
+    It 'fixes the GPU by its index for a 2.0 case display (Gpu.Sensor is gpu[0])' {
+        New-FakeGrafana @{
+            'POST /api/dashboards/db' = @{ Status = 200; Body = @{ uid = 'x'; version = 1 } }
+            'POST /api/dashboards/uid/wintelefluxana-kiosk-pc-1/public-dashboards' = @{ Status = 200; Body = @{ uid = 'p'; accessToken = 'tok123'; isEnabled = $true } }
+        }
+        $case = [pscustomobject]@{ uid = 'wintelefluxana-case2-pc-1'; title = 'Case: PC-1'
+            templating = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'host' }) }
+            panels = @([pscustomobject]@{ datasource = [pscustomobject]@{ uid = '${ds}' }; targets = @([pscustomobject]@{ query = 'WHERE "host" =~ /^$host$/ AND "gpuIndex" = ''${gpu}''' }) }) }
+        $null = Publish-KioskDashboard (New-TestConnection) -CaseDisplay $case -HostName 'PC-1' -Gpu 'gpu[1]' -DatasourceUid 'ds1' -Version '2.0.0'
+        $sent = ($script:Calls | Where-Object Path -eq '/api/dashboards/db').Body | ConvertFrom-Json
+        $sent.dashboard.panels[0].targets[0].query | Should -Be 'WHERE "host" =~ /^PC-1$/ AND "gpuIndex" = ''1'''
+        $sent.dashboard.uid | Should -Be 'wintelefluxana-kiosk-pc-1' -Because 'the kiosk link stays the same after the upgrade'
+        $sent.dashboard.title | Should -Be 'Case (kiosk, PC-1)' -Because 'a 2.0 PC''s own case display already names the PC'
+    }
     It 'refuses a GPU value that is not a sensor name (such as a whole profile object)' {
         New-FakeGrafana @{}
         $case = [pscustomobject]@{ uid = 'c'; title = 'C'; panels = @() }
@@ -457,7 +477,7 @@ Describe 'Per-PC dashboards in a shared Grafana' {
             $pc.links[0].type | Should -Be 'dashboards'; $pc.links[0].tags | Should -Be @('wintelefluxana-pcs')
             @($pc.panels).Count | Should -Be @($sh.panels).Count -Because 'the same panels as the shared dashboard from the same profile'
             $sh.uid | Should -Be 'wintelefluxana-gaming'; ($sh.templating.list | Where-Object name -eq 'host').type | Should -Be 'query'; $sh.tags | Should -Not -Contain 'wintelefluxana-pcs'
-            $ov.uid | Should -Be 'wintelefluxana-overview'; $ov.tags | Should -Contain 'wintelefluxana-pcs'
+            $ov.uid | Should -Be 'wintelefluxana-overview2'; $ov.tags | Should -Contain 'wintelefluxana-pcs'
             ($ov.panels | Where-Object type -eq 'dashlist').options.tags | Should -Be @('wintelefluxana-pcs')
             $q = @($ov.panels | Where-Object { $_.PSObject.Properties['targets'] } | ForEach-Object { $_.targets.query })
             $q.Count | Should -BeGreaterThan 8
@@ -540,7 +560,7 @@ Describe 'The organization''s home dashboard after the shared one is replaced' {
         Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
         $w = @($script:Calls | Where-Object Method -eq 'PATCH')
         $w.Count | Should -Be 1
-        ($w[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        ($w[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview2'
         @(($w[0].Body | ConvertFrom-Json).PSObject.Properties.Name) | Should -Be @('homeDashboardUID') -Because 'theme and time zone stay as they are'
     }
     It 'recognizes the old dashboard by its numeric id (older Grafana), and uses PUT where there is no PATCH' {
@@ -552,10 +572,32 @@ Describe 'The organization''s home dashboard after the shared one is replaced' {
         }
         Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
         $put = ($script:Calls | Where-Object Method -eq 'PUT' | Select-Object -First 1).Body | ConvertFrom-Json
-        $put.homeDashboardUID | Should -Be 'wintelefluxana-overview'
+        $put.homeDashboardUID | Should -Be 'wintelefluxana-overview2'
         $put.theme | Should -Be 'light'
         $put.timezone | Should -Be 'utc'
         $put.PSObject.Properties['homeDashboardId'] | Should -BeNullOrEmpty
+    }
+    It 'moves the home from the 1.x overview, by uid and by numeric id, and leaves this version''s own' {
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-overview' } }
+            'PATCH /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        (@($script:Calls | Where-Object Method -eq 'PATCH')[0].Body | ConvertFrom-Json).homeDashboardUID | Should -Be 'wintelefluxana-overview2'
+        New-FakeGrafana @{
+            'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardId = 43 } }
+            'GET /api/dashboards/uid/wintelefluxana-gaming' = @{ Status = 200; Body = @{ dashboard = @{ id = 42 }; meta = @{} } }
+            'GET /api/dashboards/uid/wintelefluxana-overview' = @{ Status = 200; Body = @{ dashboard = @{ id = 43 }; meta = @{} } }
+            'PATCH /api/org/preferences' = @{ Status = 200; Body = @{ message = 'Preferences updated' } }
+        }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -Be 'Moved'
+        New-FakeGrafana @{ 'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-overview2' } } }
+        Move-GrafanaHomeDashboard (New-TestConnection) | Should -BeNullOrEmpty
+    }
+    It 'moves only from the dashboards named: a 2.0 upgrade keeps a home on the shared 1.x dashboard' {
+        New-FakeGrafana @{ 'GET /api/org/preferences' = @{ Status = 200; Body = @{ homeDashboardUID = 'wintelefluxana-gaming' } } }
+        Move-GrafanaHomeDashboard (New-TestConnection) -From 'wintelefluxana-overview' | Should -BeNullOrEmpty
+        @($script:Calls | Where-Object Method -ne 'GET').Count | Should -Be 0
     }
     It 'leaves another home dashboard alone, and an unset one' {
         foreach ($prefs in @(@{ homeDashboardUID = 'my-own'; homeDashboardId = 0 }, @{ homeDashboardUID = ''; homeDashboardId = 0 }, @{ homeDashboardId = 7 })) {
@@ -704,5 +746,262 @@ Describe 'Gaps in the history: graph lines break where nothing was measured' {
         $start = $t.fieldConfig.overrides | Where-Object { $_.matcher.options -eq 'Start' }
         ($start.properties | Where-Object id -eq 'noValue').value | Should -Be 'not recorded'
         $t.description | Should -Match 'before 1\.7\.2'
+    }
+}
+
+Describe 'Transition dashboard (1.x history and 2.0 data together)' {
+    BeforeAll {
+        $script:TDir = Join-Path ([IO.Path]::GetTempPath()) ("wtf-tr-" + [guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $script:TDir
+        $script:RefProfile = Join-Path $script:Repo 'examples\hardware-profile.json'
+        $script:RefMap = Join-Path $script:Repo 'examples\transition-map.json'
+        function Get-TestPanel([string]$Path) {
+            $d = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+            @($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } })
+        }
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\t.json" -HostName 'PC' -TransitionMapPath $script:RefMap 6>$null | Out-Null
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\o.json" -HostName 'PC' 6>$null | Out-Null
+        $script:TPanels = Get-TestPanel "$script:TDir\t.json"
+        $script:OPanels = Get-TestPanel "$script:TDir\o.json"
+    }
+    AfterAll { Remove-Item -LiteralPath $script:TDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'reads both measurements in every sensor query, each joined into one line named as in 1.x' {
+        $tq = @($script:TPanels | ForEach-Object { $p = $_; @($p.targets) | Where-Object { $_.query -match '"wtf_sensor"' } | ForEach-Object { [pscustomobject]@{ P = $p; T = $_ } } })
+        $tq.Count | Should -BeGreaterThan 80
+        # PresentMon is selected by process, not by sensor, so its two generations are two queries of one panel (below).
+        foreach ($x in $tq | Where-Object { $_.T.query -notmatch '"process"' }) {
+            $q = $x.T.query
+            ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be ([regex]::Matches($q, 'FROM "hwinfo"')).Count -Because $q
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
+            $join = @($x.P.transformations | Where-Object { $_.id -eq 'joinByField' -and $_.filter.options -eq $x.T.refId })
+            $calc = @($x.P.transformations | Where-Object { $_.id -eq 'calculateField' -and $_.filter.options -eq "/^joinByField-$($x.T.refId)-/" })
+            $join.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
+            $calc.Count | Should -Be 1 -Because "panel $($x.P.id) $($x.T.refId)"
+            $calc[0].options.alias | Should -BeExactly $x.T.alias
+            $calc[0].options.reduce.reducer | Should -Be 'firstNotNull'
+        }
+        # One line per 1.x reading, with its 1.x name: the panel 1.x drew as "12V" lines draws the same names.
+        $old = @($script:OPanels | Where-Object id -eq 601)[0]; $new = @($script:TPanels | Where-Object id -eq 601)[0]
+        @($new.targets.alias) | Should -Contain 'Board +12V'
+        @($old.targets | Where-Object query -match '"wtf_sensor"').Count | Should -Be 0
+    }
+    It 'leaves the dashboard as it was without a map' {
+        @($script:OPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match 'wtf_sensor' }).Count | Should -Be 0
+        @($script:OPanels | Where-Object { $_.PSObject.Properties['transformations'] -and @($_.transformations | Where-Object id -eq 'joinByField').Count }).Count | Should -Be 0
+    }
+    It 'converts 2.0 values back into the 1.x unit, follows the GPU dropdown, and reads a peak as the higher of both' {
+        $map = [ordered]@{ schemaVersion = 1; generatedFrom = 'test'; entries = @(
+                [ordered]@{ sensorName = 'dGPU [#1]: Test GPU'; readingName = 'GPU D3D Memory Dedicated'; field = 'other'; factor = 1048576; offset = 0; component = 'gpu'; sensor = 'gpu[1]'
+                    reading = 'gpu_d3d_dedicated_memory_used'; unit = 'bytes'; tags = [ordered]@{ gpuIndex = '1'; gpuKind = 'discrete' }; metricKey = 'x' }
+                [ordered]@{ sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU (Tctl/Tdie)'; field = 'temp'; factor = 5 / 9; offset = -160 / 9; component = 'cpu'; sensor = 'cpu'
+                    reading = 'cpu_package_temperature'; unit = 'celsius'; tags = [ordered]@{ cpuIndex = '0' }; metricKey = 'y' }) }
+        [IO.File]::WriteAllText("$script:TDir\m.json", ($map | ConvertTo-Json -Depth 6))
+        & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\c.json" -HostName 'PC' -TransitionMapPath "$script:TDir\m.json" 6>$null | Out-Null
+        $qs = @(Get-TestPanel "$script:TDir\c.json" | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
+        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT "value" / 1048576 AS "v" FROM "wtf_sensor"'))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('SELECT ("value" - -17.777777777777779) / 0.55555555555555558 AS "v"'))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('"gpuIndex" = ''1'' AND "gpuKind" = ''discrete'' AND "gpuIndex" = ''${gpu}'''))
+        ($qs -join "`n") | Should -Match ([regex]::Escape('"sensorName" =~ /^d?GPU \[#${gpu}\]: / AND "sensorName" = ''dGPU [#1]: Test GPU'''))
+        # The dropdown lists the map's GPUs by index, whatever data the database still holds.
+        $d = Get-Content "$script:TDir\c.json" -Raw | ConvertFrom-Json
+        $g = @($d.templating.list | Where-Object name -eq 'gpu')[0]
+        $g.type | Should -Be 'custom'
+        $g.query | Should -BeExactly 'GPU 1 - Test GPU : 1'
+        $g.current.value | Should -Be '1'
+        @($d.templating.list | Where-Object name -eq 'gpuIndex').Count | Should -Be 0
+        # Peak temperatures: the two series' peaks are at different times, so the panel takes the max, not the last.
+        (@(Get-TestPanel "$script:TDir\c.json" | Where-Object id -eq 109)[0]).options.reduceOptions.calcs | Should -Be @('max')
+    }
+    It 'needs the PC''s own dashboard, and a map it knows' {
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -TransitionMapPath $script:RefMap 6>$null } | Should -Throw '*needs -HostName*'
+        [IO.File]::WriteAllText("$script:TDir\v2.json", '{"schemaVersion":2,"entries":[]}')
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -HostName 'PC' -TransitionMapPath "$script:TDir\v2.json" 6>$null } | Should -Throw '*schema version*'
+    }
+    It 'refuses a map whose values would change the queries, or that lists a 1.x reading twice' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
+        function New-Row([hashtable]$Change) {
+            $r = [ordered]@{ sensorName = 'CPU [#0]: Test CPU: Enhanced'; readingName = 'CPU (Tctl/Tdie)'; field = 'temp'; factor = 1; offset = 0; component = 'cpu'; sensor = 'cpu'
+                reading = 'cpu_package_temperature'; unit = 'celsius'; tags = [ordered]@{ cpuIndex = '0' }; metricKey = 'x' }
+            foreach ($k in $Change.Keys) { $r[$k] = $Change[$k] }
+            [pscustomobject]$r
+        }
+        function Test-Row([hashtable]$Change) { @(Test-TransitionMap ([pscustomobject]@{ schemaVersion = 1; entries = @(New-Row $Change) | ConvertTo-Json -Depth 5 | ConvertFrom-Json })) }
+        @(Test-TransitionMap (Get-Content -LiteralPath $script:RefMap -Raw | ConvertFrom-Json)).Count | Should -Be 0
+        Test-Row @{} | Should -BeNullOrEmpty
+        Test-Row @{ tags = [ordered]@{ 'cpuIndex" = ''0'' OR "x' = '0' } } | Should -Match 'not a plain name'
+        Test-Row @{ tags = [ordered]@{ host = 'other' } } | Should -Match 'reserved'
+        Test-Row @{ tags = [ordered]@{ cpuIndex = '' } } | Should -Match 'no text value'
+        Test-Row @{ field = 'temp" FROM x' } | Should -Match 'not a 1.x field'
+        Test-Row @{ unit = 'kelvin' } | Should -Match 'unit'
+        Test-Row @{ component = 'toaster' } | Should -Match 'component'
+        Test-Row @{ factor = 'NaN' } | Should -Match 'factor is not a finite number'
+        Test-Row @{ sensor = '' } | Should -Match 'sensor is missing'
+        Test-Row @{ readingName = "a`nb" } | Should -Match 'control characters'
+        Test-Row @{ tags = [ordered]@{ "cpuIndex`n" = '0' } } | Should -Match 'not a plain name'   # $ would match before a final line break
+        # InfluxDB tags are case-sensitive: names that differ only by case are two readings, not one listed twice.
+        $cased = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{ readingName = 'cpu (tctl/tdie)' })) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        @(Test-TransitionMap $cased) | Should -BeNullOrEmpty
+        $twice = [ordered]@{ schemaVersion = 1; entries = @((New-Row @{}), (New-Row @{})) } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+        @(Test-TransitionMap $twice) | Should -Match 'listed twice'
+        [IO.File]::WriteAllText("$script:TDir\bad.json", ([ordered]@{ schemaVersion = 1; entries = @(New-Row @{ unit = 'kelvin' }) } | ConvertTo-Json -Depth 6))
+        { & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\x.json" -HostName 'PC' -TransitionMapPath "$script:TDir\bad.json" 6>$null } | Should -Throw '*cannot be used*unit*'
+    }
+    It 'constrains every 2.0 identity tag, and reads a 2.0 series two 1.x names map to once' {
+        $qs = @($script:TPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match '"wtf_sensor"' } | ForEach-Object query)
+        $qs.Count | Should -BeGreaterThan 0
+        foreach ($q in $qs) {
+            $subs = @([regex]::Matches($q, 'FROM "wtf_sensor" WHERE [^)]*') | ForEach-Object Value)
+            $subs.Count | Should -BeGreaterThan 0 -Because $q
+            if ($q -match '"process"') {
+                # PresentMon: a stored series' sensor carries the process name (docs/data-model.md).
+                foreach ($sub in $subs) { $sub | Should -Match '"component" = ''other'' AND "reading" = ''[a-z0-9_]+'' AND "unit" = ''(fps|ms)'' AND \("hwinfoReading" = '''' OR "source" = ''lhm''' -Because $sub }
+                $q | Should -Match ([regex]::Escape('"process" =~ /\.exe$/ AND "process" !~ /^(dwm|'))
+                continue
+            }
+            foreach ($sub in $subs) {
+                $sub | Should -Match '"component" = ''[a-z]+'' AND "sensor" = ' -Because $sub
+                $sub | Should -Match ' AND "unit" = ''[a-z_]+''' -Because $sub
+            }
+        }
+        # A renamed 1.x reading: two 1.x rows, one 2.0 series. Both 1.x names are read, the 2.0 series once.
+        $a = [ordered]@{ sensorName = 'System: Test Board'; readingName = 'Vcore'; field = 'volt'; factor = 1; offset = 0; component = 'board'; sensor = 'board'
+            reading = 'board_vcore_voltage'; unit = 'volt'; tags = [ordered]@{}; metricKey = 'x' }
+        $b = [ordered]@{} + $a; $b.readingName = 'Vcore Voltage'
+        $rows = @([pscustomobject]$a, [pscustomobject]$b) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+        $sel = [pscustomobject]@{ Rx = '^System: '; Influx = '"sensorName" =~ /^System: /' }
+        $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
+        ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 1
+        ([regex]::Matches($q, 'FROM "hwinfo"')).Count | Should -Be 2
+        # Two 2.0 series that differ only by case are two series: both are read.
+        $c = [ordered]@{} + $a; $c.readingName = 'VCORE'; $c.tags = [ordered]@{ rail = 'Core' }
+        $d = [ordered]@{} + $a; $d.readingName = 'vcore'; $d.tags = [ordered]@{ rail = 'core' }
+        $rows = @([pscustomobject]$c, [pscustomobject]$d) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+        $q = (New-TransitionQuery 'mean' 'volt' $sel $rows 'Vcore' -Series).Target.query
+        ([regex]::Matches($q, 'FROM "wtf_sensor"')).Count | Should -Be 2
+    }
+    Context 'the queries written by hand' {
+        BeforeAll {
+            # The reference map plus a WireView and a GPU fan, so every hand-written query has readings to read.
+            $map = Get-Content -LiteralPath $script:RefMap -Raw | ConvertFrom-Json
+            function New-MapRow([string]$Sensor, [string]$Reading, [string]$Field, [string]$Component, [string]$Id, [string]$Name, [string]$Unit, [hashtable]$Tags = @{}) {
+                [pscustomobject][ordered]@{ sensorName = $Sensor; readingName = $Reading; field = $Field; factor = 1; offset = 0; component = $Component; sensor = $Id
+                    reading = $Name; unit = $Unit; tags = [pscustomobject]$Tags; metricKey = "$Id|$Name" }
+            }
+            $map.entries = @($map.entries) + @(
+                1..2 | ForEach-Object { New-MapRow 'Thermal Grizzly WireView Pro II' "Pin $_ Current" 'current' 'other' 'other[wireview]' "pin_${_}_current" 'ampere' }
+                New-MapRow 'dGPU [#0]: Test GPU' 'GPU Fan1' 'fan' 'gpu' 'gpu[0]' 'gpu_fan1' 'rpm' @{ gpuIndex = '0' })
+            [IO.File]::WriteAllText("$script:TDir\h.json", ($map | ConvertTo-Json -Depth 6))
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\h-out.json" -HostName 'PC' -TransitionMapPath "$script:TDir\h.json" -WireView -PresentMon 6>$null | Out-Null
+            & (Join-Path $script:Repo 'src\scripts\New-Dashboard.ps1') -ProfilePath $script:RefProfile -OutFile "$script:TDir\n-out.json" -HostName 'PC' -NoPrune -WireView -PresentMon 6>$null | Out-Null
+            $script:HPanels = Get-TestPanel "$script:TDir\h-out.json"
+            $script:NPanels = Get-TestPanel "$script:TDir\n-out.json"
+            function Get-Panel([object[]]$Panels, [int]$Id) { @($Panels | Where-Object id -eq $Id)[0] }
+            function Get-Queries([object]$Panel) { @($Panel.targets | ForEach-Object query) }
+        }
+        It 'leaves no panel reading 1.x data only' {
+            @($script:HPanels | ForEach-Object { if ($_.PSObject.Properties['transformations']) { $_.transformations } } | Where-Object { -not $_.id }).Count | Should -Be 0
+            $lonely = @($script:HPanels | Where-Object { $_.PSObject.Properties['targets'] } | Where-Object {
+                    $q = @(Get-Queries $_)
+                    @($q | Where-Object { $_ -match 'FROM "hwinfo"' }).Count -and -not @($q | Where-Object { $_ -match 'FROM "(wtf_sensor|wtf_collector_health)"' }).Count })
+            ($lonely | ForEach-Object { "$($_.id) $($_.title)" }) -join ', ' | Should -BeNullOrEmpty
+            @($script:NPanels | ForEach-Object { $_.targets } | Where-Object { $_ -and $_.query -match 'wtf_(sensor|collector_health)' }).Count | Should -Be 0
+        }
+        It 'reads the share of time throttled as lines the panel averages, as fractions of 1' {
+            $p = Get-Panel $script:HPanels 110
+            @($p.targets).Count | Should -BeGreaterThan 3
+            foreach ($q in Get-Queries $p) {
+                $q | Should -Match '^SELECT (mean|max)\("v"\) FROM \(SELECT "value" AS "v" FROM "wtf_sensor"'
+                $q | Should -Match ' GROUP BY time\(\$__interval\) fill\(null\)$'
+                $q | Should -Not -Match '\*\s*100'
+            }
+            $p.fieldConfig.defaults.unit | Should -Be 'percentunit'
+            $p.fieldConfig.defaults.max | Should -Be 1
+            $p.options.reduceOptions.calcs | Should -Be @('mean')
+            @($p.transformations | Where-Object id -eq 'calculateField').Count | Should -Be @($p.targets).Count
+            $n = Get-Panel $script:NPanels 110
+            $n.fieldConfig.defaults.unit | Should -Be 'percent'
+            $n.options.reduceOptions.calcs | Should -Be @('lastNotNull')
+            @(Get-Queries $n)[0] | Should -Match '^SELECT mean\("other"\)\*100 FROM "hwinfo"'
+        }
+        It 'keeps the flag that is always on readable as normal' {
+            $p = Get-Panel $script:HPanels 307
+            $o = @($p.fieldConfig.overrides | Where-Object { $_.matcher.options -eq 'Reliability Voltage (normal)' })
+            $o.Count | Should -Be 1
+            $mapping = ($o[0].properties | Where-Object id -eq 'mappings').value
+            $mapping[0].options.'1'.text | Should -Be 'normal (always on)'
+            (Get-Queries $p) -join "`n" | Should -Not -Match '\*\s*2\b'
+        }
+        It 'counts the picked GPU''s PCIe error counters in both measurements, each lane on its own' {
+            $q = @(Get-Queries (Get-Panel $script:HPanels 308) | Where-Object { $_ -match '"d"' })[0]
+            $q | Should -Match ([regex]::Escape('FROM "wtf_sensor" WHERE $timeFilter AND "host" =~ /^$host$/ AND "component" = ''gpu'' AND "sensor" = ''gpu[${gpu}]'' AND "unit" = ''none'''))
+            $q | Should -Match 'gpu_pcie_lane_errors'
+            $q | Should -Match ([regex]::Escape('"gpuIndex" = ''${gpu}'' GROUP BY time($__interval), "reading", "lane")'))
+            $q | Should -Match ([regex]::Escape('non_negative_difference(max("other")) AS "d" FROM "hwinfo"'))
+            $q | Should -Match ([regex]::Escape('("hwinfoReading" = '''' OR "source" = ''lhm'')'))
+        }
+        It 'reads the pin spread within 10 s of each measurement' {
+            $q = @(Get-Queries (Get-Panel $script:HPanels 362))[0]
+            $q | Should -Match ([regex]::Escape('SELECT max("value") - min("value") AS "spread" FROM "wtf_sensor"'))
+            $q | Should -Match ([regex]::Escape('"sensor" = ''other[wireview]'' AND "unit" = ''ampere'' AND "reading" =~ /^(pin_1_current|pin_2_current)$/'))
+            $q | Should -Match ([regex]::Escape('SELECT max("current") - min("current") AS "spread" FROM "hwinfo"'))
+            ([regex]::Matches($q, 'GROUP BY time\(10s\)')).Count | Should -Be 2
+        }
+        It 'keeps every GPU in a panel that does not follow the GPU dropdown' {
+            $fan = @(Get-Queries (Get-Panel $script:HPanels 605) | Where-Object { $_ -match 'gpu_fan1' })
+            $fan.Count | Should -Be 1
+            $fan[0] | Should -Match ([regex]::Escape('"gpuIndex" = ''0'''))
+            $fan[0] | Should -Not -Match '\$\{gpu\}'
+        }
+        It 'shows a failure flag from either measurement and the latest life left, in panels of their own' {
+            $life = Get-Panel $script:HPanels 703; $flags = Get-Panel $script:HPanels 704
+            $life.options.reduceOptions.calcs | Should -Be @('lastNotNull')
+            $flags.options.reduceOptions.calcs | Should -Be @('max')
+            (Get-Queries $life) -join "`n" | Should -Match 'drive_remaining_life'
+            (Get-Queries $life) -join "`n" | Should -Not -Match 'drive_failure'
+            (Get-Queries $flags) -join "`n" | Should -Match 'drive_failure'
+            foreach ($q in @(Get-Queries $life) + @(Get-Queries $flags)) { $q | Should -Match '"driveId" = ''C:''' }
+            Get-Panel $script:NPanels 704 | Should -BeNullOrEmpty
+            (Get-Panel $script:NPanels 703).gridPos.w | Should -Be 8
+        }
+        It 'shows the games of 1.x and 2.0 data, selected by process, and says where they come from' {
+            foreach ($id in 101, 102, 204) {
+                $p = Get-Panel $script:HPanels $id
+                $two = @(Get-Queries $p | Where-Object { $_ -match '"wtf_sensor"' })
+                $two.Count | Should -BeGreaterThan 0 -Because "panel $id"
+                @(Get-Queries $p | Where-Object { $_ -match '"hwinfo"' }).Count | Should -Be $two.Count -Because "panel $id"
+                # The 2.0 rows name their game in the 1.x column, so the frames merge into one table.
+                foreach ($q in $two) { $q | Should -Match '^SELECT .*, "process" AS "sensorName" FROM \(SELECT ' }
+                $p.transformations[0].id | Should -Be 'merge'
+                $p.description | Should -Match 'LibreHardwareMonitor as the sensor source the FPS after the upgrade come from Intel''s PresentMon'
+            }
+            $name = (Get-Panel $script:HPanels 101).transformations[-1].options.regex
+            foreach ($n in 'PresentMon [My Game.exe]', 'My Game.exe') { [regex]::Replace($n, $name, '$1') | Should -BeExactly 'My Game' }
+            # Time played decides the game, so a 1 s 1.x sample does not outweigh a 10 s 2.0 one.
+            (Get-Queries (Get-Panel $script:HPanels 101)) -join "`n" | Should -Match ([regex]::Escape('count("other") * 1 AS "samples"'))
+            (Get-Queries (Get-Panel $script:HPanels 101)) -join "`n" | Should -Match ([regex]::Escape('count("value") * 10 AS "samples" FROM "wtf_sensor"'))
+            foreach ($id in 201, 202, 203) {
+                $p = Get-Panel $script:HPanels $id
+                $two = @($p.targets | Where-Object { $_.query -match '"wtf_sensor"' })
+                $two.Count | Should -BeGreaterThan 2
+                foreach ($t in $two) {
+                    $t.alias | Should -Match '^PresentMon \[\$tag_process\] '
+                    $t.query | Should -Match ([regex]::Escape('GROUP BY time($__interval), "process" fill(null)'))
+                }
+                $p.fieldConfig.defaults.color.mode | Should -Be 'palette-classic-by-name'
+                $p.PSObject.Properties['transformations'] | Should -BeNullOrEmpty
+            }
+            (Get-Panel $script:HPanels 201).targets[1].alias | Should -BeExactly 'PresentMon [$tag_process] Framerate Presented (avg)'
+        }
+        It 'reads the collector''s own health for freshness and gaps' {
+            @(Get-Queries (Get-Panel $script:HPanels 1001))[0] | Should -Match ([regex]::Escape('SELECT sum("written") FROM "wtf_collector_health"'))
+            $gaps = Get-Panel $script:HPanels 1008
+            @($gaps.targets).Count | Should -Be 2
+            (Get-Queries $gaps) -join "`n" | Should -Match 'FROM "wtf_collector_health"'
+            $gaps.transformations[1].options.reduce.reducer | Should -Be 'sum'
+        }
+    }
+    It 'names queries past Z as AA, AB (a panel with a query per core)' {
+        Import-Module (Join-Path $script:Repo 'src\scripts\DashboardKit.psm1') -Force
+        @(0, 25, 26, 27, 51, 52) | ForEach-Object { Get-RefId $_ } | Should -Be @('A', 'Z', 'AA', 'AB', 'AZ', 'BA')
     }
 }

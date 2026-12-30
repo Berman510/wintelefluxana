@@ -18,33 +18,62 @@ verifies delivery) and the fixture hardware profile (no HWiNFO needed). Steps:
 6. a Windows Installer package's folder (a copy of src and its registry record, no MSI): a failed upgrade from it puts the
    tray's setup folder back, a good one retires it; other copies are refused (exit 6), as is an older version (exit 7);
 7. legacy migration: a pre-1.0 "telegraf" service replaced with -MigrateLegacy (password reused), then uninstalled.
+8. 2.0 pre-release (only when -CollectorPackage names a wtf-collector zip the app job built, and -AppPackage a wtf-app one): a
+   package the installer does not accept, or an unpinned unsigned one without -AllowUntrustedCollector,
+   is refused before anything is touched; a failed upgrade to the collector brings the 1.x plugin back;
+   -Upgrade -SensorSource lhm -CollectorDir -AllowUntrustedCollector replaces the 1.x plugin with the
+   collector (recorded as untrusted), which runs under execd and its health lines reach InfluxDB; a
+   plain -Upgrade keeps collector mode (the manifest records the choice); failed upgrades keep a reused
+   collector and put a replaced one back; a run killed after moving the collector aside is recovered.
+   The runner has no HWiNFO, so every 2.0 run here is one without it: the hardware profile comes from a scan
+   with the package's own collector (LibreHardwareMonitor on the runner's few sensors), and delivery is verified.
+   Also: the 1.x profile kept and recorded, -Repair, a rescan, a new 2.0 install and its uninstall.
+   Faked: scans that find nothing, crash or never end, and a collector that runs but writes nothing, are a test
+   double's (tests/CollectorDouble.cs, a package installed with -AllowUntrustedCollector); the installer has no
+   switch for it. Its scan, time limit, rollback and checks are the real ones.
+9. 2.0 pre-release: the app (wintelefluxana.exe). An untrusted or changed package is refused; a failed upgrade that adds it
+   takes it away again and the PowerShell tray stays; app\ of the setup folder installs it, the tray's task is gone and the
+   PC's startup items start it, the Start menu opens it; an
+   upgrade is refused while its setup window runs, and not blocked by its tray; a failed one puts the previous app back;
+   -Repair keeps it; the uninstaller ends its tray and removes it. The programs that run meanwhile are a test double's
+   (tests/AppDouble.cs): they hold their file open as the real one does, and need no signed-in user.
+   Start with Windows stays off, or turned off in Task Manager, until it is asked for; a startup entry or a shortcut of the
+   same name that starts something else is never replaced or removed. Whether the installer starts the tray again can only be
+   seen where somebody is signed in: the step says when nobody was.
+10. 2.0 pre-release: a sensor that is not collected and a hidden panel (docs/sensor-choices.md): in the config, the choices file
+   and the dashboard; kept by an upgrade and a rescan, restored by a failed upgrade; a collector from before the choices is refused.
 Frame capture: installed, recorded, rolled back, kept off; a benchmark through the real elevated pipeline
 with a synthetic capture; real frames (Invoke-FrameCaptureAcceptance.ps1) only where a probe sees any
 (GitHub's hosted runners present none, reported as not run).
 
 Parts (-Part; CI runs each on its own machine, at the same time): install (1 to 4, the tray's actions, 7), capture (frame
-capture, 5, 6). Each installs what it needs and uninstalls it at its end; the default runs both, one after the other.
+capture, 5, 6), collector-refused (2.0 upgrades that are refused or fail, and first 2.0 installs), collector (the 2.0
+upgrade and what follows), collector-app (the 2.0 app and its tray, on a 1.x install). Each installs what it needs and uninstalls it at its end; the default runs all, one after another.
 
 Refuses to run outside CI unless -AllowOnThisMachine: it installs and removes a real service
 under C:\Program Files\wintelefluxana.
 #>
 [CmdletBinding()]
-param([switch]$AllowOnThisMachine, [string]$ResultPath,
-    [ValidateSet('all', 'install', 'capture')][string]$Part = 'all')
-$partsToRun = @(if ($Part -eq 'all') { 'install', 'capture' } else { $Part })
+param([switch]$AllowOnThisMachine, [string]$ResultPath, [string]$CollectorPackage, [string]$AppPackage,
+    [ValidateSet('all', 'install', 'capture', 'collector-refused', 'collector', 'collector-app')][string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 # Scope-wide: an error outside the test steps still shows up as a CI annotation.
 trap { if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error title=Lifecycle aborted::$(($_ | Out-String).Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))" }; break }
 if ($env:GITHUB_ACTIONS -ne 'true' -and -not $AllowOnThisMachine) { throw 'This test installs a real Windows service. It runs in CI; pass -AllowOnThisMachine to run it here anyway.' }
+if (($Part -like 'collector*' -or $CollectorPackage -or $AppPackage) -and -not ($CollectorPackage -and $AppPackage)) { throw 'The 2.0 parts need both -CollectorPackage and -AppPackage.' }
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run from an elevated shell.' }
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repo 'src\scripts\Wtf.Common.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Fixtures.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force      # Invoke-AsStandardUser
+Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force      # Invoke-AsStandardUser, New-CollectorDouble
 Import-Module (Join-Path $repo 'src\scripts\Tray.psm1') -Force
 Import-Module (Join-Path $repo 'src\scripts\Uninstall.psm1') -Force     # Read-KeptRecord
+Import-Module (Join-Path $repo 'src\scripts\DashboardKit.psm1') -Force  # Get-PcDashboardUid, Get-PcCaseDisplayUid
+Import-Module (Join-Path $repo 'src\scripts\SensorProfile.psm1') -Force # Read-SensorProfile
+Import-Module (Join-Path $repo 'src\scripts\SensorChoices.psm1') -Force # Read-SensorChoice
+Import-Module (Join-Path $repo 'src\scripts\AppStartup.psm1') -Force    # Get-StartupState, Get-StartMenuEntry, Get-DesktopUser
 $svc = 'wintelefluxana-telegraf'
 $trayTask = 'wintelefluxana-tray'
 $trayDir = Join-Path $env:ProgramFiles 'wintelefluxana\tray'
@@ -54,15 +83,46 @@ $dataDir = Join-Path $env:ProgramData 'wintelefluxana\telegraf'
 $manifest = Get-WtfManifestPath
 $rootDir = Join-Path $env:ProgramFiles 'wintelefluxana'
 $setupDir = Join-Path $rootDir 'setup'
+$appDir = Join-Path $rootDir 'app'
 $pkgDir = Join-Path $env:ProgramFiles 'wintelefluxana-setup'       # what the Windows Installer package will own
 $pkgKey = 'HKLM:\SOFTWARE\wintelefluxana\Package'
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$approvedKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'      # what Task Manager writes
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'wintelefluxana.lnk'
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if (Get-Service $svc -ErrorAction SilentlyContinue) { throw "$svc already exists on this machine; not touching it." }
 if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { throw "The task $trayTask already exists on this machine; not touching it." }
-function Test-TrayInstalled([switch]$AllUsers) {
+if ((Get-StartupState).Command -or (Test-Path -LiteralPath $shortcut)) { throw 'A startup entry or a Start menu entry "wintelefluxana" already exists on this machine; not touching it.' }
+function Wait-TrayHealth([scriptblock]$Until, [int]$Seconds = 90) {
+    # What the installed tray would show, from the real service: with the sensor source its tray.json names. The last look when -Until never holds.
+    $set = Read-TraySettings -Path (Join-Path $trayDir 'tray.json'); $h = $null
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $st = Read-TrayStatusFile -Path (Join-Path $statusDir 'collector.json')
+        $h = Get-TrayHealth -Records $st.Records -ServiceState "$((Get-Service $svc).Status)" -StatusFileExists $st.Exists -IntervalSeconds $set.IntervalSeconds -SensorSource $set.SensorSource
+        if (& $Until $h) { break }
+    }
+    $h
+}
+
+function Test-TrayInstalled([switch]$AllUsers, [switch]$App, [switch]$StartupOff) {
     # Public files only administrators can change, a task that starts the tray for one user (or, -AllUsers, for each
-    # member of Users at their own sign-in), not elevated.
-    $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue
+    # member of Users at their own sign-in), not elevated. -App: no task, the startup items start the installed app's tray
+    # (-StartupOff: they do not), and the Start menu opens it.
+    $task = Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue; $entry = Get-StartupState; $link = Get-StartMenuEntry -Path $shortcut
+    $m = Read-WtfManifest -Path $manifest
+    if ($App) {
+        $exe = Join-Path $appDir 'wintelefluxana.exe'
+        Assert (-not $task -and @($m.scheduledTasks) -notcontains $trayTask) 'the tray still has a scheduled task, or the manifest records one'
+        Assert ($entry.Command -ceq $(if ($StartupOff) { '' } else { "`"$exe`" tray --startup" })) "the startup entry is '$($entry.Command)'"
+        Assert ($m.settings.trayStartup -is [bool] -and $m.settings.trayStartup -ne [bool]$StartupOff) "the manifest records trayStartup '$($m.settings.trayStartup)'"
+        Assert ($link -and $link.Target -ieq $exe -and $link.Arguments -ceq 'open' -and $m.paths.startMenu -eq $shortcut) "the Start menu entry starts '$($link.Target)' $($link.Arguments), recorded as '$($m.paths.startMenu)'"
+        $for = (Get-Content (Join-Path $trayDir 'tray.json') -Raw | ConvertFrom-Json).startFor
+        Assert ($for -ceq $(if ($AllUsers) { '*' } else { $me })) "tray.json says the tray starts for '$for'"
+    } else {
     Assert ([bool]$task) 'no tray task'
+    Assert (-not $entry.Command -and -not $link) "without the app there is a startup entry ($($entry.Command)) or a Start menu entry ($($link.Target))"
     $logon = if ($AllUsers) { 'Group' } else { 'Interactive' }
     Assert ($task.Principal.RunLevel -eq 'Limited' -and $task.Principal.LogonType -eq $logon) "tray task runs $($task.Principal.RunLevel)/$($task.Principal.LogonType), expected Limited/$logon"
     if ($AllUsers) {
@@ -72,7 +132,8 @@ function Test-TrayInstalled([switch]$AllUsers) {
     }
     Assert (@($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1) 'tray task does not start at sign-in'
     Assert ($task.Actions[0].Execute -like '*\conhost.exe' -and $task.Actions[0].Arguments -like '--headless *Start-Tray.ps1*') "tray task would open a console window: $($task.Actions[0].Execute) $($task.Actions[0].Arguments)"
-    foreach ($d in $trayDir, $statusDir) {
+    }
+    foreach ($d in @($trayDir, $statusDir) + @(if ($App) { $appDir })) {
         $why = Find-TrayPathProblem -Path $d
         Assert (-not $why) "non-administrators could change ${d}: $why"
         $users = @((Get-Acl -LiteralPath $d).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData) })
@@ -83,12 +144,12 @@ function Test-TrayInstalled([switch]$AllUsers) {
     Assert ($tj -notmatch [regex]::Escape($telegrafPw) -and $tj -notmatch '(?i)password|token|secret') 'tray.json mentions a credential'
     # As the tray runs, without administrator rights: it reads these folders before it starts anything elevated from them
     # (until 1.13.1 the installer left the setup folder and the folder above closed, so Settings and Rescan were refused).
-    foreach ($d in $trayDir, ($tj | ConvertFrom-Json).setupDir) {
+    foreach ($d in @($trayDir, ($tj | ConvertFrom-Json).setupDir) + @(if ($App) { $appDir })) {
         $why = Invoke-AsStandardUser { try { Find-TrayPathProblem -Path $d } catch { "cannot check: $_" } }
         Assert (-not $why) "the tray, not elevated, would refuse ${d}: $why"
     }
-    $m = Read-WtfManifest -Path $manifest
-    Assert ($m.settings.tray -and $m.paths.trayDir -and @($m.scheduledTasks) -contains $trayTask) 'tray not recorded in the manifest'
+    Assert ($m.settings.tray -and $m.paths.trayDir -and ($App -or @($m.scheduledTasks) -contains $trayTask)) 'tray not recorded in the manifest'
+    Assert (-not @(Get-ScheduledTask -TaskName 'wintelefluxana-tray-start-*' -ErrorAction SilentlyContinue).Count) 'the task that started the tray after the install was left behind'
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wtf-lc-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -100,8 +161,10 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
     if (-not $ok) { $tail = @(Get-ChildItem $work -Filter 'run-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 25 }) -join "`n"; Write-CiError "Lifecycle: $Name" ("$d`n---- last installer output:`n$tail") }
     Write-Host ("[{0}] {1}{2}" -f $(if ($ok) { '+' } else { '-' }), $Name, $(if ($d) { " - $d" })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
-function Test-Part([ValidateSet('install', 'capture')][string]$Name) {
-    $Name -in $partsToRun
+function Test-Part([ValidateSet('install', 'capture', 'collector-refused', 'collector', 'collector-app')][string]$Name) {
+    if ($Part -ne 'all') { return $Part -eq $Name }
+    if ($CollectorPackage -or $Name -notlike 'collector*') { return $true }
+    Write-Host "Part '$Name' did not run: pass -CollectorPackage and -AppPackage (wtf-collector-*.zip, wtf-app-*.zip)."; $false
 }
 function Assert([bool]$c, [string]$m) { if (-not $c) { throw $m } }
 function Write-CiError([string]$Title, [string]$Text) {
@@ -116,25 +179,32 @@ $script:ExactColumns = { param($dir) $d = Get-Content (Join-Path $dir 'dashboard
     $p = @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object id -eq 803)[0]
     $p.targets[0].query -match '"fps_avg"' }
 # A window that animates (WPF), for PresentMon to capture real frames from.
-function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0, [string]$From = (Join-Path $repo 'src')) {
+function Invoke-Installer([string[]]$Arguments, [switch]$WithPassword, [int]$ExpectExit = 0, [string]$From = (Join-Path $repo 'src'), [hashtable]$Lists = @{}) {
     # A child process, like a user running the script; the password reaches -Password as a SecureString through a
     # wrapper (a SecureString cannot be passed on a command line), from an environment variable set for this call only.
     $log = Join-Path $work ("run-{0}.log" -f ($results.Count + 1))
     if ($WithPassword) { $env:WTF_LC_PASSWORD = $telegrafPw }
     $env:WTF_LC_FROM = $From
+    # Lists of sensor ids reach it through a file: a command line would not carry their quotes and backslashes unchanged.
+    if ($Lists.Count) { $env:WTF_LC_LISTS = Join-Path $work 'lists.json'; $plain = @{}; foreach ($k in $Lists.Keys) { $plain[$k] = [string[]]@($Lists[$k] | ForEach-Object { "$_" }) }; [IO.File]::WriteAllText($env:WTF_LC_LISTS, (ConvertTo-Json -InputObject $plain -Compress), (New-Object Text.UTF8Encoding $false)) }
     # When each of the installer's own steps ("==> ...") began: where the time of a run goes is printed below.
     $clock = [Diagnostics.Stopwatch]::StartNew(); $marks = New-Object Collections.Generic.List[object]; $marks.Add(@('start', 0.0))
+    $gaps = New-Object Collections.Generic.List[string]; $lineAt = 0.0      # and its longest silences
     try {
         $ErrorActionPreference = 'Continue'      # its stderr is output here; the exit code decides
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper @Arguments *>&1 |
-            ForEach-Object { if ("$_" -match '^==> (.{1,40})') { $marks.Add(@($Matches[1], $clock.Elapsed.TotalSeconds)) }; $_ } | Out-File -FilePath $log -Width 4096
+            ForEach-Object {
+                $gap = $clock.Elapsed.TotalSeconds - $lineAt; if ($gap -ge 3) { $gaps.Add(('{0:n0} s before "{1}"' -f $gap, ("$_".Trim() -replace '^(.{60}).*', '$1'))) }
+                $lineAt = $clock.Elapsed.TotalSeconds
+                if ("$_" -match '^==> (.{1,40})') { $marks.Add(@($Matches[1], $clock.Elapsed.TotalSeconds)) }; $_ } | Out-File -FilePath $log -Width 4096
         $code = $LASTEXITCODE
     }
-    finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM -ErrorAction SilentlyContinue }
-    Write-Host "    install.ps1 $($Arguments -join ' ') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
+    finally { Remove-Item Env:\WTF_LC_PASSWORD, Env:\WTF_LC_FROM, Env:\WTF_LC_LISTS -ErrorAction SilentlyContinue }
+    Write-Host "    install.ps1 $($Arguments -join ' ')$(($Lists.Keys | Sort-Object | ForEach-Object { " -$_ ($(@($Lists[$_]).Count))" }) -join '') -> exit $code$(if ($ExpectExit -and $code -eq $ExpectExit) { ' (the failure this step tests)' })"
     $marks.Add(@('end', $clock.Elapsed.TotalSeconds))
     $slow = for ($i = 0; $i -lt $marks.Count - 1; $i++) { [pscustomobject]@{ Name = $marks[$i][0]; Seconds = $marks[$i + 1][1] - $marks[$i][1] } }
     Write-Host ("      {0:n0} s: {1}" -f $clock.Elapsed.TotalSeconds, (@($slow | Sort-Object Seconds -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:n0} s' -f $_.Name, $_.Seconds }) -join '; '))
+    if ($gaps.Count) { Write-Host "        $($gaps -join '; ')" }
     # A deliberate failure's output is labelled, so the only unlabelled ERROR lines in a passing run's log are real ones.
     $prefix = if ($ExpectExit -and $code -eq $ExpectExit) { '      expected | ' } else { '      ' }
     if ($code -notin 0, 10) { Get-Content $log -Tail 15 | ForEach-Object { Write-Host "$prefix$_" } }
@@ -149,6 +219,7 @@ for (`$i = 0; `$i -lt `$args.Count; `$i++) {
     `$k = "`$(`$args[`$i])".TrimStart('-')
     if (`$i + 1 -lt `$args.Count -and "`$(`$args[`$i + 1])" -notlike '-*') { `$v = `$args[`$i + 1]; if ("`$v" -in 'true', 'false') { `$v = "`$v" -eq 'true' } elseif (`$v -eq '(empty)') { `$v = '' }; `$h[`$k] = `$v; `$i++ } else { `$h[`$k] = `$true }
 }
+if (`$env:WTF_LC_LISTS) { foreach (`$p in ([IO.File]::ReadAllText(`$env:WTF_LC_LISTS) | ConvertFrom-Json).PSObject.Properties) { `$h[`$p.Name] = [string[]]@(`$p.Value | ForEach-Object { `$_ }) } }
 if (`$env:WTF_LC_PASSWORD) { `$h.Password = ConvertTo-SecureString `$env:WTF_LC_PASSWORD -AsPlainText -Force }
 & (Join-Path `$env:WTF_LC_FROM 'install.ps1') @h
 exit `$LASTEXITCODE
@@ -198,12 +269,17 @@ try {
         Assert (-not (Test-Path $installDir)) "$installDir still exists"
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
+        Assert (-not @(Get-ScheduledTask -TaskName 'wintelefluxana-tray-start-*' -ErrorAction SilentlyContinue).Count) 'a task that started the tray is still registered'
+        Assert (-not (Get-StartupState).Command -and @((Get-Item -LiteralPath $approvedKey -ErrorAction SilentlyContinue).Property) -notcontains 'wintelefluxana') 'the startup entry, or what Task Manager wrote about it, is still there'
+        Assert (-not (Test-Path -LiteralPath $shortcut)) 'the Start menu entry is still there'
         Assert (-not (Test-Path $trayDir) -and -not (Test-Path $statusDir)) 'tray folders still exist'
         Assert (-not (Test-Path $pmDir)) 'frame capture folder still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\setup'))) 'the installer copy for the tray still exists'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\captures'))) 'benchmark captures still exist'
         Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\diagnostics'))) 'diagnostics exports still exist'
         Assert (-not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*\tray\Start-Tray.ps1*' }).Count) 'tray still running'
+        Assert (-not (Test-Path $appDir) -and -not (Test-Path "$appDir.previous")) 'the app still exists'
+        Assert (-not @(Get-AppProcess -AppDir $appDir).Count) 'the app still runs'
         Assert (-not (Test-Path $output)) 'the generated files in the data folder still exist'
         'nothing left'
     }
@@ -257,7 +333,7 @@ try {
         $pcUid = $pcUid.Substring(0, [Math]::Min(40, $pcUid.Length))
         $hv = $pcDash.templating.list | Where-Object name -eq 'host'
         Assert ($pcDash.uid -eq $pcUid -and $m.dashboardUid -eq $pcUid -and $hv.type -eq 'constant' -and $hv.query -eq [Net.Dns]::GetHostName()) "dashboard: uid $($pcDash.uid) (manifest $($m.dashboardUid)), host $($hv.type) '$($hv.query)'"
-        Assert ((Get-Content (Join-Path $work 'out\overview.json') -Raw | ConvertFrom-Json).uid -eq 'wintelefluxana-overview') 'no All PCs overview'
+        Assert ((Get-Content (Join-Path $work 'out\overview.json') -Raw | ConvertFrom-Json).uid -eq 'wintelefluxana-overview2') 'no All PCs overview'
         "exit $code; this PC's own dashboard $pcUid and the All PCs overview"
     }
     Test-Step 'the service delivers its own metrics to InfluxDB' {
@@ -283,13 +359,7 @@ try {
         Test-TrayInstalled
         $sf = Join-Path $statusDir 'collector.json'
         # What the tray would show, from the real service writing to the real (test) InfluxDB.
-        $deadline = (Get-Date).AddSeconds(90); $h = $null
-        while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 5
-            $st = Read-TrayStatusFile -Path $sf
-            $h = Get-TrayHealth -Records $st.Records -ServiceState "$((Get-Service $svc).Status)" -StatusFileExists $st.Exists
-            if ($h.Collector.State -eq 'Healthy' -and $h.InfluxDB.State -eq 'Healthy') { break }
-        }
+        $h = Wait-TrayHealth { param($x) $x.Collector.State -eq 'Healthy' -and $x.InfluxDB.State -eq 'Healthy' }
         Assert ($h.Collector.State -eq 'Healthy') "collector: $($h.Collector.State) ($($h.Collector.Detail))"
         Assert ($h.InfluxDB.State -eq 'Healthy') "InfluxDB: $($h.InfluxDB.State) ($($h.InfluxDB.Detail))"
         $raw = Get-Content -LiteralPath $sf -Raw
@@ -643,7 +713,11 @@ try {
             Assert ($r.exact -and $r.app -eq 'wtf-frames' -and $r.app_source -eq 'capture' -and -not $r.app_ambiguous) "exact $($r.exact), app '$($r.app)' ($($r.app_source)), ambiguous $($r.app_ambiguous); notes: $($r.notes)"
             Assert ([int]$r.frames -eq 1000 -and [double]$r.fps_avg -eq 100 -and [double]$r.frametime_p99_ms -eq 10 -and $r.capture_complete) "frames $($r.frames), fps $($r.fps_avg), p99 $($r.frametime_p99_ms), complete $($r.capture_complete)"
             Assert ("$($r.notes)" -match 'busiest \(1000 of 1200 frames\)') "no note about the second stream: $($r.notes)"
-            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS'
+            # Afterwards, another recorded program: measured from the same capture, in place of the first result.
+            $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Stop-Benchmark.ps1') -Id $s.id -App otherapp -NoInflux *>&1
+            $again = Get-BenchmarkSession -Id $s.id; $r = $again.results
+            Assert ($again.status -eq 'completed' -and $r.app -eq 'otherapp' -and $r.app_source -eq 'chosen' -and [int]$r.frames -eq 150) "other program: $($again.status), app '$($r.app)' ($($r.app_source)), frames $($r.frames)"
+            $frames = 'synthetic capture: wtf-frames.exe picked over dwm and otherapp, busiest stream, 1000 frames, 100 FPS; otherapp measured afterwards'
 
             # The storage budget: a capture whose CSV passes -MaxCaptureMB is ended by its watcher, and the results say so.
             $null = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $bm 'Start-Benchmark.ps1') -Name "lifecycle budget $(Get-Random)" -MaxCaptureMB 10 -NoInflux *>&1
@@ -713,6 +787,28 @@ try {
             Remove-Item (Join-Path $root $id) -Recurse -Force -ErrorAction SilentlyContinue
         }
         'planted program not run, unrelated process untouched, planted CSV not read, junction refused'
+    }
+    Test-Step '2.0 setup window: its first look at this PC works without administrator rights, over an install with frame capture' {
+        # Everything else here runs elevated, where no file is out of reach. runas's basic user has no administrator rights.
+        Assert (Test-Path (Join-Path $env:ProgramFiles 'wintelefluxana\presentmon\PresentMon.exe')) 'this step needs an install with frame capture'
+        # A -Local install has Grafana's database in the data folder, just as much out of reach.
+        $db = Join-Path $env:ProgramData 'wintelefluxana\grafana\data\grafana.db'; $mine = -not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\grafana'))
+        if ($mine) { $null = New-Item -ItemType File -Path $db -Force }
+        $dir = (New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "wtf-look-$([guid]::NewGuid().ToString('N'))")).FullName
+        try {
+            [IO.File]::WriteAllText("$dir\request.json", '{"schema":1,"operation":"state"}')
+            [IO.File]::WriteAllText("$dir\look.cmd", "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'src\scripts\Invoke-Setup.ps1')`" < `"$dir\request.json`" > `"$dir\answer.txt`" 2>&1`r`n@echo done> `"$dir\done.txt`"`r`n")
+            & runas.exe /trustlevel:0x20000 "cmd.exe /c $dir\look.cmd" | Out-Null
+            $until = (Get-Date).AddSeconds(90); while (-not (Test-Path "$dir\done.txt") -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+            Assert (Test-Path "$dir\done.txt") "no answer (runas exit $LASTEXITCODE)"
+            $text = Get-Content "$dir\answer.txt" -Raw; $a = @($text -split '\r?\n' | Where-Object { $_ -match '"type":"result"' })[-1] | ConvertFrom-Json
+            Assert ($a.ok) "the window would say: $($a.message) $text"
+            Assert (-not $a.data.elevated -and $a.data.needsAdministrator) "elevated $($a.data.elevated), needsAdministrator $($a.data.needsAdministrator)"
+            'ran without administrator rights and says it needs them for this install'
+        } finally {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+            if ($mine) { Remove-Item (Join-Path $env:ProgramData 'wintelefluxana\grafana') -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
     Test-Step 'frame capture and failed upgrades: turning it off, or on, is rolled back with the rest' {
         $pmDir = Join-Path $env:ProgramFiles 'wintelefluxana\presentmon'; $pmExe = Join-Path $pmDir 'PresentMon.exe'
@@ -884,10 +980,614 @@ try {
         'untouched; then removed by this test'
     }
     }
+
+    if ((Test-Part 'collector-refused') -or (Test-Part 'collector') -or (Test-Part 'collector-app')) {
+        # ---- 2.0 pre-release: the collector (-SensorSource), on the real 1.x install above ----
+        # The CI package is a development build: neither pinned in dependencies.json nor signed, so it installs only
+        # with -AllowUntrustedCollector. A second package that differs only in its manifest shows which one is in place.
+        $ProgressPreference = 'SilentlyContinue'      # Expand-Archive is many times slower with the progress bar in 5.1
+        $pkg = Join-Path $work 'collector-pkg'
+        Expand-Archive -LiteralPath $CollectorPackage -DestinationPath $pkg
+        $pkg2 = Join-Path $work 'collector-pkg2'
+        Copy-Item -LiteralPath $pkg -Destination $pkg2 -Recurse
+        $m2 = Join-Path $pkg2 'collector-manifest.json'
+        [IO.File]::WriteAllText($m2, ([IO.File]::ReadAllText($m2) -replace '"commit": "([^"]*)"', '"commit": "$1-lc2"'), (New-Object Text.UTF8Encoding $false))
+        $pkgSha = (Get-FileHash -LiteralPath (Join-Path $pkg 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower()
+        $cdir = Join-Path $installDir 'collector'
+        $installRoot = Split-Path -Parent $installDir
+        $c20 = @('-NonInteractive', '-SkipVerify')       # no -ProfilePath: the collector scans the runner
+        $pcName = [Net.Dns]::GetHostName()
+        $uid1x = Get-PcDashboardUid $pcName; $uid20 = Get-PcDashboardUid $pcName -Sensor
+        $readLog = { (Get-Content -LiteralPath (Join-Path $work ("run-{0}.log" -f ($results.Count + 1))) -Raw) -replace '\s+', ' ' }     # this step's last installer run
+        # A failure inside the transaction, after the collector step: a file the SYSTEM service reads that Users may
+        # change fails the install's permission check (exit 4) and rolls it back. Removed again afterwards.
+        $withWeakFile = {
+            param([string[]]$Arguments, [hashtable]$Lists = @{})
+            $weak = Join-Path $dataDir 'logs\lifecycle-weak.txt'
+            Set-Content -LiteralPath $weak -Value 'x'
+            & icacls.exe $weak /grant '*S-1-5-32-545:(M)' | Out-Null
+            try { Invoke-Installer $Arguments -ExpectExit 4 -Lists $Lists } finally { Remove-Item -LiteralPath $weak -Force }
+        }
+        $noLeftovers = {
+            Assert (-not (Test-Path "$cdir.previous")) 'the collector folder kept for a rollback was left behind'
+            Assert (-not @(Get-ChildItem -LiteralPath $installRoot -Directory -Filter 'collector.staging-*' -ErrorAction SilentlyContinue).Count) 'a collector staging folder was left behind'
+            Assert (-not (Test-Path "$appDir.previous")) 'the app folder kept for a rollback was left behind'
+            Assert (-not @(Get-ChildItem -LiteralPath $installRoot -Directory -Filter 'app.staging-*' -ErrorAction SilentlyContinue).Count) 'an app staging folder was left behind'
+        }
+        # The app, on a 1.x install: it does not depend on the sensor source. Unsigned like the collector.
+        $appPkg = Join-Path $work 'app-pkg'
+        Expand-Archive -LiteralPath $AppPackage -DestinationPath $appPkg
+        $appSha = { param($dir) Get-TestManifestSha256 $dir app }
+        $toApp = @('-Upgrade', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-app'))
+        $failLate = @('-VerifyTimeoutSec', $noDataSec, '-Interval', '15s')       # no HWiNFO data arrives: fails after the app and tray steps
+    }
+    if (Test-Part 'collector-refused') {
+        Test-Step 'install for the refused and failed 2.0 upgrades' { & $installForPart @('-FrameCapture') }
+        Test-Step '2.0: a collector package the installer does not accept is refused before anything is touched' {
+            $bad = Join-Path $work 'collector-bad'
+            New-Item -ItemType Directory -Force -Path $bad | Out-Null
+            Set-Content -LiteralPath (Join-Path $bad 'collector-manifest.json') -Value '{"schemaVersion":1,"name":"wtf-collector"}'
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $bad, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-bad')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'the refused package stopped the service'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'the refused package changed the manifest'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
+            'refused before anything was touched: exit 2, service still running, manifest and plugin unchanged'
+        }
+        Test-Step 'a first -Local install that may not ask for a Grafana password is refused at once instead of waiting' {
+            Assert (-not (Test-Path (Join-Path $env:ProgramData 'wintelefluxana\grafana\data\grafana.db'))) 'this machine has a local Grafana already'
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer @('-Local', '-NonInteractive', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-local-nopw')) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'pass -GrafanaAdminPassword, or -GrafanaAnonymous') "exit $code, or another reason than the password"
+            Assert ((Get-Service $svc).Status -eq 'Running' -and (Get-FileHash $manifest).Hash -eq $mHash) 'the refused install changed something'
+            'exit 2, naming -GrafanaAdminPassword and -GrafanaAnonymous; nothing changed'
+        }
+        Test-Step '2.0: an intact package that is neither pinned nor signed is refused without -AllowUntrustedCollector' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-untrusted')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'the refused package stopped the service'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'the refused package changed the manifest'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the refused package removed the 1.x plugin'
+            Assert (-not (Test-Path $cdir)) 'the refused package was installed'
+            & $noLeftovers
+            'exit 2: not pinned, not signed, no opt-in; nothing changed'
+        }
+        Test-Step '2.0: a hardware profile of the other generation is refused, -GenerateOnly runs no collector, -WhatIf copies and runs none' {
+            $mHash = (Get-FileHash $manifest).Hash; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $to20 = @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector')
+            $code = Invoke-Installer (@($to20) + @('-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out-c20-p1')) + $c20) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'is a 1\.x one .*Nothing was changed') "a 1.x profile with -SensorSource: exit $code"
+            $example = Join-Path $repo 'examples\sensor-profile-lhm.json'
+            $gen = @('-GenerateOnly', '-InfluxUrl', $url, '-InfluxVersion', '1', '-NonInteractive')
+            $code = Invoke-Installer ($gen + @('-ProfilePath', $example, '-OutputDir', (Join-Path $work 'out-c20-p2'))) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'is a 2\.0 one') "a 2.0 profile without -SensorSource: exit $code"
+            $code = Invoke-Installer ($gen + @('-SensorSource', 'lhm', '-OutputDir', (Join-Path $work 'out-c20-g0'))) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match '-GenerateOnly does not run the collector') "-GenerateOnly without a profile: exit $code"
+            $genDir = Join-Path $work 'out-c20-g1'
+            $code = Invoke-Installer ($gen + @('-SensorSource', 'lhm', '-ProfilePath', $example, '-OutputDir', $genDir))
+            Assert ($code -eq 0) "-GenerateOnly with a 2.0 profile: exit $code"
+            Assert ((Get-Content (Join-Path $genDir 'dashboard.json') -Raw) -match 'wtf_sensor' -and (Get-Content (Join-Path $genDir 'telegraf.conf') -Raw) -match 'alias = "wtf"') '-GenerateOnly did not write the 2.0 files'
+            $code = Invoke-Installer (@($to20) + @('-WhatIf', '-OutputDir', (Join-Path $work 'out-c20-plan')) + $c20)
+            Assert ($code -eq 0 -and (& $readLog) -match "scan this PC's sensors with the collector") "-WhatIf: exit $code"
+            Assert (-not (Test-Path (Join-Path $work 'out-c20-plan\dashboard.json'))) '-WhatIf wrote a dashboard without a scan'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the manifest or the service changed'
+            Assert (-not (Test-Path $cdir)) 'a collector was installed'
+            & $noLeftovers
+            'both refused with exit 2; -GenerateOnly needs a 2.0 profile and writes from it; -WhatIf only lists the scan'
+        }
+        Test-Step '2.0: -Upgrade without -SensorSource changes a 1.x install to the collector with HWiNFO, and leaves one that 2.0 recorded on the plugin (-WhatIf)' {
+            $plan = @('-Upgrade', '-WhatIf', '-CollectorDir', $pkg, '-OutputDir', (Join-Path $work 'out-c20-default')) + $c20
+            $said = 'HWiNFO, through the 2\.0 collector'
+            $kept = [IO.File]::ReadAllBytes($manifest)
+            try {
+                # -ExpectExit 2: without the source the opt-in for an untrusted package is refused, with it a runner has no HWiNFO.
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -notmatch $said) 'an install recorded on the 1.x plugin was changed to the collector'
+                $m = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json; $m.settings.PSObject.Properties.Remove('sensorSource')      # as 1.x wrote it
+                [IO.File]::WriteAllText($manifest, ($m | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+                $null = Invoke-Installer ($plan + '-AllowUntrustedCollector') -ExpectExit 2
+                Assert ((& $readLog) -match $said) 'a 1.x install was not changed to the collector'
+            } finally { [IO.File]::WriteAllBytes($manifest, $kept) }
+            'the recorded choice is kept; a 1.x manifest gives hwinfo'
+        }
+        Test-Step '2.0: a scan that finds nothing, crashes or never ends fails the upgrade and leaves the 1.x install running, not even restarted (test double)' {
+            $files = @($manifest, (Join-Path $dataDir 'telegraf.conf'), (Join-Path $dataDir 'hardware-profile.json'), (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))
+            $before = @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' '; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            # The endless scan runs into the installer's own time limit: a copy of the installer with 15 s instead of 120.
+            $quick = Join-Path $work 'src-quick'; Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination $quick -Recurse
+            $mod = Join-Path $quick 'scripts\CollectorInstall.psm1'; $text = [IO.File]::ReadAllText($mod)
+            $changed = $text.Replace('$script:ScanTimeoutSec = 120 ', '$script:ScanTimeoutSec = 15 ')
+            Assert ($changed -cne $text) 'test setup: the scan time limit is not where this test changes it'
+            [IO.File]::WriteAllText($mod, $changed, (New-Object Text.UTF8Encoding $true))
+            $said = foreach ($case in @(@('none', 'found no sensors'), @('crash', 'stopped unexpectedly during the sensor scan'), @('hang', 'did not finish within 15 s and was stopped'))) {
+                $double = New-CollectorDouble -Dir (Join-Path $work "double-$($case[0])") -Behaviour $case[0]
+                $code = Invoke-Installer (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $double, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work "out-c20-$($case[0])")) + $c20) -ExpectExit 2 -From $(if ($case[0] -eq 'hang') { $quick } else { Join-Path $repo 'src' })
+                Assert ($code -eq 2 -and (& $readLog) -match "$($case[1]).*Nothing was changed\. The installed version keeps running") "$($case[0]): exit $code"
+                Assert ((@($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ') -eq $before) "$($case[0]): an installed file changed"
+                Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) "$($case[0]): the service was restarted or stopped"
+                Assert (-not (Test-Path $cdir)) "$($case[0]): the collector was installed"
+                Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) "$($case[0]): a collector process is still running"
+                & $noLeftovers
+                $case[0]
+            }
+            "$($said -join ', '): exit 2 with the reason, same files, same service process, nothing left"
+        }
+        Test-Step '2.0: a failed upgrade to the collector rolls back: the 1.x plugin comes back, the new collector folder goes' {
+            $plugHash = (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash; $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb0')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert ((Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) -and (Get-FileHash (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')).Hash -eq $plugHash) 'the rollback did not put the 1.x plugin back'
+            Assert (-not (Test-Path $cdir)) 'the rollback left the collector folder this install created'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            Assert ((Get-ProfileSchemaVersion -Path (Join-Path $dataDir 'hardware-profile.json')) -eq 1) 'the rollback did not put the 1.x hardware profile back'
+            Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) -and -not (Test-Path (Join-Path $dataDir 'collector-profile.json'))) 'the rollback left a 2.0 file in the data folder'
+            & $noLeftovers
+            'exit 4; plugin and 1.x hardware profile restored, collector folder removed, manifest unchanged, running'
+        }
+        Test-Step '2.0: a collector that runs but writes no readings fails the delivery check and is rolled back (test double)' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $double = New-CollectorDouble -Dir (Join-Path $work 'double-silent') -Behaviour silent
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $double, '-AllowUntrustedCollector', '-NonInteractive', '-VerifyTimeoutSec', '45', '-OutputDir', (Join-Path $work 'out-c20-silent')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'runs, but wrote no sensor readings within 45 s \(its state: failed\)') "exit $code"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and -not (Test-Path $cdir) -and (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'not rolled back'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'its health lines arrived with written=0: exit 4, the 1.x install is back and running'
+        }
+        Test-Step '2.0 app: a changed package, and one neither pinned nor signed, are refused before anything is touched' {
+            $mHash = (Get-FileHash $manifest).Hash; $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $appPkg)) -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'was not accepted: .*Nothing was changed') "without -AllowUntrustedApp: exit $code"
+            $bad = Join-Path $work 'app-bad'; Copy-Item -LiteralPath $appPkg -Destination $bad -Recurse
+            [IO.File]::AppendAllText((Join-Path $bad 'THIRD-PARTY-NOTICES.txt'), 'x')
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $bad, '-AllowUntrustedApp')) -ExpectExit 2
+            Assert ($code -eq 2) "a changed package: exit $code"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash -and (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the manifest or the service changed'
+            Assert (-not (Test-Path $appDir)) 'the app was installed'
+            Test-TrayInstalled; & $noLeftovers
+            'both exit 2; same service process, manifest and tray'
+        }
+        Test-Step '2.0 app: a failed upgrade that adds the app takes it away again, and the PowerShell tray stays' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = Invoke-Installer ($toApp + $failLate + @('-AppDir', $appPkg, '-AllowUntrustedApp')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'Installed the app \(') "exit $code, or it failed before the app was in place"
+            Assert (-not (Test-Path $appDir) -and (Get-FileHash $manifest).Hash -eq $mHash) 'the app or its record stayed'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            Test-TrayInstalled; & $noLeftovers
+            'exit 4; no app folder, the task starts the PowerShell tray again'
+        }
+        # A startup entry and a shortcut with our names that start another program.
+        $foreignProgram = Join-Path $env:SystemRoot 'System32\notepad.exe'; $foreignCommand = "`"$foreignProgram`" not-ours"
+        Test-Step 'uninstall before the first 2.0 installs; another program''s startup and Start menu entry of the same name stay' {
+            try {
+                New-ItemProperty -Path $runKey -Name 'wintelefluxana' -Value $foreignCommand -PropertyType String -Force | Out-Null
+                Set-StartMenuEntry -Path $shortcut -Executable $foreignProgram
+                $code = & $uninstall @('-RemoveData') 'uninstall-before-f20.log'
+                Assert ($code -eq 0) "exit $code"
+                $log = (Get-Content (Join-Path $work 'uninstall-before-f20.log') -Raw) -replace '\s+', ' '
+                Assert ((Get-StartupState).Command -ceq $foreignCommand -and (Get-StartMenuEntry -Path $shortcut).Target -ieq $foreignProgram) 'another program''s entry was removed'
+                Assert ($log -match "Left the startup entry 'wintelefluxana'" -and $log -match 'Left the Start menu entry') "the uninstaller did not say what it left: $log"
+            } finally { Remove-ItemProperty -Path $runKey -Name 'wintelefluxana' -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $shortcut -ErrorAction SilentlyContinue }
+            & $nothingLeft
+        }
+        # ---- a first 2.0 install, on a PC without HWiNFO and without a 1.x install ----
+        $fresh = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-Username', 'telegraf', '-NonInteractive', '-Tray', 'false', '-SensorSource', 'lhm', '-AllowUntrustedCollector')
+        $root = Join-Path $env:ProgramFiles 'wintelefluxana'
+        Test-Step '2.0: a first install whose scan finds nothing leaves nothing behind (test double)' {
+            $rootBefore = Test-Path $root
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', (Join-Path $work 'double-none'), '-OutputDir', (Join-Path $work 'out-f20-none'))) -WithPassword -ExpectExit 2
+            Assert ($code -eq 2) "exit $code, expected 2"
+            Assert ((Test-Path $root) -eq $rootBefore -and -not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Get-Service $svc -ErrorAction SilentlyContinue)) 'something was left behind'
+            'exit 2; no program folder, service or manifest'
+        }
+        Test-Step '2.0: a collector from before the choice of sensors is refused, with nothing left behind (test double)' {
+            $rootBefore = Test-Path $root
+            $double = New-CollectorDouble -Dir (Join-Path $work 'double-nochoices') -Behaviour nochoices
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', $double, '-OutputDir', (Join-Path $work 'out-f20-nochoices'))) -WithPassword -ExpectExit 2
+            Assert ($code -eq 2 -and (& $readLog) -match 'The collector is older than this installer') "exit $code, expected 2 with the reason"
+            Assert ((Test-Path $root) -eq $rootBefore -and -not (Test-Path $installDir) -and -not (Test-Path $manifest) -and -not (Get-Service $svc -ErrorAction SilentlyContinue)) 'something was left behind'
+            'exit 2 with the reason: Telegraf would start it again for ever'
+        }
+        Test-Step '2.0: a first install without HWiNFO: collector, scan, dashboards, verified delivery; then uninstalled completely' {
+            $out = Join-Path $work 'out-f20'
+            $code = Invoke-Installer ($fresh + @('-CollectorDir', $pkg, '-OutputDir', $out)) -WithPassword
+            Assert ($code -eq 0) "exit $code (0: the collector's readings were found in InfluxDB)"
+            Assert ((& $readLog) -notmatch 'HWiNFO64 is|Install HWiNFO|HWiNFO settings') 'the install dealt with HWiNFO'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid20 -and $m.settings.hardwareProfileSchema -eq 2 -and -not $m.settings.upgradedFrom1x) "manifest: $($m.dashboardUid), $($m.settings.upgradedFrom1x)"
+            $d = Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d.uid -eq $uid20 -and -not @($d.links | Where-Object title -eq '1.x history').Count) 'the dashboard links a 1.x one that does not exist'
+            Assert (-not (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json'))) 'a 1.x profile was recorded'
+            # The games' readings: the collector runs the installed PresentMon, in a trace session of its own, without -FrameCapture.
+            Assert ($m.settings.gameReadings -eq 'on' -and $m.settings.presentMonCopy.sha256 -eq (Get-FileHash (Join-Path $pmDir 'PresentMon.exe')).Hash -and -not $m.settings.frameCapture) "manifest: game readings '$($m.settings.gameReadings)', copy $($m.settings.presentMonCopy | ConvertTo-Json -Compress)"
+            $games = @(); $deadline = (Get-Date).AddSeconds(45)
+            while (-not $games.Count -and (Get-Date) -lt $deadline) {
+                $collectors = @(Get-CimInstance Win32_Process -Filter "Name='Wtf.Collector.exe'" | ForEach-Object ProcessId)
+                $games = @(Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" | Where-Object { $_.ExecutablePath -eq (Join-Path $pmDir 'PresentMon.exe') -and $collectors -contains $_.ParentProcessId })
+                if (-not $games.Count) { Start-Sleep -Seconds 1 }
+            }
+            Assert ($games.Count -eq 1) "the collector does not run PresentMon: $(@(Get-Content (Join-Path $dataDir 'logs\telegraf.log') -Tail 200 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'PresentMon' } | Select-Object -Last 3) -join ' ')"
+            $code = & $uninstall @('-RemoveData') 'uninstall-f20.log'
+            Assert ($code -eq 0) "uninstall: exit $code"
+            Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue) -and -not (Test-Path $installDir) -and -not (Test-Path $dataDir) -and -not (Test-Path $manifest)) 'the uninstall left something'
+            Assert (-not @(Get-Process -Name 'Wtf.Collector' -ErrorAction SilentlyContinue).Count) 'a collector process is still running'
+            Assert (-not (Get-Process -Id $games[0].ProcessId -ErrorAction SilentlyContinue) -and -not (Test-Path $pmDir)) 'PresentMon still runs, or its folder is left'
+            Assert (-not ((& logman.exe query -ets) -match 'wintelefluxana_games')) 'the trace session is left'
+            "$(@($d.panels).Count) top-level panels from the runner's own sensors; delivery verified; PresentMon ran for the games' readings; nothing left after the uninstall"
+        }
+    }
+
+    if (Test-Part 'collector') {
+        Test-Step 'install for the 2.0 upgrade' { & $installForPart @('-FrameCapture') }
+        Test-Step '2.0: -Upgrade -SensorSource lhm -AllowUntrustedCollector replaces the 1.x plugin with the collector, which runs under execd and delivers its health lines' {
+            # With delivery verified, into the folder that holds the 1.x dashboard. No HWiNFO, no -ProfilePath.
+            $out20 = Join-Path $work 'out-c20'; New-Item -ItemType Directory -Force -Path $out20 | Out-Null
+            Copy-Item -LiteralPath (Join-Path $work 'out\dashboard.json') -Destination $out20
+            $old = Read-WtfManifest -Path $manifest; $profile1x = (Get-FileHash -LiteralPath (Join-Path $dataDir 'hardware-profile.json')).Hash
+            $code = Invoke-Installer @('-Upgrade', '-SensorSource', 'lhm', '-CollectorDir', $pkg, '-AllowUntrustedCollector', '-NonInteractive', '-OutputDir', $out20)
+            Assert ((& $readLog) -match 'can show fewer sensors than HWiNFO, which is the default') 'the installer did not say that LibreHardwareMonitor alone can show fewer sensors'
+            Assert ($code -eq 0) "exit $code (0: the collector's readings were found in InfluxDB)"
+            $said = & $readLog
+            Assert ($said -match 'sensor readings from LibreHardwareMonitor' -and $said -match 'No values for: ') "the summary does not say what the scan found and missed: $said"
+            $p20 = Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')
+            Assert ($p20.Source -eq 'lhm' -and @($p20.Readings).Count -gt 0 -and $p20.ComputerName -eq $env:COMPUTERNAME) 'the installed profile is not this PC''s 2.0 one'
+            # The 1.x dashboard and profile stay, next to the 2.0 ones, and the manifest says where.
+            $kept1x = Join-Path $dataDir 'hardware-profile-1.x.json'
+            Assert ((Get-FileHash -LiteralPath $kept1x).Hash -eq $profile1x -and (Test-AdminOnlyAcl $kept1x)) 'the 1.x hardware profile was not kept, or is not admin-only'
+            $d20 = Get-Content (Join-Path $out20 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $d1x = Get-Content (Join-Path $out20 'dashboard-1.x.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d20.uid -eq $uid20 -and $d1x.uid -eq $uid1x -and $d20.title -ne $d1x.title) "dashboards: $($d20.uid) '$($d20.title)', $($d1x.uid) '$($d1x.title)'"
+            Assert (@($d20.links | Where-Object { $_.title -eq '1.x history' -and @($_.tags) -contains 'hwinfo' }).Count -eq 1 -and @($d1x.tags) -contains 'hwinfo') 'the 2.0 dashboard does not link the 1.x one'
+            Assert ((Get-Content (Join-Path $out20 'case-display.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -eq (Get-PcCaseDisplayUid $pcName)) 'the case display still has the uid the 1.x PCs share'
+            $m = Read-WtfManifest -Path $manifest; $h = $m.settings.upgradedFrom1x
+            Assert ($m.settings.hardwareProfileSchema -eq 2 -and $m.dashboardUid -eq $uid20) "manifest: schema $($m.settings.hardwareProfileSchema), dashboard $($m.dashboardUid)"
+            Assert ($h.dashboardUid -eq $uid1x -and $h.fromVersion -eq "$($old.version)" -and $h.upgradedAt -and $h.hardwareProfile -eq $kept1x -and $h.database -eq 'pcmetrics') "manifest: upgradedFrom1x $($h | ConvertTo-Json -Compress)"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the collector upgrade'
+            Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'the collector is not installed'
+            & $noLeftovers
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'the 1.x plugin is still installed'
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the installed collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            $trust = @(Find-ServiceTrustProblem -Path $cdir | Where-Object { $_.Scope -eq 'tree' })
+            Assert (-not $trust.Count) "the collector is not admin-only: $(($trust | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.Problem))" }) -join '; ')"
+            # TOML strings escape backslashes, so the config shows \\ where the path has \.
+            # (-replace replacement strings are literal except $: '\\' here means two backslashes.)
+            $exe = (Join-Path $cdir 'Wtf.Collector.exe') -replace '\\', '\\'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'the config does not run the collector as execd'
+            Assert ($cfg -match [regex]::Escape($exe)) 'the config does not point at the installed collector'
+            Assert ($cfg -match 'alias = "wtf"') 'the execd input does not carry the alias the delivery check queries'
+            Assert ($cfg -notmatch 'hwinfo-telegraf-plugin') 'the config still mentions the 1.x plugin'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.sensorSource -eq 'lhm') "manifest records sensorSource '$($m.settings.sensorSource)'"
+            $pkgInfo = Read-CollectorManifest -Path $pkg
+            $wantDep = "$($pkgInfo.version)+$($pkgInfo.commit)"
+            $gotDep = $m.dependencies.'wtf-collector'
+            Assert ($gotDep -eq $wantDep) "the manifest records $gotDep for the collector, expected $wantDep"
+            Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "the manifest records the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
+            Assert ($m.settings.allowUntrustedCollector -eq $true) 'the manifest does not record the -AllowUntrustedCollector opt-in'
+            Assert (@($m.managedFiles) -contains $cdir) 'the collector folder is not a managed file'
+            # The collector really runs under the service: its health lines reach InfluxDB. A runner
+            # without sensor drivers still reports health (the open failure is recorded, not fatal).
+            $deadline = (Get-Date).AddSeconds(150); $n = 0
+            while ((Get-Date) -lt $deadline -and -not $n) {
+                Start-Sleep -Seconds 5
+                $r = Invoke-InfluxQL -Url $url -Database pcmetrics -Headers $adminH -Query 'SELECT count("readings") FROM "wtf_collector_health" WHERE "source" = ''lhm'''
+                $n = if ($r.series) { $r.series[0].values[0][1] } else { 0 }
+            }
+            Assert ($n -gt 0) 'no collector health lines in InfluxDB within 150 s'
+            # The tray reads the 2.0 collector's own health line, not the 1.x plugin's. What it says depends on the runner's sensors.
+            Assert ((Read-TraySettings -Path (Join-Path $trayDir 'tray.json')).SensorSource -eq 'lhm') 'tray.json does not name the sensor source'
+            $h = Wait-TrayHealth { param($x) $x.HWiNFO.State -in 'Healthy', 'Degraded' -and $x.InfluxDB.State -eq 'Healthy' }
+            Assert ($h.SensorName -eq 'Sensors' -and $h.HWiNFO.State -in 'Healthy', 'Degraded') "the tray does not read the collector's health: $($h.SensorName) $($h.HWiNFO.State) ($($h.HWiNFO.Detail))"
+            "the 1.x plugin is gone; the collector (recorded as untrusted) runs under execd and delivered $n health points"
+        }
+        Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
+            $scanned = (Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            Assert ((Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt -ne $scanned) 'a plain upgrade did not scan again'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid20 -and $m.settings.upgradedFrom1x.dashboardUid -eq $uid1x) 'a plain upgrade lost the 2.0 dashboard or the record of the 1.x one'
+            Assert (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) 'a plain upgrade removed the 1.x profile'
+            Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
+            Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'a plain upgrade lost the collector'
+            Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "a plain upgrade recorded the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
+            Assert ($m.settings.allowUntrustedCollector -eq $false) 'the opt-in was carried over to a run that did not give it'
+            Assert (-not (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe'))) 'a plain upgrade brought the 1.x plugin back'
+            $cfg = Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw
+            Assert ($cfg -match 'inputs\.execd') 'a plain upgrade did not keep the execd config'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the plain upgrade'
+            'the manifest choice survives: collector mode kept, plugin gone, service running'
+        }
+        # ---- 2.0: what is turned off (docs/sensor-choices.md) ----
+        $choicesFile = Join-Path $dataDir 'sensor-choices.json'; $catalogFile = Join-Path $dataDir 'dashboard-catalog.json'
+        $titles = { param([string]$Dir) $d = Get-Content (Join-Path $Dir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            @(@($d.panels) + @($d.panels | ForEach-Object { if ($_.PSObject.Properties['panels']) { $_.panels } }) | Where-Object type -ne 'row' | ForEach-Object title) }
+        $pick = @{ Off = $null; Hidden = $null }
+        $testChoices = { param([string]$Dir)
+            $c = Read-SensorChoice -Path $choicesFile
+            Assert (((@($c.NotCollected) | Sort-Object) -join "`n") -ceq ((@($pick.Off.sensors) | Sort-Object) -join "`n") -and (@($c.HiddenPanels) -join ',') -ceq $pick.Hidden.key -and -not @($c.HiddenSensors).Count) 'the choices file does not hold what was chosen'
+            Assert ((Test-AdminOnlyAcl $choicesFile) -and (Test-AdminOnlyAcl $catalogFile)) 'the choices or the catalog are readable by non-administrators'
+            $now = & $titles $Dir
+            Assert ($now -cnotcontains $pick.Off.title -and $now -cnotcontains $pick.Hidden.title) "the dashboard still has '$($pick.Off.title)' or '$($pick.Hidden.title)'"
+            $k = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
+            Assert ($k -ccontains $pick.Off.key -and $k -ccontains $pick.Hidden.key) 'what is off is no longer in the list to choose from'
+        }
+        Test-Step '2.0: the sensors of one panel are not collected, another panel is hidden; the delivery check passes without them' {
+            Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw).Contains('"--choices", "' + $choicesFile.Replace('\', '\\') + '"')) 'the config does not give the collector the choices file'
+            Assert ((Test-Path $catalogFile) -and -not @((Read-SensorChoice -Path $choicesFile).NotCollected).Count) 'no catalog after an upgrade, or something is off that nobody turned off'
+            $cat = Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json; $value = @($cat.sensors | Where-Object hasValue | ForEach-Object id)
+            $was = & $titles (Join-Path $work 'out-c20-keep')
+            $there = @($cat.sections | ForEach-Object { $_.panels } | Where-Object { $t = $_.title; @($was | Where-Object { $_ -ceq $t }).Count -eq 1 })
+            # The panel with the fewest sensors. Not p404, which also shows Telegraf's own CPU values and stays for them.
+            $pick.Off = $there | Where-Object { $has = @($_.sensors | Where-Object { $_ -and $value -ccontains $_ }).Count; $_.key -ne 'p404' -and $has -and $has -lt $value.Count } | Sort-Object { @($_.sensors).Count } | Select-Object -First 1
+            Assert ([bool]$pick.Off) "test setup: no panel of this runner's $($value.Count) sensors with a value can be used"
+            $pick.Hidden = $there | Where-Object { $_.key -cne $pick.Off.key } | Select-Object -First 1
+            $out = Join-Path $work 'out-c20-choices'
+            $code = Invoke-Installer @('-Upgrade', '-NonInteractive', '-OutputDir', $out) -Lists @{ ExcludeSensor = @($pick.Off.sensors); HidePanel = @($pick.Hidden.key) }
+            Assert ($code -eq 0) "exit $code (0: the other sensors' readings were found in InfluxDB)"
+            & $testChoices $out
+            Assert ((& $readLog) -match '\d of them (is|are) turned off') 'the summary does not say how many sensors are off'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            "off: $(@($pick.Off.sensors).Count) sensors of '$($pick.Off.title)'; hidden: '$($pick.Hidden.title)'"
+        }
+        Test-Step '2.0: an upgrade and a rescan keep what is off; a failed upgrade restores it; turning everything off is refused' {
+            $out = Join-Path $work 'out-c20-choices2'
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', $out) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            & $testChoices $out
+            $files = @($manifest, $choicesFile, $catalogFile, (Join-Path $dataDir 'telegraf.conf')); $hash = { @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ' ' }; $before = & $hash
+            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-choices3')) + $c20) @{ ExcludeSensor = @(); HidePanel = @() }
+            Assert ($code -eq 4 -and (& $hash) -eq $before) "a failed upgrade: exit $code (expected 4), or it changed the choices, the catalog, the manifest or the config"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            $all = @((Get-Content -LiteralPath $catalogFile -Raw -Encoding UTF8 | ConvertFrom-Json).sensors | ForEach-Object id)
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', (Join-Path $work 'out-c20-choices4')) + $c20) -ExpectExit 2 -Lists @{ ExcludeSensor = $all }
+            Assert ($code -eq 2 -and (& $hash) -eq $before) "all $($all.Count) sensors off: exit $code (expected 2), or something changed"
+            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -DashboardUpdate Copy *>&1
+            Assert ($LASTEXITCODE -eq 3) "rescan: exit $LASTEXITCODE, expected 3"
+            & $testChoices (Join-Path $setupDir 'output')
+            'kept, restored, refused, and used by the rescan'
+        }
+        Test-Step '2.0: empty lists turn everything on again' {
+            $out = Join-Path $work 'out-c20-choices5'
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', $out) + $c20) -Lists @{ ExcludeSensor = @(); HidePanel = @() }
+            Assert ($code -in 0, 10) "exit $code"
+            $c = Read-SensorChoice -Path $choicesFile; $now = & $titles $out
+            Assert (-not @($c.NotCollected).Count -and -not @($c.HiddenPanels).Count) 'something is still off'
+            Assert ($now -ccontains $pick.Off.title -and $now -ccontains $pick.Hidden.title) 'a panel is not back'
+            'both panels are back'
+        }
+        Test-Step '2.0: -Repair reuses the installed 2.0 profile; a rescan runs the installed collector and rebuilds the 2.0 dashboard, collection untouched' {
+            $installed = Join-Path $dataDir 'hardware-profile.json'
+            $hash = (Get-FileHash -LiteralPath $installed).Hash
+            $code = Invoke-Installer (@('-Repair', '-OutputDir', (Join-Path $work 'out-c20-repair')) + $c20)
+            Assert ($code -in 0, 10 -and (Get-FileHash -LiteralPath $installed).Hash -eq $hash) "-Repair: exit $code, or it scanned again"
+            Assert ((Get-Service $svc).Status -eq 'Running' -and -not (Test-CollectorPackage -Path $cdir)) 'after -Repair the service does not run, or the collector is not intact'
+            $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+            $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -DashboardUpdate Copy *>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 3 -and $out -match 'the collector, LibreHardwareMonitor') "rescan: exit $LASTEXITCODE (3: done, the files to be imported by hand): $out"
+            $rescanned = Read-SensorProfile -Path $installed
+            Assert ((Get-FileHash -LiteralPath $installed).Hash -ne $hash -and $rescanned.Source -eq 'lhm') 'the rescan did not update the installed profile'
+            $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($d.uid -eq $uid20 -and @($d.links | Where-Object title -eq '1.x history').Count -eq 1) "the rescan wrote dashboard $($d.uid)"
+            Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the rescan restarted the service'
+            & $noLeftovers
+            "repaired without a scan; rescanned with the installed collector: $(@($rescanned.Readings).Count) readings"
+        }
+        Test-Step '2.0: a failed plain -Upgrade keeps the collector it reused (the rollback deletes nothing it did not create)' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-rb1')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the reused collector is not intact after the rollback: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback replaced the reused collector'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'exit 4; the reused collector is still in place and intact; running'
+        }
+        Test-Step '2.0: a failed upgrade that replaces the collector puts the previous one back' {
+            $mHash = (Get-FileHash $manifest).Hash
+            $code = & $withWeakFile (@('-Upgrade', '-CollectorDir', $pkg2, '-AllowUntrustedCollector', '-OutputDir', (Join-Path $work 'out-c20-rb2')) + $c20)
+            Assert ($code -eq 4) "exit $code, expected 4"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the rollback did not put the previous collector back'
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the restored collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'previous service not running again'
+            & $noLeftovers
+            'exit 4; the previous collector is back and intact; running'
+        }
+        Test-Step '2.0: an install killed after moving the collector aside is recovered by the next run (the moved-aside copy is put back, not deleted)' {
+            # The state a run killed between its two moves leaves: collector.previous holds the working copy, collector a
+            # partial one. Made by hand with the service stopped (its collector process holds files in the folder).
+            Stop-Service -Name $svc -Force
+            [IO.Directory]::Move($cdir, "$cdir.previous")
+            New-Item -ItemType Directory -Path $cdir | Out-Null
+            Copy-Item -LiteralPath (Join-Path "$cdir.previous" 'Wtf.Collector.exe') -Destination $cdir
+            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-recover')) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            Assert (-not (Test-CollectorPackage -Path $cdir)) "the recovered collector is not intact: $(Test-CollectorPackage -Path $cdir)"
+            Assert ((Get-FileHash (Join-Path $cdir 'collector-manifest.json') -Algorithm SHA256).Hash.ToLower() -eq $pkgSha) 'the recovered collector is not the recorded one'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the recovery'
+            & $noLeftovers
+            'the partial copy was replaced by the one moved aside; running'
+        }
+        Test-Step '2.0: -Repair -SensorSource '''' goes back to 1.x: the kept 1.x profile, the plugin and the 1.x dashboard' {
+            $out = Join-Path $work 'out-c20-back'
+            $code = Invoke-Installer (@('-Repair', '-SensorSource', '(empty)', '-OutputDir', $out) + $c20)
+            Assert ($code -in 0, 10) "exit $code"
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.dashboardUid -eq $uid1x -and (Get-Content (Join-Path $out 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -eq $uid1x) "dashboard $($m.dashboardUid), expected the 1.x one, $uid1x"
+            Assert (-not $m.settings.PSObject.Properties['hardwareProfileSchema'] -and -not $m.settings.PSObject.Properties['upgradedFrom1x']) 'the manifest of a 1.x install records 2.0 settings'
+            Assert ((Get-ProfileSchemaVersion -Path (Join-Path $dataDir 'hardware-profile.json')) -eq 1) 'the installed profile is not the 1.x one'
+            Assert (Test-Path (Join-Path $installDir 'hwinfo-telegraf-plugin.exe')) 'the 1.x plugin is not back'
+            Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw) -match 'alias = "hwinfo"') 'the config does not run the 1.x plugin'
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            & $noLeftovers
+            '1.x profile, plugin, config and dashboard uid; running'
+        }
+        Test-Step 'uninstall after the 2.0 upgrade' {
+            $code = & $uninstall @('-RemoveData') 'uninstall-after-c20.log'
+            Assert ($code -eq 0) "exit $code"
+            & $nothingLeft
+        }
+    }
+    if (Test-Part 'collector-app') {
+        # ---- 2.0: the app ----
+        Test-Step 'install for the app steps' { & $installForPart }
+        $app1 = New-AppDouble -Dir (Join-Path $work 'app-double1') -Tag 'v1'; $app2 = New-AppDouble -Dir (Join-Path $work 'app-double2') -Tag 'v2'
+        $testApp = { param([string]$Package)
+            $why = Test-CollectorPackage -Path $appDir -Kind app
+            Assert (-not $why) "the installed app is not intact: $why"
+            Assert ((& $appSha $appDir) -eq (& $appSha $Package)) 'another app is installed'
+            $m = Read-WtfManifest -Path $manifest
+            Assert ($m.settings.app.manifestSha256 -eq (& $appSha $Package) -and $m.settings.app.trust -eq 'untrusted' -and $m.paths.appDir -eq $appDir) "the manifest records the app as $($m.settings.app | ConvertTo-Json -Compress)"
+            Assert ((Get-Service $svc).Status -eq 'Running') 'service not running'
+            Test-TrayInstalled -App; & $noLeftovers
+        }
+        # What the last run said about the tray, against the processes. Without a signed-in user none can be started. -RealApp: the
+        # app itself, not a double, which ends at once where UAC is off (as on GitHub's runners): then that has to be said.
+        $trayStarted = { param([switch]$RealApp)
+            $said = & $readLog
+            if ($RealApp -and $said -match 'The tray did not stay running') {
+                Assert (-not @(Get-AppProcess -AppDir $appDir | Where-Object Tray).Count) 'the tray runs, and the installer says that it does not'
+                return 'the real tray does not stay running here, and the installer said so'
+            }
+            if (@(Get-DesktopUser | Where-Object Sid -eq $me).Count) {
+                Assert ($said -match 'The tray is running for' -and @(Get-AppProcess -AppDir $appDir | Where-Object Tray).Count) "this account is signed in, and no new tray runs: $([regex]::Match($said, 'The tray (is|was|did)[^!]{0,300}').Value)"
+                'a new tray runs'
+            } else {
+                Assert ($said -match 'The tray was not started: nobody it is for is signed in') 'nobody is signed in, and the installer does not say so'
+                'NOT TESTED: nobody is signed in on this machine, so the installer started no tray, and said so'
+            }
+        }
+        $startApp = { param([string]$Command)
+            $proc = Start-Process -FilePath (Join-Path $appDir 'wintelefluxana.exe') -ArgumentList $Command -PassThru
+            Start-Sleep -Seconds 2
+            Assert (@(Get-AppProcess -AppDir $appDir | Where-Object Id -eq $proc.Id).Count -eq 1) "test setup: the app ($Command) does not run"
+            $proc
+        }
+        Test-Step '2.0 app: app\ of the setup folder is installed without -AppDir, the startup items start it instead of the tray''s task, and the notices come along' {
+            $src = Join-Path $work 'src-app'; New-Item -ItemType Directory -Path $src | Out-Null
+            Get-ChildItem -LiteralPath (Join-Path $repo 'src') | Where-Object Name -ne 'app' | Copy-Item -Destination $src -Recurse
+            Copy-Item -LiteralPath $appPkg -Destination (Join-Path $src 'app') -Recurse
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AllowUntrustedApp')) -From $src
+            Assert ($code -in 0, 10) "exit $code"
+            & $testApp $appPkg
+            $in = Join-Path $setupDir 'app'
+            Assert (-not (Test-CollectorPackage -Path $in -Kind app)) "the tray's setup folder has no intact app: $(Test-CollectorPackage -Path $in -Kind app)"
+            foreach ($d in $setupDir, $appDir) { Assert ((Test-Path (Join-Path $d 'THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $d 'licenses\MPL-2.0.txt'))) "$d has no third-party notices" }
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $appDir 'wintelefluxana.exe')).ProductVersion
+            Assert ((Read-WtfManifest -Path $manifest).dependencies.'wtf-app' -eq $info) "the manifest does not record the program's version, $info"
+            "$info, recorded as untrusted; the PowerShell tray's task is gone; $(& $trayStarted -RealApp)"
+        }
+        Test-Step '2.0 app: another package replaces it; a running setup or settings window stops an upgrade before anything is touched' {
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app1, '-AllowUntrustedApp'))
+            Assert ($code -in 0, 10) "exit $code"
+            & $testApp $app1
+            foreach ($mode in 'setup', 'settings') {
+                $window = & $startApp $mode
+                try {
+                    $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 2
+                    Assert ($code -eq 2 -and (& $readLog) -match 'setup window is open') "exit $code with a $mode window"
+                    Assert (-not $window.HasExited) "the user's $mode window was ended"
+                } finally { if (-not $window.HasExited) { Stop-Process -Id $window.Id -Force; $window.WaitForExit() } }
+                & $testApp $app1
+            }
+            'replaced; then exit 2 with a setup window and with a settings window open, the window still running'
+        }
+        Test-Step '2.0 app: a failed upgrade puts the previous app back although its tray was running' {
+            $mHash = (Get-FileHash $manifest).Hash; $running = & $startApp 'tray'
+            $code = Invoke-Installer ($toApp + $failLate + @('-AppDir', $app2, '-AllowUntrustedApp')) -ExpectExit 4
+            Assert ($code -eq 4 -and (& $readLog) -match 'Installed the app \(') "exit $code, or it failed before the app was replaced"
+            Assert ($running.HasExited) 'the old tray still runs'
+            Assert ((Get-FileHash $manifest).Hash -eq $mHash) 'manifest changed by a failed upgrade'
+            & $testApp $app1
+            'exit 4; the previous app is back and intact, its startup and Start menu entry too'
+        }
+        Test-Step '2.0 app: a running tray does not block an upgrade, and -Repair keeps the app' {
+            $running = & $startApp 'tray'
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AppDir', $app2, '-AllowUntrustedApp'))
+            Assert ($code -in 0, 10) "exit $code"
+            Assert ($running.HasExited) 'the old tray still runs'
+            & $testApp $app2; $tray = & $trayStarted
+            $code = Invoke-Installer @('-Repair', '-SkipVerify', '-NonInteractive', '-OutputDir', (Join-Path $work 'out-app-repair'))
+            Assert ($code -in 0, 10) "-Repair: exit $code"
+            & $testApp $app2
+            "replaced with its tray running: $tray; kept by a run without a package"
+        }
+        Test-Step '2.0 app: Start with Windows stays off, or turned off in Task Manager, until -TrayStartup asks for it' {
+            $keep = $toApp + '-SkipVerify'
+            $code = Invoke-Installer ($keep + @('-TrayStartup', 'false'))
+            Assert ($code -in 0, 10) "-TrayStartup:`$false: exit $code"
+            Test-TrayInstalled -App -StartupOff
+            $code = Invoke-Installer $keep
+            Assert ($code -in 0, 10) "exit $code"
+            Test-TrayInstalled -App -StartupOff
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10) "-TrayStartup: exit $code"
+            Test-TrayInstalled -App
+            # As Task Manager turns an entry off: an odd first byte, then when.
+            if (-not (Test-Path $approvedKey)) { $null = New-Item -Path $approvedKey -Force }
+            New-ItemProperty -Path $approvedKey -Name 'wintelefluxana' -PropertyType Binary -Value ([byte[]](3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8)) -Force | Out-Null
+            Assert (Get-StartupState).Disabled 'test setup: the entry does not count as turned off'
+            $code = Invoke-Installer $keep
+            Assert ($code -in 0, 10 -and (Get-StartupState).Disabled) "a plain upgrade: exit $code, or it turned on what was turned off in Task Manager"
+            Test-TrayInstalled -App
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10 -and -not (Get-StartupState).Disabled) "-TrayStartup: exit $code, or it left the entry turned off"
+            Test-TrayInstalled -App
+            'kept off by upgrades both ways; on when asked for'
+        }
+        Test-Step '2.0 app: without the tray the Start menu still has the installer to open the settings with' {
+            # From a setup folder as a release has it: a checkout has no app package to copy.
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-AllowUntrustedApp', '-Tray', 'false')) -From (Join-Path $work 'src-app')
+            Assert ($code -in 0, 10) "-Tray:`$false: exit $code"
+            $link = Get-StartMenuEntry -Path $shortcut
+            Assert ($link -and $link.Arguments -ceq 'open') 'no Start menu entry'
+            Assert (-not (Get-StartupState).Command) 'a startup entry without a tray'
+            Assert ((Test-Path (Join-Path $setupDir 'install.ps1')) -and -not (Test-CollectorPackage -Path (Join-Path $setupDir 'app') -Kind app)) 'no setup folder for the settings'
+            Assert (-not (Find-TrayPathProblem -Path $setupDir)) 'the setup folder can be changed by others'
+            $code = Invoke-Installer ($toApp + @('-SkipVerify', '-Tray', '-TrayStartup'))
+            Assert ($code -in 0, 10) "the tray again: exit $code"
+            Test-TrayInstalled -App
+            'the settings can be opened without a tray'
+        }
+        Test-Step '2.0 app: another program''s startup entry stops an install that needs the name, and is left alone, like its shortcut' {
+            $program = Join-Path $env:SystemRoot 'System32\notepad.exe'; $command = "`"$program`" not-ours"; $keep = $toApp + '-SkipVerify'
+            $same = { (Get-StartupState).Command -ceq $command -and (Get-StartMenuEntry -Path $shortcut).Target -ieq $program }
+            try {
+                New-ItemProperty -Path $runKey -Name 'wintelefluxana' -Value $command -PropertyType String -Force | Out-Null
+                Set-StartMenuEntry -Path $shortcut -Executable $program
+                $mHash = (Get-FileHash $manifest).Hash
+                $code = Invoke-Installer $keep -ExpectExit 6
+                Assert ($code -eq 6 -and (& $same) -and (Get-FileHash $manifest).Hash -eq $mHash) "exit $code (expected 6), or something changed"
+                $code = Invoke-Installer ($keep + @('-TrayStartup', 'false'))
+                Assert ($code -in 0, 10 -and (& $same)) "-TrayStartup:`$false: exit $code, or another program's entry was changed"
+                Assert (-not (Read-WtfManifest -Path $manifest).paths.startMenu) 'another program''s Start menu entry is recorded as ours'
+            } finally { Remove-ItemProperty -Path $runKey -Name 'wintelefluxana' -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $shortcut -ErrorAction SilentlyContinue }
+            $code = Invoke-Installer ($keep + '-TrayStartup')
+            Assert ($code -in 0, 10) "after they were gone: exit $code"
+            Test-TrayInstalled -App
+            'exit 6; installed without the startup entry, both left alone; then both are ours again'
+        }
+        Test-Step 'uninstall with the app''s tray running' {
+            $running = & $startApp 'tray'
+            Assert (-not $running.HasExited) 'test setup: no tray runs'
+            $code = & $uninstall @('-RemoveData') 'uninstall-after-app.log'
+            Assert ($code -eq 0) "exit $code"
+            & $nothingLeft
+        }
+    }
 } finally {
     if ($influx -and -not $influx.HasExited) { Stop-Process -Id $influx.Id -Force }
     if (Get-Service $svc -ErrorAction SilentlyContinue) { Write-Warning "Cleaning up $svc after a failure"; Stop-Service $svc -Force -ErrorAction SilentlyContinue; & sc.exe delete $svc | Out-Null }
-    if (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false }
+    foreach ($t in $trayTask, 'wintelefluxana-tray-start-*') { Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
+    foreach ($k in $runKey, $approvedKey) { Remove-ItemProperty -Path $k -Name 'wintelefluxana' -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
 }
 $failed = @($results | Where-Object { -not $_.Passed })
 Write-Host ("Lifecycle: {0} passed, {1} failed" -f ($results.Count - $failed.Count), $failed.Count)

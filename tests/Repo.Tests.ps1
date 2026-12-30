@@ -3,10 +3,10 @@ BeforeDiscovery {
     $repo = Split-Path -Parent $PSScriptRoot
     $script:MdFiles = @(Get-ChildItem $repo -Recurse -Filter *.md -File | Where-Object FullName -notmatch '\\(output|\.git|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
-    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+    $script:JsonFiles = @(Get-ChildItem $repo -Recurse -Filter *.json -File | Where-Object FullName -notmatch '\\(output|\.git|bin|obj|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
     $script:Profiles = @(Get-ChildItem (Join-Path $repo 'tests\fixtures\profiles') -Filter *.json | ForEach-Object { @{ Path = $_.FullName; Name = $_.Name } })
-    $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git)\\' |
+    $script:PsFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object FullName -notmatch '\\(output|\.git|node_modules)\\' |
         ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($repo.Length + 1) } })
 }
 BeforeAll {
@@ -37,6 +37,29 @@ Describe 'PowerShell files parse' {
     }
 }
 
+Describe 'Module exports' {
+    # A function a module defines but does not export works in its own tests (they run in the module) and
+    # fails only when a script calls it: install.ps1 called Get-CollectorFolderPath that way once.
+    It 'every module function the scripts in src call is exported' {
+        $parse = { param($f) $e = $null; [Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e) }
+        $hidden = @{}
+        foreach ($m in Get-ChildItem (Join-Path $script:Repo 'src\scripts') -Filter *.psm1) {
+            $exported = @((Import-Module $m.FullName -Force -PassThru -DisableNameChecking).ExportedFunctions.Keys)
+            foreach ($fn in (& $parse $m.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Parent -isnot [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+                if ($exported -notcontains $fn.Name) { $hidden[$fn.Name] = $m.Name }
+            }
+        }
+        $calls = foreach ($s in Get-ChildItem (Join-Path $script:Repo 'src') -Recurse -Include *.ps1 -File) {
+            $defined = @((& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+            foreach ($c in (& $parse $s.FullName).FindAll({ param($a) $a -is [Management.Automation.Language.CommandAst] }, $true)) {
+                $n = $c.GetCommandName()
+                if ($n -and $hidden.ContainsKey($n) -and $defined -notcontains $n) { "$($s.Name) calls $n, which $($hidden[$n]) does not export" }
+            }
+        }
+        @($calls | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Documentation links' {
     It '<Name>: every relative link and anchor resolves' -TestCases $script:MdFiles {
         param($Path, $Name)
@@ -59,7 +82,8 @@ Describe 'Documentation links' {
 Describe 'JSON artifacts' {
     It '<Name> parses' -TestCases $script:JsonFiles {
         param($Path)
-        { Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json } | Should -Not -Throw
+        # An empty key (npm's lock file names its root package "") is valid JSON that ConvertFrom-Json refuses without -AsHashtable.
+        { (Get-Content -LiteralPath $Path -Raw -Encoding UTF8) -replace '""(\s*):', '"_"$1:' | ConvertFrom-Json } | Should -Not -Throw
     }
 }
 
@@ -73,6 +97,18 @@ Describe 'Pinned dependencies' {
             $d.sha256 | Should -Match '^[0-9A-Fa-f]{64}$' -Because $p.Name
             @($d.usedBy).Count | Should -BeGreaterThan 0 -Because $p.Name
         }
+    }
+    It 'the Grafana transformation check runs Grafana''s own code at the version shipped, from its lock file' {
+        # tests/grafana-data: @grafana/data applies the transition dashboards' transformations in the integration test.
+        $pkg = Get-Content (Join-Path $script:Repo 'tests\grafana-data\package.json') -Raw | ConvertFrom-Json
+        # Read as text: the lock file's root entry has an empty name, which ConvertFrom-Json in Windows PowerShell refuses.
+        $lock = Get-Content (Join-Path $script:Repo 'tests\grafana-data\package-lock.json') -Raw
+        $pkg.dependencies.'@grafana/data' | Should -BeExactly $script:Deps.dependencies.grafana.version
+        $lock | Should -Match ('"node_modules/@grafana/data": \{\s*"version": "' + [regex]::Escape($script:Deps.dependencies.grafana.version) + '"')
+        $resolved = @([regex]::Matches($lock, '"resolved": "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $resolved.Count | Should -BeGreaterThan 100
+        @($resolved | Where-Object { $_ -notmatch '^https://registry\.npmjs\.org/' }) | Should -BeNullOrEmpty
+        ([regex]::Matches($lock, '"integrity": "sha512-')).Count | Should -Be $resolved.Count
     }
     It 'container images in deploy/ match dependencies.json' {
         $images = @($script:Deps.containerImages.PSObject.Properties | Where-Object Name -NotLike '_*' | ForEach-Object Value)
@@ -207,7 +243,13 @@ Describe 'Install options survive upgrade and repair' {
             TelegrafVersion = 'recorded, not restored: upgrade moves to the pinned version'; AllowUnpinnedTelegraf = 'goes with -TelegrafVersion'
             CaCertificate = 'restored from the installed copy (special case)'; Local = 'restored from the manifest mode'
             FrameCapture = 'restored from the recorded choice (frameCaptureChoice, Get-FrameCaptureChoice)'
-            HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'
+            HWiNFOPath = 'this run: a running HWiNFO is found by its process'; InstallHWiNFO = 'consent for this run only'; ConfigureHWiNFO = 'consent for this run only'; InstallPawnIO = 'consent for this run only'
+            CollectorDir = 'this run: the package source; an upgrade without it re-verifies the installed collector in place'
+            AllowUntrustedCollector = 'consent for this run only (the installed collector keeps the trust recorded in settings.collector)'
+            AppDir = 'this run: the package source; an upgrade without it takes app\ of the setup folder, or keeps the installed app'
+            AllowUntrustedApp = 'consent for this run only (the installed app keeps the trust recorded in settings.app)'
+            ExcludeSensor = 'kept in sensor-choices.json, and read from it'; HideSensor = 'kept in sensor-choices.json'; HidePanel = 'kept in sensor-choices.json'
+            TrayStartup = 'restored from the recorded choice, off or on (settings.trayStartup, $startWithWindows)'
         }
         $text = [IO.File]::ReadAllText($path)
         $restore = [regex]::Match($text, '(?s)\$map = @\{(.*?)\}').Groups[1].Value + [regex]::Match($text, "foreach \(\`$k in ('[^)]*)\)").Groups[1].Value
@@ -245,6 +287,43 @@ Describe 'Downloads and archives run without a progress bar' {
     }
 }
 
+Describe 'The unit test checks branch protection requires' {
+    It 'run every part of the test script, and each file in one part' {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $ci = [IO.File]::ReadAllText((Join-Path $repo '.github\workflows\ci.yml')) -replace "`r`n", "`n"
+        $run = [IO.File]::ReadAllText((Join-Path $repo 'tests\Invoke-Tests.ps1')) -replace "`r`n", "`n"
+        $parts = @([regex]::Match($run, "\[ValidateSet\('all', ([^)]+)\)\]\[string\]\`$Part").Groups[1].Value -split ',\s*' | ForEach-Object { $_.Trim("'") } | Sort-Object)
+        $of = { param($Job) @([regex]::Matches([regex]::Match($ci, "(?ms)^  ${Job}:\n.*?(?=^  \S)").Value, 'part: ([a-z-]+) \}') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) }
+        & $of 'test-parts' | Should -Be $parts
+        & $of 'test-pwsh-parts' | Should -Be @($parts | Where-Object { $_ -ne 'lint' }) -Because 'lint runs once'
+        # A name without a file would leave the file in another part, or nowhere anyone looks for it.
+        $named = @([regex]::Matches([regex]::Match($run, '(?ms)^\$parts = @\{\n(.*?)^\}').Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $named.Count | Should -BeGreaterThan 5; @($named | Select-Object -Unique).Count | Should -Be $named.Count
+        foreach ($n in $named) { Join-Path $repo "tests\$n.Tests.ps1" | Should -Exist }
+        $tools = [regex]::Match($run, "dashboards = ([^\n]+)").Groups[1].Value
+        Import-Module (Join-Path $repo 'tools\CiGroups.psm1') -Force
+        foreach ($n in [regex]::Matches($tools, "'([^']+)'")) { Test-CiGroupInput -Group dashboards -Path "tests/$($n.Groups[1].Value).Tests.ps1" | Should -BeTrue }
+    }
+}
+
+Describe 'The integration check branch protection requires' {
+    It 'covers every InfluxDB version and Grafana, and passes only when each of its jobs did' {
+        $ci = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) '.github\workflows\ci.yml')) -replace "`r`n", "`n"
+        $servers = [regex]::Match($ci, '(?ms)^  integration-servers:\n.*?(?=^  \S)').Value
+        @([regex]::Matches($servers, "version: '(\d)', grafana: '(true|false)'") | ForEach-Object { $_.Groups[1].Value + $_.Groups[2].Value }) | Should -Be '1true', '2false', '3false'
+        $servers | Should -Not -Match 'continue-on-error'
+        $check = [regex]::Match($ci, '(?ms)^  integration:\n.*?(?=^  \S)').Value
+        $check | Should -Match '(?m)^    name: Integration \(InfluxDB 1/2/3, Grafana\)$'
+        $check | Should -Match 'needs: \[changes, integration-servers\]'
+        $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
+        $check | Should -Match 'RESULT: \$\{\{ needs\.integration-servers\.result \}\}'
+        $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+        # The one other way to pass: nothing was due, and nothing ran (a job that is due and skipped is a failure).
+        $check | Should -Match 'if \[ "\$DUE" = false \] && \[ "\$RESULT" = skipped \]; then'
+        @([regex]::Matches($check, 'exit 0')).Count | Should -Be 1
+    }
+}
+
 Describe 'The lifecycle check branch protection requires' {
     BeforeAll {
         $script:lcRepo = Split-Path -Parent $PSScriptRoot
@@ -253,7 +332,7 @@ Describe 'The lifecycle check branch protection requires' {
     }
     It 'runs every part of the script, and passes only when each of its jobs did' {
         $parts = @([regex]::Match($lcText, "\[ValidateSet\('all', ([^)]+)\)\]\[string\]\`$Part").Groups[1].Value -split ',\s*' | ForEach-Object { $_.Trim("'") } | Sort-Object)
-        $parts.Count | Should -BeGreaterThan 1
+        $parts.Count | Should -BeGreaterThan 3
         $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
         @([regex]::Matches($jobs, 'part: ([a-z-]+) \}') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) | Should -Be $parts
         $jobs | Should -Not -Match 'continue-on-error'
@@ -263,11 +342,25 @@ Describe 'The lifecycle check branch protection requires' {
         $check | Should -Match 'if: \$\{\{ always\(\) && ' -Because 'a skipped required check counts as passed'
         $check | Should -Match 'RESULT: \$\{\{ needs\.lifecycle-parts\.result \}\}'
         $check | Should -Match '(?m)^          \[ "\$RESULT" = success \]$'
+        # The one other way to pass: nothing was due, and nothing ran (a job that is due and skipped is a failure).
+        $check | Should -Match 'if \[ "\$DUE" = false \] && \[ "\$RESULT" = skipped \]; then'
+        @([regex]::Matches($check, 'exit 0')).Count | Should -Be 1
+    }
+    It 'gets both compiled packages from a job of its own, which builds and smoke-tests them' {
+        $app = [regex]::Match($lcCi, '(?ms)^  packages:\n.*?(?=^  \S|^  #)').Value
+        $jobs = [regex]::Match($lcCi, '(?ms)^  lifecycle-parts:\n.*?(?=^  \S)').Value
+        $jobs | Should -Match 'needs: \[changes, packages\]'
+        foreach ($k in 'collector', 'app') {
+            $app | Should -Match "(?m)^          \.\\tools\\Build-$k\.ps1 -OutDir output\\$k`$"
+            $app | Should -Match "(?m)^          name: wtf-$k`$"; $jobs | Should -Match "(?m)^          name: wtf-$k`$"
+            $jobs | Should -Match "-$($k)Package \`$"
+        }
+        $app | Should -Not -Match '-NoSmoke'
     }
     It 'has no step outside a part: it would run in every job, or in none' {
         $ast = [Management.Automation.Language.Parser]::ParseInput($lcText, [ref]$null, [ref]$null)
         $steps = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-Step' }, $true))
-        $steps.Count | Should -BeGreaterThan 25
+        $steps.Count | Should -BeGreaterThan 40
         foreach ($s in $steps) {
             $p = $s.Parent; while ($p -and -not ($p -is [Management.Automation.Language.IfStatementAst] -and $p.Clauses[0].Item1.Extent.Text -match "Test-Part '")) { $p = $p.Parent }
             [bool]$p | Should -BeTrue -Because "line $($s.Extent.StartLineNumber) belongs to a part"

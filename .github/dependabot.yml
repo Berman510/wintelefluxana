@@ -31,3 +31,15 @@ updates:
         update-types: ['version-update:semver-major']
     commit-message:
       prefix: 'Docker Compose examples'
+
+  # The 2.0 app's NuGet packages (src/app; lock files updated in the same PR). Dependabot reads this
+  # file from master only, so this entry takes effect when 2.0 reaches master.
+  - package-ecosystem: nuget
+    directory: /src/app
+    schedule:
+      interval: weekly
+    groups:
+      app-packages:
+        patterns: ['*']
+    commit-message:
+      prefix: 'App'

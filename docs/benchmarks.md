@@ -4,14 +4,14 @@ A benchmark session is a named, timed run with its results stored. "Did the new 
 or "did the undervolt cost performance?" then becomes a comparison of two sessions instead of a
 guess. Use a game's built-in benchmark or a fixed route.
 
-This works well with HWiNFO Free: a before/after comparison fits easily in one HWiNFO session
+Either sensor source will do. This works well with HWiNFO Free: a before/after comparison fits easily in one HWiNFO session
 (up to 12 hours). Start HWiNFO before the first run; see
 [HWiNFO Free or Pro](installation.md#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana).
 
 ## Running one
 
 ```powershell
-# 70 s session, sampled FPS from HWiNFO (no extra tools)
+# 70 s session, sampled FPS (no extra tools)
 .\scripts\Start-Benchmark.ps1 -Name 'Cyberpunk built-in, RT Overdrive' -Game Cyberpunk2077 -DurationSeconds 70 -DelaySeconds 10
 
 # Open-ended: start, play, then stop
@@ -20,11 +20,34 @@ This works well with HWiNFO Free: a before/after comparison fits easily in one H
 ```
 
 - `-DelaySeconds` gives you time to switch to the game before the timer starts.
+- `-Game` is optional: without it the game is [detected](#which-program-is-measured), also one that opens later.
 - `-Notes` records what is being tested, for example a driver version or a setting.
 - `-NoInflux` keeps the session on this PC only.
 
 Or from the [tray icon](tray.md#benchmarks): **Start benchmark...** (name, game, length, delay,
-notes) and **Stop benchmark**, with sampled FPS. The tray and the scripts share the same sessions.
+notes) and **Stop benchmark**. The tray and the scripts share the same sessions.
+
+### 3DMark and other tests that open their own program
+
+In 3DMark and similar tools, the program that draws the test starts only when the test begins, full screen: nobody can
+pick it beforehand. With [frame capture](#setting-up-frame-capture) set up there is nothing to pick:
+
+1. Choose **Start benchmark...** in the tray and leave **Game** at **Detect automatically**. Set **Length** to 0, or to
+   more than the test takes with its loading screens.
+2. Start the test, and leave the PC alone until it is over.
+3. Choose **Stop benchmark** (with a length it stops by itself).
+
+Every program's frames were recorded, so the test is measured although it opened later, and the temperatures, power
+and load are those of the time it was drawing, not of the menus before and after it. Picking the launcher
+(3DMark itself) in step 1 does no harm: it hardly draws while the test runs, so the test is measured, and
+the notes say so. When more than one program drew frames, the tray then asks which one was the game, with the likely
+one chosen already.
+
+![The question after a benchmark, Which one was the game: the programs that drew frames, each with its number of frames, how long it drew and its average FPS](images/benchmark-which-game.png)
+
+When one program runs several tests in a row, they are one result, from the first test's first frame to the last one's last frame:
+for a result per test, run them one at a time. Without frame capture the test's FPS are sampled, and the
+averages cover the whole session.
 
 Each session stores:
 
@@ -42,7 +65,7 @@ a purple region on the dashboard from start to end.
 ![Benchmark sessions table: a 10-minute session named Benchmark with 136 FPS sampled average and 99.7 sampled 1% low, no frame capture, GPU max 75 degrees and 374 W average; and a 2-minute Span test](images/benchmark-sessions.png)
 
 The dashboard's **Benchmark sessions** table. Without frame capture the exact columns read
-`no capture`; the sampled ones come from HWiNFO. **Start** reads `not recorded` for runs saved
+`no capture`; the sampled ones come from the PC's sensors. **Start** reads `not recorded` for runs saved
 before 1.7.2 (the 2-minute run above, empty in this 1.12.1 picture): they stored only the end and
 the duration. `Stop-Benchmark.ps1 -Id <session> -Resync` sends a run's stored result again, with
 its start, if the session is still in the benchmark folder.
@@ -55,15 +78,18 @@ The same sessions as purple regions on the Gaming row.
 
 | | Sampled (every run) | Exact (frame capture) |
 |---|---|---|
-| Source | HWiNFO's PresentMon sensor, one value per second | Intel PresentMon capture of every frame |
+| Source | HWiNFO's PresentMon sensor, or with LibreHardwareMonitor the PresentMon the collector runs; one value per collection interval (1.x: per second) | Intel PresentMon capture of every frame |
 | Extra tools | none | Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) console app (MIT, signed by Intel): set up by the installer with `-FrameCapture`, or Intel's signed copy with `-PresentMonPath` |
 | Values | `sampled_fps_avg`, `sampled_fps_1pct_low` | `fps_avg`, `fps_1pct_low`, `fps_01pct_low`, frame-time percentiles, stutters |
 | Good for | trends, big differences | small differences, stutter |
 | Dashboard | **FPS avg / 1% low (sampled)** columns | **FPS avg / 1% low (exact)**, **Frame time p99 ms** and **Stutters** columns, only on installs with frame capture |
 
+**No sampled FPS?** When the PC's sensors gave no frame rates during the session, such as with HWiNFO's PresentMon support turned off, the
+result says so (`sampled_fps_note`), and so does the summary at stop. Frame capture does not depend on the sensor source.
+
 ### Setting up frame capture
 
-Frame capture is **off by default**: it adds a program. Turn it on with the setup wizard's option
+Frame capture is **off by default**: it adds a program. Turn it on with the option in setup and the settings window,
 **Exact benchmark FPS (frame capture)**, or:
 
 ```powershell
@@ -98,10 +124,10 @@ Frame capture is **off by default**: it adds a program. Turn it on with the setu
   installed yourself is never removed.
 
 With frame capture set up, every benchmark captures, from the tray or from an elevated PowerShell
-(capturing needs administrator rights; without them the run has sampled values only). Name the game's
-program (or its window's title) to capture only that game; a warning says when no such program is running. Without a name, every process except desktop apps, browsers and
-launchers is captured, and the game is the application with the most frames. `-NoCapture` skips it
-for one run, and `-PresentMonPath` uses another copy:
+(capturing needs administrator rights; without them the run has sampled values only). Every program is captured, except
+desktop apps, browsers and launchers, and [the game is found among them](#which-program-is-measured). Naming the game's program (or its
+window's title) helps when several programs draw at the same time; one that is on that list of launchers is captured when
+it is named. `-NoCapture` skips the capture for one run, and `-PresentMonPath` uses another copy:
 
 ```powershell
 .\scripts\Start-Benchmark.ps1 -Name 'CP2077' -Game Cyberpunk2077 -DurationSeconds 70
@@ -115,8 +141,8 @@ for one run, and `-PresentMonPath` uses another copy:
 or reads a capture, anywhere a non-administrator could change it. Each session gets its own
 admin-only folder, `C:\ProgramData\wintelefluxana\captures\<session id>`, with a copy of PresentMon
 that is checked there (Intel's signature, permissions, version) before it runs, and the capture
-CSV, and the capture's own record (`capture.json`: PresentMon's process id and start time, the
-game). `Stop-Benchmark.ps1` finds all three from the session id alone and trusts only that record,
+CSV, and the capture's own record (`capture.json`: PresentMon's process id and start time, its clock, the
+game; `ended.json`: how the session ended). `Stop-Benchmark.ps1` finds all three from the session id alone and trusts only that record,
 never the session file in your profile. Before it reads anything there, the folder, everything in it
 and every folder above it must be changeable by administrators only, with no links; otherwise
 there are no exact values (fails closed). It stops only that copy, and only a process that runs from
@@ -133,17 +159,49 @@ the capture. The results then say why (`capture_stopped`, a note) and the captur
 incomplete; the exact values cover the frames up to that point. The CSV is read as a stream, keeping only frame times (about 3 s per million rows in
 Windows PowerShell), so long captures do not fill memory.
 
-**Which game, for every FPS value.** One application is measured, for the exact and the sampled
-values alike: `-Game` if given; otherwise the application with the most captured frames; with no
-capture, the one HWiNFO sampled most. `app` names it and `app_source` says how it was chosen
-(`named`, `capture` or `sampled`). The notes say:
+### Which program is measured
 
-- when another application had at least a quarter as many frames (`app_ambiguous`): run it again
-  with the game's name;
+One program is measured, for the exact and the sampled values alike. `app` names it and `app_source` says how it was chosen:
+
+| `app_source` | |
+|---|---|
+| `named` | the one you named (`-Game`, or picked in the tray) |
+| `capture` | the one with the most captured frames, because none was named, or the named one was not what drew |
+| `chosen` | the one you chose after the run (below) |
+| `sampled` | without a capture: the one sampled most |
+
+**A name is a preference.** Another program is measured instead of the named one when that drew fewer than 2 frames, or when all of
+this is true, as with a launcher and the test it starts:
+
+- the two hardly drew at the same time: in less than a quarter of the seconds in which the named one drew (at least 3 frames
+  a second, so a blinking cursor does not count);
+- the other one drew at least twice as many frames, and for at least half as long;
+- it began later, or drew for at least four times as long.
+
+A game that runs at a really low frame rate therefore never loses to a busy program in the background: they draw at the same time.
+The notes always say when another program than the named one is measured, or when another one drew more frames.
+
+**Choosing another one afterwards.** `Stop-Benchmark.ps1` lists the programs that drew for at least 5 seconds (at most 8), and
+`Get-Benchmark.ps1 -Detail` shows them later. The tray [asks](tray.md#benchmarks) when there is more than one. From an elevated PowerShell:
+
+```powershell
+.\scripts\Stop-Benchmark.ps1 -Id latest -App 3DMarkTimeSpy      # measure this program instead
+```
+
+The result is worked out again from the capture and the telemetry, and replaces the session's result here and in
+InfluxDB; the session keeps its id, status, start and end. It works as long as the capture is kept (the newest 10),
+and can be repeated, also to go back. If InfluxDB does not answer, nothing is changed. In InfluxDB 1.x and 2.x the earlier point is
+deleted first when it has values the new result lacks. InfluxDB 3 cannot delete rows, so there (and where the account may not
+delete) such values are overwritten with 0 or an empty text.
+
+The notes also say:
+
+- when another program had at least a quarter as many frames as a detected one (`app_ambiguous`): check that the right one was measured;
 - when the game presented in several windows or processes: only the busiest one is used, never a
   mix;
-- when the frames cover clearly less than the session (`capture_complete` false): the game started
-  late, the capture limit was reached, or PresentMon stopped;
+- when the capture ended before the session did (`capture_complete` false): the capture limit was reached while the program
+  was still drawing, PresentMon stopped, or Windows restarted. A program that drew for only a part of the session, such as a test
+  between menus, is complete;
 - when lines at the end of the capture were incomplete (a capture cut short).
 
 Definitions, from per-frame times:
@@ -165,11 +223,21 @@ Definitions, from per-frame times:
 
 ## Telemetry recorded with every session
 
-These come from InfluxDB for the session window:
+These come from InfluxDB, for the time the measured program was drawing (below). Both 1.x data (`hwinfo`) and 2.0 data (`wtf_sensor`) are read, so
+a session from before the upgrade compares with one after it, and a window that spans the upgrade counts each reading
+once.
 
 - GPU temperature (average and maximum), hot spot, power (average and maximum), clock and load;
 - CPU temperature and power;
 - peak memory use.
+
+**Which time.** With frame capture, the averages, peaks and the coverage are of the time from the measured program's first
+frame to its last (`telemetry_window` is `drawing`, and `telemetry_window_s` its length), so menus and loading before a test do not
+lower its average temperature. A pause or a loading screen between those two frames is part of that time: it belongs to the run,
+and `window_idle_s` counts the seconds of such gaps longer than 10 s. The session's own start, end and
+`session_duration_s` stay the whole session's, and so does its region on the dashboard. Without exact capture
+the window is the whole session (`telemetry_window` is `session`), as it is for all sessions from
+before this was added.
 
 **Which GPU.** `gpu_index` and `gpu_selection` record it. With `-Gpu <n>` the choice is explicit;
 otherwise the GPU with the highest load during the session is used. If two GPUs were both busy, or
@@ -182,9 +250,11 @@ application with the most samples after removing desktop apps, browsers and laun
 dashboard's exclusion list). `sampled_fps_app` names it, and `sampled_fps_apps` counts the
 applications that were presenting.
 
-**Coverage.** `coverage_pct` is the share of HWiNFO polling intervals in the window that hold at
-least one sample. It uses the interval recorded at start: `-HwinfoIntervalSec`, else the installed
-`-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. Counting by interval
+**Coverage.** `coverage_pct` is the share of polling intervals in the window that hold at
+least one sample. For 1.x data it is HWiNFO's interval recorded at start: `-HwinfoIntervalSec`, else the installed
+`-HwinfoInterval` (readable when run elevated), else 1 s, noted as assumed. For 2.0 data it is the collection
+interval, one sample each: `-SensorIntervalSec`, else the installed `-Interval` (readable when run elevated), else
+10 s. A collection that finds HWiNFO has not polled again is no gap. Counting by interval
 means duplicate samples cannot hide a gap. `largest_gap_s` shows the longest stretch without data,
 for example a collector restart. Below 90%, the session is flagged, because its averages may be
 misleading. CPU temperature is the reference reading, so integrated-GPU-only PCs and GPUs without
@@ -214,6 +284,7 @@ truth. It is written atomically, before anything is sent to InfluxDB.
 - **InfluxDB unreachable at stop:** the result is kept locally with `synced = false`. Send it
   later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. Re-sending overwrites the same point;
   it does not create a duplicate.
+
 ## Listing and comparing
 
 ```powershell
@@ -227,7 +298,7 @@ truth. It is written atomically, before anything is sent to InfluxDB.
 
 Ids can be shortened to any unique prefix. The comparison shows every metric with its change,
 and whether that is **better**, **worse** or **same (within noise)**. It also lists the
-configuration differences between the two runs.
+configuration differences between the two runs. A session recorded on 1.x compares with one recorded on 2.0.
 
 Run-to-run variation of game benchmarks is usually 1-3%, so the noise threshold is 2%
 (`-NoisePct`). Repeat each side two or three times before drawing conclusions from a small
@@ -239,9 +310,10 @@ the numbers, when:
 
 - the sessions measured **different applications** (first and in capitals: the FPS values are
   not comparable), or only one of them records which;
-- one session is exact and the other sampled;
+- one session is exact and the other sampled, or one has no FPS at all;
 - a session's application was ambiguous (another one had nearly as many frames);
 - a session's frame capture is incomplete;
+- the telemetry of one covers only the time its program was drawing, and that of the other the whole session;
 - the benchmarks have different names;
 - a session has incomplete telemetry.
 

@@ -195,9 +195,9 @@ function Connect-WtfInflux {
 }
 
 function Invoke-WtfQuery {
-    <# InfluxQL against a Connect-WtfInflux connection; returns results[0]. #>
-    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$Query)
-    Invoke-InfluxQL -Url $Connection.Url -Database $Connection.Database -Query $Query -Headers $Connection.Headers
+    <# InfluxQL against a Connect-WtfInflux connection; returns results[0]. -Post for a statement that changes something (DELETE). #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$Query, [switch]$Post)
+    Invoke-InfluxQL -Url $Connection.Url -Database $Connection.Database -Query $Query -Headers $Connection.Headers -Post:$Post
 }
 
 function Write-WtfPoint {

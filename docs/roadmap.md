@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-28 (1.15.0).
+Last updated: 2026-12-29 (2.0.0 in preparation).
 
 ## Next up
 
@@ -35,15 +35,14 @@ release instead of a hand-kept copy (first published with 1.13.0).
    [gaming overhead protocol](overhead-protocol.md) on the physical PC. Results go to
    [operations](operations.md#what-has-been-verified-and-how) and [performance](performance.md);
    failures become items here.
-4. **A local install next to an existing InfluxDB or Grafana** (1.15.0). Find an InfluxDB or
+4. **A local install next to an existing InfluxDB or Grafana** (2.x). Find an InfluxDB or
    Grafana already on this PC (services, tasks, ports, WinGet and common folders) and offer to use
    it instead of installing our own copies, as a remote install does on 127.0.0.1. The uninstaller
    never offers to remove it: ownership evidence as for HWiNFO (1.12.2).
 5. **Keep the pinned downloads current.** The weekly **Security** workflow reports known
    vulnerabilities, changed downloads, what is compiled into the Go programs and newer upstream
-   releases. The HWiNFO plugin decision is made (2026-12-13): the plugin is replaced as part of
-   the 2.0 plan rather than kept (it is built with Go 1.19; see
-   [security scanning](security-scanning.md)). Left: proposing pin updates as pull requests (hash
+   releases. The HWiNFO plugin (built with Go 1.19; [security scanning](security-scanning.md)) is
+   replaced by the project's own collector in 2.0.0, and stays only for installs that keep it. Left: proposing pin updates as pull requests (hash
    verified, never merged automatically).
 6. **A Canvas view of the PC: prototype first** (its own release, only if the prototype is worth
    it). Grafana's built-in Canvas panel, with the PC laid out spatially (CPU, GPU, memory, drives,
@@ -55,7 +54,11 @@ release instead of a hand-kept copy (first published with 1.13.0).
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-8. **2.0: no HWiNFO64 prerequisite, a compiled app**, then Linux in 2.x. Starts with the phase 1 prototype in the [2.0 plan](#20-plan); the compiled-app decision is recorded there (2026-12-14).
+8. **Linux in 2.x**, on the 2.0 collector and data model.
+9. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
+   - evidence from real PCs: an install without HWiNFO, PawnIO installed and removed by setup, changes applied in the settings window, the overhead of 2.0;
+   - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
+   - the offer to delete the 1.x dashboard once its data has expired.
 
 ## Later
 
@@ -88,7 +91,6 @@ Agreed, not scheduled. Roughly in this order:
   screenshot (R2-11.3).
 - **P4:** a benchmark comparison dashboard (R2-6.8), minidump metadata (R2-7.5), the rebrand
   readiness review (R2-16).
-- **Docs:** [features](features.md) still describes v1.5.0.
 
 ## Released
 
@@ -98,6 +100,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 2.0.0 | not released yet | **HWiNFO is no longer required, and wintelefluxana is a compiled app**: the project's own collector reads HWiNFO (default) or LibreHardwareMonitor (without HWiNFO; fewer sensors); setup, settings and the tray are one program, `wintelefluxana.exe`; sensors and panels can be turned off; benchmarks find the game that drew, also one that opens later; a new dashboard built from the PC's own sensors, with the 1.x dashboard kept as history. [Release notes](release-notes-2.0.0.md). |
 | 1.15.0 | 2026-12-28 | **Windows updates, Microsoft Store app updates and installed, updated or removed programs** are recorded under Configuration changes & notes and as markers on the graphs (Microsoft Defender's definitions in the table only); closing HWiNFO is no longer recorded as a change. **The tray notices when HWiNFO records a game under another program's name**, which left the Gaming panels empty while everything looked healthy, and says to restart HWiNFO. A benchmark for a game that is not running (often its title instead of its program's name) is asked about before it starts, and a window title typed in full is recognised. The installer runs only Windows' own signed WinGet for HWiNFO, not one found through PATH. When Grafana's certificate is why the dashboard was not sent, the installer says so. |
 | 1.14.0 | 2026-12-28 | **A signed Windows installer (MSI)**: a normal download from a verified publisher that opens the same setup wizard, with a Start menu entry and an entry in Windows' installed apps whose Uninstall button runs the uninstaller. It takes over an install made with `get.ps1` or the ZIP; both stay supported. The package alone does not update the collector, setup does: the tray offers **Finish the update** until setup has run. The tray can open Settings and Rescan hardware again on installs whose setup folder was closed to it, and asks GitHub again before it announces an update it only remembered. |
 | 1.13.1 | 2026-12-27 | **Grafana 13.3.4** for the local stack and the Docker Compose examples (was 13.3.2): security fixes, including CVE-2026-142621 (critical: a Viewer could crash Grafana, and possibly run code in it, through SQL expressions), CVE-2026-130389 and CVE-2026-130388 (high), and CVE-2026-88965 (high; only where user signup is enabled, which the local stack and the examples keep off). |
@@ -133,11 +136,13 @@ One line per release; the full notes are on the
 
 ## 2.0 plan
 
+**Status (2026-12-29):** built and in preparation for release as 2.0.0; what it brings is in the [release notes](release-notes-2.0.0.md), and what
+it leaves open is item 9 of [Next up](#next-up). The rest of this section is the plan as it was made, with its decisions and dates.
+
 Re-planned 2026-12-09. The goal of 2.0: **monitoring with no manual steps on the PC** (only the parts of a
 remote InfluxDB or Grafana that this project cannot control stay manual). HWiNFO64 is today the one
 prerequisite wintelefluxana cannot install or license for the user: a separate install, and HWiNFO Pro for
-unattended use beyond the free version's 12-hour shared-memory limit. 2.0 replaces it as the default sensor
-source. A major version because the measurements, the hardware profile and every dashboard query change.
+unattended use beyond the free version's 12-hour shared-memory limit. 2.0 makes it optional. A major version because the measurements, the hardware profile and every dashboard query change.
 
 **Kept as they are:** Telegraf as the collector framework (its buffering, outage handling, inputs and
 outputs), InfluxDB as the history and Grafana for dashboards and alerts. They are why the data survives
@@ -178,8 +183,8 @@ weekly Security workflow.
   through PawnIO, whose modules ship inside LHM's library (LGPL-2.1). The driver is a separate install:
   WinGet `namazso.PawnIO` (2.2.0), installer validly Authenticode-signed by its author. Without it, GPU,
   drive and some other readings still work; CPU temperatures and Super I/O (fans, voltages) do not.
-- **What only HWiNFO gives today**, to check against LHM on real hardware: its PresentMon sensor (sampled FPS;
-  frame capture, done for 1.8.0, can replace it), WHEA error counts as sensors (the event log already gives
+- **What only HWiNFO gives today**, to check against LHM on real hardware: its PresentMon sensor (done for 2.0: with LHM
+  the collector runs PresentMon itself), WHEA error counts as sensors (the event log already gives
   them), DIMM temperatures, and board-specific sensors.
 
 ### Phases
@@ -193,6 +198,44 @@ weekly Security workflow.
    confirms the proposal by building it: the language and runtime, self-contained or
    framework-dependent, and how today's tray and wizard behaviour maps onto it. Nothing replaces a
    script until the skeleton proves it on this PC.
+   Under way: the skeleton is in `src/app/` (`Wtf.Core`, `Wtf.Collector`, `Wtf.Tray`, `Wtf.Wizard`)
+   and builds with the .NET 10 SDK. The elevated run is done (PawnIO installed and in use: 460
+   sensors from 45 hardware items, no errors, against 360 from 41 not elevated), and
+   `tools/Compare-SensorSources.ps1` has made the reading-by-reading comparison against HWiNFO on
+   the dev PC. Findings:
+   - Values agree where the two are sampled at the same moment: under a controlled load, GPU junction
+     temperature and D3D memory usage matched to the reading; the idle-time differences were
+     snapshot skew, not wrong values. Readings taken seconds apart (fans, voltages, per-core clocks)
+     drifted with load, which is why the comparison runs under load.
+   - Coverage: LHM carries the core telemetry (CPU clocks, loads, temperatures, power; GPU
+     temperature, fans, power, memory; board fans and voltages; DIMM temperatures and timings; SSD
+     temperature and health; the OCTO and WireView add-ons; network). HWiNFO alone has C-state
+     residency, PresentMon frame rates, WHEA entries, per-core CCD temperatures, GPU memory-chip
+     temperatures and hot spot, per-rail GPU power, PCIe lane error counters and DIMM PMIC voltages;
+     LHM alone has per-engine D3D loads, fan control and PCIe throughput. The comparison report lists
+     the gaps per component.
+   - The 2.0 data model must absorb the naming and unit differences: LHM's Super I/O sensors are
+     positional ("Temperature #3"), its system-memory sensors are in GB where HWiNFO reports MB,
+     LHM's NVIDIA load "GPU Power" is a percentage of the power limit (its watts are "GPU Package";
+     corrected 2026-12-15, it had been read as watts typed as load), and core indices are off by one
+     between the sources (HWiNFO 0-based, LHM 1-based). Phase 2's published mapping covers this.
+   - One value is wrong, not merely differently named: LHM reports AMD Zen 5 core VID at 0.28-0.31 V
+     where HWiNFO reads 1.28-1.32 V, under load and at idle alike. Investigated 2026-12-14: a known
+     LibreHardwareMonitor bug, not a hardware difference. LHM 0.9.6 decodes "Core #N VID" as
+     1.550 - 0.00625 x bits 21:14 of MSR C001_0293, a Zen 1-4 layout; on Family 1Ah (Zen 5) that
+     field no longer holds the VID, so LHM reads ~194-202 counts and reports 0.29-0.34 V where
+     HWiNFO's SVI3 TFN read gives 1.25-1.35 V (upstream issues #1684, #2084 and #1626, unfixed;
+     LHM also skips its own SVI TFN read-out on Ryzen 7000/9000, and a non-elevated run reports a
+     constant, equally wrong 1.55 V). Decision: VID stays out of the default metrics; the mapping
+     flags LHM AMD Zen 4/5 VID as untrusted, and any VID display must source it from HWiNFO until
+     upstream fixes the decode.
+   - Cost is in the 1.x range: a 30-second elevated run under ~63% system CPU load used 2.1 s of CPU
+     over 35 s wall (including start-up) and ~116 MB working set, against HWiNFO64's 4% / 171 MB
+     baseline ([performance](performance.md)).
+   Decision (2026-12-28, replacing the one for LHM as the default): **HWiNFO stays the default source,
+   as in 1.x, and LHM is the option for PCs without it.** HWiNFO reads more sensors (422 readings against
+   310 on the dev PC). The installer says, before it changes anything, that LHM on its own can show
+   fewer sensors.
 2. **Source-neutral data model.** Today the hardware profile, the Telegraf measurement `hwinfo` and every
    dashboard query use HWiNFO's sensor and reading names. 2.0 writes one schema of its own (component, sensor,
    reading, unit, tags for the GPU index and the drive), mapped from LHM and from HWiNFO, so dashboards,
@@ -204,9 +247,51 @@ weekly Security workflow.
    - dashboards for a transition period read both (the new schema, and 1.x data through the mapping) so a
      time range across the upgrade has no gap, then an optional, resumable conversion of old data into the
      new schema (dry run first; decided in phase 1 by data size and InfluxDB version);
+   - **After an upgrade (decided 2026-12-27):** the PC gets a new 2.0 dashboard, and its 1.x dashboard is kept
+     as a separate, linked history dashboard. The upgrade says so, and says when the 1.x history runs out,
+     from the retention the database really has. A later 2.x upgrade, once that time has passed, checks that
+     no `hwinfo` data of this PC is left and only then offers to delete the 1.x dashboard. It never deletes it
+     unasked (non-interactive runs keep it), and it keeps the dashboard when the check cannot be made. With
+     data kept forever there is no such offer.
+   - **Converting 1.x data (to be decided after a trial):** possible for the readings in the transition map,
+     which holds the unit conversion; the originals stay until retention removes them. Readings without a 2.0
+     equivalent stay 1.x only. With LHM, drives, board temperatures and fans, and add-ons are named
+     differently ([sensor mapping](sensor-mapping.md), Known limitations), so they would stay separate lines.
+     Most useful for long or unlimited retention; with the local default of 30 days the history dashboard
+     covers it. Measure time and disk use on InfluxDB 1/2/3 first;
    - benchmark sessions and their comparisons keep working across the change: results record which source
      measured them, and a comparison across sources says so;
    - tests: the same synthetic history queried through the 1.x and 2.0 dashboards gives the same values.
+   Under way (2026-12-14): the schema and both mappers are in `src/app/Wtf.Core`
+   (`CanonicalModel.cs`, `SensorNormalizer.cs`, `HwinfoMapper.cs`, `LhmMapper.cs`), covered by
+   `src/app/Wtf.Core.Tests` (`dotnet test`). One `CanonicalReading` carries component,
+   sensor, reading, unit, source and tags (GPU index and kind, drive, normalised core index, DIMM
+   slot, adapter), and its `MetricKey` is the identity shared across sources. The mappers absorb the
+   differences listed above: positional Super I/O sensors group as board, data sizes convert to bytes
+   (the GB-vs-MB memory case), and core indices normalise to 0-based (HWiNFO 0-based, LHM 1-based).
+   The published 1.x-to-2.0 mapping is [sensor mapping](sensor-mapping.md): every reading of the
+   reference machine mapped, the no-equivalent readings listed. The equivalence table is done
+   (2026-12-15): name-aware rules plus the tags that tell instances apart (rail, memory chip,
+   engine, SMT thread, C-state, lane), checked on the reference machine's real readings from both
+   sources (HWiNFO's profile and an LHM dump): every reading has its own key, and 92 quantities
+   share one key across the sources. The tables are generated and kept current by a test. Drives,
+   positional board sensors, add-ons and CPU threads are not joined across sources yet; the
+   collector resolves them (the mapping's Known limitations). The storage schema is decided
+   (2026-12-15, [data model](data-model.md)): one measurement `wtf_sensor`, one field `value`, the
+   reading's identity in tags (`Wtf.Core.LineProtocol`), chosen for series count, several PCs per
+   database and InfluxDB 3's table-per-measurement storage. Transition dashboards (2026-12-15):
+   a PC's dashboard generated with its transition map reads 1.x history and 2.0 data as one line
+   per reading for the sensor queries ([data model](data-model.md#transition-reading-1x-history)),
+   checked on InfluxDB 1/2/3 and through Grafana's own transformation code. Remaining in this
+   phase: the hand-written 1.x queries (throttling, PresentMon, drives) and benchmarks on 2.0 data.
+   The alert rules and the All PCs overview read 1.x and 2.0 PCs together (2026-12-28), checked with
+   synthetic data on InfluxDB 1/2/3 and Grafana, not yet on a real 2.0 PC. The dashboard and the case
+   display every 2.0 PC gets are built from its
+   2.0 hardware profile (2026-12-28, [data model](data-model.md#the-20-dashboard)), by the installer and the
+   rescan. PCIe recovery detection comes later (decided 2026-12-27): it needs HWiNFO's error
+   counters, which LHM does not have, so it will be for the HWiNFO source only. CI builds the app and runs these
+   tests (**App build and tests (.NET)**, locked NuGet restore, warnings as errors), also after each
+   merge to `2.0-beta`; building and signing the shipped collector lands with phase 3.
 3. **Collector.** Options, decided in phase 1: (a) a small collector of our own that hosts the LHM library and
    writes line protocol, run by Telegraf as an `execd` input (as the HWiNFO plugin is today) or on its own;
    (b) LHM's `/metrics` endpoint read by Telegraf's Prometheus input (needs LHM's application running, so
@@ -216,9 +301,39 @@ weekly Security workflow.
    compiled-app decision (2026-12-14) makes option (a) the expected path: the collector is the app's
    core, written in the app's language (C# on .NET 10, proposed) and hosting LHM as a library; phase 1
    confirms it.
+   Under way (2026-12-15): `Wtf.Collector run` is the collector on LHM and on HWiNFO's shared memory,
+   a Telegraf `execd` input writing `wtf_sensor` and its own health, and the PC's 2.0 profile
+   ([data model](data-model.md#the-collector));
+   checked under the pinned Telegraf on the reference machine. One source per PC (decided
+   2026-12-15): the wizard offers HWiNFO (first and
+   preselected, decided 2026-12-28) or LHM, with the notice that LHM can show fewer sensors, not both. The HWiNFO source reads its
+   shared memory (`--source hwinfo`), which replaces the 1.x plugin once installed. The install is
+   wired the same day: `-SensorSource lhm|hwinfo` with `-CollectorDir` installs the collector
+   package — a self-contained build with a per-file SHA-256 manifest the installer verifies before
+   touching anything — in the normal transaction, replacing the 1.x plugin; the manifest records the
+   source, so a plain `-Upgrade` keeps it
+   ([installation](installation.md#the-collector)). CI builds the package on every
+   code run, and the elevated lifecycle run drives the 1.x to 2.0 upgrade end to end. The installer
+   accepts a package only when it is intact and trusted (its manifest's SHA-256 pinned in
+   `dependencies.json`, or a signed build), checked again on the staged copy it installs; until a
+   release is pinned or signed, `-AllowUntrustedCollector` installs development builds
+   ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
+   ([signing](development.md#signing-the-20-collector)) signs a single-file build in CI, by hand and
+   with the owner's approval; its first real run is still to come. Remaining in this phase: that run
+   and the tray's collector health. The setup wizard asks for the source when the collector is installed or given.
+   The scan now becomes the [2.0 hardware profile](data-model.md#the-20-hardware-profile)
+   (`SensorProfile.psm1`), and the Telegraf config and the dashboards are generated from it. The installer
+   does this (2026-12-28): with `-SensorSource` it scans the PC with the checked collector, so `lhm` needs no
+   HWiNFO, and requires the collector to deliver readings
+   ([installation](installation.md#the-collector)). An upgrade from 1.x keeps the 1.x
+   dashboard and hardware profile as history, next to the 2.0 ones, and records what is needed to offer
+   removing them later.
+   Next: the first install on a real PC without HWiNFO, the offer to remove the 1.x dashboard once its data
+   has expired, and the transition dashboards on the 2.0 profile.
 4. **Driver, with consent.** The installer offers PawnIO through WinGet (like HWiNFO today: off unless agreed,
    or `-InstallPawnIO`), explains what it is and what is missing without it, verifies the signature, and
-   records that it installed it. Never bundled. The tray's health shows which readings are missing and why.
+   records that it installed it. Never bundled. Done in the installer and uninstaller (2026-12-28; not yet tried on a
+   real PC without PawnIO). The tray says which kinds of readings are missing and why.
 5. **Installer, wizard and tray.** HWiNFO stops being required: the preflight, the HWiNFO setup step and its docs
    become the optional path. The wizard asks for the sensor source only when both are possible.
    The code-signed MSI came first, in 1.14.0; 2.0 builds on it. Under the compiled-app decision the wizard
@@ -227,10 +342,17 @@ weekly Security workflow.
    Signing uses Azure Artifact Signing (account and certificate profile set up 2026-12-14; a test
    signature verified the same day), the same signature the phase 3 collector gets, so Windows shows
    a verified publisher (a new download can still get a SmartScreen warning until it has a reputation).
+   The installer installs, upgrades, rolls back and removes the compiled app, and the release and MSI can carry it
+   and the collector (2026-12-28, [the 2.0 packages](development.md#the-20-packages)); the install steps are in the CI
+   lifecycle run, and were tried on a real PC (2026-12-29). The app is one program: the tray opens its settings window (tabs with every
+   setting at once, applied by the same installer; 2026-12-29), setup asks before it
+   installs an unsigned build, and `tools/New-TestPackage.ps1` makes a folder to test it by hand (2026-12-28).
+   The release workflow builds and signs both, and puts them into the ZIP and the MSI
+   ([the signed package](development.md#the-signed-package), 2026-12-29). Remaining: a first run of it with real signatures.
 6. **Uninstall choices** (the choices exist since 1.12.0; PawnIO joins them): every component wintelefluxana installed, PawnIO included,
    can be kept or removed; what was there before is never offered.
 7. **Docs, notices, tests.** A `THIRD-PARTY-NOTICES` file in the release (LHM MPL-2.0, PawnIO modules LGPL-2.1,
-   PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM; installation and security guides;
+   PresentMon MIT, Telegraf MIT, the hwinfo plugin MIT) next to the SBOM (done 2026-12-28); installation and security guides;
    fixtures from LHM dumps of several machines; integration and lifecycle tests with the new collector.
 
 8. **Linux (2.x, after the Windows release; added 2026-12-10).** The source-neutral data model

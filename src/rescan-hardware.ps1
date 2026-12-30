@@ -3,6 +3,10 @@
 Scans this PC's hardware again and rebuilds its dashboards, for a device added, removed or swapped.
 
 .DESCRIPTION
+An install with the 2.0 collector (-SensorSource) is scanned with that collector instead of HWiNFO: the installed
+one, checked against the install manifest before it runs. A scan that fails or finds nothing changes nothing.
+What you turned off (sensors that are not collected, or not shown, and panels) stays off; a new device is on.
+
 For after you add or change hardware (a GPU, a Thermal Grizzly WireView, a fan controller, a drive):
   1. HWiNFO's sensors are read again into a new hardware profile, and the devices that came or went
      are listed. The collector already sends every HWiNFO sensor, so their data is in InfluxDB as soon
@@ -40,6 +44,10 @@ Import-Module (Join-Path $Scripts 'Grafana.psm1') -Force
 Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force
 Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
+Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force
+Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force      # 2.0: the scan
+Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force         # 2.0: what is turned off
+Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force          # 2.0: whether the games' readings are wanted
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "    $m" }
@@ -49,6 +57,14 @@ $manifest = Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot)
 if (-not $manifest) { throw "No wintelefluxana installation is recorded in $DataRoot. Install first (install.ps1)." }
 $s = $manifest.settings
 $get = { param([string]$n, $default) $p = $s.PSObject.Properties[$n]; if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $p.Value } else { $default } }
+# 2.0: the collector scans, and the dashboards are the 2.0 ones ('' for a 1.x install, which reads HWiNFO).
+$sensorSource = "$(& $get 'sensorSource' '')"
+if ($sensorSource -and [int](& $get 'hardwareProfileSchema' 0) -lt 2) { throw 'This install runs the 2.0 collector, but still has a 1.x hardware profile and dashboard. Run .\install.ps1 -Upgrade once: it scans the sensors and makes the 2.0 ones.' }
+if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $sensorSource; if ($why) { throw "$why Nothing was changed." } }
+# What is turned off. One that cannot be read stops this here: the dashboards would show what someone turned off.
+$choicesFile = if ($sensorSource) { Join-Path "$(& $get 'dataDir' (Join-Path $DataRoot 'telegraf'))" 'sensor-choices.json' }
+$choices = if ($choicesFile) { try { Read-SensorChoice -Path $choicesFile } catch { throw "$("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed. Put the file right, or delete it: then everything is collected and shown." } }
+$readProfile = { param([string]$p) if ($sensorSource) { Read-SensorProfile -Path $p } else { Read-HardwareProfile -Path $p } }
 $local = "$($manifest.mode)" -eq 'local'
 $outputDir = Get-DefaultOutputDirectory -Package (Get-WtfPackage) -ScriptRoot $PSScriptRoot -DataRoot $DataRoot
 $installRoot = if ($manifest.paths -and $manifest.paths.PSObject.Properties['installRoot']) { "$($manifest.paths.installRoot)" } else { Split-Path -Parent $PSScriptRoot }
@@ -58,40 +74,70 @@ if ($why) { throw "Cannot protect ${outputDir}: $why" }
 try {
     $profileFile = Join-Path $outputDir 'hardware-profile.json'
 
-    Step 'Scanning the hardware (HWiNFO sensors)'
+    Step "Scanning the hardware ($(if ($sensorSource -eq 'lhm') { 'the collector, LibreHardwareMonitor' } elseif ($sensorSource) { 'the collector, HWiNFO' } else { 'HWiNFO sensors' }))"
     # Compared with the install's copy (the last install, upgrade or rescan), else this folder's last scan.
     $dataDir = "$(& $get 'dataDir' '')"
     $installed = if ($dataDir) { Join-Path $dataDir 'hardware-profile.json' } else { $null }
     $old = $null
     foreach ($f in @($installed, $profileFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
-        try { $old = Read-HardwareProfile -Path $f; break } catch { Write-Verbose "Earlier profile $f not readable: $_" }
+        try { $old = & $readProfile $f; break } catch { Write-Verbose "Earlier profile $f not readable: $_" }
     }
     if ($ProfilePath) {
-        $null = Read-HardwareProfile -Path $ProfilePath          # validates (a readable error)
+        $null = & $readProfile $ProfilePath          # validates (a readable error)
         if ([IO.Path]::GetFullPath($ProfilePath) -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
         Info "Using the profile $ProfilePath"
+    } elseif ($sensorSource) {
+        $collector = Get-InstalledCollector -InstallDir "$($manifest.paths.installDir)" -Recorded (& $get 'collector' $null)
+        $scanDir = New-CollectorStagingDirectory -InstallRoot $installRoot       # administrators-only: the collector writes nowhere else when elevated
+        try {
+            $scan = New-CollectorProfile -Directory $collector.Directory -Source $sensorSource -WorkDirectory $scanDir -ManifestSha256 $collector.ManifestSha256
+            Copy-Item -LiteralPath $scan.Path $profileFile -Force
+        } catch { throw "$($_.Exception.Message) The dashboards and the recorded hardware profile were not changed." }
+        finally { try { Remove-SafePath -Path $scanDir -Under @($installRoot) } catch { Write-Warning "Could not remove ${scanDir}: $_ The next install deletes it." } }
+        foreach ($w in $scan.Warnings) { Info "Collector: $w" }
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
-    $new = Read-HardwareProfile -Path $profileFile
+    # As the install chose (install.ps1 -PresentMon): a scan lists the games' readings, whether or not they are wanted.
+    $games = if ($sensorSource -eq 'lhm') { Set-ProfileGameReading -Path $profileFile -Enabled (Get-GameReadingChoice -Settings $s) } else { [bool](& $get 'presentMon' $false) }
+    $new = & $readProfile $profileFile
+    if ($sensorSource) { $why = Get-SensorChoiceProblem -SensorProfile $new -NotCollected $choices.NotCollected; if ($why) { throw "$why Change it with .\install.ps1 -Upgrade or in the settings window. The dashboards and the recorded hardware profile were not changed." } }
     $diff = Compare-HardwareProfileDevice -Old $old -New $new
     if (-not $old) { Info 'No earlier scan to compare with.' }
     elseif (-not $diff.Added.Count -and -not $diff.Removed.Count) { Info 'The same devices as the last scan.' }
     foreach ($d in $diff.Added) { Ok "New: $d" }
     foreach ($d in $diff.Removed) { Info "Gone: $d" }
+    if ($sensorSource) { foreach ($line in Get-SensorSummary -SensorProfile $new -NotCollected $choices.NotCollected) { Info $line } }
     if ($old -and [bool]$old.Gpu.NvidiaSmi -ne [bool]$new.Gpu.NvidiaSmi) {
         Write-Warning "nvidia-smi is $(if ($new.Gpu.NvidiaSmi) { 'here now' } else { 'gone' }): the collector's nvidia-smi input changes only with an upgrade (.\install.ps1 -Upgrade, or tray > Settings...)."
     }
 
     # The install's copy (an upgrade or -Repair without a new scan uses it) follows the new scan.
     if ($installed -and (Test-Path -LiteralPath $dataDir)) { Copy-Item -LiteralPath $profileFile $installed -Force }
+    if ($sensorSource -and $manifest.paths -and $manifest.paths.PSObject.Properties['trayDir'] -and $manifest.paths.trayDir) {
+        try { Update-TrayMissingReading -TrayDir "$($manifest.paths.trayDir)" -SensorProfile $new -NotCollected $choices.NotCollected } catch { Write-Warning "The tray's list of missing readings was not updated: $($_.Exception.Message)" }
+    }
 
     Step 'Building the dashboards'
     $perPc = -not $local
     $dashArgs = @{ ProfilePath = @($profileFile); OutputDir = $outputDir; Title = (& $get 'dashboardTitle' 'Gaming PC Health & Performance')
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
-        PresentMon = [bool](& $get 'presentMon' $false); FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
+        PresentMon = $games; FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
         Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
     if ($perPc) { $dashArgs.HostName = [Net.Dns]::GetHostName() }
+    $dashName = 'wintelefluxana.json'
+    if ($sensorSource) {
+        $pc = [Net.Dns]::GetHostName()
+        $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
+            -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
+        $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
+        $dashArgs.ChoicesPath = $choicesFile; $dashArgs.CatalogPath = Join-Path $outputDir 'dashboard-catalog.json'
+    }
     $files = New-WtfDashboardSet @dashArgs
+    if ($sensorSource) {
+        # What there is to choose from now, for the settings window.
+        $catalog = Join-Path (Split-Path -Parent $choicesFile) 'dashboard-catalog.json'
+        Copy-Item -LiteralPath $dashArgs.CatalogPath $catalog -Force
+        Protect-ServiceFile -Path $catalog
+    }
     $update = if ($DashboardUpdate -eq 'Ask' -and -not (Test-TuiAvailable)) { 'Copy' } else { $DashboardUpdate }
 
     if ($local) {
@@ -107,7 +153,7 @@ try {
             $conn = New-GrafanaConnection -Url "http://127.0.0.1:$port" -Root "http://127.0.0.1:$port" -Token $t
         }
         $dashDir = Join-Path $grafanaData 'dashboards'
-        foreach ($pair in @(@($files.Dashboard, 'wintelefluxana.json'), @($files.Case, 'wintelefluxana-case.json'))) {
+        foreach ($pair in @(@($files.Dashboard, $dashName), @($files.Case, 'wintelefluxana-case.json'))) {
             if (-not $pair[0]) { continue }
             $title = (Get-Content -LiteralPath $pair[0] -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $conn -NewFile $pair[0] -TargetFile (Join-Path $dashDir $pair[1]) -Choice $update) {

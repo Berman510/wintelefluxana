@@ -140,16 +140,58 @@ Describe 'What may be packaged' {
     BeforeEach {
         $script:p = Join-Path (New-TestDirectory 'payload') 'p'
         foreach ($d in 'scripts', 'msi') { [void][IO.Directory]::CreateDirectory((Join-Path $p $d)) }
-        foreach ($f in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'LICENSE', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
+        foreach ($f in 'install.ps1', 'uninstall.ps1', 'dependencies.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'scripts\Wtf.Common.psm1', 'scripts\Invoke-TrayAction.ps1',
                        'msi\PackageActions.psm1', 'msi\Open-Setup.ps1', 'msi\Remove-Package.ps1', 'msi\Remove-Collector.ps1') { Set-Content -LiteralPath (Join-Path $p $f) -Value '#' }
         Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.14.0'
     }
     AfterEach { Remove-Item -LiteralPath (Split-Path -Parent $p) -Recurse -Force }
     It 'a complete folder of its version' { Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be '' }
     It 'not with another VERSION than the package''s' { Get-WtfMsiPayloadProblem -Path $p -Version 1.14.1 | Should -Match "VERSION file says '1\.14\.0'" }
-    It 'not without <file>' -ForEach @(@{ file = 'uninstall.ps1' }, @{ file = 'msi\Remove-Collector.ps1' }, @{ file = 'msi\Remove-Package.ps1' }, @{ file = 'VERSION' }) {
+    It 'not without <file>' -ForEach @(@{ file = 'uninstall.ps1' }, @{ file = 'THIRD-PARTY-NOTICES.txt' }, @{ file = 'msi\Remove-Collector.ps1' }, @{ file = 'msi\Remove-Package.ps1' }, @{ file = 'VERSION' }) {
         Remove-Item -LiteralPath (Join-Path $p $file)
         Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be "$file is missing"
+    }
+    It 'with an intact <kind> of its version, and not with a damaged one or another version' -ForEach @(@{ kind = 'app' }, @{ kind = 'collector' }) {
+        $dir = New-TestCollectorPackage -Dir (Join-Path $p $kind) -Kind $kind                 # says it is 1.13.0
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.14.0 | Should -Be "its $kind is version 1.13.0, not 1.14.0"
+        Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.13.0'
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.13.0 | Should -Be ''
+        [IO.File]::WriteAllText("$dir\lib\Helper.dll", 'dll xx')
+        Get-WtfMsiPayloadProblem -Path $p -Version 1.13.0 | Should -BeLike "its $kind folder is not an intact package: *does not match its SHA-256*"
+    }
+    It 'finds a program the installer would not trust (<kind>); one comes into a release only to be signed' -ForEach @(@{ kind = 'app' }, @{ kind = 'collector' }) {
+        Get-WtfMsiProgramTrustProblem -Path $p | Should -Be ''
+        $null = New-TestCollectorPackage -Dir (Join-Path $p $kind) -Kind $kind
+        Get-WtfMsiProgramTrustProblem -Path $p | Should -BeLike "the ${kind}: it is not a* $kind release this installer trusts*"
+        Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '1.13.0'
+        $handoff = Join-Path (Split-Path -Parent $p) 'handoff'
+        Remove-Item -LiteralPath (Join-Path $p 'msi') -Recurse                                 # as a staged release: the package's scripts are added
+        { & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage $p -HandoffDir $handoff } | Should -Throw "*Not packaging*it has the $kind already*to be signed with the scripts*"
+        Test-Path -LiteralPath $handoff | Should -BeFalse
+    }
+    It 'from 2.0.0 on, not without a signed app and collector, unless it is a test build' {
+        Set-Content -LiteralPath (Join-Path $p 'VERSION') -Value '2.0.0'
+        $build = { & (Join-Path $script:Repo 'tools\Build-Msi.ps1') -PayloadDir $p -OutDir (Join-Path (Split-Path -Parent $p) 'out') @args }
+        Get-WtfMsiProgramTrustProblem -Path $p -Required | Should -Be 'it has no app'
+        $build | Should -Throw '*Not packaging*it has no app*needs -TestBuild*'
+        foreach ($kind in 'app', 'collector') { $null = New-SingleFileDouble -Dir (Join-Path $p $kind) -Kind $kind -Version 2.0.0 -Commit abc1234 }
+        $build | Should -Throw '*Not packaging*the app: it is not an app release this installer trusts*needs -TestBuild*'
+        [IO.Directory]::Delete("$p\collector", $true)
+        Mock Confirm-CollectorPackage -ModuleName Msi { [pscustomobject]@{ Problem = $null; Trust = 'signed' } }
+        Get-WtfMsiProgramTrustProblem -Path $p -Required | Should -Be 'it has no collector'
+        Test-Path -LiteralPath (Join-Path (Split-Path -Parent $p) 'out') | Should -BeFalse
+    }
+    It 'only a program that can become a signed one is taken to be signed: not <case>' -ForEach @(
+        @{ case = 'one of another version'; do = { param($d) $null = New-SingleFileDouble -Dir $d -Kind app -Version 1.13.0 -Commit abc1234 }; say = 'its app is version 1.13.0, not 1.14.0' }
+        @{ case = 'one without its licences'; do = { param($d) $null = New-SingleFileDouble -Dir $d -Kind app -Version 1.14.0 -Commit abc1234; [IO.File]::Delete("$d\licenses\dotnet-LICENSE.txt") }; say = 'dotnet-LICENSE.txt' }
+        @{ case = 'one that is not a single file'; do = { param($d) $null = New-SingleFileDouble -Dir $d -Kind app -Version 1.14.0 -Commit abc1234; [IO.File]::WriteAllText("$d\wintelefluxana.runtimeconfig.json", '{}') }; say = 'left files next to the executable' }
+        @{ case = 'a damaged one'; do = { param($d) $null = New-SingleFileDouble -Dir $d -Kind app -Version 1.14.0 -Commit abc1234; [IO.File]::AppendAllText("$d\wintelefluxana.exe", 'x') }; say = 'not an intact package' }
+    ) {
+        Remove-Item -LiteralPath (Join-Path $p 'msi') -Recurse
+        $d = Join-Path (Split-Path -Parent $p) 'given'; & $do $d
+        $handoff = Join-Path (Split-Path -Parent $p) 'handoff'
+        { & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage $p -HandoffDir $handoff -AppPackage $d } | Should -Throw "*Not packaging*$say*"
+        Test-Path -LiteralPath $handoff | Should -BeFalse
     }
     It 'not with <file>, which a release never has' -ForEach @(@{ file = 'run.log' }, @{ file = '.env' }, @{ file = '.env.local' }) {
         Set-Content -LiteralPath (Join-Path $p $file) -Value 'x'
@@ -189,6 +231,17 @@ Describe 'Opening setup (Get-WtfSetupLaunch, Open-Setup.ps1)' {
         $l.Verb | Should -Be 'RunAs'
         $l.WorkingDirectory | Should -Be 'C:\Windows\System32'
         $l.ArgumentList -join ' ' | Should -BeExactly '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\wintelefluxana-setup\scripts\Invoke-TrayAction.ps1" -Script install.ps1 -Interactive'
+    }
+    It 'starts the app''s setup when the package has it, not elevated: the app asks for that itself' {
+        $root = New-StandInPackage -Scripts @()
+        [void][IO.Directory]::CreateDirectory((Join-Path $root 'app'))
+        (Get-WtfSetupLaunch -Folder $root -SystemDirectory 'C:\Windows\System32').Verb | Should -Be 'RunAs'      # an app folder without the program: as before
+        Set-Content -LiteralPath (Join-Path $root 'app\wintelefluxana.exe') -Value 'x'
+        $l = Get-WtfSetupLaunch -Folder "$root\" -SystemDirectory 'C:\Windows\System32'
+        $l.FilePath | Should -BeExactly "$root\app\wintelefluxana.exe"
+        $l.ArgumentList | Should -Be @('setup')
+        $l.ContainsKey('Verb') | Should -BeFalse
+        $l.WorkingDirectory | Should -Be 'C:\Windows\System32'
     }
     It 'those arguments start the installer with its wizard, through the real Invoke-TrayAction.ps1, from a path with spaces' {
         $root = New-StandInPackage -Scripts @()
@@ -589,9 +642,9 @@ Describe 'A built package (tables read, nothing installed)' -Skip:(-not $script:
     BeforeAll {
         $script:work = New-TestDirectory 'msi-build'
         $script:version = '99.0.1'                                                       # a test version: not a release
-        & (Join-Path $script:Repo 'tools\Build-Release.ps1') -Version $version -OutDir (Join-Path $work 'release') 6>$null 3>$null | Out-Null
+        & (Join-Path $script:Repo 'tools\Build-Release.ps1') -Version $version -OutDir (Join-Path $work 'release') -TestBuild 6>$null 3>$null | Out-Null
         New-WtfMsiPayload -ReleaseStage (Join-Path $work "release\wintelefluxana-$version") -Destination (Join-Path $work 'payload')
-        $script:built = & (Join-Path $script:Repo 'tools\Build-Msi.ps1') -PayloadDir (Join-Path $work 'payload') -Version $version -OutDir (Join-Path $work 'msi') 6>$null
+        $script:built = & (Join-Path $script:Repo 'tools\Build-Msi.ps1') -PayloadDir (Join-Path $work 'payload') -Version $version -OutDir (Join-Path $work 'msi') -TestBuild 6>$null
 
         # The Windows Installer automation object, by late binding (both PowerShell editions).
         # The values go to COM unwrapped: a PSObject around a string is a type mismatch there.

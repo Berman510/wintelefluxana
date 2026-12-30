@@ -145,7 +145,7 @@ Describe 'Updates and programs in the configuration changes' {
         $after.snapshot.'tools.hwinfo'.Value | Should -Not -BeNullOrEmpty; $after.programs.'user-signedout'.App | Should -Be '1.0'
     }
     It 'Defender''s definitions stay out of the markers and the incident report, and in the table' {
-        $q = @([regex]::Matches((Get-Content (Join-Path $Repo 'src\scripts\New-Dashboard.ps1') -Raw), 'FROM ""wtf_annotation"" WHERE \$TF([^\r\n]*)') | ForEach-Object { $_.Groups[1].Value })
+        $q = @([regex]::Matches((Get-Content (Join-Path $Repo 'src\scripts\SharedPanels.psm1') -Raw), 'FROM ""wtf_annotation"" WHERE \$TimeFilter([^\r\n]*)') | ForEach-Object { $_.Groups[1].Value })
         @($q -match "!= 'defender'") | Should -HaveCount 1; $q | Should -HaveCount 2
         Get-Content (Join-Path $Repo 'src\scripts\Get-IncidentReport.ps1') -Raw | Should -Match "wtf_annotation.*!= 'defender'"
     }
@@ -274,6 +274,112 @@ Describe 'Benchmark telemetry when the PC lacks readings' {
     }
 }
 
+Describe 'Benchmark telemetry on 2.0 data (wtf_sensor)' {
+    BeforeAll {
+        # A fake InfluxDB: each rule is a query pattern (regex) and the series it returns. Anything else is empty.
+        function New-FakeSeries([object[]]$Columns, [object[]]$Rows, [hashtable]$Tags) {
+            $s = [ordered]@{ name = 'm'; columns = $Columns; values = $Rows }
+            if ($Tags) { $s.tags = [pscustomobject]$Tags }
+            [pscustomobject]$s
+        }
+        function Get-FakeResult([object[]]$Rules, [string]$Text) {
+            foreach ($rule in $Rules) { if ($Text -match $rule[0]) { return [pscustomobject]@{ statement_id = 0; series = @($rule[1]) } } }
+            [pscustomobject]@{ statement_id = 0 }
+        }
+        $script:t1 = [datetime]::new(2026, 12, 8, 12, 0, 0, [DateTimeKind]::Utc)
+        $script:t2 = $t1.AddSeconds(100)
+        $script:At = { param([int]$s) $t1.AddSeconds($s).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        # One value for one 2.0 reading (and the series of one gpuIndex when -Gpu is given).
+        $script:Value = { param([string]$agg, [string]$reading, $v) @(('^SELECT ' + $agg + '\("value"\) FROM "wtf_sensor".*"reading" =~ /\^\(' + [regex]::Escape($reading) + '\)\$/'), (New-FakeSeries @('time', $agg) @(, @((& $At 0), $v)))) }
+    }
+    It 'reads a 2.0 session: the busy GPU by its index, temperatures, power, memory, the game''s FPS and coverage' {
+        $times = @(0..9 | ForEach-Object { , @((& $At ($_ * 10)), 60) })
+        $script:rules = @(
+            , @('^SELECT mean\("value"\) FROM "wtf_sensor".*gpu_core_usage\|gpu_d3d_usage.*GROUP BY "gpuIndex"', @((New-FakeSeries @('time', 'mean') @(, @((& $At 0), 3)) @{ gpuIndex = '0' }), (New-FakeSeries @('time', 'mean') @(, @((& $At 0), 97)) @{ gpuIndex = '1' })))
+            , (& $Value 'max' 'gpu_temperature' 71.234)
+            , (& $Value 'mean' 'gpu_power|total_board_power_tbp_power|gpu_asic_power' 301)
+            , (& $Value 'max' 'system_memory_load' 41)
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', @((New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), 120, 50)) @{ process = 'Game.exe' }), (New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), 60, 5)) @{ process = 'chrome.exe' })))
+            , (& $Value 'mean' 'framerate_presented_1_low' 80)
+            , @('^SELECT "value" FROM "wtf_sensor".*cpu_package_temperature.*GROUP BY "source"', (New-FakeSeries @('time', 'value') $times @{ source = 'hwinfo' }))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -IntervalSec 1 -SensorIntervalSec 10 -ExcludePattern 'chrome'
+        $t['gpu_index'] | Should -Be 1; $t['gpu_selection'] | Should -Be 'busiest'
+        $t['gpu_temp_max_c'] | Should -Be 71.23
+        $t['gpu_power_avg_w'] | Should -Be 301
+        $t['ram_used_max_pct'] | Should -Be 41
+        $t['sampled_fps_app'] | Should -Be 'Game'
+        $t['sampled_fps_avg'] | Should -Be 120
+        $t['sampled_fps_1pct_low'] | Should -Be 80
+        $t['coverage_pct'] | Should -Be 100; $t['interval_s'] | Should -Be 10; $t['samples'] | Should -Be 10
+        $t.Contains('sampled_fps_note') | Should -BeFalse
+        # Each 2.0 query names its component and unit, and the second reading HWiNFO lists under a name is not counted again.
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"wtf_sensor"*' -and ($Query -notlike '*"component" = *' -or $Query -notlike '*"unit" = *' -or $Query -notlike '*GROUP BY *"hwinfoReading"') } -Times 0 -Exactly
+        # InfluxDB 3 answers nothing to a condition on a tag the table never held.
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -match '"hwinfoReading" (=|!)' } -Times 0 -Exactly
+        Should -Invoke -ModuleName Benchmark Invoke-WtfQuery -ParameterFilter { $Query -like '*"component" = ''gpu''*gpu_temperature*"gpuIndex" = ''1''*' } -Times 2 -Exactly
+    }
+    It 'leaves out a second reading HWiNFO lists under the same name, whichever comes first' {
+        $two = { param([string]$agg, $first, $second) @((New-FakeSeries @('time', $agg) @(, @((& $At 0), $second)) @{ hwinfoReading = '0000beef' }), (New-FakeSeries @('time', $agg) @(, @((& $At 0), $first)) @{ hwinfoReading = '' })) }
+        $game = { param($id, $fps) New-FakeSeries @('time', 'mean', 'count') @(, @((& $At 0), $fps, 50)) @{ process = 'Game.exe'; hwinfoReading = $id } }
+        $script:rules = @(
+            , @('^SELECT max\("value"\) FROM "wtf_sensor".*gpu_temperature', (& $two 'max' 71 999))
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', @((& $game '0000beef' 999), (& $game '' 120)))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2
+        $t['gpu_temp_max_c'] | Should -Be 71
+        $t['sampled_fps_avg'] | Should -Be 120
+    }
+    It 'counts a collection that found the same HWiNFO table as covered, not as a gap' {
+        $script:rules = @(
+            , @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(0..49 | ForEach-Object { , @((& $At ($_ * 2)), 50) }) @{ source = 'hwinfo' }))
+            , @('^SELECT "readings" FROM "wtf_collector_health".*"state" = ''repeated''', (New-FakeSeries @('time', 'readings') @(0..49 | ForEach-Object { , @((& $At ($_ * 2 + 1)), 400) })))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 1
+        $t['coverage_pct'] | Should -Be 100
+        $t['samples'] | Should -Be 50
+    }
+    It 'says plainly when a 2.0 PC''s sensors (<_>) gave no game FPS' -ForEach 'lhm', 'hwinfo' {
+        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = $_ })))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 10
+        $t['sampled_fps_note'] | Should -Match 'sensors gave no game readings in this time'
+        $t.Contains('sampled_fps_avg') | Should -BeFalse
+    }
+    It 'does not say so when the query for them failed: that is unknown, not none' {
+        $script:rules = @(, @('^SELECT "value" FROM "wtf_sensor".*GROUP BY "source"', (New-FakeSeries @('time', 'value') @(, @((& $At 5), 50)) @{ source = 'lhm' })))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { if ($Query -match 'framerate_presented_avg') { throw 'no answer' }; Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -SensorIntervalSec 10
+        $t.Contains('sampled_fps_note') | Should -BeFalse; $t['telemetry_failed'] | Should -Match 'sampled_fps'
+    }
+    It 'has no such note for 1.x data' {
+        $script:rules = @(, @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(, @((& $At 5), 50)))))
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        (Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2).Contains('sampled_fps_note') | Should -BeFalse
+    }
+    It 'counts a window that spans the upgrade once: highest of the two, mean weighted by samples' {
+        $script:rules = @(
+            , @('^SELECT max\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'max') @(, @((& $At 0), 80))))
+            , (& $Value 'max' 'gpu_temperature' 70)
+            , @('^SELECT mean\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'mean') @(, @((& $At 0), 10))))
+            , (& $Value 'mean' 'gpu_temperature' 20)
+            , @('^SELECT count\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'count') @(, @((& $At 0), 1))))
+            , (& $Value 'count' 'gpu_temperature' 3)
+            , @('^SELECT "temp" FROM "hwinfo"', (New-FakeSeries @('time', 'temp') @(0..49 | ForEach-Object { , @((& $At $_), 50) })))
+            , @('^SELECT "value" FROM "wtf_sensor"', (New-FakeSeries @('time', 'value') @(5..9 | ForEach-Object { , @((& $At ($_ * 10)), 50) }) @{ source = 'lhm' }))
+        )
+        Mock -ModuleName Benchmark Invoke-WtfQuery { Get-FakeResult $script:rules $Query }
+        $t = Get-BenchmarkTelemetry -Connection @{} -HostName 'pc' -Start $t1 -End $t2 -IntervalSec 1 -SensorIntervalSec 10
+        $t['gpu_temp_max_c'] | Should -Be 80
+        $t['gpu_temp_avg_c'] | Should -Be 17.5
+        $t['interval_s'] | Should -Be 10; $t['coverage_pct'] | Should -Be 100
+        $t.Contains('sampled_fps_note') | Should -BeFalse
+    }
+}
+
 Describe 'Benchmark GPU and application selection' {
     It 'picks <Want> (<Sel>) for loads <Name>' -ForEach @(
         @{ Name = 'one GPU'; L = @{ 0 = 97.0 }; R = -1; Want = 0; Sel = 'only' }
@@ -378,8 +484,8 @@ Describe 'Frame capture (PresentMon console app)' {
         $script:Dir = New-TestDirectory
         $script:Fake = Join-Path $script:Dir 'PresentMon-2.6.1-x64.exe'
         [IO.File]::WriteAllBytes($script:Fake, [byte[]](0x4D, 0x5A, 0, 0))
-        $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--process_name name', '--exclude name', '--output_file path', '--session_name name', '--stop_existing_session',
-            '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed') | ForEach-Object { "  $_    text" }) -join "`r`n")
+        $script:Help = "PresentMon 2.6.1`r`n`r`nCapture Target Options:`r`n" + ((@('--exclude name', '--qpc_time', '--output_file path', '--session_name name', '--stop_existing_session',
+            '--terminate_existing_session', '--no_console_stats', '--timed seconds', '--terminate_after_timed', '--output_stdout', '--no_track_input') | ForEach-Object { "  $_    text" }) -join "`r`n")
     }
     It 'accepts only a file named like the console app and signed by Intel' {
         Test-PresentMonConsole -Path $script:Fake | Should -BeFalse     # right name, not signed
@@ -396,11 +502,20 @@ Describe 'Frame capture (PresentMon console app)' {
         { New-BenchmarkCapture -Id '20261208-200000-run' -SourcePath $script:Fake -DataRoot (Join-Path $script:Dir 'data') } | Should -Throw '*not Intel*'
         Test-Path (Join-Path $script:Dir 'data\captures') | Should -BeFalse
     }
+    It 'an installed copy this account may not look at is not found, and no error' {
+        # The installed folder is for administrators; setup looks before it has asked for their rights.
+        $root = Join-Path $TestDrive 'pm-denied'; $own = Join-Path $root 'presentmon'; $null = New-Item -ItemType Directory -Path $own -Force
+        Set-Content -LiteralPath (Join-Path $own 'PresentMon.exe') -Value 'x'
+        $null = & icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /deny "$([Security.Principal.WindowsIdentity]::GetCurrent().Name):(OI)(CI)(RX)"
+        try { & { $ErrorActionPreference = 'Stop'; Find-PresentMonConsole -InstallRoot $root -Candidate @() } | Should -BeNullOrEmpty }
+        finally { $null = & icacls.exe $root /reset }
+    }
     It 'reads the version and checks every option the benchmarks pass' {
         $i = ConvertFrom-PresentMonHelp -Text $script:Help
         $i.Version | Should -Be '2.6.1'; $i.Supported | Should -BeTrue
         (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '2\.6\.1', '1.10.0')).Problem | Should -BeLike '*1.10.0 is not supported*'
         (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '  --exclude name', '')).Problem | Should -BeLike '*lacks --exclude*'
+        (ConvertFrom-PresentMonHelp -Text ($script:Help -replace '  --output_stdout', '')).Problem | Should -BeLike '*lacks --output_stdout*' -Because 'the collector reads it from there'
         (ConvertFrom-PresentMonHelp -Text 'error: something').Supported | Should -BeFalse
         # As Windows PowerShell shows stderr lines: wrapped in error records, options no longer at line starts.
         $wrapped = ($script:Help -split "`r`n" | ForEach-Object { "PresentMon.exe : $_" }) -join "`r`n"
@@ -417,6 +532,22 @@ Describe 'Frame capture (PresentMon console app)' {
         $s = if ($Choice) { [pscustomobject]@{ frameCaptureChoice = $Choice } } else { [pscustomobject]@{} }
         Get-FrameCaptureChoice -Requested $Req -Settings $s -Found $Found | Should -Be $Want
     }
+    It 'game readings are on until they are turned off: <Case>' -ForEach @(
+        @{ Case = 'nothing recorded'; Req = $null; Choice = $null; Want = $true }
+        @{ Case = 'recorded off'; Req = $null; Choice = 'off'; Want = $false }
+        @{ Case = 'recorded on'; Req = $null; Choice = 'on'; Want = $true }
+        @{ Case = 'asked for wins'; Req = $true; Choice = 'off'; Want = $true }
+        @{ Case = 'turned off wins'; Req = $false; Choice = 'on'; Want = $false }
+    ) {
+        # presentMon is what HWiNFO's panels were: false there says nothing about LibreHardwareMonitor.
+        Get-GameReadingChoice -Requested $Req -Settings ([pscustomobject]@{ gameReadings = $Choice; presentMon = $false }) | Should -Be $Want
+    }
+    It 'the PresentMon copy in place is known from either record, and from none' {
+        (Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ presentMonCopy = [pscustomobject]@{ version = '2' }; frameCapture = $null })).version | Should -Be '2'
+        (Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ frameCapture = [pscustomobject]@{ version = '1' } })).version | Should -Be '1' -Because 'an install from before the game readings'
+        Get-PresentMonCopyRecord -Settings ([pscustomobject]@{ presentMonCopy = $null; frameCapture = $null }) | Should -BeNullOrEmpty
+        Get-PresentMonCopyRecord -Settings $null | Should -BeNullOrEmpty
+    }
     It 'finds a session''s capture from its id alone, and refuses anything else' {
         $c = Get-BenchmarkCapture -Id '20261208-200000-run' -DataRoot 'C:\ProgramData\wintelefluxana'
         $c.Exe | Should -Be 'C:\ProgramData\wintelefluxana\captures\20261208-200000-run\PresentMon.exe'
@@ -427,6 +558,15 @@ Describe 'Frame capture (PresentMon console app)' {
     It 'excludes desktop apps by name when capturing every process' {
         $a = Get-PresentMonExcludeArgument -Name @('dwm', 'Battle\.net', 'NVIDIA App')
         $a | Should -Be @('--exclude', 'dwm.exe', '--exclude', 'Battle.net.exe', '--exclude', 'NVIDIA App.exe')
+    }
+    It 'captures every program, the named one too when it is on the list, and never only the named one' {
+        $c = Get-BenchmarkCapture -Id '20261208-200000-run' -DataRoot 'C:\ProgramData\wintelefluxana'
+        $steam = Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'steam', 'Battle\.net' -Game 'Steam' -Seconds 70
+        $steam | Should -Not -Contain '--process_name' -Because 'the program that draws the test may open later'
+        ($steam -join ' ') | Should -BeLike '--exclude dwm.exe --exclude Battle.net.exe --output_file *'
+        ($steam -join ' ') | Should -BeLike '* --qpc_time --timed 70 --terminate_after_timed'
+        (Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'steam' -Game 'battle.net.exe' -Seconds 70) | Should -Contain 'steam.exe'
+        (Get-PresentMonCaptureArgument -Capture $c -Exclude 'dwm', 'Battle\.net' -Game 'battle.net.exe' -Seconds 70) | Should -Not -Contain 'Battle.net.exe'
     }
     It 'needs 1 GB plus 25 MB a minute free' {
         Get-CaptureFreeSpaceProblem -Path 'C:\ProgramData' -Seconds 7200 -FreeBytes 5GB | Should -BeNullOrEmpty
@@ -612,6 +752,113 @@ Describe 'Incident analysis' {
     }
 }
 
+Describe 'Incident report on 2.0 data' {
+    BeforeAll {
+        function New-FakeSeries([object[]]$Columns, [object[]]$Rows, [hashtable]$Tags) {
+            $s = [ordered]@{ name = 'm'; columns = $Columns; values = $Rows }
+            if ($Tags) { $s.tags = [pscustomobject]$Tags }
+            [pscustomobject]$s
+        }
+        function Get-FakeResult([object[]]$Rules, [string]$Text) {
+            foreach ($rule in $Rules) { if ($Text -match $rule[0]) { return [pscustomobject]@{ statement_id = 0; series = @($rule[1]) } } }
+            [pscustomobject]@{ statement_id = 0 }
+        }
+        $script:End = [datetime]::new(2026, 12, 8, 12, 10, 0, [DateTimeKind]::Utc)
+        $script:Start = $End.AddMinutes(-10)
+        $script:T = { param([int]$s) $script:Start.AddSeconds($s).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        # An extreme value of one 2.0 reading; per GPU when the query groups by GPU.
+        $script:One = { param($v, [hashtable]$tags) New-FakeSeries @('time', 'v') @(, @((& $T 0), $v)) $tags }
+        $script:Run = {
+            param([object[]]$Rules, [string]$Dir)
+            $fakeRules = $Rules      # not $script:, which inside the report script is its own scope
+            Mock Connect-WtfInflux { @{ Url = 'http://fake' } }
+            Mock Invoke-WtfQuery { Get-FakeResult $fakeRules $Query }
+            Mock Read-WtfManifest { $null }
+            & (Join-Path $script:Repo 'src\scripts\Get-IncidentReport.ps1') -Start $script:Start -End $script:End -HostName 'pc' -OutDir $Dir -IntervalSeconds 10 6>$null | Out-Null
+            Get-Content -LiteralPath (Get-ChildItem -LiteralPath $Dir -Filter '*.json' | Select-Object -First 1).FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        $script:Health = { param($source) New-FakeSeries @('time', 'count') @(0..59 | ForEach-Object { , @((& $T ($_ * 10)), 1) }) @{ source = $source } }
+        $script:Win = @('^SELECT count\("System_Up_Time"\)', (New-FakeSeries @('time', 'count') @(0..59 | ForEach-Object { , @((& $T ($_ * 10)), 1) })))
+    }
+    It 'fills the measurements from wtf_sensor, per GPU, with coverage from the collector' {
+        $w = 'FROM "wtf_sensor".*"reading" =~ /\^\('
+        $rules = @(
+            , $script:Win
+            # A gather that found the same HWiNFO table counts as covered; a second reading under one name (hwinfoReading) is left out.
+            , @('^SELECT count\("written"\) FROM "wtf_collector_health".*\("written" > 0 OR "state" = ''repeated''\)', (& $Health 'hwinfo'))
+            , @(('^SELECT max\("value"\) ' + $w + 'gpu_temperature\)\$/.*GROUP BY "gpuIndex", "gpuKind", "hwinfoReading"'), @((& $One 999 @{ gpuIndex = '0'; gpuKind = 'discrete'; hwinfoReading = '0000beef' }), (& $One 71 @{ gpuIndex = '0'; gpuKind = 'discrete' }), (& $One 45 @{ gpuIndex = '1'; gpuKind = 'integrated' })))
+            , @(('^SELECT max\("value"\) ' + $w + 'gpu_power\|total_board_power_tbp_power\|gpu_asic_power\)\$/.*GROUP BY'), (& $One 450 @{ gpuIndex = '0'; gpuKind = 'discrete' }))
+            , @(('^SELECT max\("value"\) ' + $w + 'cpu_package_temperature\)'), (& $One 66.4 $null))
+            , @(('^SELECT min\("value"\) ' + $w + 'board_voltage\).*"rail" = ''12v'''), (& $One 11.2 $null))
+            , @(('^SELECT max\("value"\) ' + $w + 'system_virtual_memory_load\)'), (& $One 61 $null))
+            , @(('^SELECT mean\("value"\) ' + $w + 'thermal_throttling_htc'), (& $One 0.5 $null))
+            , @('^SELECT max\("value"\) FROM "wtf_sensor".*"component" =~ /\^\(other\|addon\)\$/ AND "sensor" =~ /\(\?i\)wireview/', (& $One 7.5 $null))
+            , @('^SELECT mean\("value"\), count\("value"\) FROM "wtf_sensor".*framerate_presented_avg', (New-FakeSeries @('time', 'mean', 'count') @(, @((& $T 0), 99, 40)) @{ process = 'Game.exe' }))
+            , @('^SELECT last\("power_limit"\)', (New-FakeSeries @('time', 'last', 'last_1') @(, @((& $T 0), 400, 93)) @{ name = 'NVIDIA GeForce RTX 5090' }))
+        )
+        $j = & $Run $rules (New-TestDirectory)
+        $j.metrics.gpu_temp_max_c | Should -Be 71
+        $j.attribution.gpu_temp_max_c | Should -Be 'GPU 0 (discrete)'
+        $j.metrics.gpu_power_max_w | Should -Be 450
+        $j.metrics.gpu_power_limit_w | Should -Be 400 -Because 'one NVIDIA GPU and one discrete GPU: they are the same'
+        $j.metrics.cpu_temp_max_c | Should -Be 66.4
+        $j.metrics.board_12v_min_v | Should -Be 11.2
+        $j.metrics.commit_max_pct | Should -Be 61
+        $j.metrics.cpu_throttle_pct | Should -Be 50
+        $j.metrics.wireview_pin_max_a | Should -Be 7.5
+        $j.metrics.sampled_fps_avg | Should -Be 99
+        $j.attribution.sampled_fps_avg | Should -Be 'Game.exe'
+        @($j.findings | Where-Object title -eq '12 V rail below the ATX limit').Count | Should -Be 1
+        @($j.coverage)[1] | Should -Match '^Sensors \(2\.0\): 100% of 10 s intervals'
+        @($j.coverage).Count | Should -Be 2
+        $j.coveragePct | Should -Be 100
+        @($j.notes).Count | Should -Be 0
+    }
+    It 'says when the PC''s sensors (<_>) gave no game FPS' -ForEach 'lhm', 'hwinfo' {
+        $j = & $Run @($script:Win, @('^SELECT count\("written"\) FROM "wtf_collector_health"', (& $Health $_))) (New-TestDirectory)
+        @($j.notes) | Should -Match 'sensors gave no game readings in this window'
+        $j.metrics.PSObject.Properties['sampled_fps_avg'] | Should -BeNullOrEmpty
+    }
+    It 'names the coverage after the 2.0 collector when a 2.0 PC sent nothing in the window' {
+        $j = & $Run @($script:Win, @('^SELECT last\("written"\) FROM "wtf_collector_health"', (& $One 400 $null))) (New-TestDirectory)
+        @($j.coverage)[1] | Should -Match '^Sensors \(2\.0\): 0% of 10 s intervals'
+    }
+    It 'reads 1.x data as before' {
+        $rules = @(
+            , $script:Win
+            , @('^SELECT count\("temp"\) FROM "hwinfo"', (New-FakeSeries @('time', 'count') @(0..599 | ForEach-Object { , @((& $T $_), 1) })))
+            , @('^SELECT max\("temp"\) FROM "hwinfo".*''GPU Temperature''', (New-FakeSeries @('time', 'max') @(, @((& $T 0), 70)) @{ sensorName = 'dGPU [#0]: NVIDIA GeForce RTX 5090: ' }))
+        )
+        $j = & $Run $rules (New-TestDirectory)
+        @($j.coverage)[1] | Should -Match '^HWiNFO: 100% of 1 s intervals'
+        $j.metrics.gpu_temp_max_c | Should -Be 70
+        $j.attribution.gpu_temp_max_c | Should -Be 'dGPU [#0]: NVIDIA GeForce RTX 5090'
+        @($j.notes).Count | Should -Be 0
+    }
+}
+
+Describe 'Profiles from InfluxDB are 1.x only' {
+    BeforeAll {
+        $script:FromInflux = Join-Path $script:Repo 'src\scripts\Get-ProfileFromInflux.ps1'
+        function New-HostList([string[]]$n) { [pscustomobject]@{ series = @([pscustomobject]@{ values = @($n | ForEach-Object { , @('host', $_) }) }) } }
+    }
+    It 'says a 2.0 PC makes its own profile, instead of "no data"' {
+        Mock Invoke-InfluxQL { if ($Query -like '*FROM "wtf_sensor"*') { [pscustomobject]@{ series = @([pscustomobject]@{ values = @(, @('t', 1)) }) } } else { [pscustomobject]@{ statement_id = 0 } } }
+        { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -HostName 'pc2' -OutFile (Join-Path $TestDrive 'p.json') } |
+            Should -Throw "*'pc2' sends 2.0 sensor data*hardware-profile.json*"
+    }
+    It 'still says "no HWiNFO data" for a PC that sends neither' {
+        Mock Invoke-InfluxQL { [pscustomobject]@{ statement_id = 0 } }
+        { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -HostName 'pc3' -OutFile (Join-Path $TestDrive 'p.json') } | Should -Throw "*No HWiNFO data for host 'pc3'*"
+    }
+    It 'names every 2.0 PC it skips with -AllHosts' {
+        Mock Invoke-InfluxQL { if ($Query -like 'SHOW TAG VALUES FROM "wtf_sensor"*') { New-HostList 'pc2', 'pc4' } else { [pscustomobject]@{ statement_id = 0 } } }
+        $w = & { try { & $script:FromInflux -InfluxUrl 'https://influx.invalid' -AllHosts -OutDir (Join-Path $TestDrive 'all') } catch { "$_" } } 3>&1
+        @($w | Where-Object { "$_" -like '*No host sent HWiNFO data*' }).Count | Should -Be 1
+        @($w | Where-Object { "$_" -like 'Skipped pc*sends 2.0 sensor data*' }).Count | Should -Be 2
+    }
+}
+
 Describe 'Incident coverage from InfluxDB time buckets' {
     BeforeAll {
         $script:s = [datetime]::new(2026, 12, 8, 12, 0, 3, [DateTimeKind]::Utc)      # not on a bucket boundary
@@ -690,6 +937,93 @@ Describe 'Generated Telegraf config: optional inputs never stop the agent' {
     }
 }
 
+Describe 'Generated Telegraf config: 2.0 collector mode (-SensorSource)' {
+    BeforeAll {
+        $script:c20Dir = New-TestDirectory
+        function Get-C20Config([hashtable]$Extra = @{}) {
+            $out = Join-Path $script:c20Dir ("t-" + [guid]::NewGuid().ToString('N') + '.conf')
+            $a = @{ ProfilePath = (Join-Path $Repo 'tests\fixtures\profiles\v1-rtx5090-amd.json'); OutFile = $out; InfluxUrl = 'http://127.0.0.1:9'
+                InstallDir = $script:c20Dir; DataDir = $script:c20Dir; SkipEventLog = $true; NoConfigWatch = $true } + $Extra
+            & (Join-Path $Repo 'src\scripts\New-TelegrafConfig.ps1') @a 6>$null | Out-Null
+            [IO.File]::ReadAllText($out)
+        }
+    }
+    It 'runs the 2.0 collector as an execd input: alias "wtf", signal = "STDIN", source and profile-out on the command line' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        $block = [regex]::Match($body, '(?s)\[\[inputs\.execd\]\].*?(?=\r?\n\[\[|\z)').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Match 'alias = "wtf"'
+        $block | Should -Match 'signal = "STDIN"'
+        $block | Should -Match 'Wtf\.Collector\.exe", "run", "--source", "lhm", "--profile-out"'
+        $body | Should -Not -Match 'hwinfo-telegraf-plugin'      # the 1.x plugin is replaced, not added
+        $body | Should -Not -Match 'alias = "hwinfo"'
+        $body | Should -Not -Match 'poll_interval'
+    }
+    It '-SensorSource hwinfo selects the HWiNFO shared-memory source' {
+        (Get-C20Config @{ SensorSource = 'hwinfo' }) | Should -Match '"--source", "hwinfo"'
+    }
+    It 'always gives the 2.0 collector the choices file of the data folder, there or not; the 1.x plugin has none' {
+        Join-Path $script:c20Dir 'sensor-choices.json' | Should -Not -Exist
+        $file = (Join-Path $script:c20Dir 'sensor-choices.json') -replace '\\', '\\'
+        foreach ($source in 'lhm', 'hwinfo') { (Get-C20Config @{ SensorSource = $source }) | Should -Match ([regex]::Escape("`"--choices`", `"$file`"]")) }
+        (Get-C20Config) | Should -Not -Match 'choices'
+    }
+    It 'gathers at the agent interval: buffer sized for one gather per interval, far below the 1 s plugin rate' {
+        $limit1x = [int][regex]::Match((Get-C20Config), 'metric_buffer_limit = (\d+)').Groups[1].Value
+        $limit20 = [int][regex]::Match((Get-C20Config @{ SensorSource = 'lhm' }), 'metric_buffer_limit = (\d+)').Groups[1].Value
+        $limit20 | Should -BeLessThan $limit1x
+    }
+    It 'skips the 1.x PCIe link-recovery classifier and says why (it reads the hwinfo measurement)' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        $body | Should -Not -Match 'processors\.starlark'
+        $body | Should -Match 'pcie_health\.star reads'
+        # ...while the same profile in 1.x mode does get it (the fixture GPU has a Recovery Count).
+        (Get-C20Config) | Should -Match 'processors\.starlark'
+    }
+    It 'defaults the collector under InstallDir\collector and the profile under DataDir' {
+        $body = Get-C20Config @{ SensorSource = 'lhm' }
+        # TOML strings escape backslashes, so the config shows \\ where the path has \.
+        # (-replace replacement strings are literal except $: '\\' here means two backslashes.)
+        $exe = (Join-Path $script:c20Dir 'collector\Wtf.Collector.exe') -replace '\\', '\\'
+        $profilePath = (Join-Path $script:c20Dir 'collector-profile.json') -replace '\\', '\\'
+        $body | Should -Match ([regex]::Escape($exe))
+        $body | Should -Match ([regex]::Escape($profilePath))
+    }
+}
+
+Describe 'Generated Telegraf config: a 2.0 hardware profile' {
+    BeforeAll {
+        $script:v2Dir = New-TestDirectory
+        function Get-V2Config([hashtable]$Extra = @{}) {
+            $out = Join-Path $script:v2Dir ("t-" + [guid]::NewGuid().ToString('N') + '.conf')
+            $a = @{ ProfilePath = (Join-Path $Repo 'examples\sensor-profile-lhm.json'); OutFile = $out; InfluxUrl = 'http://127.0.0.1:9'
+                InstallDir = $script:v2Dir; DataDir = $script:v2Dir; SkipEventLog = $true; NoConfigWatch = $true }
+            foreach ($k in $Extra.Keys) { $a[$k] = $Extra[$k] }
+            & (Join-Path $Repo 'src\scripts\New-TelegrafConfig.ps1') @a 6>$null | Out-Null
+            [IO.File]::ReadAllText($out)
+        }
+    }
+    It 'runs the 2.0 collector with the source the profile was made from, without the HWiNFO plugin' {
+        $body = Get-V2Config
+        $body | Should -Match '"run", "--source", "lhm", "--profile-out"'
+        $body | Should -Not -Match 'hwinfo-telegraf-plugin'
+        $body | Should -Not -Match 'processors\.starlark'
+    }
+    It 'gives the same config with and without -SensorSource, and refuses another source' {
+        $plain = { param($t) $t -replace '(?m)^#.*$', '' }
+        (& $plain (Get-V2Config @{ SensorSource = 'lhm' })) | Should -BeExactly (& $plain (Get-V2Config))
+        { Get-V2Config @{ SensorSource = 'hwinfo' } } | Should -Throw "*lists the sensors of 'lhm', not of 'hwinfo'*"
+    }
+    It 'sizes the buffer from the profile: its readings and its processor threads' {
+        $limit = { param($body) [int][regex]::Match($body, 'metric_buffer_limit = (\d+)').Groups[1].Value }
+        $many = [IO.File]::ReadAllText((Join-Path $Repo 'examples\sensor-profile-lhm.json')) | ConvertFrom-Json
+        $many.LogicalProcessors = 1000
+        $path = Join-Path $script:v2Dir 'many.json'
+        [IO.File]::WriteAllText($path, ($many | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+        (& $limit (Get-V2Config @{ ProfilePath = $path; OutageMinutes = 120 })) | Should -BeGreaterThan (& $limit (Get-V2Config @{ OutageMinutes = 120 }))
+    }
+}
+
 Describe 'Event log backfill (events logged while Telegraf was not running)' {
     BeforeAll {
         Import-Module (Join-Path $Repo 'src\scripts\EventLog.psm1') -Force
@@ -760,6 +1094,13 @@ Describe 'Benchmark comparisons flag what makes them not comparable' {
         ($w -match 'Session c: the application was ambiguous').Count | Should -Be 1
         ($w -match 'Session c: the frame capture is incomplete').Count | Should -Be 1
         ($w -match 'Session b').Count | Should -Be 0
+    }
+    It 'says when one session has no FPS at all, and why' {
+        $b = [pscustomobject]@{ id = 'old'; name = 'Run'; results = [pscustomobject]@{ exact = $false; app = 'G'; sampled_fps_avg = 90 } }
+        $c = [pscustomobject]@{ id = 'new'; name = 'Run'; results = [pscustomobject]@{ exact = $false; sampled_fps_note = 'No sampled FPS: the PC''s sensors gave no game readings in this time.' } }
+        $w = @(Get-BenchmarkComparisonWarning -Baseline $b -Candidate $c)
+        ($w -match '^Session new has no FPS values \(No sampled FPS: the PC').Count | Should -Be 1
+        ($w -match 'exact \(PresentMon\) FPS and the other only sampled').Count | Should -Be 0
     }
     It 'says nothing for two comparable sessions, and notes a session that records no application' {
         $r = { param($a) [pscustomobject]@{ id = 'x'; name = 'Run'; results = [pscustomobject]@{ exact = $true; app = $a; capture_complete = $true } } }

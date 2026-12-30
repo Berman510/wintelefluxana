@@ -454,21 +454,24 @@ function Set-GrafanaDashboardReplaced {
 function Move-GrafanaHomeDashboard {
     <#
     .SYNOPSIS
-    When the organization's home dashboard is the shared dashboard of earlier versions (replaced by the
-    per-PC dashboards), makes -To (the All PCs overview) the home instead. Grafana keeps the home as a uid
+    When the organization's home dashboard is one of -From (the shared dashboard of earlier versions, replaced
+    by the per-PC dashboards, and the 1.x All PCs overview, which does not read 2.0 PCs), makes -To (the All
+    PCs overview of this version) the home instead. Grafana keeps the home as a uid
     (homeDashboardUID, Grafana 9+) and, in older versions, as a numeric id (homeDashboardId): either is
     recognized. Changing it needs the organization's Admin role.
-    Returns 'Moved', 'NotAllowed' (it is the old one, but this account may not change it), or $null (the
+    Returns 'Moved', 'NotAllowed' (it is an old one, but this account may not change it), or $null (the
     home is another dashboard, or the preferences cannot be read).
     #>
-    param([Parameter(Mandatory)]$Connection, [string]$From = 'wintelefluxana-gaming', [string]$To = 'wintelefluxana-overview')
+    param([Parameter(Mandatory)]$Connection, [string[]]$From = @('wintelefluxana-gaming', 'wintelefluxana-overview'), [string]$To = 'wintelefluxana-overview2')
     $p = Invoke-GrafanaApi $Connection 'api/org/preferences'
     if ($p.Status -ne 200 -or -not $p.Data) { return $null }
     $uid = if ($p.Data.PSObject.Properties['homeDashboardUID']) { "$($p.Data.homeDashboardUID)" } else { '' }
-    $isOld = $uid -eq $From
+    $isOld = $uid -in $From
     if (-not $uid -and $p.Data.PSObject.Properties['homeDashboardId'] -and [int64]$p.Data.homeDashboardId -gt 0) {
-        $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$From"
-        $isOld = $d.Status -eq 200 -and $d.Data.dashboard -and [int64]$d.Data.dashboard.id -eq [int64]$p.Data.homeDashboardId
+        foreach ($f in $From) {
+            $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$f"
+            if ($d.Status -eq 200 -and $d.Data.dashboard -and [int64]$d.Data.dashboard.id -eq [int64]$p.Data.homeDashboardId) { $isOld = $true; break }
+        }
     }
     if (-not $isOld) { return $null }
     # PATCH changes only the home; where a Grafana has no PATCH, PUT the preferences as read with the new home.
@@ -503,10 +506,14 @@ function Publish-KioskDashboard {
     $values = @{ host = $HostName; ds = $DatasourceUid }
     if ($Gpu) {
         # The variable holds "dGPU [#0]"; the profile's GPU sensor is "dGPU [#0]: <model>".
-        if ($Gpu -notmatch '^((?:d|i)?GPU \[#\d+\])') { throw "Not a GPU sensor name: '$Gpu' (expected such as 'dGPU [#0]: <model>')." }
+        # A 2.0 profile's is "gpu[0]", and the 2.0 dashboards' variable holds the index.
+        if ($Gpu -cnotmatch '^gpu\[(\d+)\]\z' -and $Gpu -notmatch '^((?:d|i)?GPU \[#\d+\])') {
+            throw "Not a GPU sensor name: '$Gpu' (expected such as 'dGPU [#0]: <model>' or 'gpu[0]')."
+        }
         $values.gpu = $Matches[1]
     }
-    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$($case.title) (kiosk, $HostName)"
+    $name = "$($case.title)"; if ($name.EndsWith(": $HostName")) { $name = $name.Substring(0, $name.Length - $HostName.Length - 2) }      # a 2.0 PC's own already names it
+    $fixed = ConvertTo-FixedDashboard $case -Values $values -Uid $uid -Title "$name (kiosk, $HostName)"
     $folder = Get-DashboardFolderTarget -State (Get-GrafanaDashboardState $Connection -Uid $uid) -Dashboard $fixed -FolderUid $FolderUid
     $null = Publish-GrafanaDashboard $Connection -Dashboard $fixed -Version $Version -FolderUid $folder -Overwrite
     $p = Set-GrafanaPublicDashboard $Connection -Uid $uid

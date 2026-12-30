@@ -100,8 +100,8 @@ BeforeAll {
         foreach ($x in @(Get-CommonProblem $y)) { $p.Add($x) }
 
         foreach ($s in @(
-            @{ Job = 'sign-scripts'; From = 'unsigned-scripts'; To = 'signed-scripts'; Expected = '${{ inputs.scripts-sha256 }}'; Pattern = "'[A-Za-z0-9._/-]+\.(ps1|psm1|psd1)'"
-               What = @('files-folder-filter=ps1,psm1,psd1', 'files-folder-recurse=true'); Description = @('description=wintelefluxana', 'description-url=https://github.com/Berman510/wintelefluxana', 'timeout=900') }
+            @{ Job = 'sign-scripts'; From = 'unsigned-scripts'; To = 'signed-scripts'; Expected = '${{ inputs.scripts-sha256 }}'; Pattern = "'[A-Za-z0-9._/-]+\.(ps1|psm1|psd1)|app/wintelefluxana\.exe|collector/Wtf\.Collector\.exe'"
+               What = @('files-folder-filter=ps1,psm1,psd1,exe', 'files-folder-recurse=true'); Description = @('description=wintelefluxana', 'description-url=https://github.com/Berman510/wintelefluxana', 'timeout=900') }
             @{ Job = 'sign-msi'; From = 'unsigned-msi'; To = 'signed-msi'; Expected = '${{ needs.build.outputs.msi-sha256 }}'; Pattern = "'wintelefluxana-[0-9]+\.[0-9]+\.[0-9]+\.msi'"
                What = @('files-folder-filter=msi'); Description = @('description=wintelefluxana setup', 'description-url=https://github.com/Berman510/wintelefluxana') })) {
             $j = "jobs.$($s.Job)"
@@ -123,10 +123,14 @@ BeforeAll {
         }
         # The identity's ids only where a signing job logs in.
         foreach ($x in $y) { if ($x.Value -match 'vars\.' -and $x.Path -notmatch '^jobs\.sign-(scripts|msi)\.steps\[2\]\.with\.') { $p.Add("$($x.Path) uses a repository variable") } }
-        # The result is kept only by the last job, right after its check.
+        # The results, the package and the release's files, are kept only by the last job, right after its check.
         $v = @($y | Where-Object { $_.Path -match '^jobs\.verify\.steps\[\d+\]\.(uses|run)$' } | ForEach-Object Value)
-        if ($v.Count -lt 2 -or $v[-1] -notlike 'actions/upload-artifact@*' -or -not $v[-2].StartsWith('.\tools\Complete-SignedMsi.ps1 ')) { $p.Add('the package is not kept right after Complete-SignedMsi.ps1') }
-        foreach ($x in @($y | Where-Object { $_.Path -match '\.with\.name$' -and $_.Value -like 'verified-msi*' -and $_.Path -notlike 'jobs.verify.*' })) { $p.Add("$($x.Path): only the verify job makes the result") }
+        if ($v.Count -lt 3 -or $v[-1] -notlike 'actions/upload-artifact@*' -or $v[-2] -notlike 'actions/upload-artifact@*' -or -not $v[-3].StartsWith('.\tools\Complete-SignedMsi.ps1 ')) { $p.Add('the results are not kept right after Complete-SignedMsi.ps1') }
+        Compare-Design $p 'results' @($y | Where-Object { $_.Path -match '^jobs\.verify\.steps\[\d+\]\.with\.path$' } | Select-Object -Last 2 | ForEach-Object Value) @('handoff/verified', 'handoff/release')
+        foreach ($x in @($y | Where-Object { $_.Path -match '\.with\.name$' -and $_.Value -match '^(verified-msi|release-files)' -and $_.Path -notlike 'jobs.verify.*' })) { $p.Add("$($x.Path): only the verify job makes the results") }
+        # The programs are checked against the commit the release is made from.
+        foreach ($j in 'build', 'verify') { if (-not @($y | Where-Object { $_.Path -match "^jobs\.$j\.steps\[\d+\]\.run$" -and $_.Value.Contains(' -Sha $env:SHA ') }).Count) { $p.Add("the $j job does not check the commit of the programs") } }
+        Compare-Design $p 'commit' @($y | Where-Object { $_.Path -match '\.env\.SHA$' } | ForEach-Object Value) @('${{ inputs.sha }}', '${{ inputs.sha }}')
         if ($Text -match 'gh release|action-gh-release|Publish-Release|gh api|attest') { $p.Add('it can publish') }
         $p.ToArray()
     }
@@ -152,6 +156,10 @@ BeforeAll {
         if ($run.Count -ne 1 -or $run[0] -cnotmatch 'PrepareOnly = \$true' -or $run[0] -match 'gh release|Publish-Release\.ps1 (?!@o )') { $p.Add('the prepare job can publish') }
         $run = @($y | Where-Object { $_.Path -match '^jobs\.publish\.steps\[\d+\]\.run$' -and $_.Value -match 'Publish-Release\.ps1' } | ForEach-Object Value)
         if ($run.Count -ne 1 -or -not $run[0].Contains("PreparedDir = 'in\release'; PreparedSha256 = `$env:FILES") -or -not $run[0].Contains("if (`$env:MSI -ne 'none') { `$o.MsiDir")) { $p.Add('the publish job does not publish exactly the prepared files and the verified package') }
+        # What could be published without the signed programs is never handed on when something is to be signed.
+        $files = @($y | Where-Object { $_.Path -match '\.with\.name$' -and $_.Value -ceq 'release-files' -and $_.Path -like 'jobs.prepare.*' } | ForEach-Object { Get-Value $y ($_.Path -replace '\.with\.name$', '.if') })
+        Compare-Design $p 'when prepare hands over the release files' $files "steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi != 'sign'"
+        Compare-Design $p 'the list of the published files' @($y | Where-Object { $_.Path -match '^jobs\.publish\..*\.env\.FILES$' } | ForEach-Object Value) '${{ needs.prepare.outputs.msi == ''sign'' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256 }}'
         if ("$(Get-Value $y 'jobs.prepare.if')" -cnotmatch "github\.event_name == 'workflow_dispatch' && github\.ref == 'refs/heads/master'") { $p.Add('it can be started from another branch') }
         $p.ToArray()
     }
@@ -181,10 +189,11 @@ BeforeAll {
     }
 
     function New-TestCertificate([string]$Name = 'WTF Test') {
-        # A code signing certificate that exists in this process only: in no store, trusted by nothing.
+        # A code signing certificate that exists in this process only: in no store, trusted by nothing. Its second use is the
+        # object id of an RFC 3161 timestamp: the tests ask no time server, and Test-Rfc3161Timestamp looks for that id.
         $rsa = [Security.Cryptography.RSA]::Create(2048)
         $q = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$Name", $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-        $use = New-Object Security.Cryptography.OidCollection; [void]$use.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.3'))
+        $use = New-Object Security.Cryptography.OidCollection; [void]$use.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.3')); [void]$use.Add((New-Object Security.Cryptography.Oid '1.3.6.1.4.1.311.3.3.1'))
         $q.CertificateExtensions.Add((New-Object Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension $use, $false))
         $c = $q.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
         New-Object Security.Cryptography.X509Certificates.X509Certificate2 ($c.Export('Pfx', 'x'), 'x')
@@ -214,7 +223,10 @@ Describe 'The signing workflow (signed-msi.yml) keeps its reviewed shape' {
         @{ Name = 'signing without the check of the list'; From = 'if ($list -cne $env:EXPECTED) { throw'; To = 'if ($list -cne $list) { throw' }
         @{ Name = 'signing without the check of each file'; From = 'if ($hash -cne $want[$name]) { throw'; To = 'if ($false) { throw' }
         @{ Name = 'repository code in a signing job'; From = 'Write-Host "$($files.Count) files, all as listed"'; To = '.\tools\x.ps1' }
-        @{ Name = 'signing whatever is there'; From = 'files-folder-filter: ps1,psm1,psd1'; To = 'files-folder-filter: ps1,psm1,psd1,exe' }
+        @{ Name = 'signing whatever is there'; From = 'files-folder-filter: ps1,psm1,psd1,exe'; To = 'files-folder-filter: ps1,psm1,psd1,exe,dll' }
+        @{ Name = 'signing any program'; From = 'app/wintelefluxana\.exe'; To = '.*\.exe' }
+        @{ Name = 'a package whose programs may be of any commit'; From = '-Version $env:VERSION -Sha $env:SHA -HandoffDir'; To = '-Version $env:VERSION -HandoffDir' }
+        @{ Name = 'release files made before the package is checked'; From = 'path: handoff/release'; To = 'path: in/payload' }
         @{ Name = 'no timestamp server'; From = "          timestamp-rfc3161: http://timestamp.acs.microsoft.com`n"; To = '' }
         @{ Name = 'signing tools from a shared cache'; From = 'cache-dependencies: false'; To = 'cache-dependencies: true' }
         @{ Name = 'another certificate profile'; From = 'certificate-profile-name: wtfa-public'; To = 'certificate-profile-name: other' }
@@ -240,6 +252,8 @@ Describe 'The Release workflow signs and publishes only what it should' {
         @{ Name = 'publishing after a failed preparation'; From = "!cancelled() && needs.prepare.result == 'success' &&"; To = '!cancelled() &&' }
         @{ Name = 'publishing before the signing'; From = 'needs: [prepare, msi]'; To = 'needs: prepare' }
         @{ Name = 'a prepare job that publishes'; From = 'PrepareOnly = $true; '; To = '' }
+        @{ Name = 'handing on a ZIP without the signed programs'; From = "        if: steps.prepare.outputs.action != 'skip' && steps.prepare.outputs.msi != 'sign'"; To = "        if: steps.prepare.outputs.action != 'skip'" }
+        @{ Name = 'publishing what was built before the signing'; From = "needs.prepare.outputs.msi == 'sign' && needs.msi.outputs.files-sha256 || needs.prepare.outputs.files-sha256"; To = 'needs.prepare.outputs.files-sha256' }
         @{ Name = 'an identity for the prepare job'; From = "    permissions:`n      contents: write          # only"; To = "    permissions:`n      id-token: write`n      contents: write          # only" }
         @{ Name = 'publishing without handing over the package'; From = "if (`$env:MSI -ne 'none') { "; To = "if (`$false) { " }
         @{ Name = 'the signing environment on another job'; From = "    name: Publish`n"; To = "    name: Publish`n    environment: release-signing`n" }
@@ -373,9 +387,13 @@ Describe 'The check inside the signing jobs (run as the workflow runs it)' -Skip
         $r = Invoke-Step $script:Check $i.Dir $i.Sha
         $r.Code | Should -Not -Be 0; $r.Text | Should -Not -Match 'all as listed'
     }
-    It 'refuses a listed file that is not a script, and in the other job one that is not a package' {
-        $i = New-SigningInput @{ 'a.exe' = 'x' }
-        (Invoke-Step $script:Check $i.Dir $i.Sha).Code | Should -Not -Be 0
+    It 'takes the two programs at their place and no other, and in the other job only a package' {
+        $i = New-SigningInput @{ 'a.ps1' = "1`n"; 'app\wintelefluxana.exe' = 'x'; 'collector\Wtf.Collector.exe' = 'y' }
+        $r = Invoke-Step $script:Check $i.Dir $i.Sha; $r.Code | Should -Be 0 -Because $r.Text
+        foreach ($other in 'a.exe', 'app\other.exe', 'wintelefluxana.exe', 'x\app\wintelefluxana.exe', 'app\wintelefluxana.exe.exe', 'collector\lib.dll') {
+            $i = New-SigningInput @{ 'a.ps1' = "1`n"; $other = 'x' }
+            (Invoke-Step $script:Check $i.Dir $i.Sha).Code | Should -Not -Be 0 -Because $other
+        }
         $i = New-SigningInput @{ 'wintelefluxana-1.14.0.msi' = 'x' }
         (Invoke-Step $script:Check $i.Dir $i.Sha $script:MsiPattern).Code | Should -Be 0
         $i = New-SigningInput
@@ -504,33 +522,137 @@ Describe 'The package''s files: the release''s, with signed scripts (New-SignedP
     }
 }
 
-Describe 'A built and signed package (read, never installed)' -Skip:(-not $script:CanBuild) {
+Describe 'From the programs and scripts to the signed release (read, never installed)' -Skip:(-not $script:CanBuild) {
     BeforeAll {
-        # The real files, scripts and package, signed with the test's certificate.
+        # The real files, scripts and package, and small programs in place of the app and the collector. The signing jobs' part is
+        # done with the test's certificate; every other step is the tool the workflow runs.
         $script:v = '99.0.2'; $script:w = New-Folder 'signed-msi'
-        & (Join-Path $script:Repo 'tools\Build-Release.ps1') -Version $v -OutDir "$w\release" 6>$null 3>$null | Out-Null
-        $script:in = & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage "$w\release\wintelefluxana-$v" -HandoffDir "$w\handoff" 6>$null
+        $script:sha = "$(git -C $script:Repo rev-parse HEAD)".Trim()
+        # In a process of its own, because the tools load the modules again, which would undo this file's mocks. -Trusted: there
+        # the test's certificate counts as the project's, for files that really carry a signature made with it.
+        [IO.File]::WriteAllText("$w\trust.ps1", @"
+function global:Get-AuthenticodeSignature {
+    param([string]`$LiteralPath)
+    `$s = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath `$LiteralPath
+    if ("`$(`$s.Status)" -eq 'HashMismatch' -or -not `$s.SignerCertificate -or `$s.SignerCertificate.Thumbprint -ne '$($script:Certificate.Thumbprint)') { return `$s }
+    `$o = New-Object Security.Cryptography.OidCollection
+    foreach (`$x in '1.3.6.1.5.5.7.3.3', '1.3.6.1.4.1.311.97.856232737.909828981.193357995.286753404') { [void]`$o.Add((New-Object Security.Cryptography.Oid `$x)) }
+    [pscustomobject]@{ Status = 'Valid'; StatusMessage = ''; TimeStamperCertificate = [pscustomobject]@{ Subject = 'CN=Time' }
+        SignerCertificate = [pscustomobject]@{ Subject = 'CN=Charles Berman, O=Charles Berman, C=US'; Extensions = @(New-Object Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension `$o, `$false) } }
+}
+"@, $script:Utf8)
+        $script:Child = { param([string]$Command, [switch]$Trusted)
+            $exe = (Get-Process -Id $PID).Path; $saved = $env:GITHUB_OUTPUT; $env:GITHUB_OUTPUT = "$script:w\output.txt"
+            [IO.File]::WriteAllText("$script:w\child.ps1", "`$ErrorActionPreference = 'Stop'`n$(if ($Trusted) { ". '$script:w\trust.ps1'`n" })$Command", $script:Utf8)
+            $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { (& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$script:w\child.ps1" 2>&1 | Out-String) -replace '\s+', ' ' } finally { $ErrorActionPreference = $eap; $env:GITHUB_OUTPUT = $saved } }
+        function Get-Output([string]$Name) { @([regex]::Matches([IO.File]::ReadAllText("$script:w\output.txt"), "(?m)^\W?$Name=([0-9a-f]{64})\s*$"))[-1].Groups[1].Value }
+
+        # Prepare
+        & (Join-Path $script:Repo 'tools\Build-Release.ps1') -Version $v -OutDir "$w\release" -TestBuild 6>$null 3>$null | Out-Null
+        $given = @{ AppPackage = New-SingleFileDouble -Dir "$w\given-app" -Kind app -Version $v -Commit $sha.Substring(0, 7)
+            CollectorPackage = New-SingleFileDouble -Dir "$w\given-collector" -Kind collector -Version $v -Commit $sha.Substring(0, 7) }
+        $script:in = & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage "$w\release\wintelefluxana-$v" -HandoffDir "$w\handoff" @given 6>$null
+        $null = & (Join-Path $script:Repo 'tools\New-MsiSigningInput.ps1') -ReleaseStage "$w\release\wintelefluxana-$v" -HandoffDir "$w\plain" 6>$null
         # That script loaded the module again, so the names used from here on are the ones of this copy.
         Import-Module (Join-Path $script:Repo 'tools\SignedMsi.psm1') -Force
-        $script:payload = "$w\handoff\payload\files"
-        [void][IO.Directory]::CreateDirectory("$w\sig")
-        Copy-Item "$w\handoff\scripts\files" "$w\sig\in" -Recurse
-        foreach ($f in Get-SignableScript "$w\sig\in") { Add-TestSignature "$w\sig\in\$f" }
-        $script:signedSha = New-Handoff -Source "$w\sig\in" -Destination "$w\signed-scripts"
-        # What New-SignedPayload does, without the check of whose signature it is: that one is tested above.
-        Copy-Item $payload "$w\merged" -Recurse -Force
-        foreach ($f in Get-SignableScript $payload) { [IO.File]::Copy("$w\sig\in\$f", "$w\merged\$f", $true) }
-        $script:msi = (& (Join-Path $script:Repo 'tools\Build-Msi.ps1') -PayloadDir "$w\merged" -Version $v -OutDir "$w\msi" 6>$null).Msi
-        $script:signedMsi = "$w\signed.msi"; [IO.File]::Copy($msi, $signedMsi); Add-TestSignature $signedMsi
-        [void][IO.Directory]::CreateDirectory("$w\u"); [void][IO.Directory]::CreateDirectory("$w\s")
-        [IO.File]::Copy($msi, "$w\u\wintelefluxana-$v.msi"); [IO.File]::Copy($signedMsi, "$w\s\wintelefluxana-$v.msi")
-        $script:uSha = New-Handoff -Source "$w\u" -Destination "$w\unsigned-msi"; $script:sSha = New-Handoff -Source "$w\s" -Destination "$w\signed-msi"
-        $script:Child = { param([string]$Command)
-            # In a process of its own: these scripts load the modules again, which would undo this file's mocks.
-            $exe = (Get-Process -Id $PID).Path; $saved = $env:GITHUB_OUTPUT; $env:GITHUB_OUTPUT = "$script:w\output.txt"
-            $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            try { (& $exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $Command 2>&1 | Out-String) -replace '\s+', ' ' } finally { $ErrorActionPreference = $eap; $env:GITHUB_OUTPUT = $saved } }
+        $script:payload = "$w\handoff\payload\files"; $script:plain = "$w\plain\payload\files"
+        # Approval 1
+        Copy-Item "$w\handoff\scripts\files" "$w\sig" -Recurse
+        $script:toSign = @(Get-SignableFile "$w\sig"); foreach ($f in $toSign) { Add-TestSignature "$w\sig\$f" }
+        $script:signedSha = New-Handoff -Source "$w\sig" -Destination "$w\signed-scripts"
+        # Build
+        $script:buildLine = "& '$($script:Repo)\tools\Build-SignedMsi.ps1' -Payload '$w\handoff\payload' -PayloadSha256 $($in['payload-sha256']) -SignedScripts '$w\signed-scripts' -SignedScriptsSha256 $signedSha -Version $v"
+        $script:buildSaid = & $Child "$buildLine -Sha $sha -HandoffDir '$w\built'" -Trusted
+        if (-not (Test-Path "$w\built\msi")) { throw "the build job failed: $buildSaid" }
+        $script:uSha = Get-Output 'msi-sha256'; $script:msi = "$w\built\msi\files\wintelefluxana-$v.msi"
+        # Approval 2
+        [void][IO.Directory]::CreateDirectory("$w\s"); $script:signedMsi = "$w\s\wintelefluxana-$v.msi"; [IO.File]::Copy($msi, $signedMsi); Add-TestSignature $signedMsi
+        $script:sSha = New-Handoff -Source "$w\s" -Destination "$w\signed-msi"
+        # Verify. The doubles do nothing, so their own smoke tests are left out.
+        $script:completeLine = "& '$($script:Repo)\tools\Complete-SignedMsi.ps1' -Payload '$w\handoff\payload' -PayloadSha256 $($in['payload-sha256']) -UnsignedMsi '$w\built\msi' -UnsignedMsiSha256 $uSha -Version $v -Sha $sha -SkipSmokeTest"
+        $script:completeSaid = & $Child "$completeLine -SignedMsi '$w\signed-msi' -SignedMsiSha256 $sSha -HandoffDir '$w\done'" -Trusted
+        if (-not (Test-Path "$w\done\release")) { throw "the verify job failed: $completeSaid" }
+        $script:zip = "$w\done\release\files\wintelefluxana-$v.zip"
+        Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Common.psm1') -Force
+        Expand-WtfZip -Path $zip -Destination "$w\zip"; $null = Expand-WtfMsi -Path $signedMsi -Destination "$w\installed"
+        $script:Ask = { param([string]$Expression) (& $script:Child "Import-Module '$($script:Repo)\tools\SignedMsi.psm1'`n`$r = $Expression`n`"[`$r]`"" -Trusted).Trim() }
     }
+    It 'sends every script and the two programs to be signed, and nothing else' {
+        @($toSign | Where-Object { $_ -like '*.exe' }) | Should -Be @('app/wintelefluxana.exe', 'collector/Wtf.Collector.exe')
+        @($toSign | Where-Object { $_ -notmatch '\.(ps1|psm1|psd1|exe)$' }) | Should -BeNullOrEmpty
+        $toSign.Count | Should -Be (@(Get-SignableScript $payload).Count + 2)
+    }
+    It 'the results are the two the workflow keeps, each with its hash' {
+        Get-HandoffProblem -Path "$w\done\verified" -ListSha256 (Get-Output 'msi-sha256') | Should -BeNullOrEmpty
+        Get-HandoffProblem -Path "$w\done\release" -ListSha256 (Get-Output 'files-sha256') | Should -BeNullOrEmpty
+        $names = @(Get-ChildItem "$w\done\release\files", "$w\done\verified\files" -File | ForEach-Object Name | Sort-Object)
+        $names | Should -Be @(@(Get-ReleaseAssetName $v) + "wintelefluxana-$v.notes.md" | Sort-Object)
+    }
+    It 'the ZIP and the package both have the signed <kind>, with every licence, as a package the installer takes as signed' -ForEach @(@{ kind = 'app'; exe = 'wintelefluxana.exe' }, @{ kind = 'collector'; exe = 'Wtf.Collector.exe' }) {
+        foreach ($at in "$w\zip\wintelefluxana", "$w\installed") {
+            (Get-FileHash "$at\$kind\$exe").Hash | Should -Be (Get-FileHash "$w\sig\$kind\$exe").Hash
+            Test-CollectorPackage -Path "$at\$kind" -Kind $kind | Should -BeNullOrEmpty
+            foreach ($f in 'THIRD-PARTY-NOTICES.txt', 'licenses\MPL-2.0.txt', 'licenses\LGPL-2.1.txt', 'licenses\HidSharp-LICENSE.txt') {
+                foreach ($folder in $at, "$at\$kind") { (Get-FileHash "$folder\$f").Hash | Should -Be (Get-FileHash (Join-Path $script:Repo "src\$f")).Hash -Because "$folder\$f" }
+            }
+            foreach ($f in 'dotnet-LICENSE.txt', 'dotnet-THIRD-PARTY-NOTICES.txt') { "$at\$kind\licenses\$f" | Should -Exist }
+        }
+        & $Ask "`$(Import-Module '$w\zip\wintelefluxana\scripts\Wtf.Common.psm1'; `$c = Confirm-CollectorPackage -Path '$w\zip\wintelefluxana\$kind' -Kind $kind; `"`$(`$c.Trust)`$(`$c.Problem)`")" | Should -Be '[signed]' -Because 'no -AllowUntrusted switch was given'
+        (Confirm-CollectorPackage -Path "$w\zip\wintelefluxana\$kind" -Kind $kind).Problem | Should -Match 'no valid signature' -Because 'here nothing makes the test certificate a trusted one'
+    }
+    It 'get.ps1, the SBOM and the notes are the ones of that ZIP' {
+        $hash = (Get-FileHash $zip).Hash.ToLower()
+        [IO.File]::ReadAllText("$w\done\release\files\get.ps1") | Should -Match "\`$ownSha256 = '$hash'"
+        $bom = [IO.File]::ReadAllText("$w\done\release\files\wintelefluxana-$v.sbom.cdx.json") | ConvertFrom-Json
+        $bom.metadata.component.hashes[0].content | Should -Be $hash
+        @($bom.components | Where-Object name -eq 'wtf-app')[0].hashes[0].content | Should -Be (Get-FileHash "$w\sig\app\wintelefluxana.exe").Hash.ToLower()
+        [IO.File]::ReadAllText("$w\done\release\files\wintelefluxana-$v.notes.md") | Should -Match "(?s)so are the programs, here and in the ZIP.*must equal: $hash"
+    }
+    It 'the files in the ZIP other than the programs are the ones of the build CI compares, scripts unsigned' {
+        $before = Get-ChildItem "$w\release\wintelefluxana-$v" -Recurse -File -Force
+        foreach ($f in $before) { (Get-FileHash -LiteralPath "$w\zip\wintelefluxana\$($f.FullName.Substring("$w\release\wintelefluxana-$v\".Length))").Hash | Should -Be (Get-FileHash -LiteralPath $f.FullName).Hash }
+        @(Get-ChildItem "$w\zip\wintelefluxana" -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\wintelefluxana\\(app|collector)\\' }).Count | Should -Be @($before).Count
+    }
+    It 'a later attempt makes the same ZIP from the package that was kept' {
+        $o = & $Child "& '$($script:Repo)\tools\Build-SignedRelease.ps1' -Msi '$w\done\verified\files\wintelefluxana-$v.msi' -Version $v -Program app, collector -OutDir '$w\again' -SkipSmokeTest" -Trusted
+        "$w\again\wintelefluxana-$v.zip" | Should -Exist -Because $o
+        foreach ($n in "wintelefluxana-$v.zip", 'get.ps1', "wintelefluxana-$v.sbom.cdx.json") { (Get-FileHash "$w\again\$n").Hash | Should -Be (Get-FileHash "$w\done\release\files\$n").Hash -Because $n }
+    }
+    It 'takes a package found from an earlier attempt without building its programs again, only for this commit and with both' {
+        $check = "Get-ReleaseMsiProblem -Path '$signedMsi' -Payload '$plain' -Version $v"
+        & $Ask "$check -Program app, collector -Sha $sha" | Should -Be '[]'
+        & $Ask "$check -Program app, collector -Sha $('a' * 40)" | Should -Match "the app: it was built from commit '$($sha.Substring(0, 7))', not a{40}"
+        & $Ask "$check -Program app -Sha $sha" | Should -Match 'it installs collector/.*which the release does not have'
+        & $Ask "$check -Sha $sha" | Should -Match 'it installs app/.*which the release does not have'
+    }
+    It 'a program is known by what its signed executable says, not by its manifest' {
+        Copy-Item "$w\installed\app" "$w\relabelled" -Recurse
+        $m = "$w\relabelled\app-manifest.json"; [IO.File]::WriteAllText($m, [IO.File]::ReadAllText($m).Replace('"version": "99.0.2"', '"version": "99.0.3"'))
+        & $Ask "Get-SignedProgramProblem -Package '$w\relabelled' -Kind app -Version 99.0.3 -Sha $sha" | Should -Match "says it is '99\.0\.2\+"
+    }
+    It 'a signed program that is not the built one plus a signature is refused, with a valid signature too' {
+        $other = New-SingleFileDouble -Dir "$w\other-app" -Kind app -Version $v -Commit $sha.Substring(0, 7)      # another build: other bytes
+        Add-TestSignature "$other\wintelefluxana.exe"
+        Import-Module (Join-Path $script:Repo 'tools\CollectorPackage.psm1')
+        $null = Write-CollectorManifest -Package $other -Version $v -Commit $sha.Substring(0, 7) -Runtime 'double single-file' -Kind app
+        & $Ask "Get-SignedProgramProblem -Package '$other' -Kind app -Version $v -Sha $sha" | Should -Be '[]'
+        & $Ask "Get-SignedProgramProblem -Package '$other' -Kind app -Version $v -Sha $sha -Unsigned '$payload\app'" | Should -Match 'not the built one with a signature added'
+    }
+    It 'a ZIP does not go with the package when <case>' -ForEach @(
+        @{ case = 'it has no programs'; do = { param($d) foreach ($k in 'app', 'collector') { [IO.Directory]::Delete("$d\$k", $true) } }; say = "its programs are '', not 'app, collector'" }
+        @{ case = 'one program is missing'; do = { param($d) [IO.Directory]::Delete("$d\collector", $true) }; say = "its programs are 'app', not 'app, collector'" }
+        @{ case = 'its program is unsigned'; do = { param($d) [IO.Directory]::Delete("$d\app", $true); Copy-Item "$script:payload\app" "$d\app" -Recurse }; say = 'the app: it is not an app release this installer trusts' }
+        @{ case = 'a script differs'; do = { param($d) [IO.File]::AppendAllText("$d\install.ps1", "#`n") }; say = 'install\.ps1: it differs from the unsigned script' }
+        @{ case = 'it has a file more'; do = { param($d) [IO.File]::WriteAllText("$d\more.txt", 'x') }; say = 'it has more\.txt' }
+        @{ case = 'it lacks a file'; do = { param($d) [IO.File]::Delete("$d\licenses\MPL-2.0.txt") }; say = 'it lacks licenses/MPL-2\.0\.txt' }
+    ) {
+        $d = "$w\zip-$([guid]::NewGuid().ToString('N').Substring(0, 6))"; Copy-Item "$w\zip" $d -Recurse
+        & $do "$d\wintelefluxana"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($d, "$d.zip")
+        & $Ask "Get-ReleaseZipProblem -Zip '$d.zip' -Msi '$signedMsi' -Program app, collector" | Should -Match $say
+    }
+    It 'and the ZIP the workflow made does' { & $Ask "Get-ReleaseZipProblem -Zip '$zip' -Msi '$signedMsi' -Program app, collector" | Should -Be '[]' }
     It 'the signed package is the built one plus its signature, and each other pair is not' {
         Get-SignedMsiCopyProblem -Unsigned $msi -Signed $signedMsi | Should -BeNullOrEmpty
         Get-SignedMsiCopyProblem -Unsigned $msi -Signed $msi | Should -Match 'carries no signature'
@@ -547,23 +669,23 @@ Describe 'A built and signed package (read, never installed)' -Skip:(-not $scrip
         Add-TestSignature $x
         Get-SignedMsiCopyProblem -Unsigned $msi -Signed $x | Should -Match 'more than its signature'
     }
-    It 'holds exactly the release''s files, with signed scripts, and is this version''s product' {
-        Mock Get-ReleaseSignatureProblem -ModuleName SignedMsi { '' }
-        Get-ReleaseMsiProblem -Path $signedMsi -Payload $payload -Version $v | Should -BeNullOrEmpty
-        Get-ReleaseMsiProblem -Path $signedMsi -Payload $payload -Version 99.0.3 | Should -Match 'ProductVersion'
+    It 'holds exactly the release''s files, with signed scripts and programs, and is this version''s product' {
+        & $Ask "Get-ReleaseMsiProblem -Path '$signedMsi' -Payload '$payload' -Version $v -Sha $sha" | Should -Be '[]'
+        & $Ask "Get-ReleaseMsiProblem -Path '$signedMsi' -Payload '$payload' -Version 99.0.3 -Sha $sha" | Should -Match 'ProductVersion'
         $other = "$w\other"; Copy-Item $payload $other -Recurse -Force; [IO.File]::AppendAllText("$other\LICENSE", 'x')
-        Get-ReleaseMsiProblem -Path $signedMsi -Payload $other -Version $v | Should -Match 'LICENSE: it is not the release'
+        & $Ask "Get-ReleaseMsiProblem -Path '$signedMsi' -Payload '$other' -Version $v -Sha $sha" | Should -Match 'LICENSE: it is not the release'
     }
-    It 'is refused with a signature that is not the project''s' { Get-ReleaseMsiProblem -Path $signedMsi -Payload $payload -Version $v | Should -Match 'no valid signature' }
-    It 'the build job refuses scripts someone else signed, and hands nothing over' {
-        $o = & $script:Child "& '$($script:Repo)\tools\Build-SignedMsi.ps1' -Payload '$w\handoff\payload' -PayloadSha256 $($in['payload-sha256']) -SignedScripts '$w\signed-scripts' -SignedScriptsSha256 $signedSha -Version $v -HandoffDir '$w\out1'"
-        $o | Should -Match 'no valid signature'; Test-Path "$w\out1" | Should -BeFalse
+    It 'is refused with a signature that is not the project''s' { Get-ReleaseMsiProblem -Path $signedMsi -Payload $payload -Version $v -Sha $sha | Should -Match 'no valid signature' }
+    It 'the build job refuses programs and scripts someone else signed, and hands nothing over' {
+        & $Child "$buildLine -Sha $sha -HandoffDir '$w\out1'" | Should -Match 'Not packaging the signed app: .*no valid signature'
+        & $Child "$buildLine -Sha $('a' * 40) -HandoffDir '$w\out1'" -Trusted | Should -Match 'Not packaging the signed app: it was built from commit'
+        Test-Path "$w\out1" | Should -BeFalse
     }
     It 'the last job refuses a package someone else signed, and one that is not the built one' {
-        $common = "-Payload '$w\handoff\payload' -PayloadSha256 $($in['payload-sha256']) -UnsignedMsi '$w\unsigned-msi' -UnsignedMsiSha256 $uSha -Version $v -HandoffDir '$w\out2' -SkipSmokeTest"
-        & $script:Child "& '$($script:Repo)\tools\Complete-SignedMsi.ps1' $common -SignedMsi '$w\signed-msi' -SignedMsiSha256 $sSha" | Should -Match "not this release's: it has no valid signature"
-        & $script:Child "& '$($script:Repo)\tools\Complete-SignedMsi.ps1' $common -SignedMsi '$w\unsigned-msi' -SignedMsiSha256 $uSha" | Should -Match 'carries no signature'
-        & $script:Child "& '$($script:Repo)\tools\Complete-SignedMsi.ps1' $common -SignedMsi '$w\signed-msi' -SignedMsiSha256 $uSha" | Should -Match 'not the ones the job before made'
+        $line = "$completeLine -HandoffDir '$w\out2'"
+        & $script:Child "$line -SignedMsi '$w\signed-msi' -SignedMsiSha256 $sSha" | Should -Match "not this release's: it has no valid signature"
+        & $script:Child "$line -SignedMsi '$w\built\msi' -SignedMsiSha256 $uSha" -Trusted | Should -Match 'carries no signature'
+        & $script:Child "$line -SignedMsi '$w\signed-msi' -SignedMsiSha256 $uSha" -Trusted | Should -Match 'not the ones the job before made'
         Test-Path "$w\out2" | Should -BeFalse
     }
 }

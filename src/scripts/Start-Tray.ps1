@@ -48,8 +48,17 @@ if (-not ('Wtf.TrayNative' -as [type])) {
 }
 [Windows.Forms.Application]::EnableVisualStyles()
 
-$script:settings = $null; $script:settingsError = $null
-try { $script:settings = Read-TraySettings -Path $SettingsPath } catch { $script:settingsError = $_.Exception.Message }
+$script:settings = $null; $script:settingsError = $null; $script:settingsWritten = $null
+function Update-TraySetting {
+    # Read again only when the file was written: a hardware scan changes the kinds of readings this PC does not give.
+    try {
+        $written = [IO.File]::GetLastWriteTimeUtc($SettingsPath)
+        if ($script:settings -and $written -eq $script:settingsWritten) { return }
+        $script:settings = Read-TraySettings -Path $SettingsPath
+        $script:settingsWritten = $written; $script:settingsError = $null
+    } catch { if (-not $script:settings) { $script:settingsError = $_.Exception.Message } }
+}
+Update-TraySetting
 $version = if ($script:settings -and $script:settings.Version) { $script:settings.Version } else { 'unknown version' }
 $stateDir = Join-Path $env:LOCALAPPDATA 'wintelefluxana'
 $script:mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -141,6 +150,8 @@ $miTitle.Font = New-Object Drawing.Font($miTitle.Font, [Drawing.FontStyle]::Bold
 $miCollector = Add-Item 'Collector: checking...' -Disabled
 $miHwinfo = Add-Item 'HWiNFO: checking...' -Disabled
 $miInflux = Add-Item 'InfluxDB: checking...' -Disabled
+$miGap = Add-Item 'Not measured' { if ($script:gap) { Show-Message $script:gap.Detail } }      # 2.0 collector: kinds of readings this PC gives none of
+$miGap.Visible = $false
 $miFinish = Add-Item 'Finish the update...' { Open-PackageSetup }      # shown when the installed package is newer than the collector
 $miFinish.Visible = $false
 Add-Separator
@@ -199,7 +210,7 @@ function Test-Quiet {
 # Once a minute, in the background: does HWiNFO record the game in front under its own name (Update-TrayFrameState)?
 $script:frame = $null; $script:frameShell = $null; $script:frameJob = $null; $script:frameSaid = $null
 function Start-FrameCheck {
-    if ($script:frameJob) { return }
+    if ($script:frameJob -or ($script:settings -and $script:settings.SensorSource -eq 'lhm')) { return }      # no HWiNFO: no frame rates to misname
     $id = [uint32]0; [void][Wtf.TrayNative]::GetWindowThreadProcessId([Wtf.TrayNative]::GetForegroundWindow(), [ref]$id)
     if (-not $script:frameShell) { $script:frameShell = [powershell]::Create() }      # one for all checks: the reader is compiled once
     $script:frameShell.Commands.Clear(); $script:frameShell.Streams.Error.Clear()
@@ -215,26 +226,31 @@ function Complete-FrameCheck {
     $running = -not ($script:frame -and $script:frame.Pid) -or [bool](Get-Process -Id $script:frame.Pid -ErrorAction SilentlyContinue | Where-Object ProcessName -eq $script:frame.Game)
     $script:frame = Update-TrayFrameState -State $script:frame -Fact $fact -Running $running
 }
-$script:busy = $false; $script:lastOverall = $null
+$script:busy = $false; $script:lastOverall = $null; $script:gap = $null
 function Update-Health {
     if ($script:busy) { return }                     # never overlapping
     $script:busy = $true
     try {
+        Update-TraySetting
         if (-not $script:settings) {
             $miCollector.Text = "Settings unreadable: $($script:settingsError)"; $miHwinfo.Text = 'HWiNFO: unknown'; $miInflux.Text = 'InfluxDB: unknown'
             $notify.Icon = $icons.Unknown; $notify.Text = 'wintelefluxana: settings unreadable'; return
         }
         $svc = Get-Service -Name $script:settings.ServiceName -ErrorAction SilentlyContinue
         $svcState = if ($svc) { "$($svc.Status)" } else { 'Missing' }
-        $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes 20000 } else { @{ Records = @(); Exists = $false } }
+        # About 3.5 KB for each interval. The 2.0 rules look back over ten intervals or 45 s, the 1.x ones over two intervals.
+        $most = if ($script:settings.SensorSource) { 65536 } else { 20000 }
+        $st = if ($script:settings.StatusFile) { Read-TrayStatusFile -Path $script:settings.StatusFile -MaxBytes $most } else { @{ Records = @(); Exists = $false } }
         $pause = if ($script:settings.StatusFile) { Read-TrayCollectionState -Path (Join-Path (Split-Path -Parent $script:settings.StatusFile) 'collection.json') } else { $null }
-        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' })
+        $h = Get-TrayHealth -Records $st.Records -ServiceState $svcState -IntervalSeconds $script:settings.IntervalSeconds -StatusFileExists $st.Exists -Pause $pause -FrameProblem $(if ($script:frame) { $script:frame.Problem } else { '' }) -SensorSource $script:settings.SensorSource
+        $script:gap = if ($script:settings.MissingReadings.Count) { Get-TraySensorGap -Settings $script:settings }
+        $miGap.Visible = [bool]$script:gap; if ($script:gap) { $miGap.Text = "$($script:gap.Text)..." }
         $script:paused = $h.Overall -eq 'Paused'
         if (-not $script:collectionProc) {
             $miPause.Text = if ($script:paused) { 'Resume collection...' } else { 'Pause collection...' }
             $miPause.Enabled = $svcState -ne 'Missing'
         }
-        foreach ($p in @(@($miCollector, 'Collector', $h.Collector), @($miHwinfo, 'HWiNFO', $h.HWiNFO), @($miInflux, 'InfluxDB', $h.InfluxDB))) {
+        foreach ($p in @(@($miCollector, 'Collector', $h.Collector), @($miHwinfo, $h.SensorName, $h.HWiNFO), @($miInflux, 'InfluxDB', $h.InfluxDB))) {
             $t = "$($p[1]): $($p[2].State.ToLower()) - $($p[2].Detail)"
             $p[0].Text = if ($t.Length -gt 110) { $t.Substring(0, 107) + '...' } else { $t }
             $p[0].Image = $dots[$p[2].State]
@@ -244,7 +260,7 @@ function Update-Health {
         else {
             $line = { param($n, $x) $l = "${n}: $($x.State.ToLower())"; if ($x.State -ne 'Healthy') { $l += " - $($x.Detail)" }; if ($l.Length -gt 36) { $l.Substring(0, 35) + '...' } else { $l } }
             $head = if ($script:bench -and $script:bench.Running -and -not $script:bench.Interrupted) { "wintelefluxana: benchmark running" } else { 'wintelefluxana' }
-            Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line 'HWiNFO' $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
+            Set-NotifyText ("$head`n" + ((& $line 'Collector' $h.Collector), (& $line $h.SensorName $h.HWiNFO), (& $line 'InfluxDB' $h.InfluxDB) -join "`n"))
         }
         $bad = 'Degraded', 'Stale', 'Unavailable'
         $frame = if ($script:frame -and $script:frame.Problem) { $script:frame } else { $null }
@@ -459,7 +475,7 @@ function Show-BenchmarkDialog {
     $delay.Value = if ($st -and $null -ne $st.benchDelay) { [math]::Min(600, [int]$st.benchDelay) } else { 10 }
     $notes = New-Object Windows.Forms.TextBox; $notes.Width = 260; $notes.MaxLength = 500
     & $row 'Name' $name 'same name before and after a change, to compare'
-    & $row 'Game' $game 'its program, from the list (optional): FPS comes from it'
+    & $row 'Game' $game 'leave it empty to detect it (also one that opens later), or pick its program'
     & $row 'Length (s)' $len '0 = until you stop it from this menu'
     & $row 'Delay (s)' $delay 'time to switch to the game first'
     & $row 'Notes' $notes 'optional, e.g. driver version or setting changed'
@@ -477,8 +493,10 @@ function Show-BenchmarkDialog {
         if (-not $script:benchReq.game) { return }
         $found = Resolve-TrayBenchmarkGame -Game $script:benchReq.game
         if ($found) { $script:benchReq.game = $found; return }
+        # With frame capture every program is recorded: when this one does not draw, the one that did is measured.
+        if ($(if ($null -ne $script:settings.FrameCapture) { $script:settings.FrameCapture } else { [IO.Directory]::Exists((Join-Path (Split-Path -Parent $PSScriptRoot) 'presentmon')) })) { return }
         $go = [Windows.Forms.MessageBox]::Show(("No program named '$($script:benchReq.game)' is running. This is the program's name, which is often not the game's title: " +
-            "start the game and pick it from the list.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
+            "start the game and pick it from the list, or leave Game empty to detect it.`n`nStart the benchmark anyway? It has FPS only if that program starts during the delay."), 'wintelefluxana', 'YesNo', 'Warning', 'Button2')
         if ($go -ne 'Yes') { $e.Cancel = $true }
     })
     try { $res = $f.ShowDialog() } finally { $f.Dispose() }

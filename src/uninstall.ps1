@@ -16,7 +16,8 @@ Each optional part the install added is listed and either removed or kept:
                        benchmark captures
   HWiNFO               only if wintelefluxana's installer installed it     kept     (-RemoveHWiNFO:
                        (through WinGet)                                              its uninstaller opens)
-Anything that was on the PC before the install (HWiNFO, PresentMon, an InfluxDB or Grafana) is never
+  PawnIO driver        the same rule (2.0 on LibreHardwareMonitor)         kept     (-RemovePawnIO)
+Anything that was on the PC before the install (HWiNFO, PawnIO, PresentMon, an InfluxDB or Grafana) is never
 listed. Data in a remote InfluxDB/Grafana is never touched.
 
 What is kept of wintelefluxana's own parts (local InfluxDB/Grafana, frame capture, history, reports) is
@@ -30,7 +31,7 @@ install/data root) before it is deleted.
 Installs made before the manifest existed (service "telegraf" in C:\Program Files\Telegraf) are
 removed only when their telegraf.conf carries the wintelefluxana header.
 
-Exit codes: 0 done | 1 error (including a requested HWiNFO removal that did not happen) | 2 not elevated, or
+Exit codes: 0 done | 1 error (including a requested HWiNFO or PawnIO removal that did not happen) | 2 not elevated, or
 options that cannot be used (nothing was changed) | 3 cancelled in the menu (nothing was changed).
 
 .EXAMPLE
@@ -48,13 +49,14 @@ param(
     [switch]$KeepFrameCapture,                # keep the PresentMon copy used for frame capture
     [switch]$KeepReports,                     # keep incident reports, diagnostics exports and raw benchmark captures
     [switch]$RemoveHWiNFO,                    # also remove HWiNFO, if wintelefluxana's installer installed it
+    [switch]$RemovePawnIO,                    # also remove the PawnIO driver, if wintelefluxana's installer installed it
     [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'),
     [switch]$KeepFiles,                       # remove services/tasks only; leave program and data folders
     [switch]$Local,                           # accepted for compatibility (the manifest says whether a local stack exists)
     [string]$LocalInstallRoot = (Join-Path $env:ProgramFiles 'wintelefluxana'),
     [string]$TaskPrefix = 'wintelefluxana',   # pre-manifest -Local installs only
     [switch]$Interactive,                     # always show the menu (shown anyway when run without flags in a console)
-    [switch]$NonInteractive                   # never ask anything: the defaults, changed only by the other flags (not with -RemoveHWiNFO)
+    [switch]$NonInteractive                   # never ask anything: the defaults, changed only by the other flags (not with -RemoveHWiNFO or -RemovePawnIO)
 )
 $ErrorActionPreference = 'Stop'
 $wi = $WhatIfPreference; $WhatIfPreference = $false     # module loading would otherwise print -WhatIf noise
@@ -62,10 +64,12 @@ Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Common.psm1') -Force      # 
 Import-Module CimCmdlets -ErrorAction SilentlyContinue
 Import-Module (Join-Path $PSScriptRoot 'scripts\Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\Uninstall.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\AppStartup.psm1') -Force       # the 2.0 app's startup entry and Start menu entry
 Import-Module (Join-Path $PSScriptRoot 'scripts\HWiNFO.Setup.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\PawnIO.psm1') -Force
 $WhatIfPreference = $wi
 
-$why = Get-UninstallOptionProblem -NonInteractive:$NonInteractive -Interactive:$Interactive -RemoveHWiNFO:$RemoveHWiNFO -ConfirmEachStep:([bool]$PSBoundParameters['Confirm'])
+$why = Get-UninstallOptionProblem -NonInteractive:$NonInteractive -Interactive:$Interactive -RemoveHWiNFO:$RemoveHWiNFO -RemovePawnIO:$RemovePawnIO -ConfirmEachStep:([bool]$PSBoundParameters['Confirm'])
 if ($why) { Write-Host "$why Nothing was changed." -ForegroundColor Red; exit 2 }
 if ($NonInteractive) { $ConfirmPreference = 'None' }      # also when the session it runs in asks for confirmations
 
@@ -78,13 +82,15 @@ try {
 } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
 $hwRecord = if ($m -and $m.settings -and $m.settings.PSObject.Properties['hwinfoInstalled']) { $m.settings.hwinfoInstalled } elseif ($kept -and $kept.PSObject.Properties['hwinfo']) { $kept.hwinfo } else { $null }
 $hwEntries = @(if ($hwRecord) { Get-HwinfoUninstallEntry })
+$pawnRecorded = ($m -and $m.settings -and $m.settings.PSObject.Properties['pawnIOInstalled'] -and $m.settings.pawnIOInstalled) -or ($kept -and $kept.PSObject.Properties['pawnio'] -and $kept.pawnio)
+$pawnEntries = @(if ($pawnRecorded) { Get-PawnIOUninstallEntry })
 $notes = New-Object System.Collections.Generic.List[string]
-$components = @(Get-UninstallComponent -Manifest $m -Kept $kept -HwinfoEntries $hwEntries -Notes $notes)
+$components = @(Get-UninstallComponent -Manifest $m -Kept $kept -HwinfoEntries $hwEntries -PawnIOEntries $pawnEntries -Notes $notes)
 
 # ---- choices: flags first; the menu (with -Interactive, or when run without any flag from a console) starts from them
 $choices = @{}
 foreach ($f in @(@('KeepFrameCapture', 'frameCapture', $true), @('KeepLocalStack', 'localStack', $true), @('KeepReports', 'reports', $true),
-                 @('RemoveData', 'localData', $false), @('RemoveHWiNFO', 'hwinfo', $false))) {
+                 @('RemoveData', 'localData', $false), @('RemoveHWiNFO', 'hwinfo', $false), @('RemovePawnIO', 'pawnio', $false))) {
     if ($PSBoundParameters.ContainsKey($f[0])) {
         $on = [bool]$PSBoundParameters[$f[0]]
         $choices[$f[1]] = $(if ($on -eq $f[2]) { 'keep' } else { 'remove' })
@@ -147,6 +153,8 @@ function Remove-OwnedService([string]$name, [string]$binary) {
     if ($PSCmdlet.ShouldProcess("service '$name'", 'Stop and remove')) {
         if ($s.State -ne 'Stopped') { Stop-Service -Name $name -Force }
         $null = Invoke-Native 'sc.exe' @('delete', $name) "Removing service $name"
+        # Windows keeps the trace session of a PresentMon that was killed with the collector (PresentMonProcess.cs): that one, by its name, and mostly there is none.
+        try { $null = Invoke-Native 'logman.exe' @('stop', 'wintelefluxana_games', '-ets') 'Stopping the trace session' -Quiet } catch { Write-Verbose "No trace session: $_" }
         Info "Removed service '$name'"
     }
 }
@@ -193,7 +201,7 @@ function Remove-Folder([string]$path, [string[]]$under, [string]$what, [string]$
 }
 function Get-Component([string]$id) { $components | Where-Object Id -eq $id | Select-Object -First 1 }
 function Remove-OptionalPart([string]$installRoot, [string]$dataRoot) {
-    <# The optional components chosen for removal, except the local history and HWiNFO (done last). #>
+    <# The optional components chosen for removal, except the local history, HWiNFO and PawnIO (done last). #>
     $ls = Get-Component 'localStack'
     if ($ls -and $choice['localStack'] -eq 'remove') {
         foreach ($t in $ls.Tasks) { Remove-OwnedTask $t $ls.Folders }
@@ -239,22 +247,31 @@ function Complete-Uninstall([string]$installRoot, [string]$dataRoot, $rec) {
         Info "Left $dataRoot in place: it still holds $(($left | Select-Object -First 5) -join ', '). Delete it yourself if you no longer need it."
     }
 }
-function Remove-HwinfoIfChosen([string]$installRoot, [string]$dataRoot, [string]$version, $rec) {
-    <# HWiNFO last. Checked again after WinGet; if it is still there, the record keeps it so a later run can retry. #>
-    $hw = Get-Component 'hwinfo'
-    if (-not $hw -or $choice['hwinfo'] -ne 'remove') { return $true }
-    if (-not $PSCmdlet.ShouldProcess("HWiNFO ($($hw.Hwinfo.installLocation))", 'Uninstall through WinGet (its uninstaller opens)')) { return $true }
-    $r = Uninstall-HwinfoPackage
-    $still = (Get-HwinfoOwnership -Record $hw.Hwinfo -Entries @(Get-HwinfoUninstallEntry)).Owned
-    if ($r.Ok -and -not $still) { Info $r.Message; return $true }
-    $msg = if ($r.Ok) { 'WinGet reported success, but HWiNFO is still installed.' } else { $r.Message }
-    Write-Host "  $msg" -ForegroundColor Yellow
+function Remove-AddedProgram([string]$installRoot, [string]$dataRoot, [string]$version) {
+    <#
+    HWiNFO and PawnIO, last: programs the installer added through WinGet. Checked again after WinGet; one that is still
+    there stays in the record, so a later run can retry. False when a requested removal did not happen.
+    #>
+    $pending = @{}
+    foreach ($p in @{ Id = 'hwinfo'; Name = 'HWiNFO'; Flag = '-RemoveHWiNFO' }, @{ Id = 'pawnio'; Name = 'PawnIO'; Flag = '-RemovePawnIO' }) {
+        $c = Get-Component $p.Id
+        if (-not $c -or $choice[$p.Id] -ne 'remove') { continue }
+        if (-not $PSCmdlet.ShouldProcess("$($p.Name) ($($c.Hwinfo.installLocation))", 'Uninstall through WinGet (its uninstaller opens)')) { continue }
+        $r = if ($p.Id -eq 'hwinfo') { Uninstall-HwinfoPackage } else { Uninstall-PawnIOPackage }
+        $entries = @(if ($p.Id -eq 'hwinfo') { Get-HwinfoUninstallEntry } else { Get-PawnIOUninstallEntry })
+        $still = (Get-HwinfoOwnership -Record $c.Hwinfo -Entries $entries -Name $p.Name).Owned
+        if ($r.Ok -and -not $still) { Info $r.Message; continue }
+        Write-Host "  $(if ($r.Ok) { "WinGet reported success, but $($p.Name) is still installed." } else { $r.Message })" -ForegroundColor Yellow
+        $pending[$p.Id] = $c.Hwinfo
+        if (-not $KeepFiles) { Info "Run the uninstaller again ($($p.Flag)) to try again." }
+    }
+    if (-not $pending.Count) { return $true }
     if (-not $KeepFiles) {
-        $pending = New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version $version -HwinfoPending $hw.Hwinfo
-        if ($PSCmdlet.ShouldProcess($keptPath, 'Record HWiNFO for a later attempt')) {
+        $rec = New-KeptRecord -Components $components -Choice $choice -InstallRoot $installRoot -DataRoot $dataRoot -Version $version -HwinfoPending $pending['hwinfo'] -PawnIOPending $pending['pawnio']
+        if ($PSCmdlet.ShouldProcess($keptPath, 'Record what is left for a later attempt')) {
             if (-not (Test-Path -LiteralPath $dataRoot)) { New-RestrictedDirectory -Path $dataRoot | Out-Null }
-            Write-RestrictedFile -Path $keptPath -Content ($pending | ConvertTo-Json -Depth 5)
-            Info "Run the uninstaller again (-RemoveHWiNFO) to try again; recorded in $keptPath."
+            Write-RestrictedFile -Path $keptPath -Content ($rec | ConvertTo-Json -Depth 5)
+            Info "Recorded in $keptPath."
         }
     }
     $false
@@ -271,16 +288,37 @@ try {
         $stackTasks = @(if (Get-Component 'localStack') { (Get-Component 'localStack').Tasks })
         foreach ($s in @($m.services)) { Remove-OwnedService $s.name $s.binary }
         foreach ($t in @($m.scheduledTasks) | Where-Object { $_ -and $_ -notin $stackTasks }) { Remove-OwnedTask $t @($installRoot) }
-        if ($m.paths.trayDir -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { Stop-TrayProcess -TrayDir $m.paths.trayDir }
+        # The app (2.0), where install.ps1 puts it. Its programs are ended first, a setup window too: Windows does not delete a program in use.
+        $appDir = (Get-CollectorFolderPath -InstallDir $installRoot -Kind app).Directory
+        $hasApp = [bool]($m.paths.PSObject.Properties['appDir'] -and "$($m.paths.appDir)" -ieq $appDir)
+        # What starts the app, by the program it starts: a value or a shortcut of that name can be somebody else's.
+        $appExe = if ($hasApp) { Join-Path $appDir 'wintelefluxana.exe' }
+        $starts = Get-StartupOwnership -Own $appExe
+        if ($starts.Entry -and $PSCmdlet.ShouldProcess("startup entry 'wintelefluxana'", 'Remove')) {
+            Remove-StartupEntry
+            Clear-StartupDisabled -UserSid (@("$($m.settings.trayUser)") + @(Get-DesktopUser | ForEach-Object Sid))
+            Info "Removed the startup entry 'wintelefluxana'"
+        }
+        if ($starts.Shortcut -and $PSCmdlet.ShouldProcess((Get-StartMenuPath), 'Delete the Start menu entry')) { Restore-StartMenuEntry -Entry $null; Info "Deleted $(Get-StartMenuPath)" }
+        foreach ($f in $starts.Foreign) { Write-Warning "Left $f." }
+        if ($hasApp -and -not $WhatIfPreference) { Remove-TrayStartTask -Executable $appExe }      # left by an install that was killed
+        if (($m.paths.trayDir -or $hasApp) -and $PSCmdlet.ShouldProcess('the tray (every signed-in user)', 'Stop')) { $null = Stop-TrayProcess -TrayDir "$($m.paths.trayDir)" -AppDir $(if ($hasApp) { $appDir, (Join-Path $installRoot 'setup\app') }) -SetupToo }
         Remove-OptionalPart $installRoot $dataRoot
         if (-not $KeepFiles) {
             Remove-Folder $m.paths.installDir @($installRoot) 'Telegraf program files' -Kind InstallDir
             Remove-Folder $m.paths.trayDir @($installRoot) 'tray program files'
+            if ($hasApp) {
+                Remove-Folder $appDir @($installRoot) 'app (tray and setup window)'
+                Remove-Folder "$appDir.previous" @($installRoot) 'app folder kept by an unfinished install'
+            }
             # The installer copy the tray runs (Settings); get.ps1 -Uninstall deletes it itself when this runs from it.
             $setupDir = Join-Path $installRoot 'setup'
             if ([IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') -ne $setupDir) { Remove-Folder $setupDir @($installRoot) 'installer copy for the tray' }
             foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^setup\.(new|old)-[0-9a-f]{6,8}$' })) {
                 Remove-Folder $l.FullName @($installRoot) 'setup folder left by an unfinished upgrade'
+            }
+            foreach ($l in @(Get-ChildItem -LiteralPath $installRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(collector|app)\.staging-[0-9a-f]{32}$' })) {
+                Remove-Folder $l.FullName @($installRoot) 'staging folder left by an unfinished install'
             }
             Remove-Folder $m.paths.statusDir @($dataRoot) 'collector status for the tray'
             Remove-Folder (Join-Path $dataRoot 'output') @($dataRoot) 'generated dashboards and config'      # an install from a Windows Installer package
@@ -295,7 +333,7 @@ try {
             Complete-Uninstall $installRoot $dataRoot $rec
         }
         foreach ($n in $notes) { Info $n }
-        if (-not (Remove-HwinfoIfChosen $installRoot $dataRoot "$($m.version)" $rec)) { $failed = $true }
+        if (-not (Remove-AddedProgram $installRoot $dataRoot "$($m.version)")) { $failed = $true }
     } elseif ($kept) {
         # ---- what an earlier uninstall kept
         Write-Host "Removing what the uninstall of wintelefluxana $($kept.version) kept on $($kept.keptAt)" -ForegroundColor Cyan
@@ -307,7 +345,7 @@ try {
         Remove-OptionalPart $installRoot $dataRoot
         if (-not $KeepFiles) { Remove-LocalData $dataRoot $rec; Complete-Uninstall $installRoot $dataRoot $rec }
         foreach ($n in $notes) { Info $n }
-        if (-not (Remove-HwinfoIfChosen $installRoot $dataRoot "$($kept.version)" $rec)) { $failed = $true }
+        if (-not (Remove-AddedProgram $installRoot $dataRoot "$($kept.version)")) { $failed = $true }
     } else {
         # ---- installs from before the manifest existed
         $found = $false

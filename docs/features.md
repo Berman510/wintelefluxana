@@ -4,7 +4,7 @@
 
 wintelefluxana is self-hosted observability for Windows gaming PCs. It records hardware telemetry, game performance, Windows events and configuration changes so you can investigate problems after they happen, compare hardware or software changes, and monitor your PC in everyday use.
 
-This catalog describes the functionality in v1.5.0. Hardware-specific features depend on the readings your hardware exposes through HWiNFO, Windows and, for NVIDIA-specific metrics, `nvidia-smi`. Features marked optional require additional configuration or tools. See [Operations](operations.md#what-has-been-verified-and-how) for validation evidence and limitations, and the [roadmap](roadmap.md) for work not yet released.
+This catalog describes the functionality in 2.0. An install that stays on the 1.x HWiNFO plugin has no choice of sensors and panels, and keeps the 1.x dashboard. Hardware-specific features depend on the readings your hardware exposes through the sensor source, Windows and, for NVIDIA-specific metrics, `nvidia-smi`. Features marked optional require additional configuration or tools. See [Operations](operations.md#what-has-been-verified-and-how) for validation evidence and limitations, and the [roadmap](roadmap.md) for work not yet released.
 
 ## Contents
 
@@ -29,13 +29,18 @@ This catalog describes the functionality in v1.5.0. Hardware-specific features d
 
 ## Hardware discovery and telemetry
 
-- Discovers the hardware and sensor readings available through HWiNFO64 shared memory rather than relying on a fixed sensor list for one PC model.
+- Two sensor sources, one per PC, read by the project's own collector ([the two compared](installation.md#the-collector)):
+  - **HWiNFO64** (default) through its shared memory: the most readings.
+  - **LibreHardwareMonitor**, built in, for a PC without HWiNFO: fewer readings, no time limit, and the optional PawnIO driver for the CPU, motherboard, fan and memory module sensors.
+- Discovers the hardware and sensor readings the source gives rather than relying on a fixed sensor list for one PC model.
 - Generates a reusable hardware profile and hardware-aware Telegraf configuration and Grafana dashboards. Profiles can also be supplied from earlier discovery or reconstructed from recently collected InfluxDB data.
-- Collects HWiNFO readings continuously while shared memory is available, including readings that do not have a predefined dashboard panel.
-- Collects Windows counters independently of HWiNFO, including CPU, memory, swap/page file, uptime, disk, disk I/O, network and selected Windows service status.
+- Collects every reading the source gives, including those without a dashboard panel of their own; with HWiNFO, while its shared memory is available.
+- Any sensor can be [turned off](installation.md#choosing-sensors-and-panels): it is then not stored at all.
+- Lists the kinds of important readings this PC has no value for, with the reason, in the installer's summary and the tray.
+- Collects Windows counters independently of the sensor source, including CPU, memory, swap/page file, uptime, disk, disk I/O, network and selected Windows service status.
 - Collects NVIDIA driver telemetry through `nvidia-smi` when supported; omits this input on systems without it. The collector does not require an NVIDIA GPU.
 - Collects selected Windows System and Application events, including crashes, hangs, hardware and GPU faults, and boot/shutdown events.
-- Supports separate general collection and HWiNFO intervals (defaults: 10 seconds and 1 second respectively). Actual sensor update cadence also depends on HWiNFO's polling interval.
+- One collection interval for sensors and Windows counters (default 10 seconds, `-Interval`). With HWiNFO the readings are as recent as its own polling. (The 1.x plugin: every second, `-HwinfoInterval`.)
 - Preserves timestamps and host identity in the database for historical analysis rather than only presenting current readings.
 
 ### Hardware and system coverage
@@ -46,7 +51,7 @@ The following metrics are collected or visualized when the corresponding sensors
 |---|---|
 | CPU | Package/die/control and core temperatures; package and rail power; aggregate and busiest-thread utilization; average and per-core effective clocks; frequency limits; AMD PPT/TDC/EDC and thermal-limit utilization; AMD HTC/PROCHOT and Intel thermal throttling/critical-temperature flags; P-core/E-core readings where exposed. |
 | GPU | Core, hotspot, memory-junction and per-module temperatures; board/rail power; enforced power limit and TDP percentage where available; core and memory clocks; voltage; core, memory-controller, PCIe bus and D3D utilization; dedicated VRAM usage and capacity; boost/limiter reasons, including applicable AMD throttle reasons. |
-| GPU PCIe | NVIDIA link generation/width, link speed, recovery and error counters, and classification of recovery events (see below). |
+| GPU PCIe | NVIDIA link generation/width, link speed, traffic, recovery and error counters; classification of recovery events on the 1.x plugin (see below). |
 | System RAM | Physical memory load, committed memory, commit limit and headroom, page-file usage, memory clock and primary timings, memory-controller and fabric clocks when exposed. |
 | DIMMs | DDR4/DDR5 temperature sensors, DDR5 PMIC output voltages and overtemperature/overvoltage/undervoltage flags where available. |
 | Motherboard and PSU | Board, socket, chipset and VRM temperatures; reported 12 V, 5 V and 3.3 V rails; CPU, SoC and memory-controller voltages. |
@@ -55,7 +60,7 @@ The following metrics are collected or visualized when the corresponding sensors
 | Network | Per-physical-adapter receive/transmit throughput, peak rates, packet errors/discards and negotiated link speed; virtual/VPN and inactive adapters filtered from the dashboard as applicable. |
 | Windows | Uptime, selected service status, resource counters, and selected System/Application event records. |
 | GPU connector | Optional Thermal Grizzly WireView Pro II readings (see below). |
-| Game performance | Optional HWiNFO PresentMon FPS, frame time, pacing and CPU/GPU busy/wait statistics by application. |
+| Game performance | FPS (HWiNFO's PresentMon support, or with LibreHardwareMonitor the PresentMon the collector runs), frame time, pacing and CPU/GPU busy/wait statistics by application. |
 
 Software sensor readings are diagnostic evidence, not a replacement for electrical test equipment, hardware protections or model-specific operating limits.
 
@@ -64,17 +69,19 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 ## Dashboards and visualization
 
 - Automatically generated **Gaming PC Health & Performance** dashboard, using available sensor families to omit unsupported panels and queries.
-- Overview of the selected time range: sampled FPS and lows, fault counts, suspected PCIe recoveries, best PCIe link, peak power and temperatures, time spent limited/throttling, peak VRAM/RAM/commit charge and other available limit gauges.
+- Overview of the selected time range: sampled FPS and lows, fault counts, best PCIe link, peak power and temperatures, time spent limited/throttling, peak VRAM/RAM/commit charge and other available limit gauges.
 - Dedicated collector/pipeline, gaming, GPU, optional GPU connector, CPU, memory/DRAM, power/board/cooling, storage, network and Windows event/configuration sections.
 - Historical time range selection, time-series charts, stats, gauges, peak bars, state timelines and tables; per-panel descriptions explain units, normal behavior and limitations.
 - Peak or minimum aggregation for relevant sensor families (for example temperature peaks and voltage minima) rather than averaging all transients away. Events shorter than the sampling window can still be missed.
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
 - Optional separate compact case-display dashboard (see below).
+- Panels and single sensors can be [hidden](dashboard.md#choosing-what-it-shows-20) from the dashboard and shown again with their history.
+- An upgraded PC keeps its 1.x dashboard as history, next to the new one.
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
 - Grafana checked before installing (address behind a proxy such as Home Assistant, token or password, permissions, datasource); a dashboard edited in Grafana is kept, added next to the new one, or replaced on request, on a remote server and locally.
 
-![Overview row over one hour of a game: FPS and 1% low, error counts all zero, PCIe Gen 5 x16, peak power and temperatures, no throttling, gauges](images/dashboard-overview.png)
+![Overview row over ten minutes with Overwatch: 153 FPS average and 115 FPS 1% low (sampled), no GPU driver faults, hardware errors or crashes, PCIe Gen 5 x16, peak temperatures up to 70 degrees, 0% of the time limited or throttling, peak power 381 W for the GPU and 91.8 W for the CPU, gauges for VRAM, commit charge, RAM and CPU limits, 5.43 A peak pin current](images/dashboard-overview.png)
 
 See [Dashboard guide](dashboard.md) and [Customization](customization.md).
 
@@ -82,24 +89,24 @@ See [Dashboard guide](dashboard.md) and [Customization](customization.md).
 
 ### Continuous game-performance history
 
-When HWiNFO publishes PresentMon readings:
+When the sensor source gives game readings (HWiNFO with its PresentMon support on, or the collector's own PresentMon with LibreHardwareMonitor), as far as it has them:
 
 - Per-game presented and displayed FPS, including the distinction relevant to frame generation and display behavior.
-- Sampled average FPS, 1% and 0.1% lows as available from HWiNFO's own recent-frame windows.
+- Sampled average FPS, 1% and 0.1% lows over short recent windows.
 - Frame-time and pacing graphs, including slow-frame statistics and animation error where reported.
 - CPU Busy, GPU Busy and wait-time analysis to help distinguish CPU-bound, GPU-bound and pacing-related performance issues.
 - Correlation with CPU/GPU clocks, utilization, temperatures, power, memory pressure and other telemetry on the same historical time range.
 - Exclusion of common desktop processes, browsers and launchers from game statistics; customizable process exclusions.
-- Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed.
+- Optional `-PresentMon` to retain gaming panels before a game has been observed. HWiNFO's PresentMon support must be configured separately as needed. With LibreHardwareMonitor the game readings and their panels are on by default, and `-PresentMon:$false` turns them off.
 
-![Gaming row: games in the range with FPS and 1% low, FPS and frame time per game, CPU-bound vs GPU-bound](images/gaming.png)
+![Gaming row over ten minutes: Overwatch with 153 FPS average and 115 FPS 1% low, up to 330 FPS while playing and 60 FPS in the menus; frame time and CPU-bound vs GPU-bound over time, with a 30-second benchmark as a purple region](images/gaming.png)
 
 ### Repeatable benchmark sessions
 
 - Named timed or open-ended sessions, optional start delay, game selection and notes.
 - Start/end times and configuration snapshots to record the hardware/software conditions of each run.
-- Default sampled statistics from HWiNFO PresentMon, plus session-window telemetry from InfluxDB (GPU temperature/hotspot, power, clock, load; CPU temperature/power and peak memory use as available).
-- Optional exact frame-time analysis with Intel's PresentMon console app: set up by the installer (`-FrameCapture`, off by default; a copy already on the PC is found and used, otherwise the pinned, SHA-256- and signature-verified version is downloaded) into an admin-only folder, and then used by every benchmark, from the CLI or the tray; or Intel's signed copy with `-PresentMonPath` (each session runs its own checked copy from an admin-only folder). Without a game name every process is captured and the game picked by frame count. Raw frame CSV retained. The dashboard's exact columns are generated only with frame capture.
+- Default sampled statistics from the PC's game readings, plus telemetry from InfluxDB for the time the measured program was drawing, or for the whole session without exact capture (GPU temperature/hotspot, power, clock, load; CPU temperature/power and peak memory use as available).
+- Optional exact frame-time analysis with Intel's PresentMon console app: set up by the installer (`-FrameCapture`, off by default; a copy already on the PC is found and used, otherwise the pinned, SHA-256- and signature-verified version is downloaded) into an admin-only folder, and then used by every benchmark, from the CLI or the tray; or Intel's signed copy with `-PresentMonPath` (each session runs its own checked copy from an admin-only folder). Every program is captured and the game found by the frames it drew, also a test that opens its own program later (3DMark); another recorded program can be measured afterwards, from the tray or with `Stop-Benchmark.ps1 -App`. Raw frame CSV retained. The dashboard's exact columns are generated only with frame capture.
 - Average FPS from frame count/total frame time, percentile-based 1% and 0.1% lows, frame-time percentiles and stutter counts in exact mode. These definitions are documented and may differ from other benchmark tools.
 - Configurable long-frame exclusion, reporting excluded and invalid frames; separate capture duration and wall-clock session duration.
 - Explicit GPU selection or selection of the busiest GPU with ambiguity flagged; one application selected for sampled FPS, rather than averaging unrelated applications together.
@@ -120,7 +127,7 @@ See [Benchmarks](benchmarks.md) for commands, statistical definitions and interp
 - Event log backfill for selected events logged while Telegraf was not running, including early boot events; subject to retained Windows logs and delivery limits.
 - Overview fault counts, uptime, peak temperatures/power, throttling, memory pressure and PCIe diagnostics for the selected period.
 - On-demand `Get-IncidentReport.ps1` for a custom time range or a window before/after an incident.
-- Coverage and gaps assessed independently for Windows and HWiNFO data; missing/failed queries and truncated results explicitly identified.
+- Coverage and gaps assessed independently for Windows and sensor data; missing/failed queries and truncated results explicitly identified.
 - Per-GPU attribution of readings; driver thresholds/power limits paired only when hardware identity matches unambiguously.
 - Context including configuration changes from the preceding seven days and relevant Windows events, thermals, voltage minima, commit/VRAM pressure, PCIe and optional WireView readings.
 - Conservative rule-based findings separating **evidence**, **inference** and **next steps** rather than claiming to establish the root cause automatically.
@@ -154,6 +161,8 @@ Automatic configuration snapshots are compared every ten minutes by default; the
 See [Change tracking](annotations.md).
 
 ## PCIe diagnostics
+
+The classification below needs the 1.x plugin: the 2.0 dashboard shows the link's speed and traffic, but [does not classify recoveries yet](dashboard.md#the-20-dashboard).
 
 For supported GPU recovery counters, particularly NVIDIA GPUs:
 
@@ -225,6 +234,7 @@ Optional Grafana alert rules, not enabled automatically. Grafana must be running
 | WireView pin current (opt-in) | Current above the configured pin threshold. |
 
 - Per-host rules, host regex filters, optional excluded rules and configurable temperature/voltage/current thresholds.
+- One set of rules for 1.x and 2.0 PCs on the same server; PCIe recoveries are watched on 1.x PCs only.
 - API installation or provisioning-file generation; uses Grafana notification policies and configured contact points.
 - Ordinary no-data state defaults to OK for PCs that are switched off; explicit expected-online monitoring available for hosts intended to remain running.
 - Query errors remain visible, and threshold guidance must be adapted to the actual hardware.
@@ -247,20 +257,20 @@ The kiosk dashboard works on displays Windows recognizes as normal monitors, not
 
 ## Windows notification-area application
 
-Installed by default since v1.8.1 (`-Tray:$false` leaves it out); introduced in v1.4.0, pause/resume and the bar-chart icon added in v1.5.0.
+Part of the program `wintelefluxana.exe`, together with the setup and settings windows ([the app](installation.md#the-app)). Installed by default (`-Tray:$false` leaves it out).
 
-- At-a-glance collector, HWiNFO and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a three-line tooltip, descriptive menu lines and warning notifications on transitions.
+- At-a-glance collector, sensor and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a three-line tooltip, descriptive menu lines and warning notifications on transitions.
 - **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
 - Reads bounded, rotated, allowlisted local Telegraf health records and service status, without database credentials or direct database queries.
-- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the installer at "change the settings of this install", pre-filled with the installed settings.
+- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the [settings window](installation.md#the-settings-window): general, sensors, dashboard, database, Grafana and case display.
 - GitHub release checks with cached results and a link to the release page; no automatic downloads or installation.
-- Settings launcher uses normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
+- Settings and Rescan hardware use normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
 - Runs as a normal signed-in user, not elevated; one configured user per PC, or every user who signs in (`-TrayAllUsers`), with a per-session single-instance mutex.
-- Optional logon startup and immediate start when the configured user is signed in; upgrade restart handling and removal through the installer/uninstaller.
-- Headless console startup on supported Windows builds; suppresses warning balloons and scheduled update checks in detected full-screen/presentation states.
+- [Starts with Windows](tray.md#starting-with-windows) from the PC's startup items (can be turned off), and right after an install; **wintelefluxana** in the Start menu opens it; upgrade restart handling and removal through the installer/uninstaller.
+- Suppresses warning balloons and scheduled update checks in detected full-screen/presentation states.
 - Exiting the tray does not stop collection or the local stack.
 - **Export diagnostics:** this PC's measurements for a window as CSV with the incident report, in one ZIP: shareable (an allowlist of hardware telemetry, checked for this PC's identifiers before it is saved) or full ([how](tray.md#exporting-diagnostics)).
-- **Benchmarks:** start (name, game, length, delay, notes), stop or cancel a session; a timed session stops itself and its result line appears as a notification. Sessions are files shared with the CLI, so a tray restart, a reboot or a crash loses nothing; a session cut short by a restart is shown and finished as interrupted.
+- **Benchmarks:** start (name, game, length, delay, notes), stop or cancel a session; the game is found automatically and can be changed afterwards; a timed session stops itself and its result line appears as a notification. Sessions are files shared with the CLI, so a tray restart, a reboot or a crash loses nothing; a session cut short by a restart is shown and finished as interrupted.
 
 No privileged IPC broker is shipped: pause/resume and benchmark actions run admin-only scripts through a normal UAC prompt, and nothing privileged runs in the background except a timed session waiting for its length. **Export diagnostics** (the last 30 minutes, around a crash event, or a typed range) runs the same way, through UAC, and saves a ZIP in the user's profile. Annotation creation is not a tray feature in this release: it remains a CLI workflow; see [Tray design](tray-design.md) for gated future work. See [Tray guide](tray.md) for installation and usage.
 
@@ -292,9 +302,11 @@ All deployments still require the Windows PC to be running to collect live telem
 
 - Downloadable versioned release ZIP and stable latest-release URL; optional one-line PowerShell bootstrapper with version-specific ZIP hash verification.
 - Manual download, checksum and provenance verification alternative; source checkout also supported.
-- Guided interactive installer with a mode selector, prefilled command-line options, checklists, configuration summary, dry run and cancellation.
+- [Setup window](installation.md#the-setup-window) with checks on the way, a summary, a dry run, progress and log; the same questions in a console for those who prefer it.
+- Signed Windows Installer package (MSI) that brings the setup files and opens setup.
 - Noninteractive flags for automated deployments; missing required inputs produce actionable errors instead of prompting indefinitely.
-- Optional HWiNFO prerequisite assistance:
+- Optional PawnIO driver install for LibreHardwareMonitor, through WinGet and only after agreeing.
+- Optional HWiNFO setup assistance:
   - Detects installed, running and portable HWiNFO copies; explicit path override for portable/nonstandard installations.
   - Offers installation through the official WinGet package with consent, or directs users to the official download page.
   - Checks shared-memory availability and freshness, HWiNFO executable signature before launching, and intended interactive user identity.
@@ -321,7 +333,7 @@ See [Installation](installation.md) and [Docker Compose deployment](../deploy/RE
 - Bounded backup retention: latest three managed backups by default, with program files retained in the newest; older backups retain configuration/profile/scripts as documented.
 - Documented credential rotation, backup/restore and retention procedures. Local retention defaults to 30 days and can be set to another duration or indefinite history; remote retention depends on the server configuration.
 - Legacy service migration support (`-MigrateLegacy`), explicit keep/force choices and ownership checks. Legacy migration was exercised on a real PC (2026-12-10): see [Operations](operations.md#what-has-been-verified-and-how).
-- Selective, manifest-guided uninstall: wintelefluxana itself always goes; frame capture, the local InfluxDB and Grafana, their history, reports and HWiNFO are listed with a choice each (history and HWiNFO kept by default), and what is kept is recorded for a later uninstall or install. A resource is removed only with evidence that this install made it (the program a service runs, the script a task starts, a firewall rule's program, HWiNFO's own uninstall entry); names or paths alone are not enough, and anything uncertain is kept with the reason. Only files and folders wintelefluxana creates are deleted from its data folder; anything else in it is kept. A record or manifest a non-administrator could have changed is refused before anything changes. HWiNFO's license and settings are never touched. Coexistence with an unrelated Telegraf instance is intended, but the full second-service uninstall scenario remains an outstanding validation item.
+- Selective, manifest-guided uninstall: wintelefluxana itself always goes; frame capture, the local InfluxDB and Grafana, their history, reports, HWiNFO and the PawnIO driver are listed with a choice each (history, HWiNFO and PawnIO kept by default), and what is kept is recorded for a later uninstall or install. A resource is removed only with evidence that this install made it (the program a service runs, the script a task starts, a firewall rule's program, HWiNFO's own uninstall entry); names or paths alone are not enough, and anything uncertain is kept with the reason. Only files and folders wintelefluxana creates are deleted from its data folder; anything else in it is kept. A record or manifest a non-administrator could have changed is refused before anything changes. HWiNFO's license and settings are never touched. Coexistence with an unrelated Telegraf instance is intended, but the full second-service uninstall scenario remains an outstanding validation item.
 - Structured installer exit codes distinguishing verified success, unverified success and failure/recovery categories; documented for automated deployments.
 
 See [Installation](installation.md), [Operations](operations.md) and [Troubleshooting](troubleshooting.md).
@@ -334,7 +346,7 @@ See [Installation](installation.md), [Operations](operations.md) and [Troublesho
 - Credentials in InfluxDB URLs rejected; HTTPS with private CA support and certificate validation retained. Plain HTTP to a remote endpoint is supported but warned against because it is unencrypted.
 - Local InfluxDB authentication, distinct local Telegraf read/write and Grafana read-only accounts, and protected administrator credentials. Remote credential permissions depend on the InfluxDB version and administrator configuration; InfluxDB 3 Core tokens are administrative.
 - Optional local Grafana LAN access limited by the configured private-network firewall rule; anonymous viewing explicitly affects the telemetry read-access boundary.
-- Pinned dependency versions and SHA-256 verification; Authenticode verification for Telegraf and HWiNFO executable launch where applicable. HWiNFO is independently installed through WinGet and remains separately licensed.
+- The app and the collector are signed and checked file by file before and after they are copied. Pinned dependency versions and SHA-256 verification; Authenticode verification for Telegraf and HWiNFO executable launch where applicable. HWiNFO is independently installed through WinGet and remains separately licensed.
 - Release ZIP checksums, CycloneDX SBOM and GitHub build provenance attestations; manual verification available with the GitHub CLI. The convenience `irm | iex` command does not itself verify the bootstrapper's attestation before execution.
 - Bootstrapper verifies and extracts the ZIP from the same protected open handle, rejects archive path escapes, validates protected destination permissions and stages replacements with recovery; launches Windows PowerShell by absolute path.
 - Checks owner/ACLs and rejects unsafe links in managed privileged trees; some ancestor permission problems in the collector installer are warnings rather than hard failures. See [Security](security.md) for the exact boundary and remaining limitations.
@@ -363,14 +375,15 @@ See [Customization](customization.md), [Development](development.md), and [Insta
 | Component | Current support / evidence |
 |---|---|
 | Windows | Windows 10/11 x64; Windows PowerShell 5.1 is the installer baseline; PowerShell 7 script tests also run in CI. English performance-counter names are used, so localized Windows remains a limitation. |
-| HWiNFO | Supported 64-bit shared-memory interface; installed/portable discovery. Free is suitable for troubleshooting sessions up to 12 hours of shared-memory availability; Pro for continuous collection beyond that limit. |
-| CPU/GPU hardware | Hardware-aware AMD/Intel CPU and NVIDIA/AMD/Intel GPU readings as exposed by HWiNFO. NVIDIA-specific driver and PCIe data depends on compatible counters. Physical and synthetic validation are different; see Operations for the hardware matrix. |
+| HWiNFO (default source, optional) | Supported 64-bit shared-memory interface; installed/portable discovery. Free is suitable for troubleshooting sessions up to 12 hours of shared-memory availability; Pro for continuous collection beyond that limit. |
+| LibreHardwareMonitor (the source without HWiNFO) | Included. Fewer readings than HWiNFO; PawnIO driver optional but needed for CPU, motherboard, fan and memory module sensors. |
+| CPU/GPU hardware | Hardware-aware AMD/Intel CPU and NVIDIA/AMD/Intel GPU readings as exposed by the sensor source. NVIDIA-specific driver and PCIe data depends on compatible counters. Physical and synthetic validation are different; see Operations for the hardware matrix. |
 | InfluxDB | 1.x, 2.x and 3.x through InfluxQL for reads; integration tested against 1.13.2, 2.10.1 and 3.12.3 Core. Enterprise is a supported target in documentation, not the same as a separately tested Enterprise deployment. |
 | Grafana | Classic JSON dashboards, documented for Grafana 10+; current integration version 13.3.4. See the marker-rendering version note above. |
 | Telegraf | Pinned version 1.40.4; explicit override for other versions with signature checks, without implying equivalent integration coverage. |
 | Local stack | InfluxDB 1.13.2 and Grafana 13.3.4; tray (on by default), kiosk display and server-side Grafana alerts. |
 
-Performance is a design goal, not a universal guarantee. A documented 3.5-hour local-stack measurement on a Ryzen 9850X3D / RTX 5090 system recorded approximately 0.08% of whole-CPU utilization for Telegraf, InfluxDB and Grafana combined, excluding HWiNFO and its collector plugin. Their combined median working sets were approximately 460 MB. The optional PowerShell tray measured around 140 MB working set and under 0.01% of whole-CPU utilization over a short idle test. These measurements are machine- and workload-specific, and are not proof of zero gaming FPS or frame-time impact.
+Performance is a design goal, not a universal guarantee. A documented 3.5-hour local-stack measurement of 1.x on a Ryzen 9850X3D / RTX 5090 system recorded approximately 0.08% of whole-CPU utilization for Telegraf, InfluxDB and Grafana combined, excluding HWiNFO and its collector plugin. Their combined median working sets were approximately 460 MB. The 2.0 tray measured about 55 MB working set in one short idle test (the PowerShell tray: about 140 MB). These measurements are machine- and workload-specific, and are not proof of zero gaming FPS or frame-time impact.
 
 See [Performance](performance.md), [Supported setups](operations.md#supported-setups) and [Known limitations](operations.md#known-limitations).
 

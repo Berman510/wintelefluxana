@@ -7,13 +7,14 @@
 $script:AdminSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 # Rights that change something (Modify and FullControl also contain the read bits). 0x50000000: generic all/write.
 $script:WriteMask = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership' -bor 0x50000000
+$script:PawnIOKeys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO'
 $script:StateRank = @{ Healthy = 0; Paused = 0; Unsupported = 1; Unknown = 2; Degraded = 3; Stale = 4; Unavailable = 5 }
 
 function Read-TrayStatusFile {
     <#
-    The newest records of Telegraf's JSON status stream: at most -MaxBytes from the end of the file
-    (and of the newest rotated file when the current one is short), opened read-only without blocking
-    Telegraf's writes or rotation. A partial first or last line is skipped, not an error; records with
+    The newest records of Telegraf's JSON status stream: at most -MaxBytes from the end of the file, and
+    what is left of that from the newest rotated file while the current one is shorter, opened read-only
+    without blocking Telegraf's writes or rotation. A partial first or last line is skipped, not an error; records with
     a timestamp in the future are dropped. Returns @{ Records; Skipped; Exists }.
     #>
     param([Parameter(Mandatory)][string]$Path, [int]$MaxBytes = 65536, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
@@ -25,10 +26,10 @@ function Read-TrayStatusFile {
     $rotated = @(if ([IO.Directory]::Exists($dir)) { Get-ChildItem -LiteralPath $dir -Filter "$stem.*$ext" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 })
     if (-not $files.Count -and -not $rotated.Count) { return @{ Records = @(); Skipped = 0; Exists = $false } }
     $read = {
-        param([string]$f)
+        param([string]$f, [long]$most)
         $fs = [IO.File]::Open($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {
-            $start = [math]::Max(0, $fs.Length - $readLimit)
+            $start = [math]::Max(0, $fs.Length - $most)
             $fs.Position = $start
             $buf = New-Object byte[] ([int]($fs.Length - $start))
             $n = 0; while ($n -lt $buf.Length) { $r = $fs.Read($buf, $n, $buf.Length - $n); if ($r -le 0) { break }; $n += $r }
@@ -39,9 +40,10 @@ function Read-TrayStatusFile {
         } finally { $fs.Dispose() }
     }
     $lines = @()
-    $cur = @(if ($files.Count) { try { & $read $Path } catch { $skipped++ } })
-    # Too little in the current file (just rotated): the newest older file first.
-    if ($rotated.Count -and @($cur | Where-Object { $_.Trim() }).Count -lt 12) { try { $lines += & $read $rotated[0].FullName } catch { $skipped++ } }
+    $cur = @(if ($files.Count) { try { & $read $Path $readLimit } catch { $skipped++ } })
+    # A short current file (just rotated) does not go back far enough for the health rules: the newest older file first.
+    $rest = $readLimit - $(if ($files.Count) { try { (New-Object IO.FileInfo $Path).Length } catch { 0 } } else { 0 })
+    if ($rotated.Count -and $rest -gt 0) { try { $lines += & $read $rotated[0].FullName $rest } catch { $skipped++ } }
     $lines += $cur
     $limit = $Now.ToUnixTimeSeconds() + 60
     foreach ($l in $lines) {
@@ -72,21 +74,59 @@ function Get-TrayDelta([object]$Prev, [object]$Last, [string]$Field) {
 
 function New-TrayState([string]$State, [string]$Detail) { [pscustomobject]@{ State = $State; Detail = $Detail } }
 
+function Get-TrayCollectorHealth {
+    <#
+    What the 2.0 collector says about its own reading (wtf_collector_health, one line per gather and source), as a state.
+    One gather without readings is not a failure (HWiNFO holds its table for a moment), two in a row are, so a first one waits
+    for the second. A collector that stopped reporting while Telegraf goes on is said after a while, not at once: LibreHardwareMonitor takes seconds to open.
+    #>
+    param([object[]]$Records = @(), [ValidateSet('lhm', 'hwinfo')][string]$Source, [string]$FrameProblem = '')
+    $name = if ($Source -eq 'lhm') { 'LibreHardwareMonitor' } else { 'HWiNFO' }
+    $h = @(Get-TraySeries $Records 'wtf_collector_health' @{ source = "^$Source$" })
+    $last = if ($h.Count) { [long]$h[-1].timestamp } else { 0L }
+    # Telegraf's own reports since the collector's last one.
+    $since = @($Records | Where-Object { $_.name -eq 'internal_gather' -and [long]$_.timestamp -gt $last } | ForEach-Object { [long]$_.timestamp } | Sort-Object -Unique)
+    if ($since.Count -ge 10 -or ($since.Count -ge 3 -and $since[-1] - $since[0] -ge 45)) { return New-TrayState Degraded "the collector stopped reporting: no $name readings (Telegraf's log says why)" }
+    if (-not $h.Count) { return New-TrayState Unknown "waiting for the collector's first report" }
+    $two = @($h | Select-Object -Last 2)
+    $ok = @($two | Where-Object { "$($_.fields.state)" -in 'ok', 'repeated' })
+    if (-not $ok.Count) {
+        if ($two.Count -lt 2) { return New-TrayState Unknown "waiting for the collector's second report" }
+        $why = switch ("$($two[-1].fields.state)") {
+            'failed' { if ($Source -eq 'lhm') { "no readings: LibreHardwareMonitor could not read this PC's sensors (Telegraf's log says why)" } else { 'no new readings: HWiNFO closed, or its shared memory stopped (HWiNFO Free: after 12 h)' } }
+            'empty' { "no readings: $name found no sensors" }
+            { $_ -in 'future', 'out_of_order' } { "readings are not stored: $name's time and Windows' clock do not agree" }
+            default { 'the collector reports a state this tray does not know: update wintelefluxana' }
+        }
+        return New-TrayState Degraded $why
+    }
+    $r = @($ok | Where-Object { $_.fields.state -eq 'ok' } | Select-Object -Last 1)
+    $errors = [long]$ok[-1].fields.errors
+    if ($r.Count -and [long]$r[0].fields.written -le 0) { return New-TrayState Degraded "no readings stored: $([long]$r[0].fields.readings) were read, none could be written (Telegraf's log says why)" }
+    if ($errors -gt 0) { return New-TrayState Degraded "readings arriving, with $errors error$(if ($errors -ne 1) { 's' }) (Telegraf's log says which)" }
+    if ($FrameProblem) { return New-TrayState Degraded $FrameProblem }
+    if ($r.Count) { New-TrayState Healthy "$([long]$r[0].fields.written) readings in the last interval" }
+    else { New-TrayState Healthy "$([long]$ok[-1].fields.readings) readings, not updated by $name since the last interval" }
+}
+
 function Get-TrayHealth {
     <#
     Collector, HWiNFO and InfluxDB health from the status records, the service state and the
     collection interval. Never just "connected": healthy, degraded, stale, unavailable, unsupported
     or unknown, each with a short reason. Counters are compared only between two samples of the same
     output or input; a counter that went down (Telegraf restarted) gives "unknown", not "healthy".
+    -SensorSource (tray.json): lhm or hwinfo with the 2.0 collector, whose own health line then says how the sensors are
+    read (Get-TrayCollectorHealth); empty for the 1.x HWiNFO plugin. SensorName in the result: what to call that line.
     #>
     param([object[]]$Records = @(), [Parameter(Mandatory)][string]$ServiceState, [int]$IntervalSeconds = 10,
-          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true, $Pause, [string]$FrameProblem = '')
+          [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [bool]$StatusFileExists = $true, $Pause, [string]$FrameProblem = '', [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '')
+    $sensorName = if ($SensorSource -eq 'lhm') { 'Sensors' } else { 'HWiNFO' }
     # Paused on purpose (Set-Collection.ps1) and still stopped: not a failure. Once the collector runs
     # again the pause is over, whatever the record says (a restart ends a pause unless it was kept).
     if ($Pause -and $Pause.Paused -and $ServiceState -ne 'Running') {
         $d = "paused since $($Pause.Since.ToLocalTime().ToString('ddd HH:mm'))$(if ($Pause.KeepAfterRestart) { ', also after a restart' })"
         $p = New-TrayState Paused $d
-        return [pscustomobject]@{ Collector = $p; HWiNFO = (New-TrayState Paused 'not read while paused'); InfluxDB = (New-TrayState Paused $(if ($Pause.Scope -eq 'local') { 'stopped with the collector' } else { 'not written while paused' })); Overall = 'Paused' }
+        return [pscustomobject]@{ Collector = $p; HWiNFO = (New-TrayState Paused 'not read while paused'); InfluxDB = (New-TrayState Paused $(if ($Pause.Scope -eq 'local') { 'stopped with the collector' } else { 'not written while paused' })); Overall = 'Paused'; SensorName = $sensorName }
     }
     $res = [ordered]@{}
     $staleAfter = [math]::Max(3 * $IntervalSeconds, 45)
@@ -104,6 +144,7 @@ function Get-TrayHealth {
     # ---- HWiNFO: readings must keep arriving (a cumulative count above zero proves nothing)
     $hw = @(Get-TraySeries $Records 'internal_gather' @{ alias = '^hwinfo$' })
     if (-not $fresh) { $res.HWiNFO = New-TrayState Unknown 'no current collector status' }
+    elseif ($SensorSource) { $res.HWiNFO = Get-TrayCollectorHealth -Records $Records -Source $SensorSource -FrameProblem $FrameProblem }
     elseif (-not $hw.Count) { $res.HWiNFO = New-TrayState Unsupported 'not collected by this configuration' }
     elseif ($hw.Count -lt 2) { $res.HWiNFO = New-TrayState Unknown 'waiting for a second sample' }
     else {
@@ -133,7 +174,31 @@ function Get-TrayHealth {
         else { $res.InfluxDB = New-TrayState Unknown "no writes in the last interval$fillText" }
     }
     $worst = @($res.Values | Sort-Object { $script:StateRank[$_.State] } -Descending)[0].State
-    [pscustomobject]@{ Collector = $res.Collector; HWiNFO = $res.HWiNFO; InfluxDB = $res.InfluxDB; Overall = $worst }
+    [pscustomobject]@{ Collector = $res.Collector; HWiNFO = $res.HWiNFO; InfluxDB = $res.InfluxDB; Overall = $worst; SensorName = $sensorName }
+}
+
+function Get-TraySensorGap {
+    <#
+    The kinds of readings this PC's last hardware scan found no value for (missingReadings in tray.json, 2.0 collector) and
+    why: Text for the menu, Detail for the message behind it. Nothing when none is missing. -PawnIO: whether the driver
+    LibreHardwareMonitor reads the CPU and the motherboard through is installed now (as Test-PawnIOInstalled in
+    CollectorInstall.psm1, which the tray does not load).
+    #>
+    param([AllowNull()]$Settings, [bool]$PawnIO = (@($script:PawnIOKeys | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0))
+    if (-not $Settings -or -not $Settings.SensorSource) { return }
+    $gap = @($Settings.MissingReadings | Where-Object { $_ })
+    if (-not $gap.Count) { return }
+    $driver = @($gap | Where-Object { $_ -match '^(CPU|motherboard|fan|memory)' })
+    $again = "If that changed since, choose 'Rescan hardware...' in this menu."
+    if ($Settings.SensorSource -eq 'hwinfo') { $why = 'HWiNFO did not list them'; $detail = "HWiNFO did not list them at the last hardware scan, or they are turned off in its sensors window. $again" }
+    elseif ($PawnIO -or -not $driver.Count) { $why = 'the last hardware scan found none'; $detail = "LibreHardwareMonitor gave no value for them at the last hardware scan: it may not support them on this hardware. $again" }
+    else {
+        $why = 'the PawnIO driver is not installed'
+        $detail = "LibreHardwareMonitor reads the CPU, the motherboard and the memory modules through the PawnIO driver (https://pawnio.eu), which is not installed on this PC. " +
+            "To add it, run .\install.ps1 -Upgrade -InstallPawnIO as administrator in the setup folder, or install it yourself and choose 'Rescan hardware...' in this menu."
+    }
+    $more = if ($gap.Count -gt 2) { "$($gap[0]), $($gap[1]) and $($gap.Count - 2) more" } else { $gap -join ' and ' }
+    [pscustomobject]@{ Text = "Not measured: $more - $why"; Detail = "This PC's sensors give no values for: $($gap -join ', ').`n`n$detail" }
 }
 
 # Programs whose frames the dashboards leave out: they draw, but are not games. The same list as Get-DefaultPresentMonExclude
@@ -249,13 +314,17 @@ function Read-TraySettings {
     #>
     param([Parameter(Mandatory)][string]$Path)
     $j = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-    $s = [ordered]@{ Version = $null; DashboardUrl = $null; CaseDisplayUrl = $null; Remote = $false; StatusFile = $null; SetupDir = $null; ServiceName = 'wintelefluxana-telegraf'; IntervalSeconds = 10 }
+    $s = [ordered]@{ Version = $null; DashboardUrl = $null; CaseDisplayUrl = $null; Remote = $false; StatusFile = $null; SetupDir = $null; ServiceName = 'wintelefluxana-telegraf'; IntervalSeconds = 10; SensorSource = ''; MissingReadings = @() }
     if ("$($j.version)" -match '^\d+\.\d+\.\d+$') { $s.Version = "$($j.version)" }
     foreach ($k in 'dashboardUrl', 'caseDisplayUrl') { if (Test-TrayUrl "$($j.$k)") { $s[$k.Substring(0, 1).ToUpper() + $k.Substring(1)] = "$($j.$k)" } }
     if ($j.PSObject.Properties['remote'] -and $j.remote -eq $true) { $s.Remote = $true }
     foreach ($k in 'statusFile', 'setupDir') { $v = "$($j.$k)"; if ($v -and [IO.Path]::IsPathRooted($v) -and $v -notmatch '^\\\\') { $s[$k.Substring(0, 1).ToUpper() + $k.Substring(1)] = $v } }
     if ("$($j.serviceName)" -match '^[A-Za-z0-9_.-]{1,80}$') { $s.ServiceName = "$($j.serviceName)" }
     $iv = 0; if ([int]::TryParse("$($j.intervalSeconds)", [ref]$iv) -and $iv -ge 1 -and $iv -le 3600) { $s.IntervalSeconds = $iv }
+    if ("$($j.sensorSource)" -cin 'lhm', 'hwinfo') { $s.SensorSource = "$($j.sensorSource)" }      # the 2.0 collector
+    # Whether benchmarks capture frames. Without the field (an install from before it): when PresentMon is there, which then had no other use.
+    $s.FrameCapture = $null; if ($j.PSObject.Properties['frameCapture']) { $s.FrameCapture = $j.frameCapture -eq $true }
+    $s.MissingReadings = @(@($j.missingReadings) | Where-Object { "$_" -match '^[A-Za-z ]{1,40}\z' } | Select-Object -First 12 | ForEach-Object { "$_" })
     [pscustomobject]$s
 }
 
@@ -391,15 +460,36 @@ function ConvertFrom-TrayBenchmarkRequest {
     Test-TrayBenchmarkRequest -Request $j
 }
 
+# After a benchmark the person can have another recorded program measured (Stop-Benchmark.ps1 -App): a session and a program's
+# name, passed and checked the same way. The name only selects one the capture has.
+function Test-TrayBenchmarkChoice {
+    <# The validated choice (ordered: session, app), or throws. The session's rule is Test-BenchmarkSessionId's (Wtf.Common.psm1). #>
+    param([Parameter(Mandatory)]$Request)
+    $from = $Request
+    $get = { param($k) if ($from -is [Collections.IDictionary]) { $from[$k] } elseif ($from.PSObject.Properties[$k]) { $from.$k } }
+    $id = & $get 'session'; $app = & $get 'app'
+    if ($id -isnot [string] -or $id.Length -gt 56 -or $id -cnotmatch '^\d{8}-\d{6}-[a-z0-9]+(-[a-z0-9]+)*\z') { throw 'Not a benchmark session.' }
+    if ($app -isnot [string] -or $app -notmatch '^[^\p{Cc}\p{Cf}"\\/:*?<>|]{1,128}\z' -or -not $app.Trim()) { throw 'Not a program name.' }
+    [ordered]@{ session = $id; app = $app }
+}
+function ConvertFrom-TrayBenchmarkChoice {
+    param([Parameter(Mandatory)][string]$Encoded)
+    if ($Encoded.Length -gt 4096 -or $Encoded -notmatch '^[A-Za-z0-9+/]+={0,2}\z') { throw 'Malformed benchmark request.' }
+    try { $j = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Encoded)) | ConvertFrom-Json } catch { throw 'Malformed benchmark request.' }
+    if ($null -eq $j -or $j -is [array] -or $j.GetType().Name -ne 'PSCustomObject') { throw 'Malformed benchmark request.' }
+    Test-TrayBenchmarkChoice -Request $j
+}
+
 function Get-TrayBenchmarkSummary {
-    <# One line for a finished session: "completed: Name - 142 fps average (sampled), GPU 68 C max". #>
+    <# One line for a finished session: "completed: Name - 142 fps average (exact, SomeGame), GPU 68 C max". #>
     param([Parameter(Mandatory)]$Session)
     $r = $Session.results
     $val = { param($k) if ($r -and $r.PSObject.Properties[$k] -and $null -ne $r.$k) { [double]$r.$k } else { $null } }
     $parts = @()
     $avg = & $val 'fps_avg'; $low = & $val 'fps_1pct_low'; $kind = 'exact'
     if ($null -eq $avg) { $avg = & $val 'sampled_fps_avg'; $low = & $val 'sampled_fps_1pct_low'; $kind = 'sampled' }
-    if ($null -ne $avg) { $parts += "$([math]::Round($avg)) fps average$(if ($null -ne $low) { ", 1% low $([math]::Round($low))" }) ($kind)" }
+    $app = if ($r -and $r.PSObject.Properties['app'] -and $r.app) { ", $($r.app)" } else { '' }
+    if ($null -ne $avg) { $parts += "$([math]::Round($avg)) fps average$(if ($null -ne $low) { ", 1% low $([math]::Round($low))" }) ($kind$app)" }
     $gt = & $val 'gpu_temp_max_c'; if ($null -ne $gt) { $parts += "GPU $([math]::Round($gt)) C max" }
     $len = & $val 'session_duration_s'; if ($null -ne $len) { $parts += $(if ($len -ge 90) { "$([math]::Round($len / 60)) min" } else { "$([math]::Round($len)) s" }) }
     "$($Session.status): $($Session.name)$(if ($parts) { ' - ' + ($parts -join ', ') })"
@@ -687,7 +777,7 @@ function Initialize-TrayUserStore {
     $dir
 }
 
-Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
-    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
+Export-ModuleMember -Function Get-TrayFrameFact, Get-TrayGpuShare, Update-TrayFrameState, Test-TrayGameName, Resolve-TrayBenchmarkGame, Get-TrayPendingSetup, Get-TrayUpdateState, Get-TrayAccount, Get-TrayUserStore, Initialize-TrayUserStore, Read-TrayCollectionState, Read-TrayStatusFile, Get-TraySeries, Get-TrayHealth, Get-TraySensorGap, Test-TrayUrl, Read-TraySettings, Compare-TrayVersion, Get-TrayReleaseUrl, Find-TrayPathProblem,
+    Test-TrayBenchmarkRequest, ConvertTo-TrayBenchmarkRequest, ConvertFrom-TrayBenchmarkRequest, Test-TrayBenchmarkChoice, ConvertFrom-TrayBenchmarkChoice, Get-TrayBenchmarkSummary, Get-TrayBenchmarkState,
     ConvertFrom-TrayTime, Get-TrayExportResolution, Test-TrayExportRequest, ConvertTo-TrayExportRequest, ConvertFrom-TrayExportRequest, Get-TrayCrashEvent,
     Read-TrayExportOutcome, Copy-TrayExport

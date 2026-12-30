@@ -7,12 +7,15 @@ configuration, and optionally captures every frame with PresentMon for exact FPS
 Run the same benchmark (a game's built-in benchmark, or a fixed route) before and after a change,
 then compare the sessions with Compare-Benchmark.ps1.
 
-- FPS values always come from HWiNFO's PresentMon sensor (sampled, approximate).
+- Without frame capture, FPS comes from the PC's sensors (sampled, approximate): HWiNFO's PresentMon sensor, or with
+  LibreHardwareMonitor the PresentMon the collector runs.
 - Exact values: with frame capture installed (install.ps1 -FrameCapture), every frame is captured by the
   installed Intel PresentMon console app; -PresentMonPath names another copy (Intel's signed PresentMon
-  2.x console app, https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. With -Game
-  only that game is captured; without it, every process except desktop apps, browsers and launchers,
-  and the game is the application with the most frames. Capturing needs administrator rights (the tray
+  2.x console app, https://github.com/GameTechDev/PresentMon/releases); -NoCapture skips it. Every process is
+  captured, except desktop apps, browsers and launchers (unless -Game names one). The game is the one -Game names, or
+  the application with the most frames: without -Game, a test that opens its own program later, as 3DMark's do, is
+  found by itself. When the named program is only what started the test, the test is measured, and the results
+  say so. After the run, Stop-Benchmark.ps1 -App <name> measures another recorded program. Capturing needs administrator rights (the tray
   runs benchmarks elevated).
 - The program runs from, and the capture is written to, an admin-only folder of this session:
   %ProgramData%\wintelefluxana\captures\<session id> (the newest 10 are kept). Capture stops after
@@ -32,7 +35,7 @@ Sessions are stored in %LOCALAPPDATA%\wintelefluxana\benchmarks and written to I
 param(
     [Parameter(Mandatory)][ValidateLength(1, 100)][string]$Name,
     [string]$Notes = '',
-    [string]$Game,                          # process name (with or without .exe), or its window's title
+    [string]$Game,                          # process name (with or without .exe), or its window's title; leave it out to detect the game
     [string]$PresentMonPath,                # default: the copy installed with -FrameCapture, if any
     [switch]$NoCapture,                     # no frame capture even if one is installed
     [ValidateRange(1, 720)][int]$MaxCaptureMinutes = 120,   # frame capture of a session without -DurationSeconds stops after this
@@ -40,7 +43,8 @@ param(
     [ValidateRange(5, 7200)][int]$DurationSeconds,
     [ValidateRange(0, 600)][int]$DelaySeconds = 0,   # time to switch to the game before the session starts
     [ValidateRange(-1, 15)][int]$Gpu = -1,             # GPU index for the telemetry summary (default: the busiest, flagged if ambiguous)
-    [ValidateRange(0.1, 600)][double]$HwinfoIntervalSec, # HWiNFO polling interval (default: from the install, else 1 s)
+    [ValidateRange(0.1, 600)][double]$HwinfoIntervalSec, # 1.x: HWiNFO polling interval (default: from the install, else 1 s)
+    [ValidateRange(0.1, 3600)][double]$SensorIntervalSec, # 2.0: how often the PC's sensors are collected (default: -Interval of the install, else 10 s)
     [switch]$NoInflux,                      # local session only
     [string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
     [string]$Username, [securestring]$Password, [securestring]$Token
@@ -71,18 +75,18 @@ elseif ($PresentMonPath) {
             $want = Join-Path (Get-FrameCaptureDirectory -InstallRoot $mf.paths.installRoot) 'PresentMon.exe'
             $why = Get-TrustedPresentMonProblem -Path $want
             if (-not $why) { $PresentMonPath = $want }
-            else { Write-Warning "Frame capture is set up, but not usable ($why): FPS will be sampled only. Repair: .\install.ps1 -Repair" }
+            else { Write-Warning "Frame capture is set up, but not usable ($why): no exact FPS. Repair: .\install.ps1 -Repair" }
         }
-    } catch { Write-Warning "Frame capture: the install manifest could not be read ($($_.Exception.Message)): FPS will be sampled only." }
+    } catch { Write-Warning "Frame capture: the install manifest could not be read ($($_.Exception.Message)): no exact FPS." }
 }
 if ($PresentMonPath -and -not $elevated) {
-    Write-Warning 'Frame capture needs administrator rights: run from an elevated PowerShell (the tray does). FPS will be sampled only.'
+    Write-Warning 'Frame capture needs administrator rights: run from an elevated PowerShell (the tray does). This session has no exact FPS.'
     $PresentMonPath = $null
 }
 $captureSeconds = if ($DurationSeconds) { $DurationSeconds } else { $MaxCaptureMinutes * 60 }
 if ($PresentMonPath) {
     $why = Get-CaptureFreeSpaceProblem -Path $env:ProgramData -Seconds $captureSeconds
-    if ($why) { Write-Warning "No frame capture: $why. FPS will be sampled only."; $PresentMonPath = $null }
+    if ($why) { Write-Warning "No frame capture: $why. This session has no exact FPS."; $PresentMonPath = $null }
 }
 $conn = $null
 if (-not $NoInflux) {
@@ -92,6 +96,7 @@ if ($DelaySeconds) { Write-Host "Starting in $DelaySeconds s: switch to the game
 if ($Game) {
     $found = Resolve-TrayBenchmarkGame -Game $Game
     if ($found) { if ($found -ne ($Game -replace '\.exe$', '')) { Write-Host "'$Game' is running as $found." }; $Game = $found }
+    elseif ($PresentMonPath) { Write-Host "No program named '$Game' is running yet: if it does not draw, the program that draws the most frames is measured." }
     else { Write-Warning "No program named '$Game' is running: this session has FPS only if it starts now. -Game is the program's name (Task Manager > Details), often not the game's title." }
 }
 
@@ -103,6 +108,13 @@ if (-not $HwinfoIntervalSec) {
     catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
 }
 
+# 2.0: the collector writes one sample per Telegraf interval, so that is the interval of its data.
+if (-not $SensorIntervalSec) {
+    $SensorIntervalSec = 10
+    try { $mf = Read-WtfManifest; if ($mf -and $mf.settings.PSObject.Properties['sensorSource'] -and $mf.settings.sensorSource -and $mf.settings.interval) { $SensorIntervalSec = ConvertTo-IntervalSeconds $mf.settings.interval } }
+    catch { Write-Verbose "Install manifest not readable (run elevated to use it): $_" }
+}
+
 $start = Get-Date
 $id = New-BenchmarkSessionId -Name $Name -Start $start
 $session = [ordered]@{
@@ -110,7 +122,7 @@ $session = [ordered]@{
     game = $(if ($Game) { $Game -replace '\.exe$', '' } else { $null }); status = 'running'
     start = $start.ToUniversalTime().ToString('o'); end = $null
     capture = $null; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false
-    gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource
+    gpu = $Gpu; hwinfoIntervalSec = $HwinfoIntervalSec; hwinfoIntervalSource = $intervalSource; sensorIntervalSec = $SensorIntervalSec
 }
 $null = Save-BenchmarkSession -Session $session
 if ($PresentMonPath) {
@@ -119,14 +131,13 @@ if ($PresentMonPath) {
         $cap = New-BenchmarkCapture -Id $id -SourcePath $PresentMonPath
         $info = Get-PresentMonInfo -Path $cap.Exe
         if (-not $info.Supported) { throw "PresentMon is not usable: $($info.Problem)" }
-        $who = if ($session.game) { @('--process_name', "$($session.game).exe") } else { Get-PresentMonExcludeArgument -Name (Get-DefaultPresentMonExclude) }
-        $pmArgs = @($who) + @('--output_file', $cap.Csv, '--session_name', $cap.SessionName, '--stop_existing_session', '--no_console_stats',
-            '--timed', "$captureSeconds", '--terminate_after_timed')
+        $pmArgs = Get-PresentMonCaptureArgument -Capture $cap -Exclude (Get-DefaultPresentMonExclude) -Game $session.game -Seconds $captureSeconds
+        $clock = Get-CaptureClock
         # One quoted command line: Start-Process would join the arguments unquoted ("NVIDIA App.exe", paths with spaces).
         $p = Start-Process -FilePath $cap.Exe -ArgumentList ((@($pmArgs) | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ') -PassThru -WindowStyle Hidden
         # The process id and start time identify it later (Stop-Benchmark never kills a reused id); where the
         # program and capture are follows from the session id, so nothing here is a path.
-        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
+        $rec = [ordered]@{ id = $id; pid = $p.Id; startUtc = $p.StartTime.ToUniversalTime().ToString('o'); clock = $clock; game = $session.game; maxSeconds = $captureSeconds; maxMB = $MaxCaptureMB; version = $info.Version }
         Save-BenchmarkCaptureRecord -Capture $cap -Record $rec       # the authority for Stop-Benchmark.ps1, in the admin-only folder
         # The watcher ends the capture before it fills the disk (size budget, free space); it exits with PresentMon.
         $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
@@ -135,7 +146,7 @@ if ($PresentMonPath) {
         catch { Write-Warning "The capture watcher did not start ($($_.Exception.Message)): only the time limit bounds this capture." }
         $session.capture = $rec                                         # a copy for reading only
         $null = Save-BenchmarkSession -Session $session
-    } catch { Write-Warning "Frame capture did not start: $($_.Exception.Message). FPS will be sampled only." }
+    } catch { Write-Warning "Frame capture did not start: $($_.Exception.Message). This session has no exact FPS." }
 }
 if ($conn) {
     $line = ConvertTo-LineProtocol -Measurement 'wtf_benchmark' -Tags ([ordered]@{ host = $env:COMPUTERNAME; benchmark = $Name; session = $id; status = 'started' }) `

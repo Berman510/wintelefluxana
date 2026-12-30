@@ -2,5 +2,7 @@ output/
 *.log
 .env
 __pycache__/
-msi/bin/
-msi/obj/
+bin/
+obj/
+_snapshots/
+node_modules/

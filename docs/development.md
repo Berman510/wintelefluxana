@@ -1,8 +1,18 @@
 # Development
 
-Everything is Windows PowerShell 5.1 (the version built into Windows), with no external modules
-at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`); nothing needs building except a release
-and [the Windows Installer package](#the-windows-installer-package).
+The installer and scripts are Windows PowerShell 5.1 (the version built into Windows), with no
+external modules at runtime. Run every script from a clone (`src\install.ps1`, `src\scripts\...`);
+nothing needs building except a release, [the Windows Installer package](#the-windows-installer-package)
+and the 2.0 app. The app (`src/app/`) is not PowerShell: C# on .NET 10, built with `dotnet build src\app\Wtf.slnx`
+(needs the .NET 10 SDK) — it does not ship yet, the scripts remain the shipping mechanism until the
+app replaces them piece by piece (the [2.0 plan](roadmap.md#20-plan)). Its NuGet packages are pinned
+in each project's `packages.lock.json` (CI restores with `--locked-mode`): after changing a package,
+run `dotnet restore src\app\Wtf.slnx` and commit the lock files. Compiler warnings are errors
+(`src/app/Directory.Build.props`). CI's **App build and tests (.NET)** job builds and tests it.
+To look at a change to the tray, `wintelefluxana.exe tray --snapshot C:\some\folder` writes its icons, its menu in every
+state and its dialogs as PNG files, from invented data. `tray --root C:\some\folder` runs it on another install folder
+(`tray\tray.json` in it), with its own user folder there, next to the installed tray; it must not be started from an
+elevated prompt.
 
 ## Layout
 
@@ -13,25 +23,43 @@ the top and `scripts\` next to it, so user-facing docs use those package paths.
 | Path | What |
 |---|---|
 | `src/install.ps1`, `uninstall.ps1`, `setup-influxdb.ps1`, `import-dashboard.ps1` | Entry points users run |
-| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile`, `HWiNFO`, `DashboardKit`, `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
-| `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
+| `src/scripts/*.psm1` | Shared modules: `Wtf.Common` (secrets, safe paths, manifest, downloads), `Influx`, `HardwareProfile` (the 1.x profile), `SensorProfile` (the 2.0 one), `SensorChoices` (which sensors are off, 2.0), `AppStartup` (the app's startup item, Start menu entry and start after an install), `HWiNFO`, `DashboardKit`, `SharedPanels` (the panels that do not depend on the sensor source), `SensorQuery` (queries on the 2.0 measurement), `Wtf.Tui`, `ConfigSnapshot`, `Benchmark`, `Incident` |
+| `src/scripts/*.ps1` | Generators (`New-TelegrafConfig`, `New-Dashboard`, `New-SensorDashboard` for a 2.0 profile, `New-GrafanaAlerts`) and tools (benchmarks, annotations, incident reports, profiles) |
+| `src/scripts/ReadingSchema.ps1` | The components, units and tag checks a 2.0 reading must pass, dot-sourced by `DashboardKit` and `SensorProfile` |
 | `src/scripts/pcie_health.star` | Starlark processor run inside Telegraf |
 | `src/dependencies.json` | Every pinned third-party download and container image |
+| `src/THIRD-PARTY-NOTICES.txt`, `src/licenses/` | Third-party software in a release or downloaded by the installer, with its licenses: [the one copy](#the-20-packages) |
 | `src/VERSION` | The version; bumping it in a PR releases it on merge |
 | `src/get.ps1` | The one-line installer (`irm` piped to `iex`). Published as a release asset with that release's version and ZIP hash written in; not in the ZIP |
+| `src/app/` | The 2.0 compiled app: a .NET 10 solution (`Wtf.Core`, `Wtf.Collector`, and `Wtf.App` with `Wtf.Tray` and `Wtf.Wizard`), built with `dotnet build src\app\Wtf.slnx` ([how the parts fit](app-design.md), [the setup wizard](#the-setup-wizard-20)). The source never ships; the [compiled packages](#the-20-packages) can |
 | `msi/` | [The Windows Installer package](#the-windows-installer-package): its WiX source, project (pinned WiX, lock file) and own scripts (`msi/scripts`). Not in the ZIP |
 | `docs/` | Documentation (also in the release ZIP); `docs/images/` screenshots |
 | `tests/` | Pester tests, fixtures, integration and lifecycle runners, `PSScriptAnalyzerSettings.psd1` |
-| `tools/` | Release packaging and publishing; `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
+| `tools/` | Release packaging and publishing; building the 2.0 collector (`Build-Collector.ps1`), app (`Build-App.ps1`) and a [folder to test both](#the-20-packages) (`New-TestPackage.ps1`) and finishing a signed one (`Complete-SignedCollector.ps1`); `tools/traffic/`: the daily record of the repository's GitHub traffic ([its README](../tools/traffic/README.md)) |
 | `deploy/` | Docker Compose examples for the server side |
-| `examples/` | Generated from `examples/hardware-profile.json`, kept in git so changes show up in diffs |
+| `examples/` | Generated from `examples/hardware-profile.json` (`sensor-profile-lhm.json` from the LHM reference scan, `sensor-dashboard-lhm.json` from that profile), kept in git so changes show up in diffs |
 | `.github/` | Workflows, issue forms, `CONTRIBUTING.md`, `SECURITY.md`, `gitleaks.toml` |
+
+### The setup wizard (2.0)
+
+`src/app/Wtf.Wizard` asks, `src/scripts/Invoke-Setup.ps1` works ([contract](app-design.md#setup)). The questions, their
+defaults and what they send are in `SetupModel.cs`, without a window, so tests cover them. Labels are in `Wording.cs`
+and are the same as in `Install-Wizard.ps1`: change both. A new `install.ps1` parameter the wizard sends must also be in
+the list of `Invoke-Setup.ps1`.
+
+| Command | What |
+|---|---|
+| `wintelefluxana.exe setup --setup-dir <folder>` | Uses that folder's `install.ps1` (in a checkout: the full path of `src`). **It really installs.** |
+| `wintelefluxana.exe setup --start <choice>` | Starts at `change`, `upgrade`, `repair`, `manage`, `local`, `remote` or `generate`; setup uses it when it restarts itself with administrator rights |
+| `wintelefluxana.exe setup --snapshot <folder>` | Draws every page with made-up answers to PNG files, also in a small window and at another display scaling. Reads and changes nothing on the PC. Look at them after changing a page |
+| `wintelefluxana.exe settings --snapshot <folder>` | The same for the tabs of the settings window. The pictures leave out the text in empty fields and the red mark of a problem |
 
 ## Tests
 
 | Command | What | Needs |
 |---|---|---|
 | `.\tests\Invoke-Tests.ps1 -Analyze` | Unit tests (Pester 5) and PSScriptAnalyzer | Pester 5.5+, PSScriptAnalyzer; `telegraf.exe` for the Telegraf-backed tests (`$env:WTF_TELEGRAF`) |
+| `dotnet test src\app\Wtf.slnx` | The 2.0 app's build and unit tests (xUnit) | The .NET 10 SDK (`src/app/global.json`) |
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
@@ -60,13 +88,29 @@ After changing a generator, regenerate the examples and review the diff:
 ```powershell
 .\scripts\New-TelegrafConfig.ps1 -ProfilePath examples\hardware-profile.json -OutFile examples\telegraf.conf -InfluxUrl http://192.168.1.50:8086 -InfluxVersion 1 -Database pcmetrics -Username telegraf
 .\scripts\New-Dashboard.ps1 -ProfilePath examples\hardware-profile.json -OutFile examples\dashboard.json -WireView
+.\scripts\New-SensorDashboard.ps1 -ProfilePath examples\sensor-profile-lhm.json -OutFile examples\sensor-dashboard-lhm.json
 ```
+
+`examples/sensor-profile-lhm.json` is the 2.0 hardware profile of the same machine. Its scan is
+`tests/fixtures/scans/lhm-reference-scan.json`, kept in step with the collector by a .NET test
+(`$env:WTF_UPDATE_SENSOR_SCAN = '1'` rewrites it); `tests/SensorProfile.Tests.ps1` keeps the example
+in step with the scan (`$env:WTF_UPDATE_SENSOR_PROFILE = '1'` rewrites it). Review the diff.
+`tests/SensorDashboard.Tests.ps1` checks that `examples/sensor-dashboard-lhm.json` is what the
+generator makes from that profile.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on every pull request and after every merge.
 
-- **test**: unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
+**What a pull request skips.** Six groups of tests run again only when a file they depend on has changed since they last
+passed, in the same pull request or on the branch it goes to: the dashboard tests, the .NET tests, the integration servers, the
+lifecycle, the MSI lifecycle and the local stack. `tools/CiGroups.psm1` says which files each depends on; the **What runs** step of
+**Detect changes** shows the result. If a test starts to read another part of the repository, add it there. After a merge, for a manual
+run and for a pull request that changes `src/VERSION` or comes from a fork, everything runs, without cached modules or NuGet packages. So neither a file
+missing from that list nor something a pull request left in the cache can reach a release.
+
+- **test-parts**, **test-pwsh-parts**: unit tests, in three parts for each PowerShell version (`-Part`), and lint as a part of its own. **test** and **test-pwsh** are the
+  checks branch protection requires: they pass only when every part does. **test-parts** has the unit tests and lint on `windows-latest` (Windows PowerShell 5.1), with the pinned
   Telegraf downloaded and verified like the installer does. Every PSScriptAnalyzer finding fails
   the job, warnings included; suppress a false positive where it occurs, with the reason
   (`[Diagnostics.CodeAnalysis.SuppressMessageAttribute]`).
@@ -74,15 +118,18 @@ After changing a generator, regenerate the examples and review the diff:
 A passing run's log has nothing to explain: no lint warnings, no retry noise, and the output of a
 step that tests a failure on purpose is labelled `expected |`. Only the deliberate skips remain (a
 test that cannot run elevated, an input Telegraf itself drops), and the run's summary lists them.
-- **integration**: `tests/Invoke-Integration.ps1`. Downloads are cached by the hash of
-  `dependencies.json`.
+- **integration-servers**: `tests/Invoke-Integration.ps1`, one job per InfluxDB version (Grafana with
+  InfluxDB 1). Downloads are cached by the hash of `dependencies.json`. **integration** is the check
+  branch protection requires: it passes only when all of them do.
 - **localstack**: `tests/Invoke-LocalStackTest.ps1`: the `-Local` InfluxDB and Grafana really started, checked and rolled back.
+- **app**: the .NET tests. **packages** builds the collector and app packages the lifecycle jobs install.
 - **lifecycle-parts**: `tests/Invoke-Lifecycle.ps1`, one job per `-Part`, at the same time. Each prints what its installer
   runs spent their time on. **lifecycle** is the check branch protection requires: it passes only when all of them do.
 - **msi-lifecycle**: `tests/Invoke-MsiLifecycle.ps1` on the runner. Its packages are unsigned, are
-  not uploaded and are published nowhere.
-- **package**: `tools/Build-Release.ps1 -SmokeTest`, which builds the
-  same version and bytes the release will have. It checks the allowlist, runs the package from a
+  not uploaded and are published nowhere. The second one has the app and the collector, pinned in that package only,
+  so they install without an `-AllowUntrusted` switch.
+- **package**: `tools/Build-Release.ps1 -SmokeTest -TestBuild`, which builds the
+  same version and files the release will have, except for [the signed programs](#the-signed-package). It checks the allowlist, runs the package from a
   clean extraction and generates offline, then runs the README quick start verbatim
   (`tests/Test-QuickStart.ps1`) against the built ZIP. The ZIP checksum is kept as the
   `release-checksum` artifact.
@@ -96,6 +143,8 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
 - **traffic-tools**: the unit tests of `tools/traffic/traffic_stats.py` (synthetic data, no token).
   The collector itself runs from `.github/workflows/traffic-stats.yml`, daily and on the default
   branch only, and writes to the `traffic-stats` branch, never to `master`.
+
+`.github/workflows/sign-collector.yml` is started by hand only ([signing the 2.0 collector](#signing-the-20-collector)).
 
 Repository settings (Settings > Actions > General):
 
@@ -153,16 +202,16 @@ accepts WiX 7's licence (`AcceptEula`): read its terms before building it for so
 money.
 
 ```powershell
-.\tools\Build-Release.ps1 -OutDir output\release
+.\tools\Build-Release.ps1 -OutDir output\release -TestBuild
 Import-Module .\tools\Msi.psm1
 $v = (Get-Content .\src\VERSION).Trim()
 New-WtfMsiPayload -ReleaseStage output\release\wintelefluxana-$v -Destination output\msi-payload
-.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi
+.\tools\Build-Msi.ps1 -PayloadDir output\msi-payload -OutDir output\msi -TestBuild
 ```
 
 The result is `wintelefluxana-<version>-unsigned.msi`, its `.sha256`, and `.payload.sha256` with the
 hash of every file in it. The package holds the payload folder as it is, so a release puts the signed
-scripts there before `Build-Msi.ps1`.
+scripts and programs there before `Build-Msi.ps1`. `-TestBuild` is explained [below](#the-20-packages).
 
 A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s of
 `msi/wintelefluxana.wixproj`, then write the lock file again with
@@ -175,6 +224,13 @@ A new WiX version: change it in the `Sdk` attribute and both `PackageReference`s
 `master` only changes through pull requests (branch protection: a PR, with every CI check green).
 Work on a branch, push it, open a PR; CI runs on the PR and again on `master` after the merge.
 Pull requests are squash-merged, so each PR is one commit on `master`.
+
+2.0 work integrates on **`2.0-beta`**: feature branches and fixes for 2.0 open PRs against
+`2.0-beta` rather than `master`, which stays the 1.x release channel until 2.0 ships. Merging to
+`2.0-beta` never triggers a release — `release.yml` runs only for `master` and re-checks through
+the API — and 2.0 work leaves `src/VERSION` alone until it is ready to release. Bring a 1.x release
+into `2.0-beta` with a PR merged by a merge commit, not a squash; the **Version check** accepts
+`master`'s released version there, and only there.
 
 The version is the `src/VERSION` file ([semver](https://semver.org) `MAJOR.MINOR.PATCH`). A PR that
 should be released bumps it: PATCH for fixes, MINOR for new features, MAJOR when existing setups
@@ -228,9 +284,12 @@ package too, and [waits between the two for its signatures](#the-signed-package)
      `https://github.com/Berman510/wintelefluxana/releases/latest/download/wintelefluxana.zip`;
    - a `.sha256` file for each;
    - a CycloneDX SBOM of the pinned downloads and images (`.sbom.cdx.json`);
-   - release notes from the commits since the newest released ancestor.
+   - release notes: the written ones of the version, `docs/release-notes-<version>.md`, when there is such a file
+     (its sections go to the release as they are, with links to that version's documentation), then the commits since the
+     newest released ancestor. Without the file, add a **User-facing changes** list to the release by hand.
 4. **Provenance.** The rebuilt ZIP's hash must equal the one the CI package job built and tested
-   (`release-checksum` artifact). Otherwise nothing is published.
+   (`release-checksum` artifact). Otherwise nothing is published. From 2.0.0 on both are the ZIP without the
+   app and the collector; the published ZIP is that one plus [the signed programs](#the-signed-package).
 5. **Publish.** A draft release is created and every asset uploaded, downloaded back and compared
    by hash. Only then is it published, which creates the tag at the commit.
 6. **Latest.** Set explicitly by git ancestry: a release becomes "latest" unless a newer commit
@@ -243,37 +302,45 @@ waits for an approval holds that queue: the runs of later merges start when it i
 
 ### The signed package
 
-From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. Nothing is
-published until the package is signed and checked. A merge that does not change VERSION asks for no
+From 1.14.0 on a release also has `wintelefluxana-<version>.msi` and its `.sha256`. From 2.0.0 on the package
+and the ZIP both contain the app and the collector, signed. Nothing is
+published until everything is signed and checked. A merge that does not change VERSION asks for no
 approval and starts no signing job, also when an earlier release is still unfinished.
 
 | Job | What it does | Rights |
 |---|---|---|
-| Prepare | Steps 1 to 4 above, and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
-| Sign the scripts | **Approval 1 of 2.** Signs the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
-| Build the package | Checks the signed scripts, builds the package from them, checks it | Reads the code |
+| Prepare | Steps 1 to 4 above, the app and the collector (`Build-Programs.ps1`, unsigned), and the package's files | Reads CI runs and draft releases (GitHub shows drafts only to a token that can write) |
+| Sign the programs and scripts | **Approval 1 of 2.** Signs `wintelefluxana.exe`, `Wtf.Collector.exe` and the `.ps1`, `.psm1` and `.psd1` files of the package | The signing identity, nothing else |
+| Build the package | Checks the signed files, writes the programs' manifests again over them, builds the package from them, checks it | Reads the code |
 | Sign the package | **Approval 2 of 2.** Signs the `.msi` | The signing identity, nothing else |
-| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>` | Reads the code |
+| Verify | Checks the signed package, runs its files offline, keeps it as `verified-msi-<version>-<commit>`. Builds the ZIP and the other release files with the programs of that package | Reads the code |
 | Publish | Steps 5 to 7, for all files together | Writes the release |
 
 The middle four are `.github/workflows/signed-msi.yml`. Its two signing jobs check out nothing and run no
 code of this repository: they check that they got exactly the files the job before made, sign them,
 and pass them on. No build tool runs next to the signing identity.
 
-**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the scripts*
-(**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
+**To release:** merge the change of VERSION, open the **Release** run, and approve *Sign the programs
+and scripts* (**Review deployments**, `release-signing`). Some minutes later the run asks again, for *Sign the
 package*. The CI run on `master` starts a second Release run for the same commit. It waits its turn,
 finds everything published, signs nothing and changes nothing.
 
 What is checked, by `tools/SignedMsi.psm1`:
 
 - **The scripts:** each is the release's script, byte for byte, plus one signature block at the end. Only
-  the package has signed scripts; the ZIP and `get.ps1` stay unsigned and reproducible.
+  the package has signed scripts; the ZIP's scripts and `get.ps1` stay unsigned and reproducible.
+- **The programs:** each is the built executable plus a signature, of this version and commit, and with its licences. The
+  installer's own check must take the package as `signed`, without an `-AllowUntrusted` switch.
 - **The signatures:** valid, by this project's certificate profile (its name and its identity in the
   certificate), and with a timestamp. The certificates live about three days; without a timestamp the
   signatures would end with them.
 - **The package:** the built one plus a signature, this version's product, and exactly the ZIP's files
   and `msi/scripts`.
+- **The ZIP:** exactly the package's files without `msi/scripts`, with the same signed programs. Checked when it is built
+  and again before it is published.
+
+The same bytes cannot be signed twice with the same result, so the signed programs are kept in one place, the signed
+package, and the ZIP is always built with the ones in it. A retry therefore makes the same ZIP again.
 
 A script must be plain ASCII and end with a new line, or the prepare job stops: a signature on other text
 may not be valid on every PC.
@@ -285,8 +352,8 @@ this repository keeps for 14 days (Settings > Actions > General). Approve within
 
 #### Trying the signing without a release
 
-The **Signing pilot** workflow (by hand, on `master` only) sends the scripts of `master` through the
-same signing workflow, with both approvals, and keeps the result as an artifact:
+The **Signing pilot** workflow (by hand, on `master` only) builds the app and the collector of `master` and sends them and
+the scripts through the same signing workflow, with both approvals. It keeps the signed package and the ZIP as artifacts:
 
 ```powershell
 gh workflow run signing-pilot.yml
@@ -295,6 +362,9 @@ gh workflow run signing-pilot.yml
 It cannot publish: no job of it can write to the repository. Its package has the version
 `0.0.<run number>`, lower than every release. It is really signed, so do not pass it on, and install it
 only on a throw-away machine.
+
+To rehearse the first release of a new signing design, merge it to `master` without changing VERSION (that releases
+nothing and asks for no approval), run the pilot, and change VERSION in a pull request of its own.
 
 ### Recovering a failed release
 
@@ -311,7 +381,7 @@ VERSION; when a later merge has to be released instead (a fix for a failed relea
 |---|---|
 | Prepare | Fix the cause, re-run all jobs |
 | You rejected an approval, or it ran out | Nothing was published. Re-run the failed jobs to be asked again. The second run for the same commit asks as well: reject or cancel it if there is to be no release |
-| Sign the scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
+| Sign the programs and scripts, or Sign the package | Re-run the failed jobs. It asks for that approval again |
 | Build or Verify | Read what it found first. For a passing fault, re-run the failed jobs; otherwise fix it and release the fix |
 | Publish | Re-run the failed jobs. It uses the package signed before, with no approval |
 | "Artifact not found" (more than 14 days later) | Re-run the CI run of that commit, then re-run all jobs of the Release run (within 30 days of its start), or start it by hand |
@@ -319,7 +389,7 @@ VERSION; when a later merge has to be released instead (a fix for a failed relea
 **A version is signed once.** A package built again for the same version is another package to Windows,
 which refuses it over the first one (error 1638). So every attempt looks for the package an earlier one
 made for this version and commit, in the workflow's artifacts and in the release, checks it again and
-uses it. If a published release has lost its package and no copy is left, the run stops: release a new
+uses it, with the app and the collector in it for the ZIP. If a published release has lost its package and no copy is left, the run stops: release a new
 version.
 
 The script picks up where the last attempt stopped:
@@ -346,7 +416,7 @@ the decision without publishing (it needs `gh` logged in).
 To build the same package locally, without publishing:
 
 ```powershell
-.\tools\Build-Release.ps1 -SmokeTest            # output\release\wintelefluxana-<VERSION>.zip
+.\tools\Build-Release.ps1 -SmokeTest -TestBuild # output\release\wintelefluxana-<VERSION>.zip
 .\tests\Test-QuickStart.ps1 -BaseUrl ([uri](Resolve-Path output\release).Path).AbsoluteUri   # README steps on it
 ```
 
@@ -354,6 +424,126 @@ A new file under `src/`, `docs/`, `examples/` or `deploy/` fails the build until
 to the allowlist in `tools/Build-Release.ps1`. This is deliberate: nothing ships by accident.
 The build puts `src/` at the top of the package, `.github/SECURITY.md` and `CONTRIBUTING.md` next
 to the README, and rewrites Markdown links that point there.
+
+## The 2.0 packages
+
+The compiled 2.0 programs are built as packages: a folder with the program, the license texts and a manifest of
+every file's SHA-256, and a ZIP of it. `tools/CollectorPackage.psm1` holds what both builds share.
+
+```powershell
+.\tools\Build-Collector.ps1      # output\collector\wtf-collector-<version>-<commit>\package
+.\tools\Build-App.ps1            # output\app\wtf-app-<version>-<commit>\package
+```
+
+Both restore from the lock files, publish with the .NET runtime inside and run the result once. The same commit
+and SDK give the same program; the manifest's build time differs. The app is one uncompressed file: compressing
+it saves disk space but not download size, and makes the tray start slower and use about 35 MB more memory.
+
+**To test 2.0 by hand,** `New-TestPackage.ps1` builds both and puts them with the setup files into one unpacked folder:
+
+```powershell
+.\tools\New-TestPackage.ps1      # output\test-<version>; start it with app\wintelefluxana.exe setup
+```
+
+`DEVELOPMENT-BUILD.txt` in it names the commit. Nothing in it is signed, so setup asks before it installs the programs. The
+script installs nothing and is not for releases. Then follow the
+[acceptance checklist](acceptance-checklist.md#2-first-install-with-the-wizard).
+
+**A release with them.** `Build-Release.ps1` puts the packages at `app\` and `collector\`, where `install.ps1` looks:
+
+```powershell
+.\tools\Build-Release.ps1 -TestBuild -AppDir <app package folder> -CollectorDir <collector package folder>
+```
+
+It refuses a damaged package or one of another version, and lists the programs and their libraries in the SBOM.
+[The Windows Installer package](#the-windows-installer-package) made from that release folder has both too; its shortcut
+and last page then start the app's setup window instead of the wizard.
+
+**A release from 2.0.0 on always has both, signed.** `Build-Release.ps1` and `Build-Msi.ps1` stop when the app or the collector is
+missing, or when the installer would not trust it. `-TestBuild` turns that off for a build that is not published: CI's, and the
+ones above. The installer then needs `-AllowUntrustedApp` and `-AllowUntrustedCollector` for unsigned ones. The release workflow
+builds and signs both ([the signed package](#the-signed-package)); `New-MsiSigningInput.ps1` takes them only unsigned, to be
+signed there, and refuses a release folder that has them already.
+
+**Third-party notices.** `src/THIRD-PARTY-NOTICES.txt` and `src/licenses/` are the only copy, for the whole release.
+The release ZIP, the Windows Installer package and both compiled packages take them from there
+(`src/app/ThirdPartyNotices.targets`). `tests/CollectorSigning.Tests.ps1` fails when a library in the collector's lock
+file, a pinned download or the WiX version is not in them.
+
+## Signing the 2.0 collector
+
+`install.ps1` takes a collector package without `-AllowUntrustedCollector` when it is a signed
+single-file build ([security](security.md#the-20-collector-package)). The **Sign collector** workflow
+(`.github/workflows/sign-collector.yml`) makes one, with Azure Artifact Signing. It and
+[the signed package](#the-signed-package)'s `signed-msi.yml` are the only workflows with a cloud identity. It is started by hand, runs on `2.0-beta` only, never for a push or a
+pull request, and its result is a workflow artifact, not a release. Its three jobs keep the project's
+code and the identity apart:
+
+| Job | Has | Does |
+|---|---|---|
+| **build** | read access to the code | `tools/Build-Collector.ps1 -SingleFile`: one unsigned executable and the license texts, smoke-tested; records their SHA-256 |
+| **sign** | the `release-signing` environment and GitHub's OIDC token (`id-token: write`); no checkout | after the owner's approval: checks that the one file it got has the build job's hash, signs it with an RFC 3161 timestamp, records the new hash |
+| **verify** | read access to the code | `tools/Complete-SignedCollector.ps1`: the file is the built one plus a signature and nothing else, Windows finds the signature valid and timestamped, `collector-manifest.json` is written over the signed files, `Confirm-CollectorPackage` accepts it as signed, smoke test; then uploads `wtf-collector-signed` |
+
+No secret is stored: the job exchanges GitHub's token for a short-lived Azure one, and that identity
+can only sign with the project's one certificate profile. The repository variables `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` name it. `tests/CollectorSigning.Tests.ps1` fails when the
+triggers, permissions, environment, steps or signing inputs change, or when any workflow uses an
+action without a full commit SHA. Changing the design means changing that test in the same pull request.
+
+**The publisher** is `collector.signature.publisher` in `src/dependencies.json`, exactly the CN or O of
+the certificates' subject. Artifact Signing issues a new certificate about every day, each valid for
+three days (which is why the timestamp is required), all with the same subject:
+
+```powershell
+az artifact-signing certificate-profile show -g <resource group> --account-name wtfa -n wtfa-public --query "certificates[?status=='Active'].[subjectName, enhancedKeyUsage]"
+```
+
+Someone else can have the same name, so `collector.signature.publisherEku` must match too: the ID
+(`1.3.6.1.4.1.311.97.` and four more numbers) that Artifact Signing puts in every certificate of one
+certificate profile, unchanged across renewals
+([Microsoft's description](https://learn.microsoft.com/azure/artifact-signing/concept-certificate-management)).
+**Do not delete the certificate profile:** a new one gets a new ID, and installers already released
+would refuse everything signed with it.
+
+**Before the first run** (once, by the owner):
+
+1. GitHub starts a workflow by hand only when its file is on the default branch too. Put the same
+   file on `master` in a pull request of its own; its jobs still run on `2.0-beta` only.
+2. The Azure app registration's federated credential must name the subject GitHub really sends. This
+   repository uses GitHub's immutable form, which includes the owner's and the repository's numeric ids:
+
+   ```powershell
+   (gh api repos/Berman510/wintelefluxana/actions/oidc/customization/sub --jq .sub_claim_prefix) + ':environment:release-signing'
+   ```
+
+   A credential for `repo:Berman510/wintelefluxana:environment:release-signing` does not match it, and
+   the login fails with `AADSTS700213`.
+
+**Each run:** wait until CI is green on the `2.0-beta` commit, then
+
+```powershell
+gh workflow run sign-collector.yml --ref 2.0-beta
+```
+
+The build job runs; the run then waits for approval (**Review deployments** on its page). Check there
+that it is the commit you mean before approving. `wtf-collector-signed` holds the ZIP and its
+`.sha256`.
+
+**Third-party code in the signed file.** The executable contains LibreHardwareMonitorLib and its
+dependencies exactly as published: the build compares each with its NuGet package, so trimming,
+ReadyToRun and compression, which would change them, stay off. They are not signed one by one. Their
+licenses and source links are in `THIRD-PARTY-NOTICES.txt` and `licenses\` next to the executable;
+`src/THIRD-PARTY-NOTICES.txt` must name the versions in the lock file (a test
+checks). `Mono.Posix.NETStandard`, which LibreHardwareMonitorLib's Windows build does not reference,
+is left out.
+
+**Not used for a release.** This workflow signs the collector alone, for testing. A release signs the app and the collector
+together in [the signed package](#the-signed-package)'s first approval.
+
+**What this does not cover.** The signing action downloads Microsoft's signing tools from the PowerShell
+Gallery and NuGet at versions it fixes, without a hash; the action itself is pinned by SHA and its cache is off.
+Signed packages have no build provenance attestation yet: that needs `id-token` in another job.
 
 ## Updating a dependency
 

@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="Wtf.App/Wtf.App.csproj" />
+  <Project Path="Wtf.Branding/Wtf.Branding.csproj" />
+  <Project Path="Wtf.Collector/Wtf.Collector.csproj" />
+  <Project Path="Wtf.Core/Wtf.Core.csproj" />
+  <Project Path="Wtf.Core.Tests/Wtf.Core.Tests.csproj" />
+  <Project Path="Wtf.Tray/Wtf.Tray.csproj" />
+  <Project Path="Wtf.Tray.Tests/Wtf.Tray.Tests.csproj" />
+  <Project Path="Wtf.Wizard/Wtf.Wizard.csproj" />
+  <Project Path="Wtf.Wizard.Tests/Wtf.Wizard.Tests.csproj" />
+</Solution>

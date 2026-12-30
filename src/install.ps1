@@ -97,6 +97,14 @@ param(
     [string]$OutputDir,                             # default: .\output next to this script (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$ProfilePath,                           # reuse an (edited) hardware-profile.json instead of re-detecting
     [string[]]$ExtraProfiles,                       # hardware-profile.json files from your other PCs (keeps their panels in the shared dashboard)
+    [ValidateSet('', 'lhm', 'hwinfo')][string]$SensorSource = '',  # 2.0 pre-release: 'lhm' reads Windows Libre Hardware Monitor sensors through Wtf.Collector (no HWiNFO needed, but it can show fewer sensors); 'hwinfo' (default when the setup files have the collector) reads HWiNFO shared memory through it; '' is the 1.x hwinfo-telegraf-plugin
+    [string]$CollectorDir,                          # 2.0 pre-release: the Wtf.Collector package folder (contents of the wtf-collector-*.zip); default: collector\ next to this script, when it is there; needed with -SensorSource on a new install, and on upgrades that change the collector
+    [string]$AppDir,                                # 2.0 pre-release: the app package folder (contents of the wtf-app-*.zip: wintelefluxana.exe, the tray and the setup window); default: app\ next to this script, when it is there
+    [string[]]$ExcludeSensor,                       # 2.0: sensors that are not collected, by id (dashboard-catalog.json lists them): replaces the whole list, @() collects everything. Not given: as it was. What was stored stays
+    [string[]]$HideSensor,                          # 2.0: sensors that are collected and not shown on the dashboard, by id; as -ExcludeSensor
+    [string[]]$HidePanel,                           # 2.0: dashboard panels that are left out, by key; as -ExcludeSensor
+    [switch]$AllowUntrustedApp,                     # 2.0 pre-release: install an app package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
+    [switch]$AllowUntrustedCollector,               # 2.0 pre-release: install a -CollectorDir package that is neither pinned in dependencies.json nor signed (a development build); warned about and recorded
     [ValidatePattern('^\d+(ms|s|m)$')][string]$Interval = '10s',
     [ValidatePattern('^\d+(ms|s|m)$')][string]$HwinfoInterval = '1s',
     [int]$BufferLimit = 0,                          # 0 = sized for -OutageMinutes of outage
@@ -116,10 +124,11 @@ param(
     [switch]$ForgetGrafanaToken,                    # delete the saved Grafana token (and save none this time)
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',   # a dashboard edited in Grafana (import-dashboard.ps1)
     [switch]$WireView,                              # include the Thermal Grizzly WireView Pro II panels before the device is detected
-    [switch]$PresentMon,                            # keep the gaming (PresentMon) panels even if no game ran during install
+    [switch]$PresentMon,                            # HWiNFO: keep the gaming (PresentMon) panels even if no game ran during install. LibreHardwareMonitor: game FPS and frame times, which the collector gets with Intel's PresentMon (MIT, signed); on by default, -PresentMon:$false turns it off
     [switch]$FrameCapture,                          # exact benchmark FPS: Intel's PresentMon console app (MIT, signed; used if already on this PC, else downloaded). Off by default; -FrameCapture:$false turns it off
     [switch]$Tray,                                  # tray icon for one Windows user: health, links, pause, benchmarks (nothing privileged; docs/tray.md). On by default for a new install when someone is signed in; -Tray:$false leaves it out
     [switch]$ResumeAfterRestart,                    # a pause from the tray ends at the next restart (default: it lasts until Resume)
+    [switch]$TrayStartup,                           # 2.0, -Tray: the app's tray starts with Windows (default). -TrayStartup:$false: only from the Start menu. Given outright, it also undoes "Disabled" in Task Manager's Startup apps
     [string]$TrayUser,                              # -Tray: the account it starts for at sign-in (default: whoever is signed in at the console)
     [switch]$TrayAllUsers,                          # -Tray: for every account that signs in to this PC, with benchmarks, exports and pausing (each still asks for administrator approval); -TrayAllUsers:$false goes back to one account
     [switch]$GenerateOnly,
@@ -135,6 +144,7 @@ param(
     [switch]$NonInteractive,                        # never ask: fail with exit code 2 if something required is missing
     [string]$HWiNFOPath,                            # HWiNFO64.exe (or its folder) of a portable or non-standard copy
     [switch]$InstallHWiNFO,                         # without a console: allow installing HWiNFO through WinGet if it is missing (interactive installer)
+    [switch]$InstallPawnIO,                         # 2.0, -SensorSource lhm: install the PawnIO driver through WinGet without asking first (its setup opens)
     [switch]$ConfigureHWiNFO,                       # without a console: allow changing HWiNFO's settings (backed up) and starting it
     [switch]$Force                                  # take over an existing service named -ServiceName that is not recorded as wintelefluxana's
 )
@@ -153,6 +163,12 @@ Import-Module (Join-Path $Scripts 'DashboardKit.psm1') -Force      # Get-PcDashb
 Import-Module (Join-Path $Scripts 'Dashboards.psm1') -Force        # New-WtfDashboardSet (also rescan-hardware.ps1)
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force
 Import-Module (Join-Path $Scripts 'Uninstall.psm1') -Force           # what an earlier uninstall kept
+Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force       # 2.0: the hardware profile from the collector's scan
+Import-Module (Join-Path $Scripts 'PawnIO.psm1') -Force              # 2.0: the optional driver LibreHardwareMonitor reads the CPU and motherboard through
+Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force    # 2.0: the scan, and the dashboards next to the 1.x ones
+Import-Module (Join-Path $Scripts 'AppInstall.psm1') -Force          # 2.0: the app, and the packages that came with this setup folder
+Import-Module (Join-Path $Scripts 'AppStartup.psm1') -Force          # 2.0: the app's startup entry and Start menu entry, and starting the tray
+Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force       # 2.0: what is not collected, and what the dashboard hides
 . (Join-Path $Scripts 'Install-Wizard.ps1')
 
 function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
@@ -161,6 +177,12 @@ function Read-Answer([string]$Prompt, [switch]$Secure, [string]$Flag) {
     if ($Secure) { Read-Host $Prompt -AsSecureString } else { Read-Host $Prompt }
 }
 $Plan = [bool]$WhatIfPreference; $WhatIfPreference = $false     # -WhatIf: plan only; generation still writes to -OutputDir
+# A relative path means PowerShell's current folder. .NET would take the one PowerShell was started in: "cd" does not change it.
+foreach ($name in 'OutputDir', 'ProfilePath', 'ExtraProfiles', 'InstallDir', 'DataDir', 'CollectorDir', 'AppDir', 'CaCertificate', 'HWiNFOPath') {
+    if (-not $PSBoundParameters.ContainsKey($name)) { continue }
+    $full = @(foreach ($p in @($PSBoundParameters[$name] | Where-Object { $_ })) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) })
+    if ($full.Count) { Set-Variable -Name $name -Value $(if ($name -eq 'ExtraProfiles') { $full } else { $full[0] }) }
+}
 $LegacyName = 'telegraf'
 $ServiceScripts = @('Watch-ConfigChanges.ps1', 'ConfigSnapshot.psm1', 'Sync-EventLog.ps1', 'EventLog.psm1', 'Get-CollectionEvent.ps1', 'Get-DowntimeEvent.ps1')     # run by the service (inputs.exec); live next to telegraf.exe
 $script:Actions = New-Object Collections.Generic.List[string]
@@ -175,6 +197,7 @@ $exitCode = 0
 $delivery = 'skipped'
 $secretsToScrub = New-Object Collections.Generic.List[string]
 $stackTx = @{}       # Install-LocalStack.ps1 fills .Tx: undone if the install fails, completed when it commits
+$InstallRoot = $null; $installRootExisted = $null; $collectorStaged = $null; $appStaged = $null; $scanDir = $null; $scan = $null       # 2.0: deleted at the end, whatever happens
 try {
     # ============================================================== settings / mode
     $modes = @($GenerateOnly, $Validate, $Upgrade, $Repair) | Where-Object { $_ }
@@ -198,6 +221,9 @@ try {
         # Taking it over registers its tasks again and keeps its folders: only from a record administrators alone could have written.
         if ($keptRecord) { $why = Get-ProtectedFileProblem -Path $keptFile; if ($why) { Fail 6 "$why. It is not used; move it away (or make it and its folder administrators-only) and run the installer again." } }
     }
+    # The collector that came with these setup files: used when a sensor source is chosen (or recorded), so the wizard asks for one.
+    $collectorFound = if ($CollectorDir) { '' } else { Find-SetupPackage -SetupFolder $PSScriptRoot -Kind collector }
+    if ($collectorFound) { $CollectorDir = $collectorFound }
     # ---- setup wizard: on request, or when nothing says what to do and someone is at the console
     $nothingChosen = -not ($InfluxUrl -or $Local -or $Upgrade -or $Repair -or $Validate)
     if ($ChangeSettings) { $Interactive = [switch]$true }
@@ -210,6 +236,7 @@ try {
         if (-not $PSBoundParameters.ContainsKey('FrameCapture')) {
             $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
         }
+        if (-not $PSBoundParameters.ContainsKey('PresentMon')) { $cur.GameReadings = Get-GameReadingChoice -Settings $(if ($manifest) { $manifest.settings }) }      # the same option with LibreHardwareMonitor
         # The tray: preselected for a new install (an existing one shows what it has).
         if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray')) { $cur.Tray = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
@@ -227,7 +254,8 @@ try {
         $map = @{ InfluxUrl = 'influxUrl'; Database = 'database'; InfluxVersion = 'influxVersion'; Username = 'username'; Organization = 'organization'
             Interval = 'interval'; HwinfoInterval = 'hwinfoInterval'; BufferLimit = 'bufferLimit'; Services = 'services'; DashboardTitle = 'dashboardTitle'
             GrafanaDatasource = 'grafanaDatasource'; DashboardUid = 'dashboardUid'; ServiceName = 'serviceName'; InstallDir = 'installDir'; DataDir = 'dataDir'
-            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl'; DashboardLink = 'dashboardLink' }
+            RetentionDays = 'retentionDays'; OutageMinutes = 'outageMinutes'; CaseDisplay = 'caseDisplay'; TrayUser = 'trayUser'; GrafanaUrl = 'grafanaUrl'; DashboardLink = 'dashboardLink'
+            SensorSource = 'sensorSource' }
         foreach ($k in $map.Keys) {
             $v = $s.($map[$k])
             if (-not $PSBoundParameters.ContainsKey($k) -and $null -ne $v -and "$v" -ne '') { Set-Variable -Name $k -Value $v }
@@ -241,8 +269,29 @@ try {
         if ($Repair -and -not $ProfilePath) {
             $installedProfile = Join-Path $DataDir 'hardware-profile.json'
             if (Test-Path -LiteralPath $installedProfile) { $ProfilePath = $installedProfile }
+            # Not one of the other generation (going from 1.x to 2.0 or back, or an unfinished upgrade): then the 1.x
+            # profile that upgrade kept, else the hardware is read again.
+            if ($ProfilePath -and (Get-ProfileModeProblem -Path $ProfilePath -SensorSource $SensorSource)) {
+                $ProfilePath = ''; $kept1x = Join-Path $DataDir 'hardware-profile-1.x.json'
+                if (-not $SensorSource -and (Test-Path -LiteralPath $kept1x)) { $ProfilePath = $kept1x }
+                Info "The installed hardware profile is not one for this kind of install: $(if ($ProfilePath) { "using $ProfilePath" } else { 'the hardware is read again' })"
+            }
         }
         Info "Using the settings recorded in $ManifestPath"
+    }
+    # No source named: HWiNFO through the 2.0 collector, for a new install and for the first upgrade from 1.x. A repair changes nothing.
+    if (-not $PSBoundParameters.ContainsKey('SensorSource') -and -not $SensorSource -and -not ($Repair -or $GenerateOnly -or $Validate)) {
+        $SensorSource = Get-DefaultSensorSource -Manifest $manifest -ProfilePath $ProfilePath -HasPackage:([bool]$CollectorDir)
+        if ($SensorSource) { Info "Sensors: HWiNFO, through the 2.0 collector (-SensorSource lhm reads them without HWiNFO)$(if ($manifest) { '. The 1.x dashboard and its history stay' })" }
+    }
+    # A hardware profile is of one generation: 1.x (read from HWiNFO) or 2.0 (the collector's sensor scan).
+    if (-not $Validate) {
+        if ($ProfilePath) { $why = Get-ProfileModeProblem -Path $ProfilePath -SensorSource $SensorSource; if ($why) { Fail 2 "$why Nothing was changed." } }
+        foreach ($x in @($ExtraProfiles | Where-Object { $_ })) { $why = Get-ProfileModeProblem -Path $x -SensorSource $SensorSource -AnySource; if ($why) { Fail 2 "$why Nothing was changed." } }
+        if ($GenerateOnly -and $SensorSource -and -not $ProfilePath) {
+            Fail 2 ("-GenerateOnly does not run the collector, so with -SensorSource it needs -ProfilePath: a 2.0 hardware profile. An install keeps one " +
+                "(hardware-profile.json in its output folder); docs/data-model.md#the-20-hardware-profile says how to make one by hand. Nothing was changed.")
+        }
     }
     # The tray is on by default for a new install, for whoever is signed in at the console (or -TrayUser); an upgrade
     # keeps what was chosen. With nobody signed in (a remote or scripted install) it is left out, saying how to add it.
@@ -260,7 +309,7 @@ try {
     }
     # Windows Installer owns the package's folder: nothing the engine writes or deletes may be in it, or around it.
     if ($package.Folder) {
-        $engineDirs = @($InstallDir, $DataRoot) + @('tray', 'setup', 'presentmon', 'influxdb', 'grafana' | ForEach-Object { Join-Path $InstallRoot $_ })
+        $engineDirs = @($InstallDir, $DataRoot) + @('app', 'tray', 'setup', 'presentmon', 'influxdb', 'grafana' | ForEach-Object { Join-Path $InstallRoot $_ })
         $clash = @($engineDirs | Where-Object { Test-PathOverlap $_ $package.Folder }) | Select-Object -First 1
         if ($clash) { Fail 2 "The installed package's folder ($($package.Folder)) and $clash overlap: choose another -InstallDir or -DataDir." }
         if (Test-PathWithin -Path ([IO.Path]::GetFullPath($OutputDir)) -Roots @($package.Folder)) { Fail 2 "-OutputDir must not be in the installed package's folder ($($package.Folder))." }
@@ -271,6 +320,16 @@ try {
     $perPc = -not $Local
     $pcHost = [Net.Dns]::GetHostName()            # the host tag Telegraf writes (as the case display's kiosk copy uses)
     if ($perPc -and -not $PSBoundParameters.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
+    # 2.0: a dashboard of its own, next to this PC's 1.x one, which stays as it is with its history (and back again).
+    $dashPlan = Get-CollectorDashboardPlan -SensorSource $SensorSource -Manifest $manifest -PerPc:$perPc -HostName $pcHost -Uid $DashboardUid -UidGiven:$PSBoundParameters.ContainsKey('DashboardUid') `
+        -Title $DashboardTitle -TitleGiven:$PSBoundParameters.ContainsKey('DashboardTitle') -PcUid (Get-PcDashboardUid $pcHost) -SensorPcUid (Get-PcDashboardUid $pcHost -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pcHost)
+    if ($dashPlan.Problem -and -not $Validate) { Fail 2 "$($dashPlan.Problem) Nothing was changed." }
+    $DashboardUid = $dashPlan.Uid; $DashboardTitle = $dashPlan.Title
+    $replacedRx = "/d/$([regex]::Escape("$($dashPlan.Replaces)"))(?=[/?#]|$)"
+    if ($dashPlan.Replaces -and "$DashboardLink" -match $replacedRx) {
+        $DashboardLink = $DashboardLink -replace $replacedRx, "/d/$DashboardUid"
+        Info "The tray's Open dashboard now opens $(if ($SensorSource) { 'the 2.0' } else { 'the 1.x' }) dashboard: $(Protect-Url $DashboardLink)"
+    }
     $sharedLinkRx = '/d/wintelefluxana-gaming(?=[/?#]|$)'
     if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and "$DashboardLink" -match $sharedLinkRx) {
         $DashboardLink = $DashboardLink -replace $sharedLinkRx, "/d/$DashboardUid"
@@ -298,17 +357,32 @@ try {
         } catch { Fail 2 "-TrayUser '$who' is not an account on this PC." }
         if ($trayUserSid -notmatch '^S-1-5-21-') { Fail 2 "-TrayUser must be a person's account, not '$trayUserName'." }
     }
+    # Start with Windows: as asked for, else as recorded (off stays off), else on.
+    $startupGiven = $PSBoundParameters.ContainsKey('TrayStartup')
+    $startupRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['trayStartup'] -and $manifest.settings.trayStartup -is [bool]) { $manifest.settings.trayStartup } else { $null }
+    $startWithWindows = if ($startupGiven) { [bool]$TrayStartup } elseif ($null -ne $startupRecord) { $startupRecord } else { $true }
+    if ($startupGiven -and $TrayStartup -and -not $Tray -and -not $GenerateOnly -and -not $Validate) { Write-Warning '-TrayStartup has no effect without the tray (-Tray).' }
     $ManifestPath = Get-WtfManifestPath -DataRoot $DataRoot
     $journalPath = Join-Path $DataRoot 'install-transaction.json'
     if (-not $GenerateOnly -and (Test-Path -LiteralPath $journalPath)) {
         $j = try { Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json } catch { $null }
         Write-Warning ("An earlier install/upgrade did not finish$(if ($j) { " (started $($j.startedUtc), backup: $($j.backup))" }). " +
             "This run replaces it; if it fails too, .\install.ps1 -Repair or .\uninstall.ps1 clean up. Record: $journalPath")
+        # The collector folder it may have moved aside is recovered by this run (Repair-CollectorFolder, in the
+        # transaction), but only where this run installs: one left under another -InstallDir is reported, not touched.
+        $jPrev = if ($j -and $j.PSObject.Properties['collectorPrevious'] -and "$($j.collectorPrevious)") { "$($j.collectorPrevious)" } else { $null }
+        if ($jPrev -and (Test-Path -LiteralPath $jPrev) -and [IO.Path]::GetFullPath($jPrev) -ine (Get-CollectorFolderPath -InstallDir $InstallDir).Previous) {
+            Write-Warning "That install moved the previous collector to $jPrev, which this run (-InstallDir $InstallDir) does not recover: run the installer with that install's -InstallDir to put it back."
+        }
     }    if ($InfluxUrl) { $InfluxUrl = Protect-Url $InfluxUrl }
     if ($CaCertificate -and -not (Test-Path -LiteralPath $CaCertificate)) { Fail 2 "CA certificate not found: $CaCertificate" }
     if ($Local -and $GenerateOnly) { Fail 2 '-Local installs InfluxDB and Grafana, so it cannot be combined with -GenerateOnly.' }
     if ($Local -and $InfluxUrl) { Fail 2 'Use either -InfluxUrl (your own InfluxDB) or -Local (install one on this PC), not both.' }
     if (-not $Local -and -not $InfluxUrl) { Fail 2 'Pass -InfluxUrl http://<your-influxdb>:8086 (recommended), or -Local to install InfluxDB and Grafana on this PC.' }
+    if ($Local -and -not ($Plan -or $Validate -or $GrafanaAnonymous -or $GrafanaAdminPassword) -and -not (Test-Path -LiteralPath (Join-Path $DataRoot 'grafana\data\grafana.db'))) {
+        # Asked for here, not when Grafana is set up: an unattended install would wait there for ever.
+        $GrafanaAdminPassword = Read-Answer 'Choose a password for signing in to Grafana (the user name is "admin")' -Secure -Flag '-GrafanaAdminPassword, or -GrafanaAnonymous to open the dashboards without signing in'
+    }
     if (-not (Test-SafeRemovalPath -Path $InstallDir) -or -not (Test-SafeRemovalPath -Path $DataDir)) {
         Fail 2 "-InstallDir and -DataDir must be dedicated folders at least two levels deep, not reached through a junction or link (got '$InstallDir', '$DataDir')."
     }
@@ -334,7 +408,157 @@ try {
     if ($installing -and -not $isAdmin) { Fail 2 'Run this from an elevated PowerShell (Run as Administrator), or use -GenerateOnly / -Validate / -WhatIf.' }
     # An upgrade or repair replaces and removes what the manifest lists: only from a manifest administrators alone could have written.
     if ($installing -and $manifest) { $why = Get-ProtectedFileProblem -Path $ManifestPath; if ($why) { Fail 6 "$why. It is not used, and nothing was changed; make it and its folder administrators-only (or move it away) and run the installer again." } }
-    $needHwinfo = -not $ProfilePath -and -not $Validate
+    # 2.0: what is not collected and what the dashboard hides (docs/sensor-choices.md). A list that is not given stays as
+    # installed. A file that cannot be read stops the install: going on would turn on what someone turned off.
+    $choiceLists = [ordered]@{ ExcludeSensor = 'NotCollected'; HideSensor = 'HiddenSensors'; HidePanel = 'HiddenPanels' }
+    $choicesGiven = @($choiceLists.Keys | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if ($choicesGiven.Count -and -not $SensorSource) { Fail 2 "-$($choicesGiven -join ', -') needs the 2.0 collector (-SensorSource hwinfo or lhm). Nothing was changed." }
+    $choices = $null; $installedChoices = Join-Path $DataDir 'sensor-choices.json'; $installedCatalog = Join-Path $DataDir 'dashboard-catalog.json'
+    if ($SensorSource -and -not $Validate) {
+        $lists = @{}
+        # -GenerateOnly uses nothing of an install: only what is given.
+        if ($choicesGiven.Count -lt $choiceLists.Count -and -not $GenerateOnly) {
+            $was = try { Read-SensorChoice -Path $installedChoices } catch {
+                if ($installing -or $isAdmin) { Fail 2 "$("$($_.Exception.Message)".TrimEnd('.')). Nothing was changed. Put the file right, or delete it: then everything is collected and shown." }
+                Write-Warning "$("$($_.Exception.Message)".TrimEnd('.')). What is planned here takes everything as turned on."
+                New-SensorChoice
+            }
+            foreach ($k in $choiceLists.Keys) { $lists[$choiceLists[$k]] = $was.($choiceLists[$k]) }
+        }
+        # An empty text counts as nothing: 'powershell -File' cannot pass an empty list.
+        foreach ($k in $choicesGiven) { $lists[$choiceLists[$k]] = [string[]]@((Get-Variable -Name $k -ValueOnly) | Where-Object { $_ }) }
+        try { $choices = New-SensorChoice @lists } catch { Fail 2 "$($_.Exception.Message) Nothing was changed." }
+    }
+    # 2.0 pre-release: the collector (-SensorSource), resolved and checked here, before anything is touched.
+    # The SYSTEM service runs it, so a package must be intact (its manifest, every file's size and SHA-256,
+    # nothing else, no links) AND come from a trusted source: its manifest's SHA-256 pinned in dependencies.json,
+    # a signed build, or -AllowUntrustedCollector (Confirm-CollectorPackage). This check of the user's folder
+    # only fails early; the package is copied into an admin-only staging folder and checked again there, and
+    # that staged copy is what is installed. An upgrade without -CollectorDir keeps the installed collector:
+    # checked again, and it must be the one the install manifest records.
+    $collectorSource = $null; $collectorInfo = $null; $collectorCheck = $null; $collectorRecovery = $null
+    $collectorRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['collector'] -and $manifest.settings.collector -and $manifest.settings.collector -isnot [string]) { $manifest.settings.collector } else { $null }
+    $collectorRecordedSha = if ($collectorRecord -and $collectorRecord.PSObject.Properties['manifestSha256']) { "$($collectorRecord.manifestSha256)" } else { '' }
+    if ($AllowUntrustedCollector -and -not $SensorSource) { Fail 2 '-AllowUntrustedCollector applies only to the 2.0 collector (-SensorSource lhm|hwinfo). Nothing was changed.' }
+    if (-not ($GenerateOnly -or $Validate)) {
+        # A killed earlier run may have left the previous collector moved aside: what is done about it is decided
+        # now (read-only) and done in the transaction, before anything else there. It never deletes the only copy.
+        $collectorRecovery = Get-CollectorRecovery -InstallDir $InstallDir -RecordedSha256 $collectorRecordedSha
+        if ($collectorRecovery.Action -eq 'refuse') {
+            if ($SensorSource) { Fail 2 "$($collectorRecovery.Message) Nothing was changed." }
+            Write-Warning $collectorRecovery.Message
+        } elseif ($collectorRecovery.Action -ne 'none') { Info "An unfinished install left the collector moved aside; this run will have $($collectorRecovery.Message)" }
+    }
+    if ($SensorSource -and -not ($GenerateOnly -or $Validate)) {
+        $collectorFolders = Get-CollectorFolderPath -InstallDir $InstallDir
+        # The setup folder's own package, already installed and intact: nothing to replace, and its trust was decided then.
+        if ($collectorFound -and (Test-SamePackageInstalled -Package $collectorFound -InstallDir $InstallDir -Recorded $collectorRecord -Kind collector)) { $CollectorDir = '' }
+        if ($CollectorDir) {
+            $CollectorDir = [IO.Path]::GetFullPath($CollectorDir)
+            $collectorCheck = Confirm-CollectorPackage -Path $CollectorDir -AllowUntrusted:$AllowUntrustedCollector -Recorded $(if ($collectorFound) { $collectorRecord })
+            if ($collectorCheck.Problem) { Fail 2 "The collector package in '$CollectorDir' was not accepted: $("$($collectorCheck.Problem)".TrimEnd('.')). Nothing was changed." }
+            $collectorSource = $CollectorDir
+        } else {
+            # What will be in place once an unfinished install's leftovers are recovered.
+            $kept = if ($collectorRecovery -and $collectorRecovery.Action -eq 'restore-previous') { $collectorFolders.Previous } else { $collectorFolders.Directory }
+            if (-not (Test-Path -LiteralPath (Join-Path $kept 'Wtf.Collector.exe') -PathType Leaf)) {
+                Fail 2 "-SensorSource $SensorSource needs -CollectorDir: the folder from the wtf-collector-*.zip (its contents, with collector-manifest.json). Nothing was changed."
+            }
+            $collectorCheck = Confirm-CollectorPackage -Path $kept -AllowUntrusted:$AllowUntrustedCollector -Recorded $collectorRecord
+            if ($collectorCheck.Problem) { Fail 2 "The collector already installed in $kept was not accepted: $("$($collectorCheck.Problem)".TrimEnd('.')). Nothing was changed. Pass -CollectorDir with a wtf-collector package." }
+        }
+        $collectorInfo = $collectorCheck.Manifest
+        if ($collectorCheck.Trust -eq 'untrusted') {
+            Write-Warning ("The collector $(if ($collectorSource) { "package in $collectorSource" } else { "installed in $($collectorFolders.Directory)" }) is a development build: neither pinned in dependencies.json nor signed. " +
+                "It $(if ($collectorSource) { 'is installed only because -AllowUntrustedCollector was given' } else { 'was installed with -AllowUntrustedCollector' }), and the SYSTEM service will run it: use it only if you built it yourself or trust where it came from.")
+        }
+    }
+    # 2.0: the app, under the collector's rules. A tray that runs from it is ended when it is replaced; a setup window is not.
+    $appPlan = $null
+    if (-not ($GenerateOnly -or $Validate)) {
+        $appPlan = Get-AppPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -AppDir $AppDir -AllowUntrusted:$AllowUntrustedApp -Manifest $manifest
+        if ($appPlan.Problem) { Fail 2 "$("$($appPlan.Problem)".TrimEnd('.')). Nothing was changed." }
+        foreach ($w in $appPlan.Warnings) { Write-Warning $w }
+        if ($appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') { Info "An unfinished install left the app moved aside; this run will have $($appPlan.Recovery.Message)" }
+        # A kept app from before the startup entry knows neither "tray --startup" nor "open", and its tray would never start. Every
+        # install of an app that does has recorded how the tray starts (nothing, without a tray).
+        if ($appPlan.Action -eq 'keep' -and -not ($manifest.settings -and $manifest.settings.PSObject.Properties['trayStartup'])) { Fail 2 "The installed app is older than this installer: it cannot be started from the PC's startup items. Pass -AppDir with the app package of this release. Nothing was changed." }
+        # How the app starts: a startup entry and a Start menu entry with our name are ours only when they start this install's program.
+        if ($Tray -and $startupGiven -and -not $TrayStartup -and $appPlan.Action -eq 'none') { Fail 2 '-TrayStartup:$false needs the app (-AppDir, or a setup folder that has app\): without it the tray can only be started by its scheduled task. Nothing was changed.' }
+        $ownPrograms = @($appPlan.Executable) + @(if ($manifest -and $manifest.paths -and $manifest.paths.PSObject.Properties['appDir'] -and "$($manifest.paths.appDir)") { Join-Path "$($manifest.paths.appDir)" 'wintelefluxana.exe' })
+        $recordedUser = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['trayUser']) { "$($manifest.settings.trayUser)" }
+        $startupUsers = @(@(if ($trayUserSid) { $trayUserSid } elseif ($usersGroup) { Get-DesktopUser | ForEach-Object Sid }; $recordedUser) | Where-Object { $_ } | Select-Object -Unique)      # whose own "Disabled" counts
+        $startupWas = Get-StartupState -UserSid $startupUsers
+        $startupOurs = Test-OwnExecutable -Path $startupWas.Executable -Own $ownPrograms
+        # An earlier version's task that someone turned off in Task Scheduler: they did not want it to start.
+        if ($Tray -and -not $startupGiven -and $null -eq $startupRecord -and $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks }) -and "$((Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue).State)" -eq 'Disabled') {
+            $startWithWindows = $false; Info "The tray's scheduled task is turned off, so the tray will not start with Windows (-TrayStartup turns it on)"
+        }
+        $wantStartup = [bool]($Tray -and $startWithWindows -and $appPlan.Action -ne 'none')
+        if ($startupWas.Command -and -not $startupOurs) {
+            $what = "The startup entry 'wintelefluxana' of this PC starts $($startupWas.Command), not this install's program"
+            if ($wantStartup) { Fail 6 "$what. Nothing was changed. Remove it (HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run), or install with -TrayStartup:`$false." }
+            Write-Warning "$what. It is left alone."
+        }
+        $menuPath = Get-StartMenuPath; $menuWas = Get-StartMenuEntry -Path $menuPath
+        $menuOurs = $menuWas -and (Test-OwnExecutable -Path $menuWas.Target -Own $ownPrograms)
+        if ($menuWas -and -not $menuOurs) { Write-Warning "$menuPath starts $(if ($menuWas.Target) { $menuWas.Target } else { 'something that cannot be read' }), not this install's program: it is left alone, and the app gets no entry in the Start menu." }
+        $wantMenu = $menuPath -and $appPlan.Action -ne 'none' -and (-not $menuWas -or $menuOurs)
+        $why = if ($installing) { Get-OpenSetupProblem -Folder @(Get-AppReplacedFolder -Plan $appPlan -SetupFolder $PSScriptRoot -InstallRoot $InstallRoot -RefreshesSetup:($Tray -or $appPlan.Action -ne 'none' -or $package.IsPackage)) }
+        if ($why) { Fail 2 "$why Nothing was changed." }
+    }
+    # ---- 2.0: the package is copied and checked again before anything on this PC is changed, and only that copy runs
+    # the scan below. (-WhatIf, -GenerateOnly and -Validate neither copy nor run a collector.)
+    if ($SensorSource -and $installing) {
+        $installRootExisted = Test-Path -LiteralPath $InstallRoot      # before the staging folders may create it
+        $installedProfile = Join-Path $DataDir 'hardware-profile.json'       # kept as history when it is a 1.x one (below)
+        $keep1x = $dashPlan.From1x -and (Test-Path -LiteralPath $installedProfile) -and (Get-ProfileModeProblem -Path $installedProfile -SensorSource $SensorSource)
+        $leftovers = @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot)
+        foreach ($left in $leftovers) { Info "Deleted $left (left by an unfinished install)" }
+        # What a refusal below says was changed: only these deleted leftovers, if any.
+        $nothingChanged = if ($leftovers.Count) { "Nothing else was changed (only $($leftovers.Count) collector staging folder(s) left by an unfinished install were deleted)." } else { 'Nothing was changed.' }
+        if ($collectorSource) {
+            # The package is copied (its manifest's file list, one file at a time) into a new admin-only folder in the
+            # install root, and checked there again: integrity and trust of exactly the bytes that are moved into place.
+            $collectorStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot
+            try { $null = Copy-CollectorPackage -Source $collectorSource -Destination $collectorStaged }
+            catch { Fail 2 (Get-CollectorStagingFailureMessage -Source $collectorSource -ErrorRecord $_ -LeftoversRemoved $leftovers.Count) }
+            $why = Protect-ServiceTree -Path $collectorStaged
+            if ($why) { Fail 4 "$collectorStaged cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+            $staged = Confirm-CollectorPackage -Path $collectorStaged -AllowUntrusted:$AllowUntrustedCollector -Recorded $(if ($collectorFound) { $collectorRecord })
+            if ($staged.Problem) { Fail 2 "The staged copy of the collector package from '$collectorSource' was not accepted: $("$($staged.Problem)".TrimEnd('.')). $nothingChanged" }
+            if ($staged.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 2 "The collector package in '$collectorSource' changed while it was copied. $nothingChanged Run the installer again." }
+            $collectorCheck = $staged; $collectorInfo = $staged.Manifest
+            Ok "Collector $($collectorInfo.version)+$($collectorInfo.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
+        }
+    }
+    if ($installing -and $appPlan.Action -eq 'install') {
+        # As the collector above: copied into an administrators-only folder, checked again there, and that copy is installed.
+        if ($null -eq $installRootExisted) { $installRootExisted = Test-Path -LiteralPath $InstallRoot }
+        $leftovers = @(Remove-CollectorStagingLeftover -InstallRoot $InstallRoot -Kind app)
+        foreach ($left in $leftovers) { Info "Deleted $left (left by an unfinished install)" }
+        $appStaged = New-CollectorStagingDirectory -InstallRoot $InstallRoot -Kind app
+        try { $null = Copy-CollectorPackage -Source $appPlan.Source -Destination $appStaged -Kind app }
+        catch { Fail 2 (Get-CollectorStagingFailureMessage -Source $appPlan.Source -ErrorRecord $_ -LeftoversRemoved $leftovers.Count -Kind app) }
+        # Users start it, only administrators may change it: the permissions it keeps when it is moved into place.
+        $why = New-PublicReadDirectory -Path $appStaged
+        if ($why) { Fail 4 "$appStaged cannot be protected: $why." }
+        $staged = Confirm-CollectorPackage -Path $appStaged -AllowUntrusted:$AllowUntrustedApp -Recorded $(if (-not $AppDir) { $appPlan.Recorded }) -Kind app
+        if ($staged.Problem) { Fail 2 "The staged copy of the app package from '$($appPlan.Source)' was not accepted: $("$($staged.Problem)".TrimEnd('.')). Nothing else was changed." }
+        if ($staged.ManifestSha256 -ne $appPlan.Check.ManifestSha256) { Fail 2 "The app package in '$($appPlan.Source)' changed while it was copied. Nothing else was changed. Run the installer again." }
+        $appPlan.Check = $staged
+        Ok "App $($staged.Manifest.version)+$($staged.Manifest.commit) staged and checked: every file's SHA-256; $($staged.Trust) ($($staged.Detail))"
+    }
+    if ($SensorSource -and -not $Validate) { foreach ($line in Get-SensorSourceNote -Source $SensorSource) { Info $line } }      # HWiNFO is the default; LibreHardwareMonitor alone can show fewer sensors
+    # LibreHardwareMonitor's driver, before the scan so that it finds the driver's sensors. Optional: the install goes on without it.
+    $pawnOffer = $null
+    if ($SensorSource -eq 'lhm' -and ($installing -or $Plan)) {
+        $saidNo = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIODeclined'] -and $manifest.settings.pawnIODeclined) -or ($PSBoundParameters.ContainsKey('InstallPawnIO') -and -not $InstallPawnIO)      # -InstallPawnIO:$false is a no, too
+        $pawnOffer = Invoke-PawnIOOffer -CanPrompt:(-not $NonInteractive -and (Test-TuiAvailable)) -AllowInstall:$InstallPawnIO -Declined:$saidNo -Plan:$Plan
+        if ($pawnOffer.Planned) { Planned $pawnOffer.Planned }
+        if ($pawnOffer.Message) { Info $pawnOffer.Message }
+    }
+    $needHwinfo = -not $ProfilePath -and -not $Validate -and $SensorSource -ne 'lhm'   # the lhm collector reads Windows sensors itself: no HWiNFO
     $hwinfoSetup = $null
     if ($needHwinfo) {
         # Found, running and publishing fresh readings; otherwise offers (asks before) install, settings and start.
@@ -350,7 +574,7 @@ try {
         if ($hwinfoSetup.Status.Ini -and "$($hwinfoSetup.Status.Ini['MinimalizeSensorsClose'])" -ne '1') { Info "Tip: in HWiNFO's settings, turn on 'Minimize Sensors instead of closing'. Otherwise clicking the sensors window's X quits HWiNFO and collection stops until it is started again." }
         if ($hwinfoSetup.Status.PresentMon -eq 'unavailable') { Info "No PresentMon sensors in HWiNFO: game FPS and frame times are not collected. To get them, turn on PresentMon support in HWiNFO's settings (recent HWiNFO versions); wintelefluxana does not change that setting." }
     }
-    if ($installing -or $Plan) {
+    if (($installing -or $Plan) -and $SensorSource -ne 'lhm') {
         # Checked now, not from the status above: HWiNFO registers its logon task when it starts.
         $hwPaths = @(if ($hwinfoSetup -and $hwinfoSetup.Status) { $hwinfoSetup.Status.Installations | ForEach-Object Path })
         $hwAuto = Get-HwinfoAutostart -InstalledPaths $hwPaths -ConsoleUser "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
@@ -391,6 +615,52 @@ try {
         }
     }
 
+    # ---- the games' readings with LibreHardwareMonitor, which has none: the collector runs Intel's PresentMon for them
+    $useGames = $SensorSource -eq 'lhm' -and (Get-GameReadingChoice -Requested $(if ($PSBoundParameters.ContainsKey('PresentMon')) { [bool]$PresentMon } else { $null }) -Settings $(if ($manifest) { $manifest.settings }))
+    # What is recorded: the choice, also when the collector cannot (yet); with HWiNFO what was chosen before stays.
+    $gameChoice = $null
+    if ($SensorSource -eq 'lhm') { $gameChoice = $(if ($useGames) { 'on' } else { 'off' }) }
+    elseif ($manifest -and $manifest.settings.PSObject.Properties['gameReadings']) { $gameChoice = $manifest.settings.gameReadings }
+    if ($useGames -and $installing) {
+        if (-not (Test-CollectorGame -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -ManifestSha256 $collectorCheck.ManifestSha256)) {
+            Write-Warning 'The collector is older than this installer and cannot get game FPS and frame times: there are none until it is upgraded (-Upgrade with -CollectorDir and the collector package of this release).'
+            $useGames = $false
+        } elseif ($Repair -and $ProfilePath -and -not $PSBoundParameters.ContainsKey('ProfilePath') -and -not @((Read-SensorProfile -Path $ProfilePath).ProcessReadings).Count) {
+            Info 'The installed hardware profile is from before the game readings: the hardware is read again'
+            $ProfilePath = ''
+        }
+    }
+
+    # ============================================================== 2.0: the sensor scan
+    # Before the local stack and the test write, so a PC the collector finds nothing on is left as it was. With a new
+    # package the checked, staged copy runs; without one the collector already installed, checked against the manifest.
+    if ($SensorSource -and $installing -and -not $ProfilePath) {
+        Step "Scanning this PC's sensors ($(if ($SensorSource -eq 'lhm') { 'LibreHardwareMonitor; no HWiNFO needed' } else { 'HWiNFO' }); about 15 seconds)"
+        $scanDir = New-CollectorStagingDirectory -InstallRoot $InstallRoot       # administrators-only: the collector writes nowhere else when elevated
+        try { $scan = New-CollectorProfile -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -Source $SensorSource -WorkDirectory $scanDir -ManifestSha256 $collectorCheck.ManifestSha256 }
+        catch {
+            $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } else { $nothingChanged }
+            Fail 2 "$($_.Exception.Message) $unchanged$(if ($current) { ' The installed version keeps running.' })"
+        }
+        foreach ($w in $scan.Warnings) { Info "Collector: $w" }
+        Ok "Found $(@($scan.Profile.Readings).Count) sensor readings"
+    }
+
+    # Refused while nothing is changed yet: choices that leave nothing to collect, and a collector that does not know them.
+    if ($SensorSource -and -not $Validate) {
+        $unchanged = if ($hwinfoSetup -and @($hwinfoSetup.Changes).Count) { 'Apart from the HWiNFO changes listed above, nothing was changed.' } elseif ($installing) { $nothingChanged } else { 'Nothing was changed.' }
+        $why = if ($installing) { Get-CollectorChoiceProblem -Directory $(if ($collectorStaged) { $collectorStaged } else { $kept }) -ManifestSha256 $collectorCheck.ManifestSha256 }
+        if ($why) { Fail 2 "$why $unchanged" }
+        $known = if ($scan) { $scan.Profile } elseif ($ProfilePath) { Read-SensorProfile -Path $ProfilePath }
+        if ($known) {
+            $why = Get-SensorChoiceProblem -SensorProfile $known -NotCollected $choices.NotCollected
+            if ($why) { Fail 2 "$why $unchanged" }
+            $given = @(if ('ExcludeSensor' -in $choicesGiven) { $choices.NotCollected }; if ('HideSensor' -in $choicesGiven) { $choices.HiddenSensors })
+            $unknown = @(Get-UnknownChoice -SensorProfile $known -Id $given | Select-Object -Unique)
+            if ($unknown.Count) { Write-Warning "$($unknown.Count) of the sensors given are not on this PC (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
+        }
+    }
+
     # ============================================================== local stack
     $stack = $null
     if ($Local) {
@@ -402,6 +672,7 @@ try {
         } else {
             $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Repair)
                 InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
+            if ($SensorSource) { $stackArgs.HomeDashboard = $dashPlan.File }
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
@@ -461,9 +732,10 @@ try {
         try { $ver = Get-InfluxVersion -Url $InfluxUrl }
         catch {
             if ($GenerateOnly) { Fail 2 "Could not reach $InfluxUrl to detect its version ($($_.Exception.Message)). Pass -InfluxVersion 1, 2 or 3 to generate offline." }
-            Fail 3 $_.Exception.Message
+            if (-not ($Plan -and $Local)) { Fail 3 $_.Exception.Message }
+            Info 'Not there yet: a real run installs it first'
         }
-        Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })"
+        if ($ver) { Ok "InfluxDB is reachable$(if ($ver.Major) { " (version $($ver.Version))" })" }
     } else { Info "Offline: using InfluxDB $InfluxVersion.x as given" }
     $major = if ($InfluxVersion -ne 'auto') { [int]$InfluxVersion } else { $ver.Major }
     if (-not $major) { Fail 2 "Could not detect the InfluxDB version at $InfluxUrl ($($ver.Product)). Re-run with -InfluxVersion 1, 2 or 3." }
@@ -581,8 +853,22 @@ try {
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { throw "Cannot protect ${OutputDir}: $why" }
     $profileFile = Join-Path $OutputDir 'hardware-profile.json'
-    if ($ProfilePath) {
-        $null = Read-HardwareProfile -Path $ProfilePath      # validates (throws a readable error)
+    $noProfile = $false; $sensorProfile = $null
+    if ($SensorSource -and $Plan -and -not $ProfilePath) {
+        # -WhatIf runs no collector: the installed 2.0 profile stands in for the scan, where there is one this account can read.
+        $installedProfile = Join-Path $DataDir 'hardware-profile.json'
+        if ((Test-Path -LiteralPath $installedProfile -ErrorAction SilentlyContinue) -and -not (Get-ProfileModeProblem -Path $installedProfile -SensorSource $SensorSource)) { $ProfilePath = $installedProfile }
+        else { $noProfile = $true }
+        Planned "scan this PC's sensors with the collector ($SensorSource) and make its hardware profile, Telegraf config and dashboards from that$(if ($noProfile) { ' (none are generated now: that needs the scan, or -ProfilePath with a 2.0 profile)' })"
+    }
+    if ($scan) {
+        $sensorProfile = $scan.Profile
+        Copy-Item -LiteralPath $scan.Path $profileFile -Force
+        Info "Made from the sensor scan: $profileFile"
+    } elseif ($noProfile) { Info 'No hardware profile yet: a real run scans the sensors.' }
+    elseif ($ProfilePath) {
+        if ($SensorSource) { $sensorProfile = Read-SensorProfile -Path $ProfilePath } else {
+        $null = Read-HardwareProfile -Path $ProfilePath }      # validates (throws a readable error)
         if ((Resolve-Path -LiteralPath $ProfilePath).Path -ne [IO.Path]::GetFullPath($profileFile)) { Copy-Item -LiteralPath $ProfilePath $profileFile -Force }
         Info "Using existing profile $ProfilePath"
     } else { & (Join-Path $Scripts 'Get-HardwareProfile.ps1') -OutFile $profileFile }
@@ -590,29 +876,56 @@ try {
     Step 'Generating Telegraf config and Grafana dashboard'
     $dashBefore = $null      # to say when an upgrade changed the dashboard someone imported by hand
     if (Test-Path -LiteralPath (Join-Path $OutputDir 'dashboard.json')) { try { $dashBefore = (Get-Content -LiteralPath (Join-Path $OutputDir 'dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $dashBefore = $null } }
+    if ($SensorSource -and $dashBefore -and @($dashBefore.tags) -contains 'hwinfo') {
+        # The 1.x dashboard an earlier run wrote here: kept under another name, not overwritten by the 2.0 one.
+        if (-not $noProfile) { Copy-Item -LiteralPath (Join-Path $OutputDir 'dashboard.json') (Join-Path $OutputDir 'dashboard-1.x.json') -Force }
+        $dashBefore = $null
+    }
     $genConf = Join-Path $OutputDir 'telegraf.conf'
     $caInstalled = if ($CaCertificate) { Join-Path $DataDir 'influxdb-ca.pem' } else { '' }
     $tgArgs = @{ ProfilePath = $profileFile; OutFile = $genConf; InfluxUrl = $InfluxUrl; Database = $Database; InfluxVersion = $major; Organization = "$Organization"
         Username = $Username; InstallDir = $InstallDir; DataDir = $DataDir; Interval = $Interval; HwinfoInterval = $HwinfoInterval; BufferLimit = $BufferLimit
         OutageMinutes = $OutageMinutes; NoConfigWatch = $NoConfigWatch; DiskBuffer = $DiskBuffer; Services = $Services; CaCertificate = $caInstalled }
+    $presentMonExe = Join-Path (Get-FrameCaptureDirectory -InstallRoot $InstallRoot) 'PresentMon.exe'
+    if ($useGames) { $tgArgs.PresentMonExe = $presentMonExe }
+    $profileGames = $false
+    if ($SensorSource -eq 'lhm' -and -not $noProfile) { $profileGames = Set-ProfileGameReading -Path $profileFile -Enabled $useGames; $sensorProfile = Read-SensorProfile -Path $profileFile }
+    if ($SensorSource) { $tgArgs.SensorSource = $SensorSource }   # 2.0: execd runs Wtf.Collector instead of the hwinfo-telegraf-plugin
     if ($Tray) { $tgArgs.StatusFile = Join-Path $StatusDir 'collector.json' }
-    & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs
+    if (-not $noProfile) { & (Join-Path $Scripts 'New-TelegrafConfig.ps1') @tgArgs }
     # Exact frame capture: -FrameCapture (or the wizard) decides; else the recorded choice; with none (a first
     # install), on when PresentMon's console app is already on this PC (Get-FrameCaptureChoice).
     $pmExisting = Find-PresentMonConsole -InstallRoot $InstallRoot -ExistingOnly
-    $pmInstalled = Test-Path -LiteralPath (Join-Path (Get-FrameCaptureDirectory -InstallRoot $InstallRoot) 'PresentMon.exe')
+    $pmInstalled = Test-Path -LiteralPath $presentMonExe
     $useCapture = Get-FrameCaptureChoice -Requested $(if ($PSBoundParameters.ContainsKey('FrameCapture')) { [bool]$FrameCapture } else { $null }) `
         -Settings $(if ($manifest) { $manifest.settings }) -Found ($pmExisting -or $pmInstalled)
-    if ($useCapture -and $pmExisting) { Info "PresentMon found at $($pmExisting.Path): used for exact benchmark frame capture (copied to an administrators-only folder)" }
+    $usePresentMon = $useCapture -or $useGames      # one copy for both
+    $pmUse = @(if ($useGames) { 'game FPS and frame times' }; if ($useCapture) { 'exact benchmark frame capture' }) -join ' and '
+    if ($usePresentMon -and $pmExisting) { Info "PresentMon found at $($pmExisting.Path): used for $pmUse (copied to an administrators-only folder)" }
     # The dashboard's exact columns: with frame capture, and kept once it has been set up on this install, so
     # earlier exact results stay visible after it is turned off (set again below if setting it up fails).
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
-    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $PresentMon
+    $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $OutputDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $(if ($SensorSource -eq 'lhm') { $profileGames } else { [bool]$PresentMon })
         Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
     if ($perPc) { $dashArgs.HostName = $pcHost }
+    if ($SensorSource) {
+        $dashArgs.CaseUid = $dashPlan.CaseUid; $dashArgs.CaseHostName = $dashPlan.CaseHostName; $dashArgs.LinkHistory = $dashPlan.Has1x
+        # Written here first, from the same lists: the dashboards are made with it, and the install puts it in the data folder.
+        $dashArgs.ChoicesPath = Join-Path $OutputDir 'sensor-choices.json'; $dashArgs.CatalogPath = Join-Path $OutputDir 'dashboard-catalog.json'
+        if (-not $noProfile) {
+            Write-SensorChoice -Path $dashArgs.ChoicesPath -Choice $choices
+            if (Test-Path -LiteralPath $dashArgs.CatalogPath) { Remove-Item -LiteralPath $dashArgs.CatalogPath -Force }      # never an earlier run's
+        }
+        if ($WireView) { Info '-WireView has no effect with the 2.0 collector: its dashboards have panels for what the scan found.' }
+    }
     $newDashboard = { param([bool]$Exact) $null = New-WtfDashboardSet @dashArgs -FrameCapture:$Exact -DashboardOnly }
-    $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture)
+    if (-not $noProfile) { $null = New-WtfDashboardSet @dashArgs -FrameCapture:($useCapture -or $wasCapture) }
+    if ('HidePanel' -in $choicesGiven -and $choices.HiddenPanels.Count -and -not $noProfile -and (Test-Path -LiteralPath $dashArgs.CatalogPath)) {
+        $keys = @((Get-Content -LiteralPath $dashArgs.CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json).sections | ForEach-Object { $_.panels } | ForEach-Object { $_.key })
+        $unknown = @($choices.HiddenPanels | Where-Object { $_ -cnotin $keys })
+        if ($unknown.Count) { Write-Warning "$($unknown.Count) of the panels given are not on this PC's dashboard (now); they are kept for when they are: $(($unknown | Select-Object -First 3) -join ', ')$(if ($unknown.Count -gt 3) { ', ...' })" }
+    }
     $overviewFile = Join-Path $OutputDir 'overview.json'
     $caseFile = Join-Path $OutputDir 'case-display.json'
 
@@ -626,19 +939,38 @@ try {
     # ============================================================== plan (-WhatIf)
     $installedConf = Join-Path $DataDir 'telegraf.conf'
     Step 'Planned actions'
-    Planned "download Telegraf $TelegrafVersion and hwinfo-telegraf-plugin $((Get-WtfDependency 'hwinfo-telegraf-plugin').version), verify SHA-256 / signature"
+    Planned "$(if ($SensorSource) { "download Telegraf $TelegrafVersion, verify SHA-256 / signature" } else { "download Telegraf $TelegrafVersion and hwinfo-telegraf-plugin $((Get-WtfDependency 'hwinfo-telegraf-plugin').version), verify SHA-256 / signature" })"
     Planned "stage binaries and $installedConf (with credentials, SYSTEM/Administrators only) and validate them with telegraf --test"
     if ($current) { Planned "back up the current install to $DataDir\backups, stop service '$ServiceName'" }
     if ($legacy) { Planned "stop the old 'telegraf' service (restored if this install fails)" }
     Planned "copy binaries to $InstallDir and the config to $installedConf"
-    if ($useCapture) {
-        Planned "frame capture in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
-    } elseif ($pmInstalled) { Planned "remove frame capture ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
+    if ($collectorRecovery -and $collectorRecovery.Action -in 'drop-previous', 'restore-previous') { Planned "recover the collector folder an unfinished install left: $($collectorRecovery.Message)" }
+    if ($SensorSource) {
+        $trustText = "$($collectorCheck.Trust)$(if ($collectorCheck.Detail) { ": $($collectorCheck.Detail)" })"
+        Planned "$(if ($collectorSource) { "copy the collector package from $collectorSource into an admin-only staging folder in $InstallRoot, check that copy again ($trustText) and move it into place" } else { "keep the collector already installed ($trustText)" }) in $InstallDir\collector (an existing one is moved aside and restored if this install fails)"
+    }
+    if ($appPlan.Action -eq 'install') { Planned "copy the app from $($appPlan.Source) into an admin-only staging folder in $InstallRoot, check that copy again ($($appPlan.Check.Trust): $($appPlan.Check.Detail)) and move it into place in $($appPlan.Directory) (an existing one is moved aside and restored if this install fails)" }
+    elseif ($appPlan.Action -eq 'keep') { Planned "keep the app already installed in $($appPlan.Directory)" }
+    if ($dashPlan.From1x) { Planned "keep the 1.x dashboard ($($manifest.dashboardUid)) and hardware profile as history; the 2.0 dashboard gets its own uid ($DashboardUid)" }
+    if ($usePresentMon) {
+        Planned "PresentMon for $pmUse, in $(Get-FrameCaptureDirectory -InstallRoot $InstallRoot): $(if ($pmExisting) { "a copy of $($pmExisting.Path)" } else { "Intel PresentMon $((Get-WtfDependency 'presentmon').version) (downloaded if not already there; SHA-256 and signature verified)" }), if its version is supported"
+    } elseif ($pmInstalled) { Planned "remove PresentMon ($(Get-FrameCaptureDirectory -InstallRoot $InstallRoot))" }
     Planned "$(if ($current) { 'update' } else { 'register' }) service '$ServiceName' (LocalSystem, delayed auto-start, restart on failure) and start it"
-    if (-not $SkipVerify) { Planned 'verify that new HWiNFO data arrives in InfluxDB; roll back on failure' }
+    if (-not $SkipVerify) { Planned "$(if ($SensorSource) { 'verify that new collector data arrives in InfluxDB' } else { 'verify that new HWiNFO data arrives in InfluxDB' }); roll back on failure" }
     if ($legacy) { Planned "remove the old 'telegraf' service (config backed up first) and delete $(Split-Path -Parent $legacyConf) only if it holds nothing but Telegraf files" }
-    if ($Tray) { Planned "tray for $(if ($trayUserName) { $trayUserName } else { 'the signed-in user' }): status folder $StatusDir and tray files in $TrayDir (users read, administrators change), task '$TrayTask' at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
-    elseif ($wasTray) { Planned "remove the tray (task '$TrayTask', $TrayDir, $StatusDir)" }
+    if ($choices -and ($choicesGiven.Count -or $choices.NotCollected.Count -or $choices.HiddenSensors.Count -or $choices.HiddenPanels.Count)) {
+        Planned "sensors and panels that are off, in ${installedChoices}: $($choices.NotCollected.Count) sensors not collected, $($choices.HiddenSensors.Count) sensors and $($choices.HiddenPanels.Count) panels not on the dashboard"
+    }
+    $trayFor = if ($trayUserName) { $trayUserName } else { 'the signed-in user' }
+    if ($Tray) {
+        Planned "tray for ${trayFor}: status folder $StatusDir and tray files in $TrayDir (users read, administrators change)"
+        if ($appPlan.Action -eq 'none') { Planned "task '$TrayTask': it starts the PowerShell tray at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)" }
+        elseif ($wantStartup) { Planned "startup entry 'wintelefluxana' of this PC: it starts the tray at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in (not elevated)$(if ($startupWas.Disabled) { if ($startupGiven) { '; it is turned off in Task Manager now, and is turned on again' } else { '; it stays turned off, as set in Task Manager' } })" }
+        else { Planned "the tray does not start with Windows$(if ($startupOurs) { ' (remove its startup entry)' }): it starts from the Start menu" }
+    }
+    elseif ($wasTray) { Planned "remove the tray ($TrayDir, $StatusDir, and what starts it)" }
+    if ($wantMenu) { Planned "Start menu entry $menuPath (opens the app)" }
+    if ($Tray -and $appPlan.Action -ne 'none' -and $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks })) { Planned "remove the scheduled task '$TrayTask' of the earlier version" }
     Planned "write the install manifest $ManifestPath"
     if ($Plan) { Step 'WhatIf: nothing was changed'; exit 0 }
 
@@ -649,14 +981,18 @@ try {
     $null = New-RestrictedDirectory -Path (Join-Path $DataDir 'logs')
     $stage = (New-RestrictedDirectory -Path (Join-Path $DataRoot ('staging-' + [guid]::NewGuid().ToString('N').Substring(0, 12)))).FullName
     $backup = $null; $transaction = $null
+    if ($null -eq $installRootExisted) { $installRootExisted = Test-Path -LiteralPath $InstallRoot }      # 2.0: looked at before its staging folders
     try {
         $tg = Save-WtfDependency -Name 'telegraf' -Directory (Join-Path $stage 'dl') -Version $TelegrafVersion -AllowUnpinned:$AllowUnpinnedTelegraf
         Ok "Telegraf $($tg.Version): $(if ($tg.Pinned) { 'SHA-256 verified, ' })signed by InfluxData"
-        $plug = Save-WtfDependency -Name 'hwinfo-telegraf-plugin' -Directory (Join-Path $stage 'dl')
-        Ok "hwinfo-telegraf-plugin $($plug.Version): SHA-256 verified"
+        $plug = $null
+        if (-not $SensorSource) {
+            $plug = Save-WtfDependency -Name 'hwinfo-telegraf-plugin' -Directory (Join-Path $stage 'dl')
+            Ok "hwinfo-telegraf-plugin $($plug.Version): SHA-256 verified"
+        }
         $bin = Join-Path $stage 'bin'; [void][IO.Directory]::CreateDirectory($bin)
         Copy-Item -LiteralPath $tg.Executable (Join-Path $bin 'telegraf.exe')
-        Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe')
+        if ($plug) { Copy-Item -LiteralPath $plug.Executable (Join-Path $bin 'hwinfo-telegraf-plugin.exe') }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $Scripts $sf) (Join-Path $bin $sf) }
 
         $conf = Get-Content -LiteralPath $genConf -Raw
@@ -682,11 +1018,18 @@ try {
         Step "Installing service '$ServiceName'"
         $transaction = [ordered]@{ Previous = $current; InstallDirExisted = (Test-Path -LiteralPath $InstallDir); LegacyStopped = $false; ServiceCreated = $false; Committed = $false
             ManifestExisted = (Test-Path -LiteralPath $ManifestPath); ManifestBackup = "$ManifestPath.previous"; ManifestWritten = $false
-            InstallRootExisted = (Test-Path -LiteralPath $InstallRoot); StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
-            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null }
+            InstallRootExisted = $installRootExisted; StatusDirExisted = (Test-Path -LiteralPath $StatusDir); TrayDirExisted = (Test-Path -LiteralPath $TrayDir)
+            TrayTaskTouched = $false; TrayTaskXml = $null; TrayFiles = @{}; FrameCapture = $null
+            App = $null
+            TraySessions = @(Get-TrayProcess -TrayDir $TrayDir -AppDir $appPlan.Directory | ForEach-Object SessionId | Select-Object -Unique)      # where a tray runs now: it runs there again afterwards, also after a rollback
+            Startup = $null; StartMenu = $null      # the startup entry and the Start menu entry as they were, once this run touches them
+            Collector = $null }      # the collector folder step (Update-CollectorFolder): reused, installed or replaced
         # Every file this install writes: the ones that exist are backed up; on rollback the others are removed.
         $targetFiles = @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'influxdb-ca.pem'),
             (Join-Path $DataDir 'hardware-profile.json')) + @($ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ })
+        # 2.0: the 1.x profile kept as history, and the list of readings the new service writes when it starts.
+        # What is turned off, and what there is to choose from, change with it.
+        if ($SensorSource) { $targetFiles += (Join-Path $DataDir 'hardware-profile-1.x.json'), (Join-Path $DataDir 'collector-profile.json'), $installedChoices, $installedCatalog }
         $existingFiles = @($targetFiles | Where-Object { Test-Path -LiteralPath $_ })
         if ($existingFiles) {
             $backup = (New-RestrictedDirectory -Path (Join-Path $DataDir ('backups\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))).FullName
@@ -698,9 +1041,13 @@ try {
         Write-RestrictedFile -Path $journalPath -Content (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
             startedUtc = [DateTime]::UtcNow.ToString('o'); serviceName = $ServiceName; serviceExisted = [bool]$current; installDir = $InstallDir
             installDirExisted = $transaction.InstallDirExisted; backup = $backup; manifestExisted = $transaction.ManifestExisted
-            frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous" }))   # put back by the next run if this one dies
+            frameCapturePrevious = "$(Get-FrameCaptureDirectory -InstallRoot $InstallRoot).previous"
+            collectorPrevious = (Get-CollectorFolderPath -InstallDir $InstallDir).Previous; collectorStaging = $collectorStaged; collectorScan = $scanDir
+            appPrevious = (Get-CollectorFolderPath -InstallDir $InstallRoot -Kind app).Previous; appStaging = $appStaged }))   # put back (or deleted) by the next run if this one dies
         if ($current -and $current.State -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info "Stopped '$ServiceName'" }
         if ($legacy -and $legacy.State -ne 'Stopped') { Stop-Service -Name $LegacyName -Force; $transaction.LegacyStopped = $true; Info "Stopped the old 'telegraf' service" }
+        # Nothing is replaced while a program is still in use: a stopped service can take a moment to end.
+        foreach ($f in $existingFiles | Where-Object { $_ -like '*.exe' }) { $why = Wait-FileFree -Path $f; if ($why) { Fail 4 "$why. Close it, then run setup again." } }
 
         # Created admin-only (parents too); an existing folder must already be admin-only, unless the
         # manifest records it as ours (then its ACL is repaired: older versions let it inherit).
@@ -711,13 +1058,53 @@ try {
         $why = New-ProtectedInstallDirectory -Path $InstallDir -Repair:$ours
         if ($why) { Fail 4 "$InstallDir can be modified by non-administrators ($why); the SYSTEM service would run programs from it. Choose a protected -InstallDir." }
         Copy-Item -LiteralPath (Join-Path $bin 'telegraf.exe') (Join-Path $InstallDir 'telegraf.exe') -Force
-        Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force
+        if (-not $SensorSource) { Copy-Item -LiteralPath (Join-Path $bin 'hwinfo-telegraf-plugin.exe') (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force }
         foreach ($sf in $ServiceScripts) { Copy-Item -LiteralPath (Join-Path $bin $sf) (Join-Path $InstallDir $sf) -Force }
         Write-RestrictedFile -Path $installedConf -Content $conf
         if ($CaCertificate) { Copy-Item -LiteralPath (Join-Path $stage 'influxdb-ca.pem') $caInstalled -Force }
+        $kept1x = $null
+        if ($SensorSource) {
+            # The 1.x hardware profile says what the 1.x history holds: kept next to the 2.0 one.
+            $kept1x = Join-Path $DataDir 'hardware-profile-1.x.json'
+            if ($keep1x) { Copy-Item -LiteralPath (Join-Path $DataDir 'hardware-profile.json') $kept1x -Force }
+            if (-not (Test-Path -LiteralPath $kept1x)) { $kept1x = $null }
+        }
         Copy-Item -LiteralPath $profileFile (Join-Path $DataDir 'hardware-profile.json') -Force
+        if ($SensorSource) { Write-SensorChoice -Path $installedChoices -Choice $choices }      # the collector reads it when the service starts
+        # The 2.0 collector is part of the transaction, like the frame capture folder. What an unfinished install
+        # left is recovered first. A new package (checked in its staging folder) is moved into place, the previous
+        # folder kept aside until the commit (deleted then, put back on a rollback); a kept collector is left
+        # alone, also by a rollback. Only <InstallDir>\collector and collector.previous are ever moved or deleted.
+        $collectorDir = (Get-CollectorFolderPath -InstallDir $InstallDir).Directory
+        if ($SensorSource) {
+            try { $transaction.Collector = Update-CollectorFolder -InstallDir $InstallDir -Staged $collectorStaged -RecordedSha256 $collectorRecordedSha }
+            catch {
+                # Moving the new folder in failed and the previous one could not be put back either: the rollback must know
+                # (it moves collector.previous back, or reports that it could not), so it gets the step the error carries.
+                if ($_.Exception.Data['CollectorStep']) { $transaction.Collector = $_.Exception.Data['CollectorStep'] }
+                throw
+            }
+            if ($transaction.Collector.Message) { Info "Collector: $($transaction.Collector.Message)" }
+            if ($collectorStaged) {
+                $collectorStaged = $null        # moved into place: it is the collector folder now
+                $why = Protect-ServiceTree -Path $collectorDir
+                if ($why) { Fail 4 "$collectorDir cannot be made administrators-only ($why); the SYSTEM service would run programs from it." }
+                # The same bytes as checked in the staging folder (a rename); checked once more where the service runs them.
+                $placed = Get-CollectorPackageState -Path $collectorDir
+                if ($placed.Problem -or $placed.ManifestSha256 -ne $collectorCheck.ManifestSha256) { Fail 4 "The collector in $collectorDir is not the package that was checked: $(if ($placed.Problem) { $placed.Problem } else { 'its manifest changed' })." }
+                Ok "Installed the collector ($($collectorInfo.version)+$($collectorInfo.commit)) in $collectorDir$(if ($transaction.Collector.State -eq 'replaced') { ' (the previous one is kept until the install is committed)' })"
+            } else { Info "Keeping the collector already installed in $collectorDir" }
+        } elseif ($collectorRecovery -and $collectorRecovery.Action -in 'drop-previous', 'restore-previous') {
+            # Not in collector mode, but a killed earlier run left the collector moved aside: put it back (or drop
+            # what was kept for a rollback) all the same. A failure here only warns: this install does not use it.
+            try { Info "Collector: $(Repair-CollectorFolder -InstallDir $InstallDir -RecordedSha256 $collectorRecordedSha)" } catch { Write-Warning "The collector folder an unfinished install left was not recovered: $($_.Exception.Message)" }
+        }
+        if ($SensorSource -and (Test-Path -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'))) {
+            Remove-Item -LiteralPath (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') -Force   # backed up above: a rollback puts it back
+            Info 'Removed hwinfo-telegraf-plugin.exe (the collector replaces it)'
+        }
         # Copied files are owned by whoever copied them: give them the admin-only ACL and owner.
-        Protect-ServiceFile -Path (@(@('telegraf.exe', 'hwinfo-telegraf-plugin.exe') + $ServiceScripts | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($CaCertificate) { $caInstalled }))
+        Protect-ServiceFile -Path (@((@('telegraf.exe') + $(if (-not $SensorSource) { 'hwinfo-telegraf-plugin.exe' } else { @() }) + $ServiceScripts) | ForEach-Object { Join-Path $InstallDir $_ }) + (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($SensorSource) { $installedChoices }) + @(if ($CaCertificate) { $caInstalled }))
         # Every file the SYSTEM service runs or reads, and the folders above them: a non-administrator
         # who can change any of them can get code run as SYSTEM.
         $trust = @(Find-ServiceTrustProblem -Path $InstallDir, $DataDir -Ancestors)
@@ -730,14 +1117,14 @@ try {
         # rollback). Not needed for collecting, so if it cannot be set up the install goes on without it: the
         # previous state is restored, it is reported, and the dashboard and manifest say what is really there.
         $pmRecord = $null
-        $prevRecord = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture'] -and $manifest.settings.frameCapture -and $manifest.settings.frameCapture -isnot [string]) { $manifest.settings.frameCapture } else { $null }
+        $committed = Get-PresentMonCopyRecord -Settings $(if ($manifest) { $manifest.settings })
+        $prevRecord = if ($committed -isnot [string]) { $committed } else { $null }
         try {
             $transaction.FrameCapture = $null
-            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $useCapture -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl') `
-                -Committed $(if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['frameCapture']) { $manifest.settings.frameCapture })
+            $step = Update-FrameCaptureCopy -InstallRoot $InstallRoot -Enable $usePresentMon -Existing $pmExisting -DownloadDirectory (Join-Path $stage 'dl') -Committed $committed
             $transaction.FrameCapture = $step
             $pmRecord = $step.Record
-            if ($step.Message) { Ok "Frame capture: $($step.Message)" }
+            if ($step.Message) { Ok "PresentMon$(if ($pmUse) { " for $pmUse" }): $($step.Message)" }
         } catch {
             $err = $_.Exception.Message
             $pmDir = Get-FrameCaptureDirectory -InstallRoot $InstallRoot
@@ -749,14 +1136,47 @@ try {
                 } elseif (-not $pmInstalled -and (Test-Path -LiteralPath $pmDir)) { Remove-SafePath -Path $pmDir -Under @($InstallRoot) }
             } catch { Write-Warning "Could not restore ${pmDir}: $($_.Exception.Message)" }
             $pmRecord = if ((Test-Path -LiteralPath (Join-Path $pmDir 'PresentMon.exe')) -and $prevRecord) { $prevRecord } else { $null }
-            Write-Warning "Frame capture was not $(if ($useCapture) { 'set up' } else { 'removed' }): $err. $(if ($pmRecord) { 'The previous copy stays in use.' } elseif ($useCapture) { 'Benchmarks will have sampled FPS only; run again to retry.' })"
+            Write-Warning "PresentMon$(if ($pmUse) { " for $pmUse" }) was not $(if ($usePresentMon) { 'set up' } else { 'removed' }): $err. $(if ($pmRecord) { 'The previous copy stays in use.' } elseif ($usePresentMon) { "$(@(if ($useGames) { 'There are no game FPS and frame times' }; if ($useCapture) { 'benchmarks have no exact FPS' }) -join ', and ') until it is: run again to retry." })"
         }
-        $exactColumns = [bool]$pmRecord -or $wasCapture
+        $exactColumns = ($useCapture -and [bool]$pmRecord) -or $wasCapture
         if ($exactColumns -ne ($useCapture -or $wasCapture)) { & $newDashboard $exactColumns; Info 'Dashboard generated again, without the exact benchmark columns (no frame capture)' }
+        if ($SensorSource) {
+            # What there is to choose from, for the settings window: of the dashboard as it is now.
+            Copy-Item -LiteralPath $dashArgs.CatalogPath $installedCatalog -Force
+            Protect-ServiceFile -Path $installedCatalog
+        }
+
+        # The app: the same step as the collector's, in <InstallRoot>\app, whether or not the tray is used (setup is in it too).
+        if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -in 'drop-previous', 'restore-previous') {
+            # Windows does not rename a folder while a program in it runs. The tray is started again after the commit, or by the rollback.
+            if ($appPlan.Action -eq 'install' -or $appPlan.Recovery.Action -eq 'restore-previous') { $null = Stop-TrayProcess -AppDir $appPlan.Directory }
+            try { $transaction.App = Update-CollectorFolder -InstallDir $InstallRoot -Staged $appStaged -RecordedSha256 $appPlan.RecordedSha256 -Kind app }
+            catch {
+                if ($_.Exception.Data['CollectorStep']) { $transaction.App = $_.Exception.Data['CollectorStep'] }      # as for the collector: the rollback must know
+                throw
+            }
+            if ($transaction.App.Message) { Info "App: $($transaction.App.Message)" }
+            if ($appStaged) {
+                $appStaged = $null        # moved into place: it is the app folder now
+                $placed = Get-CollectorPackageState -Path $appPlan.Directory -Kind app
+                if ($placed.Problem -or $placed.ManifestSha256 -ne $appPlan.Check.ManifestSha256) { Fail 4 "The app in $($appPlan.Directory) is not the package that was checked: $(if ($placed.Problem) { $placed.Problem } else { 'its manifest changed' })." }
+                Ok "Installed the app ($($appPlan.Check.Manifest.version)+$($appPlan.Check.Manifest.commit)) in $($appPlan.Directory)$(if ($transaction.App.State -eq 'replaced') { ' (the previous one is kept until the install is committed)' })"
+            }
+        }
+
+        # The app's settings window and the tray run the installer elevated from its setup folder: <InstallRoot>\setup, which only
+        # administrators can change, refreshed with this package when it runs from elsewhere (a download, a repository checkout).
+        # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
+        if ($package.IsPackage) { $setupDir = $package.Folder }
+        elseif ($Tray -or $appPlan.Action -ne 'none') {
+            $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot -App $(if ($appPlan.Action -ne 'none') { $appPlan.Directory })
+            $setupDir = $transaction.SetupFolder.Directory
+            if ($transaction.SetupFolder.Changed) { Ok "Installer for the settings: $setupDir (copied from $PSScriptRoot)" }
+        }
 
         if ($Tray) {
-            # Nothing privileged: public files only (users read, administrators change) and a task that
-            # starts the tray as that user, not elevated. docs/tray-design.md.
+            # Nothing privileged: public files only (users read, administrators change), and the PC's startup entry
+            # (below) or a task that starts the tray as that user, not elevated. docs/tray-design.md.
             Import-Module (Join-Path $Scripts 'Tray.psm1') -Force
             foreach ($dir in $StatusDir, $TrayDir) { $why = New-PublicReadDirectory -Path $dir; if ($why) { Fail 4 "Cannot prepare ${dir}: $why" } }
             $trayScripts = 'Start-Tray.ps1', 'Tray.psm1', 'Set-Collection.ps1', 'Invoke-TrayBenchmark.ps1', 'Invoke-TrayExport.ps1', 'Wtf.Common.psm1', 'HWiNFO.psm1'
@@ -774,41 +1194,67 @@ try {
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
-            # The tray runs the installer elevated from its setup folder: <InstallRoot>\setup, which only administrators
-            # can change, refreshed with this package when it runs from elsewhere (a download, a repository checkout).
-            # From an installed package it is the package's own folder: Windows Installer keeps it up to date.
-            if ($package.IsPackage) { $setupDir = $package.Folder }
-            else {
-                $transaction.SetupFolder = Update-SetupFolder -Source $PSScriptRoot -InstallRoot $InstallRoot -DataRoot $DataRoot
-                $setupDir = $transaction.SetupFolder.Directory
-                if ($transaction.SetupFolder.Changed) { Ok "Installer for the tray's Settings: $setupDir (copied from $PSScriptRoot)" }
-            }
             $ivSec = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 1 }
             # Plain variables, not $(if ...) inline: with no output, Windows PowerShell 5.1 writes {} instead of null.
             $trayJson = [ordered]@{ version = Get-WtfVersion; dashboardUrl = $dashLink; caseDisplayUrl = $caseLink; remote = [bool](-not $stack)
-                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec) }
+                statusFile = (Join-Path $StatusDir 'collector.json'); setupDir = $setupDir; serviceName = $ServiceName; intervalSeconds = [math]::Max(1, $ivSec)
+                # 2.0: whose readings, and which kinds this PC gives none of, by fixed names (Get-SensorGap); the profile itself is administrators-only.
+                sensorSource = "$SensorSource"; missingReadings = @(if ($SensorSource) { Get-SensorGap -SensorProfile $sensorProfile -NotCollected $choices.NotCollected })
+                frameCapture = [bool]($useCapture -and $pmRecord)      # whether benchmarks capture frames: the program is there for the collector too
+                # The PC's startup entry starts the app for everyone: whose tray it is, or * for every account.
+                startFor = $(if ($usersGroup) { '*' } else { $trayUserSid }) }
             Write-PublicReadFile -Path (Join-Path $TrayDir 'tray.json') -Content ($trayJson | ConvertTo-Json)
-            foreach ($dir in $StatusDir, $TrayDir) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
+            foreach ($dir in @($StatusDir, $TrayDir) + @(if ($appPlan.Action -ne 'none') { $appPlan.Directory })) { $why = Find-TrayPathProblem -Path $dir; if ($why) { Fail 4 "The tray's files must be changeable only by administrators: $why" } }
             $old = Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue
-            if ($old -and $TrayTask -notin @(if ($manifest) { $manifest.scheduledTasks })) { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
-            if ($old) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
-            $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-            $trayArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`""
-            # No console window: -WindowStyle Hidden is ignored when Windows Terminal is the default terminal
-            # (a visible tab, and closing it ends the tray). Windows' own conhost.exe --headless (Windows 10
-            # 2004 and later) gives PowerShell a console without any window.
-            $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
-            $trayAction = if ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) { New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$winPs`" $trayArgs" }
-                          else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
-            $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
-                -Action $trayAction `
-                -Trigger $(if ($usersGroup) { New-ScheduledTaskTrigger -AtLogOn } else { New-ScheduledTaskTrigger -AtLogOn -User $trayUserName }) `
-                -Principal $(if ($usersGroup) { New-ScheduledTaskPrincipal -GroupId $usersGroup -RunLevel Limited } else { New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited }) `
-                -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
-            $transaction.TrayTaskTouched = $true
-            Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
-            Ok "Tray prepared for $trayUserName (starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated); status in $StatusDir"
+            $oldOurs = $TrayTask -in @(if ($manifest) { $manifest.scheduledTasks })
+            if ($old -and -not $oldOurs -and $appPlan.Action -eq 'none') { Fail 6 "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's. Nothing was changed: remove it, or install without -Tray." }
+            if ($old -and $oldOurs) { $transaction.TrayTaskXml = Export-ScheduledTask -TaskName $TrayTask }
+            if ($appPlan.Action -ne 'none') {
+                # The app starts from the PC's startup entry (below). The task of an earlier version goes, or it would start twice.
+                if ($old -and $oldOurs) { $transaction.TrayTaskTouched = $true; Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false; Info "Removed the scheduled task '$TrayTask': the app starts from the PC's startup items" }
+                elseif ($old) { Write-Warning "A scheduled task named '$TrayTask' exists and is not recorded as wintelefluxana's: it is left alone." }
+            } else {
+                $winPs = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+                $trayArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $TrayDir 'Start-Tray.ps1')`""
+                # No console window: -WindowStyle Hidden is ignored when Windows Terminal is the default terminal
+                # (a visible tab, and closing it ends the tray). Windows' own conhost.exe --headless (Windows 10
+                # 2004 and later) gives PowerShell a console without any window.
+                $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
+                $trayAction = if ([Environment]::OSVersion.Version.Build -ge 19041 -and (Test-Path -LiteralPath $conhost)) { New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$winPs`" $trayArgs" }
+                              else { New-ScheduledTaskAction -Execute $winPs -Argument $trayArgs }
+                $task = New-ScheduledTask -Description 'wintelefluxana: the tray icon (collector health, dashboard links). Not elevated; exiting it stops nothing else.' `
+                    -Action $trayAction `
+                    -Trigger $(if ($usersGroup) { New-ScheduledTaskTrigger -AtLogOn } else { New-ScheduledTaskTrigger -AtLogOn -User $trayUserName }) `
+                    -Principal $(if ($usersGroup) { New-ScheduledTaskPrincipal -GroupId $usersGroup -RunLevel Limited } else { New-ScheduledTaskPrincipal -UserId $trayUserName -LogonType Interactive -RunLevel Limited }) `
+                    -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Disable:(-not $startWithWindows))
+                $transaction.TrayTaskTouched = $true
+                Register-ScheduledTask -TaskName $TrayTask -InputObject $task -Force | Out-Null
+            }
+            Ok "Tray prepared for $trayUserName ($(if ($startWithWindows) { "starts at $(if ($usersGroup) { 'each user''s' } else { 'their' }) sign-in, not elevated" } else { 'does not start with Windows' })); status in $StatusDir"
         }
+
+        # How the app starts, both only while they are ours or not there (checked at the preflight, and read again now).
+        $now = Get-StartupState -UserSid $startupUsers
+        $nowOurs = Test-OwnExecutable -Path $now.Executable -Own $ownPrograms
+        if ($wantStartup) {
+            if ($now.Command -and -not $nowOurs) { Fail 6 "The startup entry 'wintelefluxana' of this PC now starts $($now.Command), not this install's program." }
+            $transaction.Startup = $now
+            Set-StartupEntry -Executable $appPlan.Executable
+            # Turned off in Task Manager stays off, unless it was asked for now; an entry that is new starts on.
+            if ($startupGiven -or -not $now.Command) { Clear-StartupDisabled -UserSid $startupUsers }
+        } elseif ($nowOurs) {
+            $transaction.Startup = $now
+            Remove-StartupEntry; Clear-StartupDisabled -UserSid $startupUsers
+            Info 'Removed the startup entry: the tray does not start with Windows'
+        }
+        $menuNow = Get-StartMenuEntry -Path $menuPath; $menuNowOurs = $menuNow -and (Test-OwnExecutable -Path $menuNow.Target -Own $ownPrograms)
+        $menuRecord = $null
+        if ($wantMenu -and (-not $menuNow -or $menuNowOurs)) {
+            $transaction.StartMenu = @{ Was = $menuNow }
+            Set-StartMenuEntry -Path $menuPath -Executable $appPlan.Executable
+            $menuRecord = $menuPath
+            Ok "In the Start menu: wintelefluxana ($menuPath)"
+        } elseif ($menuNowOurs) { $transaction.StartMenu = @{ Was = $menuNow }; Restore-StartMenuEntry -Path $menuPath -Entry $null }      # the app it opens is not used any more
 
         if ($package.IsPackage) {
             # Retired with or without the tray, and only once the tray points at the package: at no point does it name a
@@ -826,15 +1272,14 @@ try {
         } else {
             $null = Invoke-Native 'sc.exe' @('config', $ServiceName, 'binPath=', $binPath, 'start=', 'delayed-auto', 'obj=', 'LocalSystem') "Updating the $ServiceName service"
         }
-        $null = Invoke-Native 'sc.exe' @('description', $ServiceName, 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).') 'Setting the service description'
+        $null = Invoke-Native 'sc.exe' @('description', $ServiceName, $(if ($SensorSource) { 'wintelefluxana: Windows / NVIDIA metrics to InfluxDB (Telegraf + Wtf.Collector).' } else { 'wintelefluxana: HWiNFO64 / Windows / NVIDIA metrics to InfluxDB (Telegraf).' })) 'Setting the service description'
         $null = Invoke-Native 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/10000/restart/10000/restart/60000') 'Setting restart-on-failure'
         $startedAt = [DateTime]::UtcNow
         # If Telegraf will not start, say why: its own errors from this start, not just "see the log".
         $whyNot = { $e = @(Get-TelegrafLogError -Path (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt.AddSeconds(-2) | Select-Object -Last 3 | ForEach-Object { $_ -replace '^\S+\s+E!\s+', '' })
                     if ($e.Count) { " Telegraf reported: $($e -join ' | ')" } else { " See $(Join-Path $DataDir 'logs\telegraf.log') and the System event log (Service Control Manager)." } }
         try { Start-Service -Name $ServiceName -ErrorAction Stop } catch { Start-Sleep -Seconds 2; Fail 4 "The $ServiceName service did not start: $($_.Exception.Message).$(& $whyNot)" }
-        Start-Sleep -Seconds 10
-        if ((Get-Service -Name $ServiceName).Status -ne 'Running') { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
+        if (-not (Wait-ServiceRunning -Name $ServiceName -LogPath (Join-Path $DataDir 'logs\telegraf.log') -Since $startedAt)) { Fail 4 "The $ServiceName service stopped right after starting.$(& $whyNot)" }
         Ok "'$ServiceName' is running (delayed auto-start, restarts on failure)"
 
         # ========================================================== verify delivery
@@ -843,21 +1288,25 @@ try {
                 $iv = if ($Interval -match '^(\d+)s$') { [int]$Matches[1] } elseif ($Interval -match '^(\d+)m$') { 60 * [int]$Matches[1] } else { 10 }
                 [math]::Max(90, 6 * $iv) }
             Step "Verifying that new data reaches InfluxDB (up to $timeout s)"
-            $delivery = 'unverified'; $deadline = $startedAt.AddSeconds($timeout)
+            $delivery = 'unverified'; $deadline = $startedAt.AddSeconds($timeout); $health = $null
             $log = Join-Path $DataDir 'logs\telegraf.log'
             while ([DateTime]::UtcNow -lt $deadline) {
                 Start-Sleep -Seconds 5
+                if ((Get-Service -Name $ServiceName).Status -eq 'Stopped') { Fail 4 "The $ServiceName service stopped after starting.$(& $whyNot)" }
                 $since = [int]([DateTime]::UtcNow - $startedAt).TotalSeconds + 1
                 if ($canRead) {
                     try {
-                        # Counts only when THIS service's own statistics (wtf_collector tag) show its HWiNFO plugin
-                        # gathering and arrived in InfluxDB: another collector on this PC cannot satisfy the check.
-                        $q = Get-DeliveryCheckQuery -HostName $env:COMPUTERNAME -Seconds $since
+                        # Counts only when THIS service's own statistics (internal_gather, tagged wtf_collector by the
+                        # generated config) show its sensor source gathering and arrived in InfluxDB: another collector
+                        # on this PC cannot satisfy the check.
+                        $q = Get-DeliveryCheckQuery -HostName $env:COMPUTERNAME -Seconds $since -Source $(if ($SensorSource) { 'wtf' } else { 'hwinfo' })
                         $mk = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Marker
                         $gathered = 0; if ($mk.series -and $null -ne $mk.series[0].values[0][1]) { $gathered = [double]$mk.series[0].values[0][1] }
                         $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Data
                         $n = 0; if ($r.series) { $n = (@($r.series[0].values[0]) | Select-Object -Skip 1 | Where-Object { $_ } | Measure-Object -Sum).Sum }
-                        if ($gathered -gt 0 -and $n -gt 0) { $delivery = 'verified'; Ok "This service's HWiNFO plugin gathered $gathered readings, and $n new HWiNFO values from $env:COMPUTERNAME are in InfluxDB"; break }
+                        # 2.0: the collector's own health line is there even when it reads nothing, so it must also say that it wrote readings.
+                        if ($SensorSource) { $health = ConvertFrom-CollectorHealth (Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Health) }
+                        if ($gathered -gt 0 -and $n -gt 0 -and (-not $SensorSource -or ($health -and $health.Written -gt 0))) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $env:COMPUTERNAME are in InfluxDB"; break }
                     } catch { Write-Verbose "Verification query failed (will retry): $_" }
                 }
                 # Only this start's errors: the log survives upgrades, and old write errors must not roll back a working install.
@@ -865,12 +1314,15 @@ try {
                 if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
                 if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
             }
-            if ($canRead -and $delivery -ne 'verified') { Fail 4 "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." }
+            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource) { Get-CollectorDeliveryProblem -Health $health -Source $SensorSource -HostName $env:COMPUTERNAME -Seconds $timeout -Log $log } else { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
             if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
         }
         # The ownership record is part of the transaction: if it cannot be written, the install rolls back.
         $svcList = @([ordered]@{ name = $ServiceName; binary = (Join-Path $InstallDir 'telegraf.exe') })
-        $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion; 'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
+        $tasks = @(); $rules = @(); $deps = [ordered]@{ telegraf = $TelegrafVersion }
+        if ($SensorSource) { if ($collectorInfo) { $deps.'wtf-collector' = "$($collectorInfo.version)+$($collectorInfo.commit)" } }   # verified at the preflight; what this install put in place (or kept)
+        else { $deps.'hwinfo-telegraf-plugin' = (Get-WtfDependency 'hwinfo-telegraf-plugin').version }
+        if ($appPlan.Check) { $deps.'wtf-app' = "$($appPlan.Check.Manifest.version)+$($appPlan.Check.Manifest.commit)" }
         if ($stack) {
             $tasks = @($stack.InfluxTask, $stack.GrafanaTask)
             if ($stack.FirewallRule) { $rules = @($stack.FirewallRule) }
@@ -886,32 +1338,59 @@ try {
             $hwInstalled = if ($e) { [ordered]@{ id = 'REALiX.HWiNFO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } } else { $null }
             if (-not $e) { Info 'Could not tell which uninstall entry the HWiNFO install added, so the uninstaller will not offer to remove HWiNFO (remove it in Settings > Apps if you want).' }
         }
+        # The same for a PawnIO driver this installer installed.
+        $pawnInstalled = if ($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['pawnIOInstalled']) { $manifest.settings.pawnIOInstalled }
+                         elseif ($keptRecord -and $keptRecord.PSObject.Properties['pawnio']) { $keptRecord.pawnio } else { $null }
+        if ($pawnOffer -and $pawnOffer.Installed) { $e = $pawnOffer.Installed; $pawnInstalled = [ordered]@{ id = 'namazso.PawnIO'; key = $e.Key; installLocation = $e.InstallLocation; version = $e.Version; recordedAt = [DateTime]::UtcNow.ToString('o') } }
+        $captureRecord = $null; if ($useCapture) { $captureRecord = $pmRecord }
         $settings = [ordered]@{ influxUrl = $(if ($Local) { $null } else { $InfluxUrl }); influxVersion = "$major"; database = $Database; username = $Username; organization = $Organization
             interval = $Interval; hwinfoInterval = $HwinfoInterval; bufferLimit = $BufferLimit; diskBuffer = [bool]$DiskBuffer; services = @($Services)
+            sensorSource = $SensorSource      # 2.0 pre-release: 'lhm' or 'hwinfo' (Wtf.Collector via execd); '' is the 1.x hwinfo-telegraf-plugin
+            # The collector in place: what a plain -Upgrade keeps (it must still match manifestSha256) and how it was trusted
+            # ('pinned', 'signed' or 'untrusted': a development build installed with -AllowUntrustedCollector).
+            collector = $(if ($SensorSource -and $collectorCheck) { [ordered]@{ path = $collectorDir; version = "$($collectorInfo.version)"; commit = "$($collectorInfo.commit)"; manifestSha256 = $collectorCheck.ManifestSha256; trust = $collectorCheck.Trust } } else { $null })
+            allowUntrustedCollector = [bool]$AllowUntrustedCollector     # this run's opt-in (not carried over by -Upgrade)
+            # The app in place (the tray and the setup window), as for the collector. One that is not used stays recorded: uninstall removes it.
+            app = $(if ($appPlan.Check) { [ordered]@{ path = $appPlan.Directory; version = "$($appPlan.Check.Manifest.version)"; commit = "$($appPlan.Check.Manifest.commit)"; manifestSha256 = $appPlan.Check.ManifestSha256; trust = $appPlan.Check.Trust } }
+                    else { $appPlan.Recorded })
+            allowUntrustedApp = [bool]$AllowUntrustedApp
             dashboardTitle = $DashboardTitle; grafanaDatasource = $GrafanaDatasource; dashboardUid = $DashboardUid; serviceName = $ServiceName
             installDir = $InstallDir; dataDir = $DataDir; caCertificate = $(if ($CaCertificate) { $caInstalled } else { $null }); wireView = [bool]$WireView; presentMon = [bool]$PresentMon
-            frameCapture = $pmRecord   # the PresentMon copy benchmarks capture with: path, version, sha256, source ('download' or the copy on this PC); $null: none
+            gameReadings = $gameChoice      # source lhm: 'on' or 'off', whether the collector gets the games' readings with PresentMon; $null: never chosen
+            presentMonCopy = $pmRecord      # the PresentMon copy in place: path, version, sha256, source ('download' or the copy on this PC); $null: none
+            frameCapture = $captureRecord   # the same when benchmarks capture with it; $null: they do not
             frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
             retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
+            pawnIOInstalled = $pawnInstalled; pawnIODeclined = [bool]($pawnOffer -and $pawnOffer.Declined)      # a no is not asked about again
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
             telegrafVersion = $TelegrafVersion }
-        if ($Tray) { $tasks = @($tasks) + $TrayTask }
+        if ($SensorSource) {
+            # Which generation the installed profile and dashboard are, and where the 1.x history is (New-UpgradeHistory).
+            $history = $null
+            if ($dashPlan.From1x) { $history = New-UpgradeHistory -Manifest $manifest -HostName $pcHost -ProfileCopy "$kept1x" }
+            elseif ($manifest -and $manifest.settings.PSObject.Properties['upgradedFrom1x']) { $history = $manifest.settings.upgradedFrom1x }
+            $settings.hardwareProfileSchema = 2; $settings.upgradedFrom1x = $history
+        }
+        if ($Tray -and $appPlan.Action -eq 'none') { $tasks = @($tasks) + $TrayTask }
         $settings.tray = [bool]$Tray; $settings.trayUser = $trayUserSid; $settings.trayAllUsers = [bool]($Tray -and $TrayAllUsers); $settings.resumeAfterRestart = [bool]$ResumeAfterRestart
+        $settings.trayStartup = $(if ($Tray) { [bool]$startWithWindows } else { $null })      # a tray that is added later starts with Windows
         $settings.keepLocalStack = [bool]($oldStack -and -not $oldStack.Remove)
         $settings.grafanaUrl = $(if ($Local -or -not $GrafanaUrl -or "$(try { ([uri]$GrafanaUrl).UserInfo } catch { 'x' })") { $null } else { $GrafanaUrl })   # never one with a user name or password in it
         $settings.dashboardLink = $(if ($Local -or -not $DashboardLink -or "$(try { ([uri]$DashboardLink).UserInfo } catch { 'x' })") { $null } else { $DashboardLink })
         $settings.noKioskLink = [bool]$NoKioskLink; $settings.kioskUrl = $prevKioskUrl      # a new link is recorded after the commit
         $paths = @{ installRoot = $InstallRoot; dataRoot = $DataRoot; installDir = $InstallDir; dataDir = $DataDir; config = $installedConf }
         if ($Tray) { $paths.trayDir = $TrayDir; $paths.statusDir = $StatusDir }
+        if ($appPlan.Check -or $appPlan.Recorded) { $paths.appDir = $appPlan.Directory }
+        if ($menuRecord) { $paths.startMenu = $menuRecord }
         if ($stack) { $paths.localInfluxDb = $stack.InfluxHome; $paths.localGrafana = $stack.GrafanaHome; $paths.localData = $stack.DataRoot }
         if ($oldStack) {
             $tasks = @($tasks) + $oldStack.Tasks; $rules = @($rules) + $oldStack.Rules
             $paths.localInfluxDb = $oldStack.InfluxHome; $paths.localGrafana = $oldStack.GrafanaHome; $paths.localData = $oldStack.DataRoot
         }
         $m = New-WtfManifest -Mode $(if ($Local) { 'local' } else { 'remote' }) -Paths $paths -Services $svcList -ScheduledTasks $tasks -FirewallRules $rules `
-            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe'), $installedConf, (Join-Path $DataDir 'hardware-profile.json')) `
+            -Dependencies $deps -ManagedFiles @((Join-Path $InstallDir 'telegraf.exe'), $(if ($SensorSource) { $collectorDir } else { (Join-Path $InstallDir 'hwinfo-telegraf-plugin.exe') }), $installedConf, (Join-Path $DataDir 'hardware-profile.json') + @(if ($kept1x) { $kept1x }) + @(if ($paths.appDir) { $paths.appDir })) `
             -DashboardUid $DashboardUid -Settings $settings -Previous $manifest -InstalledFromPackage $package.IsPackage
         $transaction.ManifestWritten = $true      # set first: a half-finished write must be undone too
         Write-WtfManifest -Manifest $m -Path $ManifestPath -BackupPath $(if ($transaction.ManifestExisted) { $transaction.ManifestBackup })
@@ -924,6 +1403,8 @@ try {
         if ($stackTx.Tx) { try { Complete-LocalStack $stackTx.Tx } catch { Write-Warning "Could not remove the previous local InfluxDB/Grafana files kept for a rollback: $_" } }
         if ($transaction.SetupFolder) { try { Complete-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous setup folder kept for a rollback: $_" } }
         if ($transaction.FrameCapture) { try { Complete-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot } catch { Write-Warning "Could not remove the previous frame capture folder kept for a rollback: $_" } }
+        if ($transaction.Collector) { try { Complete-CollectorUpdate -Step $transaction.Collector } catch { Write-Warning "Could not remove the previous collector folder kept for a rollback ($($transaction.Collector.PreviousDirectory)): $_ The next install or upgrade deletes it." } }
+        if ($transaction.App) { try { Complete-CollectorUpdate -Step $transaction.App } catch { Write-Warning "Could not remove the previous app folder kept for a rollback ($($transaction.App.PreviousDirectory)): $_ The next install or upgrade deletes it." } }
         if ($oldStack -and $oldStack.Remove) {
             # After the commit: the new install works without them. A failure leaves them recorded in the
             # manifest, so .\uninstall.ps1 (or this upgrade again) can finish the job.
@@ -959,9 +1440,29 @@ try {
             try { if ($transaction.SetupFolder) { Undo-SetupFolderUpdate -Step $transaction.SetupFolder -InstallRoot $InstallRoot; Info 'Restored the setup folder' } } catch { $rbErrors += "setup folder: $_" }
             try { if ($transaction.FrameCapture) { Undo-FrameCaptureUpdate -Step $transaction.FrameCapture -InstallRoot $InstallRoot; Info 'Restored the frame capture folder' } } catch { $rbErrors += "frame capture: $_" }
             try {
+                # Only what this run changed: a replaced collector comes back, one this run installed goes, a kept one stays.
+                if ($transaction.Collector) {
+                    $was = $transaction.Collector.State
+                    Undo-CollectorUpdate -Step $transaction.Collector
+                    if ($was -eq 'replaced') { Info 'Restored the previous collector folder' } elseif ($was -eq 'installed') { Info 'Removed the collector folder this install added' }
+                }
+                if ($collectorStaged -and (Test-Path -LiteralPath $collectorStaged)) { Remove-SafePath -Path $collectorStaged -Under @($InstallRoot); $collectorStaged = $null }
+            } catch { $rbErrors += "collector: $_" }
+            try {
+                if ($transaction.App) {
+                    $was = $transaction.App.State
+                    if ($was -in 'replaced', 'installed') { $null = Stop-TrayProcess -AppDir $appPlan.Directory }      # one a sign-in started meanwhile
+                    Undo-CollectorUpdate -Step $transaction.App
+                    if ($was -eq 'replaced') { Info 'Restored the previous app folder' } elseif ($was -eq 'installed') { Info 'Removed the app folder this install added' }
+                }
+                if ($appStaged -and (Test-Path -LiteralPath $appStaged)) { Remove-SafePath -Path $appStaged -Under @($InstallRoot); $appStaged = $null }
+            } catch { $rbErrors += "app: $_" }
+            try {
                 if ($transaction.Backup) {
                     foreach ($f in Get-ChildItem -LiteralPath $transaction.Backup -File) {
                         $dest = if ($f.Name -like '*.exe' -or $f.Name -in $ServiceScripts) { Join-Path $InstallDir $f.Name } else { Join-Path $DataDir $f.Name }
+                        if ($f.Name -like '*.exe' -and (Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $f.FullName).Hash) { continue }      # not replaced yet: nothing to put back, and it may be in use
+                        if ($f.Name -like '*.exe') { $null = Wait-FileFree -Path $dest }
                         if ($f.Name -eq 'telegraf.conf') { Write-RestrictedFile -Path $dest -Content ([IO.File]::ReadAllText($f.FullName)) } else { Copy-Item -LiteralPath $f.FullName $dest -Force }
                     }
                     Info "Restored files from $($transaction.Backup)"
@@ -983,6 +1484,18 @@ try {
                 if (-not $transaction.TrayDirExisted -and (Test-Path -LiteralPath $TrayDir)) { Remove-SafePath -Path $TrayDir -Under $InstallRoot }
                 if (-not $transaction.StatusDirExisted -and (Test-Path -LiteralPath $StatusDir)) { Remove-SafePath -Path $StatusDir -Under $DataRoot }
             } catch { $rbErrors += "tray: $_" }
+            try { if ($transaction.Startup) { Restore-StartupState -State $transaction.Startup; Info 'Restored the startup entry' } } catch { $rbErrors += "startup entry: $_" }
+            try { if ($transaction.StartMenu) { Restore-StartMenuEntry -Path $menuPath -Entry $transaction.StartMenu.Was; Info 'Restored the Start menu entry' } } catch { $rbErrors += "Start menu: $_" }
+            # Last, with its files and what starts it back: the trays that ran before this run. Not part of the rollback's result: collection does not need them.
+            if ($transaction.TraySessions.Count) {
+                try {
+                    $how = if ($transaction.App -and (Test-Path -LiteralPath $appPlan.Executable)) { @{ Executable = $appPlan.Executable } } elseif (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { @{ TaskName = $TrayTask } } elseif (Test-Path -LiteralPath $appPlan.Executable) { @{ Executable = $appPlan.Executable } }
+                    if ($how) {
+                        $t = Get-TrayStartText -Result (Start-InstalledTray @how -TrayDir $TrayDir -AppDir $appPlan.Directory -SessionId $transaction.TraySessions) -Startup $(if ($startupOurs -or $transaction.TrayTaskXml -or $how.TaskName) { 'on' } else { 'off' }) -App ([bool]$menuOurs)
+                        if ($t.Ok) { Info "The previous version is back. $($t.Text)" } else { Write-Warning "The previous version is back. $($t.Text)" }
+                    }
+                } catch { Write-Warning "The previous tray was not started again: $($_.Exception.Message)" }
+            }
             try {
                 # Only if this run wrote it: an older .previous from an earlier upgrade must not replace a good manifest.
                 if ($transaction.ManifestWritten) {
@@ -1003,6 +1516,13 @@ try {
         throw
     } finally {
         if ($stage) { try { Remove-SafePath -Path $stage -Under $DataRoot } catch { Write-Warning "Could not remove the staging folder ${stage}: $_" } }
+        # A collector staging folder that was never moved into place (the install failed before, or was refused): only it is deleted.
+        if ($collectorStaged -and (Test-Path -LiteralPath $collectorStaged)) {
+            try { Remove-SafePath -Path $collectorStaged -Under @($InstallRoot) } catch { Write-Warning "Could not remove the collector staging folder ${collectorStaged}: $_ The next install deletes it." }
+        }
+        if (-not $installRootExisted -and -not ($transaction -and $transaction.Committed) -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) {
+            try { Remove-Item -LiteralPath $InstallRoot -Force } catch { Write-Verbose "Left the empty $InstallRoot in place: $_" }
+        }
     }
 
     # ============================================================== after commit: cleanup and dashboard
@@ -1024,12 +1544,17 @@ try {
     } }
 
     if ($Tray -or $wasTray) { Invoke-PostCommit 'Tray' {
-        Stop-TrayProcess -TrayDir $TrayDir                 # an older tray keeps running old code otherwise
+        $null = Stop-TrayProcess -TrayDir $TrayDir -AppDir $appPlan.Directory      # an older tray keeps running old code otherwise
         if ($Tray) {
-            try { Start-ScheduledTask -TaskName $TrayTask; Ok "Tray started for $trayUserName (look in the notification area)" }
-            catch { Info "The tray starts the next time $(if ($usersGroup) { 'each user' } else { $trayUserName }) signs in." }
+            $app = $appPlan.Action -ne 'none'
+            $startup = if (-not $startWithWindows) { 'off' } elseif ($app -and (Get-StartupState -UserSid $trayUserSid).Disabled) { 'disabled' } else { 'on' }
+            # For whom it starts with Windows, and wherever one ran before this install ended it.
+            $who = @{ SessionId = $transaction.TraySessions; Everyone = $startup -eq 'on' -and [bool]$usersGroup; UserSid = @(if ($startup -eq 'on' -and $trayUserSid) { $trayUserSid }) }
+            $how = if ($app) { @{ Executable = $appPlan.Executable } } else { @{ TaskName = $TrayTask } }
+            $t = Get-TrayStartText -Result $(if ($startup -eq 'on' -or $transaction.TraySessions.Count) { Start-InstalledTray @how @who -TrayDir $TrayDir -AppDir $appPlan.Directory }) -Startup $startup -App ([bool]$menuRecord)
+            if ($t.Ok) { Ok $t.Text } else { Write-Warning $t.Text }
         } else {
-            if (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
+            if ($TrayTask -in @($manifest.scheduledTasks) -and (Get-ScheduledTask -TaskName $TrayTask -ErrorAction SilentlyContinue)) { Unregister-ScheduledTask -TaskName $TrayTask -Confirm:$false }
             foreach ($x in @(@($TrayDir, $InstallRoot), @($StatusDir, $DataRoot))) { if (Test-Path -LiteralPath $x[0]) { Remove-SafePath -Path $x[0] -Under $x[1] } }
             Ok 'Removed the tray'
         }
@@ -1048,7 +1573,7 @@ try {
         # dashboard in Grafana with the file it was loaded from (needs the install's token; without it, replaced as before).
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
-        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir 'wintelefluxana.json')), @($caseFile, $caseTarget))) {
+        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir $dashPlan.File)), @($caseFile, $caseTarget))) {
             $new = $pair[0]; $target = $pair[1]
             if (-not (Test-Path -LiteralPath $new)) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }; continue }
             $title = (Get-Content -LiteralPath $new -Raw -Encoding UTF8 | ConvertFrom-Json).title
@@ -1065,16 +1590,18 @@ try {
         $folder = Initialize-GrafanaFolder $grafanaConn
         $null = & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -FolderUid $folder -DashboardUpdate $update `
             -DashboardPath (@($dashFile, $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-        if ($perPc -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
+        if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
             Info 'The shared dashboard of earlier versions is kept, its title marked as replaced: open All PCs, or this PC''s own dashboard.'
         }
-        # Grafana's home page still opening the replaced dashboard hides the new ones: the home moves to All PCs.
+        # Grafana's home page still opening a dashboard that does not show every PC: the home moves to this version's All PCs.
+        # A 2.0 upgrade does not replace the shared 1.x dashboard, so there only the 1.x overview gives way.
         if ($perPc) {
+            $oldHome = if ($SensorSource) { @('wintelefluxana-overview') } else { @('wintelefluxana-gaming', 'wintelefluxana-overview') }
             try {
-                switch (Move-GrafanaHomeDashboard $grafanaConn) {
-                    'Moved' { Ok 'Grafana''s home dashboard was the replaced shared one: it is All PCs now (Administration > Default preferences)' }
-                    'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still the replaced shared one, and this account may not change it (it needs the Admin role). ' +
-                        'An admin can choose All PCs in Administration > Default preferences > Home dashboard.') }
+                switch (Move-GrafanaHomeDashboard $grafanaConn -From $oldHome) {
+                    'Moved' { Ok 'Grafana''s home dashboard was one of an earlier version: it is All PCs (1.x and 2.0) now (Administration > Default preferences)' }
+                    'NotAllowed' { Write-Warning ('Grafana''s home dashboard is still one of an earlier version, and this account may not change it (it needs the Admin role). ' +
+                        'An admin can choose All PCs (1.x and 2.0) in Administration > Default preferences > Home dashboard.') }
                 }
             } catch { Write-Warning "Grafana's home dashboard was not checked: $($_.Exception.Message)" }
         }
@@ -1088,7 +1615,7 @@ try {
         } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
     } }
 
-    $kioskUrl = $prevKioskUrl
+    $kioskUrl = $prevKioskUrl; $script:kioskSent = $false
     Invoke-PostCommit 'Kiosk link for the case display' { if ($CaseDisplay -ne 'None' -and -not $NoKioskLink -and $installGrafana -and (Test-Path -LiteralPath $caseFile)) {
         Step 'Kiosk link for the case display'
         $check = Test-GrafanaConnection $installGrafana -Datasource $GrafanaDatasource
@@ -1098,7 +1625,7 @@ try {
             Info "No kiosk link: '$($check.Identity)' may not share dashboards as public links (an organization Admin may; an Editor may not). -NoKioskLink leaves this out; see docs/dashboard.md#kiosk-mode-setup"
             return
         }
-        $gpu = (Read-HardwareProfile -Path $profileFile).Gpu
+        $gpu = if ($SensorSource) { $sensorProfile.Gpu } else { (Read-HardwareProfile -Path $profileFile).Gpu }
         $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaFolder $installGrafana }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
         $kioskUrl = $k.Url
         $m.settings.kioskUrl = $kioskUrl
@@ -1108,9 +1635,15 @@ try {
             $j = Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json; $j.caseDisplayUrl = $kioskUrl
             Write-PublicReadFile -Path $tj -Content ($j | ConvertTo-Json)
         }
+        $script:kioskSent = $true
         Ok "The case display has a public link (no sign-in, this PC only): $kioskUrl"
         Info "            for a screen in the case: .\scripts\Register-CaseDisplay.ps1 -Screen <n>$(if (-not $Tray) { " -Url '$kioskUrl'" }) (docs/dashboard.md#kiosk-mode-setup)"
     } }
+
+    if ($dashPlan.From1x -and $prevKioskUrl -and -not $script:kioskSent) {
+        Write-Warning ("The case display's kiosk link still shows the 1.x case display, which gets no new data after this upgrade. Run .\install.ps1 -Upgrade with -GrafanaUrl and " +
+            '-GrafanaToken (an organization Admin''s) once: the same link then shows the 2.0 one.')
+    }
 
     $why = Initialize-OutputDirectory -Path $OutputDir -InstallRoot $InstallRoot -DataRoot $DataRoot
     if ($why) { Write-Warning "The generated files in $OutputDir could not be protected: $why" }
@@ -1133,6 +1666,13 @@ try {
         if ($perPc) { Info "            this PC's own dashboard ($DashboardUid) and the All PCs overview; or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
         if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
+    if ($SensorSource) {
+        $label = 'Sensors:    '
+        foreach ($line in Get-SensorSummary -SensorProfile $sensorProfile -NotCollected $choices.NotCollected) { Info "$label$line"; $label = ' ' * 12 }
+        if ($choices.HiddenSensors.Count -or $choices.HiddenPanels.Count) { Info "Hidden:     $($choices.HiddenSensors.Count) sensors and $($choices.HiddenPanels.Count) panels are not on the dashboard; they are collected all the same" }
+        if ($dashPlan.Has1x) { Info "1.x:        its dashboard is kept, with what was collected until the upgrade; the 2.0 dashboard's menu '1.x history' opens it" }
+        if ($perPc -and $CaseDisplay -ne 'None') { Info "Case display: this PC has its own now, uid $($dashPlan.CaseUid) ($caseFile; docs/dashboard.md#case-display)" }
+    }
     if ($delivery -eq 'unverified') { $exitCode = 10 }
 } catch {
     $installError = $_
@@ -1149,5 +1689,12 @@ try {
     $exitCode = [int]$code
 } finally {
     $plainPw = $null; $plainToken = $null
+    # 2.0: the scan's folder, and a staged collector or app that was not moved into place, also after a refusal or Ctrl+C.
+    foreach ($dir in @($scanDir, $collectorStaged, $appStaged) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+        try { Remove-SafePath -Path $dir -Under @($InstallRoot) } catch { Write-Warning "Could not remove the staging folder ${dir}: $_ The next install deletes it." }
+    }
+    if ($false -eq $installRootExisted -and (Test-Path -LiteralPath $InstallRoot) -and -not @(Get-ChildItem -LiteralPath $InstallRoot -Force).Count) {
+        try { Remove-Item -LiteralPath $InstallRoot -Force } catch { Write-Verbose "Left the empty $InstallRoot in place: $_" }
+    }
 }
 exit $exitCode

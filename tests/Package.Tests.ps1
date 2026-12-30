@@ -162,7 +162,7 @@ Describe 'The installer asks these questions first (install.ps1)' {
     }
     It 'before the wizard, HWiNFO, the local InfluxDB and Grafana, and the service' {
         $at = Get-CallOffset 'Get-InstallConflict'
-        foreach ($later in 'Invoke-InstallWizard', 'Invoke-HwinfoPrerequisite', 'New-RestrictedDirectory', 'Initialize-OutputDirectory', 'Stop-Service', 'Initialize-InstallRoot') { Get-CallOffset $later | Should -BeGreaterThan $at -Because $later }
+        foreach ($later in 'Invoke-InstallWizard', 'Invoke-HwinfoPrerequisite', 'New-RestrictedDirectory', 'Initialize-OutputDirectory', 'Stop-Service', 'Initialize-InstallRoot', 'Remove-CollectorStagingLeftover', 'New-CollectorStagingDirectory', 'New-CollectorProfile') { Get-CallOffset $later | Should -BeGreaterThan $at -Because $later }
         "$($script:ast.Extent.Text)".IndexOf('Install-LocalStack.ps1''') | Should -BeGreaterThan $at
     }
     It 'the root above the program folder is opened to readers before the program folder is made in it' {
@@ -285,12 +285,12 @@ Describe 'Generated files of an install from a package' {
     }
     It 'the config and hardware profile are for administrators only; a browser can read the dashboards to import; nothing can be changed (needs admin)' -Skip:(-not $isAdminD) {
         Initialize-OutputDirectory -Path $out -InstallRoot 'C:\nowhere' -DataRoot $root | Should -BeNullOrEmpty
-        foreach ($f in 'dashboard.json', 'overview.json', 'case-display.json', 'telegraf.conf', 'hardware-profile.json') { [IO.File]::WriteAllText((Join-Path $out $f), '{}') }
+        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json') { [IO.File]::WriteAllText((Join-Path $out $f), '{}') }
         Test-UserReads "$out\telegraf.conf" | Should -BeFalse -Because 'a new file is closed from the start, before the second call'
         Initialize-OutputDirectory -Path $out -InstallRoot 'C:\nowhere' -DataRoot $root | Should -BeNullOrEmpty
-        foreach ($f in 'dashboard.json', 'overview.json', 'case-display.json') { Test-UserReads "$out\$f" | Should -BeTrue -Because $f }
-        foreach ($f in 'telegraf.conf', 'hardware-profile.json') { Test-UserReads "$out\$f" | Should -BeFalse -Because $f }
-        @(Invoke-AsStandardUser { [IO.Directory]::GetFiles($out) }) | Should -HaveCount 5 -Because 'a file dialog lists the folder'
+        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json') { Test-UserReads "$out\$f" | Should -BeTrue -Because $f }
+        foreach ($f in 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json') { Test-UserReads "$out\$f" | Should -BeFalse -Because $f }
+        @(Invoke-AsStandardUser { [IO.Directory]::GetFiles($out) }) | Should -HaveCount 7 -Because 'a file dialog lists the folder'
         Invoke-AsStandardUser { try { [IO.File]::WriteAllText("$out\planted.json", 'x'); 'written' } catch { 'refused' } } | Should -Be 'refused'
         Test-UserReads "$root\output\..\other" | Should -BeFalse
         Test-AdminOnlyAcl -Path $root | Should -BeTrue

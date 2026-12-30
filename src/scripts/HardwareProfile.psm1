@@ -5,6 +5,7 @@
 #   0  (no SchemaVersion field) - wintelefluxana before the 2026-12 release builds
 #   1  adds SchemaVersion, GeneratorVersion, Os, Architecture, Gpus[], Gpu.NvidiaSmiIndex,
 #      PresentMon.State (active | inactive | unavailable), WireView.Detected; times are UTC
+#   2  is the 2.0 sensor profile, built and read by SensorProfile.psm1; refused here
 
 $script:SchemaVersion = 1
 $script:Fields = @('none', 'temp', 'volt', 'fan', 'current', 'power', 'clock', 'usage', 'other')
@@ -148,6 +149,8 @@ function Test-HardwareProfile {
     $errs = New-Object Collections.Generic.List[string]
     $sv = if ($null -ne $HardwareProfile.SchemaVersion) { $HardwareProfile.SchemaVersion } else { 0 }
     if ($sv -isnot [int] -and $sv -isnot [long] -and "$sv" -notmatch '^\d+$') { $errs.Add("SchemaVersion must be a whole number (got '$sv').") }
+    # 2 is the 2.0 sensor profile (SensorProfile.psm1): another format, so nothing else here is worth reporting.
+    elseif ([int]$sv -eq 2) { return 'SchemaVersion 2 is a 2.0 sensor profile, not a 1.x hardware profile; this command reads SchemaVersion 0 and 1.' }
     elseif ([int]$sv -gt $script:SchemaVersion) { $errs.Add("SchemaVersion $sv is newer than this wintelefluxana supports ($script:SchemaVersion); update wintelefluxana.") }
     if (-not $HardwareProfile.ComputerName -or "$($HardwareProfile.ComputerName)" -notmatch '\S') { $errs.Add('ComputerName is missing.') }
     if ($null -eq $HardwareProfile.Readings -or @($HardwareProfile.Readings).Count -eq 0) { $errs.Add('Readings is missing or empty (the list of HWiNFO readings; is HWiNFO running with shared memory enabled?).') }

@@ -12,6 +12,10 @@
 - [Multiple PCs and GPUs](#multiple-pcs-and-gpus)
 - [Data reference](#data-reference)
 
+> [!NOTE]
+> The pictures in this guide show the 1.x dashboard. The 2.0 dashboard (its title ends in " 2.0") has the same rows, built from the
+> readings of the 2.0 collector, with the differences listed under [the 2.0 dashboard](#the-20-dashboard).
+
 The dashboard (**Gaming PC Health & Performance**) is for everyday monitoring and for working out,
 afterwards, what happened. Every panel has an **(i)** tooltip saying how to read it and what "bad"
 looks like.
@@ -50,7 +54,7 @@ dashboard itself, with a short how-to and links to these guides.
 
 ## Layout
 
-![Overview row over one hour of a game (RDR2): 154 FPS average and 120 FPS 1% low (sampled), no GPU driver faults, hardware errors, app crashes or suspected PCIe recoveries, PCIe Gen 5 x16, peak power and temperatures, 0% of the time limited or throttling, gauges for VRAM, commit charge, RAM and CPU limits, 6.14 A peak pin current](images/dashboard-overview.png)
+![Overview row over ten minutes with Overwatch: 153 FPS average and 115 FPS 1% low (sampled), no GPU driver faults, hardware errors or crashes, PCIe Gen 5 x16, peak temperatures up to 70 degrees, 0% of the time limited or throttling, peak power 381 W for the GPU and 91.8 W for the CPU, gauges for VRAM, commit charge, RAM and CPU limits, 5.43 A peak pin current](images/dashboard-overview.png)
 
 The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 5090 with a WireView Pro II).
 
@@ -70,6 +74,29 @@ The screenshots in this guide are from a real gaming PC (Ryzen, DDR5, an RTX 509
 | **Network** | Throughput per physical adapter (received up, sent down; virtual and VPN adapters hidden), peak rate, packet errors and discards, and the negotiated link speed. Answers "was it lag or the PC?": a stutter with a quiet line is not a download competing with the game. |
 | **Windows Event Log & configuration changes** | Errors and criticals, GPU driver / Display / WHEA / Kernel-Power warnings, boot and shutdown events; the change log written by `Add-Annotation.ps1` and `Watch-ConfigChanges.ps1`. |
 
+### The 2.0 dashboard
+
+A PC with the 2.0 collector gets a dashboard of its own, next to a 1.x one it may have had:
+
+- **1.x history**, a menu at the top, opens the PC's 1.x dashboard: it keeps the data up to the upgrade.
+- Its panels are made from the scan of this PC's sensors. A reading no panel is made for is in the collapsed row **All other sensors**, by part and unit.
+- It has no classification of [PCIe recoveries](#pcie-recoveries) yet: no panel for it and no count in the overview. The link's speed and traffic, and the WHEA errors, are there.
+- The readings arrive every 10 seconds by default (1.x: every second).
+- What each panel reads: [data model](data-model.md#the-20-dashboard).
+
+### Choosing what it shows (2.0)
+
+With the 2.0 collector, panels and single sensors can be left out, in the settings window or with `install.ps1`
+([sensor choices](sensor-choices.md)):
+
+- **A hidden panel** is gone, and so is a row without panels; the others in its line get wider. Its sensors stay in the
+  other panels they are in. A sensor that was only in that panel does not move to **All other sensors**.
+- **A hidden sensor**, or one that is not collected, is in no panel, legend or list. The other lines of its panels stay as
+  they are, with the same names. A panel goes when nothing is left in it, or only a limit line from the GPU driver.
+- Where a panel shows the best of several readings (CPU power in **Peak power**), it takes the next one for a hidden one.
+- **Hidden is not off:** a hidden sensor is still collected, and has its history when it is shown again.
+- The case display ignores what is hidden here, and has no tile for what is not collected.
+
 ## Case display
 
 A second, small dashboard for a screen inside the PC case, a bar monitor, a wall tablet or a kiosk:
@@ -78,7 +105,7 @@ readable from a distance, refreshed every 5 seconds over the last 5 minutes: CPU
 game FPS (`no game` when none runs), CPU and GPU load, GPU and CPU power. Tiles a PC has no readings
 for are left out.
 
-![The Wide case display at 1920x480, idle between games: CPU temperature 62 degrees, GPU temperature 40 degrees, FPS showing no game, CPU load 4%, GPU load 3%, GPU power 64 W and CPU power 51 W, each with a short sparkline](images/case-display.png)
+![The Wide case display during a game: CPU temperature 60 degrees, GPU temperature 57 degrees, 330 FPS, CPU load 19%, GPU load 75%, GPU power 369 W and CPU power 84 W, each with a small graph](images/case-display.png)
 
 The installer generates and provisions it next to the full dashboard (`-CaseDisplay`, default
 `Wide`; kept by `-Upgrade`):
@@ -94,6 +121,12 @@ Signed in, open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `ki
 Grafana's menus and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
 `&var-host=<PC>` when several PCs report to the same Grafana. A screen that nobody signs in on uses
 the kiosk link below.
+
+A PC with the 2.0 collector has a case display of its own on a shared Grafana, uid
+`wintelefluxana-case2-<name>`, because the shared one reads 1.x data: open it as
+`<Grafana>/d/wintelefluxana-case2-<name>?kiosk&autofitpanels` (the installer prints the uid), and give
+`Register-CaseDisplay.ps1` the address with `-Url` if you do not use the kiosk link. A local install
+keeps `wintelefluxana-case`.
 
 ### Kiosk mode setup
 
@@ -181,9 +214,9 @@ No samples are missing: the HWiNFO bars have no gap, and coverage stays near 100
 |---|---|---|
 | **Pipeline status (last 3 min)** | OK for HWiNFO sensors, Telegraf collector and Windows counters | **NO RECENT DATA** for one source: Telegraf fresh + HWiNFO stale = HWiNFO closed or its shared memory expired; everything stale = Telegraf, the PC or the network is down. |
 | **Last seen** | a few seconds ago | How long ago each source last reported (up to 30 days back). Windows events are naturally sparse. |
-| **Telemetry coverage (range)** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
+| **Telemetry coverage** | ~100% | Share of the selected range with data. Below 100% = gaps: PC off or asleep, collector stopped, or an outage longer than the buffer. Counts in other panels only cover the covered part. |
 | **Dropped / failed writes** | 0 | Metrics lost because the buffer overflowed, failed writes, failed collections. "not collected" = this PC's collector predates self-monitoring: run `install.ps1 -Upgrade`. |
-| **Windows uptime** | | A reset you did not cause = an unexpected reboot. |
+| **PC uptime** | | A reset you did not cause = an unexpected reboot. |
 | **Collector throughput** | gathered ≈ written | Written dropping to 0 while gathered continues = InfluxDB or network problem; data is buffered until the buffer is full. |
 | **Output buffer fill** | near 0% | Rises during an outage. At 100% the oldest metrics are dropped. |
 | **HWiNFO samples per interval** | steady bars | Zero = a gap in HWiNFO data. |
@@ -231,19 +264,27 @@ test; at stock, a fault at the same spot in the game every time points at the ga
 
 ## Gaming, GPU, CPU, memory and power connector rows
 
-![Gaming row over one hour: RDR2 played 60 minutes, 154 FPS average and 120 FPS 1% low; FPS over time with its sampled lows; frame time mostly 6 to 8 ms with spikes up to about 17 ms; frame time against GPU busy time, CPU-bound vs GPU-bound](images/gaming.png)
+![Gaming row over ten minutes: Overwatch with 153 FPS average and 115 FPS 1% low, up to 330 FPS while playing and 60 FPS in the menus; frame time and CPU-bound vs GPU-bound over time, with a 30-second benchmark as a purple region](images/gaming.png)
 
 ![GPU row from 18:50 to 20:30: temperatures, power against the limit, clocks and core voltage, utilization, VRAM in use against the card's total, VRAM module temperatures, the limit-reason timeline and PCIe link health; at 19:21 and 20:10, marked by red dashed lines, two GPU driver faults](images/gpu.png)
 
-The GPU row in the window of the [example above](#a-real-example-two-gpu-driver-faults-during-a-game).
+The 1.x GPU row in the window of the [example above](#a-real-example-two-gpu-driver-faults-during-a-game). The 2.0 row during a game:
 
-![CPU row over one hour of a game: temperatures up to 83 degrees, package power 60 to 99 W, EDC/PPT/TDC headroom, total CPU around 23% against the busiest thread around 44%, effective clocks against the frequency limit, no thermal throttling](images/cpu.png)
+![GPU row over the same ten minutes: temperatures up to 70 degrees at the memory junction, power up to 381 W against the 575 W limit, clocks and core voltage, utilization, VRAM in use against the card's total, VRAM module temperatures and the limit reasons](images/gpu-row.png)
 
-![System memory and DRAM row: RAM about 48% used, commit charge about 67% of the limit, page file 2%, DIMM temperatures 41 to 46 degrees, DDR5 voltages, no PMIC fault flags, and the memory clock and timing tiles](images/memory.png)
+![CPU row over the same ten minutes: package temperature up to 64 degrees, power up to 92 W, headroom to the PPT, TDC and EDC limits, total usage against the busiest thread, effective clocks, no throttling](images/cpu.png)
 
-Commit charge stayed around two thirds of the limit: memory was not under pressure.
+![System memory and DRAM row: RAM up to 80% used while the game runs, commit charge up to 56% of the limit, DIMM temperatures around 36 degrees, DIMM voltages, no PMIC fault flags, and the memory clock and timing tiles](images/memory.png)
 
-![GPU power connector row from a Thermal Grizzly WireView Pro II: per-pin currents up to about 5.9 A, total connector power up to 417 W, pin current imbalance mostly under 1 A against the dashed 3 A line, connector temperatures 32 to 46 degrees, pin voltages around 12.0 V, no fault flags](images/wireview.png)
+Commit charge stayed far below the limit: memory was not under pressure.
+
+![GPU power connector row from a Thermal Grizzly WireView Pro II: per-pin currents up to 5.4 A, connector power up to 374 W, pin current imbalance up to 1.02 A, connector temperatures up to 36 degrees, pin voltages around 12.1 V, no fault flags](images/wireview.png)
+
+![Power delivery, motherboard and cooling row: 12 V, 5 V and 3.3 V rails, CPU and memory-controller voltages, motherboard temperatures, fan and pump speeds in rpm and fan duty](images/cooling.png)
+
+Every reading without a panel of its own is in the last row, **All other sensors**, which is closed until you open it:
+
+![The row All other sensors, by part and unit, opened: graphs for CPU temperatures, power, voltages, currents, clocks, and load and levels](images/other-sensors.png)
 
 ## PCIe recoveries
 
@@ -266,8 +307,9 @@ ignored. The rules are tested with synthetic scenarios in `tests/fixtures/pcie`.
 
 ## Sampled statistics
 
-HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
-the last few seconds). The dashboard averages those samples, so **"1% low (sampled)" is an
+The game FPS on the dashboard are samples. HWiNFO's PresentMon sensor reports values over its own recent window (for example the 1% low FPS of
+the last few seconds); with LibreHardwareMonitor each covers the time since the last gather
+([game readings](data-model.md#game-readings)). The dashboard averages those samples, so **"1% low (sampled)" is an
 approximation, not the true 1% low of the selected range**. Exact session values need every frame:
 use a [benchmark session](benchmarks.md) with a PresentMon capture.
 
@@ -283,9 +325,12 @@ dashboard from that PC's hardware ("Gaming PC Health & Performance: *PC name*", 
 `wintelefluxana-pc-<name>`): the PC is fixed (no Host dropdown), and every panel is one this PC's
 hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a WireView on one of
 them), each dashboard has the panels for its own hardware, and installing another PC never
-removes any. The shared **All PCs** overview shows every PC side by side: when each last sent data,
+removes any. The shared **All PCs (1.x and 2.0)** overview (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
-dashboards. The **All PCs** menu at the top of every one of them opens the others. They all go to a
+dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
+which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without
+writing readings shows **NO RECENT DATA**. The **All PCs**
+menu at the top of every one of them opens the others. They all go to a
 `wintelefluxana` folder. After a hardware change, **Rescan hardware...** in the
 [tray](tray.md) (or `rescan-hardware.ps1`) rebuilds this PC's dashboard
 ([sending it](installation.md#4-import-the-dashboard)).
@@ -299,7 +344,8 @@ On PCs with several GPUs, pick the GPU in the **GPU** dropdown.
 readings it needs. One shared dashboard for several PCs (as before 1.9.0) needs all their profiles:
 
 ```powershell
-# profiles for every PC that has sent data in the last 30 minutes, straight from InfluxDB
+# profiles for every 1.x PC that has sent data in the last 30 minutes, straight from InfluxDB
+# (a 2.0 PC makes its own profile and dashboard: it is named and skipped here)
 .\scripts\Get-ProfileFromInflux.ps1 -InfluxUrl http://influx:8086 -Username grafana -AllHosts -OutDir .\output\profiles
 .\scripts\New-Dashboard.ps1 -ProfilePath (Get-ChildItem .\output\profiles\*.json).FullName -OutFile .\output\dashboard.json
 ```
@@ -318,6 +364,6 @@ scripts replaces drive serial numbers and computer names, for sharing.
 | `win_eventlog` | Event Log subscription | `Source`, `EventID`, `Level`, `LevelText`, `Channel`, `host` | `Message`, `Data_*` |
 | `nvidia_smi` | nvidia-smi (NVIDIA only) | `name`, `index`, `uuid`, `pstate`, ... | clocks, power and `power_limit`, temps and `temperature_slow_threshold`, `memory_total`, PCIe link, `driver_version`, ... |
 | `wtf_annotation` | `Add-Annotation.ps1`, `Watch-ConfigChanges.ps1` | `host`, `kind`, `category` | `title`, `text` |
-| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `status` | `text`, session values |
+| `wtf_benchmark` | benchmark scripts | `host`, `benchmark`, `session`, `status` | `text`, [session values](data-model.md#a-benchmarks-result) |
 | `cpu`, `mem`, `disk`, `diskio`, `system`, `win_*` | Telegraf / Windows performance counters | | |
 | `win_services` | service state | `service_name` | `state`, `startup_mode` |

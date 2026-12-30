@@ -68,7 +68,7 @@ function Get-IncidentFindings {
     if ($null -ne $CoveragePct -and $CoveragePct -lt 90) {
         $f.Add((New-Finding 'medium' 'Telemetry is incomplete for this window' @(@("Telemetry covered $CoveragePct% of the window (lowest source).") + $Coverage) `
             'Missing data limits every conclusion below: a problem may have happened while nothing was recorded.' `
-            @('Check the Collector health row for that time (PC asleep, HWiNFO closed, InfluxDB outage).')))
+            @('Check the Collector health row for that time (PC asleep, HWiNFO or the sensor collector stopped, InfluxDB outage).')))
     }
     $gpuEv = @(Ev 'gpu-driver') + @(Ev 'gpu-timeout')
     if ($gpuEv.Count) {

@@ -8,12 +8,35 @@ install's manifest), and returns a hashtable of parameter values for install.ps1
 Returns $null when the user cancels. Secrets are returned as SecureString only.
 #>
 
+function Read-SensorSourceChoice {
+    <#
+    The 2.0 sensor source: HWiNFO first and preselected, unless this PC (or the command line) already has the other one.
+    What LibreHardwareMonitor on its own can miss is said when it is chosen, with the way back. $null = cancelled.
+    #>
+    param([string]$Default)
+    $sources = 'hwinfo', 'lhm'
+    $at = [Math]::Max(0, [array]::IndexOf($sources, $Default))
+    while ($true) {
+        $i = Read-TuiMenu -Title 'Where should the sensor readings come from?' -Default $at -Options @(
+            @{ Label = 'HWiNFO'; Description = 'recommended: the most sensors. HWiNFO must be installed and running' },
+            @{ Label = 'LibreHardwareMonitor'; Description = 'works without HWiNFO, but can show fewer sensors' })
+        if ($null -eq $i) { return $null }
+        if ($i -eq 0 -or $Default -eq 'lhm') { return $sources[$i] }      # already the source of this PC: nothing new to say
+        Write-Host ''
+        foreach ($line in Get-SensorSourceNote -Source lhm -NoOption) { Write-Host "   $line" -ForegroundColor Yellow }
+        $ok = Read-TuiConfirm 'Use LibreHardwareMonitor on its own?' $true
+        if ($null -eq $ok) { return $null }
+        if ($ok) { return 'lhm' }
+        $at = 0
+    }
+}
+
 function Invoke-InstallWizard {
     param(
         [Parameter(Mandatory)][hashtable]$Current,     # current values of install.ps1's parameters
         $Manifest                                       # existing install manifest, or $null
     )
-    # Needs Wtf.Tui.psm1, Wtf.Common.psm1 and Influx.psm1 (install.ps1 imports them).
+    # Needs Wtf.Tui.psm1, Wtf.Common.psm1, Influx.psm1 and CollectorInstall.psm1 (install.ps1 imports them).
     $r = @{}
     Write-Host ''
     Write-Host ' wintelefluxana setup' -ForegroundColor Cyan
@@ -38,9 +61,16 @@ function Invoke-InstallWizard {
     $mode = $ids[$i]
     $r.Upgrade = [switch]($mode -eq 'upgrade'); $r.Repair = [switch]($mode -eq 'repair')
     $r.Local = [switch]($mode -eq 'local'); $r.GenerateOnly = [switch]($mode -eq 'generate')
+    $recordedSource = if ($Manifest -and $Manifest.PSObject.Properties['settings'] -and $Manifest.settings -and $Manifest.settings.PSObject.Properties['sensorSource']) { "$($Manifest.settings.sensorSource)" } else { '' }
     if ($mode -in 'upgrade', 'repair') {
         $go = Read-TuiConfirm "$((Get-Culture).TextInfo.ToTitleCase($mode)) now with the recorded settings?"
         if (-not $go) { return $null }
+        # An upgrade given the 2.0 collector on a PC still on 1.x: that is when the source is chosen. Else it stays as recorded.
+        if ($mode -eq 'upgrade' -and $Current.CollectorDir -and -not $recordedSource -and -not $Current.SensorSource) {
+            $source = Read-SensorSourceChoice
+            if (-not $source) { return $null }
+            $r.SensorSource = $source
+        }
         return $r
     }
     # Changing settings: the same steps as a new install, minus where the data goes, pre-filled from
@@ -52,6 +82,7 @@ function Invoke-InstallWizard {
             $p = if ($s) { $s.PSObject.Properties[$k.Substring(0, 1).ToLower() + $k.Substring(1)] } else { $null }
             if ($p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $Current[$k] = $p.Value }
         }
+        $Current['GameReadings'] = Get-GameReadingChoice -Settings $s
         $Current['FrameCapture'] = [switch](Get-FrameCaptureChoice -Settings $s -Found ($s -and $s.PSObject.Properties['frameCapture'] -and $s.frameCapture))
         $r.Upgrade = [switch]$true
         $mode = if ($Manifest.mode -eq 'local') { 'local' } else { 'remote' }
@@ -120,12 +151,23 @@ function Invoke-InstallWizard {
         $r.GrafanaAnonymous = [switch]($si -eq 0)
     }
 
-    # ---- 3. options
+    # ---- 3. the sensor source: only with the 2.0 collector (given now, or installed), which can read either
+    if ($mode -ne 'generate' -and ($Current.CollectorDir -or $recordedSource)) {
+        $source = Read-SensorSourceChoice -Default $(if ($Current.SensorSource) { "$($Current.SensorSource)" } else { $recordedSource })
+        if (-not $source) { return $null }
+        $r.SensorSource = $source
+    }
+
+    # ---- 4. options
     $optList = @(
         @{ Key = 'PresentMon'; Label = 'Gaming panels (FPS, frame times)'; Description = 'needs HWiNFO PresentMon support; kept even if no game is running now' },
         @{ Key = 'WireView'; Label = 'GPU power connector panels'; Description = 'Thermal Grizzly WireView Pro II (added automatically when detected)' },
         @{ Key = 'DiskBuffer'; Label = 'Keep unsent data on disk'; Description = 'survives Telegraf restarts during an InfluxDB outage; more disk writes' }
     )
+    if ("$($r.SensorSource)" -eq 'lhm') {      # there it is a choice of its own, on unless it was turned off
+        $optList[0].Description = "the collector gets them with Intel PresentMon (MIT, signed; about 1 MB), as LibreHardwareMonitor has none"
+        if ($Current.ContainsKey('GameReadings')) { $Current = $Current.Clone(); $Current.PresentMon = $Current.GameReadings }
+    }
     if ($mode -ne 'generate') {
         $optList += @{ Key = 'Tray'; Label = 'Tray icon'; Description = 'collector health, dashboard links, pause/resume and benchmarks in the notification area, for the signed-in user' }
         # Shown as "stay paused" (on by default); recorded as its opposite, -ResumeAfterRestart.
@@ -152,7 +194,7 @@ function Invoke-InstallWizard {
     if ($null -eq $cd) { return $null }
     $r.CaseDisplay = $shapes[$cd]
 
-    # ---- 4. Grafana (remote installs)
+    # ---- 5. Grafana (remote installs)
     $linkPrompt = {
         # Optional, used as given: the address the user opens the dashboard at in a browser. "-" removes a recorded one.
         Read-TuiText -Prompt 'Address you open the dashboard at, for the tray (Enter to skip, - for none)' -AllowEmpty -Default $(if ($Current.DashboardLink) { $Current.DashboardLink } else { '' }) `
@@ -207,11 +249,12 @@ function Invoke-InstallWizard {
         & $askLink
     }
 
-    # ---- 5. summary
+    # ---- 6. summary
     $rows = [ordered]@{ 'Action' = $opts[$i].Label }
     if ($r.InfluxUrl) { $rows['InfluxDB'] = "$($r.InfluxUrl) (v$($r.InfluxVersion)), $(if ($r.InfluxVersion -eq '2') { 'bucket' } else { 'database' }) '$($r.Database)'" }
     if ($r.Username -and $r.InfluxVersion -eq '1') { $rows['User'] = $r.Username + $(if ($r.Password) { ' (password given)' } else { ' (no password / re-use)' }) }
     if ($r.Local) { $rows['Keep data'] = $(if ($r.RetentionDays) { "$($r.RetentionDays) days" } else { 'forever' }); $rows['Grafana on LAN'] = [bool]$r.GrafanaLan; $rows['Grafana sign-in'] = $(if ($r.GrafanaAnonymous) { 'not needed (read-only viewers)' } else { 'required (user name: admin)' }) }
+    if ($r.SensorSource) { $rows['Sensors from'] = $(if ($r.SensorSource -eq 'lhm') { 'LibreHardwareMonitor (can show fewer sensors than HWiNFO)' } else { 'HWiNFO' }) }
     $rows['Options'] = (@($optList | Where-Object { if ($_.Key -eq 'StayPaused') { -not $r.ResumeAfterRestart } else { $r[$_.Key] } } | ForEach-Object { $_.Label }) -join ', '); if (-not $rows['Options']) { $rows['Options'] = 'none' }
     $rows['Case display'] = $r.CaseDisplay
     if ($r.GrafanaUrl) { $rows['Grafana'] = $r.GrafanaUrl }

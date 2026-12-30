@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Starts or stops a benchmark session for the tray: the installed Start-Benchmark.ps1 and
+Starts or stops a benchmark session for the tray, or measures another program it recorded: the installed Start-Benchmark.ps1 and
 Stop-Benchmark.ps1, run elevated so they can read the collector's InfluxDB credentials.
 
 .DESCRIPTION
 The tray starts it through the normal UAC prompt after checking that only administrators can change
-this folder. Its only input from the user session is the action and, to start, one validated
-request (name, notes, game process, length, delay: base64 JSON from ConvertTo-TrayBenchmarkRequest).
+this folder. Its only input from the user session is the action and one validated request, as base64 JSON: to start,
+name, notes, game process, length and delay (ConvertFrom-TrayBenchmarkRequest); to choose, a session and a program's name
+(ConvertFrom-TrayBenchmarkChoice), which must be in that session's capture.
 The benchmark scripts come from the setup folder named in tray.json next to this script, and run only
 if administrators alone can change that folder.
 
@@ -26,10 +27,11 @@ The outcome goes to tray-benchmark.json next to the sessions folder, for the tra
 .\Invoke-TrayBenchmark.ps1 -Action Start -Request <base64>
 .\Invoke-TrayBenchmark.ps1 -Action Stop                     # completed, or interrupted after a restart
 .\Invoke-TrayBenchmark.ps1 -Action Stop -Status aborted     # cancel: kept, marked aborted
+.\Invoke-TrayBenchmark.ps1 -Action Choose -Request <base64>  # a finished session: measure another recorded program
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Start', 'Stop')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Start', 'Stop', 'Choose')][string]$Action,
     [ValidateLength(0, 4096)][string]$Request,
     [ValidatePattern('^(S-1-5-21-\d+(-\d+)+)?$')][string]$User,      # the account whose tray asked (the tray for every user)
     [ValidateSet('aborted', 'interrupted')][string]$Status
@@ -53,6 +55,13 @@ function Write-Outcome([bool]$Ok, [string]$Message, [string]$SessionId) {
 function Get-Session([string]$Id) {
     $s = @(Get-BenchmarkSession -Id $Id | Where-Object { $_.id -eq $Id })
     if ($s.Count) { $s[0] } else { $null }
+}
+
+function Write-Result([string]$Id) {
+    $done = Get-Session $Id
+    $msg = Get-TrayBenchmarkSummary -Session $done
+    if ($done.PSObject.Properties['synced'] -and -not $done.synced) { $msg += ' (saved on this PC; not in InfluxDB yet: Stop-Benchmark.ps1 -Resync)' }
+    Write-Outcome $true $msg $Id
 }
 
 try {
@@ -105,9 +114,17 @@ try {
             }
             $out = & (Join-Path $scripts 'Stop-Benchmark.ps1') -Id $s.id 6>&1 | Out-String
             Write-Verbose $out
-            $done = Get-Session $s.id
-            Write-Outcome $true (Get-TrayBenchmarkSummary -Session $done) $s.id
+            Write-Result $s.id
         }
+    } elseif ($Action -eq 'Choose') {
+        if (-not $Request) { throw 'No benchmark request.' }
+        $req = ConvertFrom-TrayBenchmarkChoice -Encoded $Request
+        $s = Get-Session $req.session
+        if (-not $s) { throw "No session '$($req.session)'." }
+        if ($s.status -eq 'running') { throw 'That benchmark is still running.' }
+        $out = & (Join-Path $scripts 'Stop-Benchmark.ps1') -Id $s.id -App $req.app 6>&1 | Out-String
+        Write-Verbose $out
+        Write-Result $s.id
     } else {
         $s = @(Get-BenchmarkSession -Active)[0]
         if (-not $s) { throw 'No benchmark session is running.' }
@@ -115,10 +132,7 @@ try {
         if ($Status) { $stopArgs.Status = $Status }
         $out = & (Join-Path $scripts 'Stop-Benchmark.ps1') @stopArgs 6>&1 | Out-String
         Write-Verbose $out
-        $done = Get-Session $s.id
-        $msg = Get-TrayBenchmarkSummary -Session $done
-        if ($done.PSObject.Properties['synced'] -and -not $done.synced) { $msg += ' (saved on this PC; not in InfluxDB yet: Stop-Benchmark.ps1 -Resync)' }
-        Write-Outcome $true $msg $s.id
+        Write-Result $s.id
     }
     exit 0
 } catch {

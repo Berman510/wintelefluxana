@@ -1,0 +1,2486 @@
+{
+ "description": "LibreHardwareMonitor 0.9.6 readings of the reference machine (the one examples/hardware-profile.json describes), from Wtf.Collector, elevated, 2026-12-14. Sanitised: network adapter GUIDs and the Octo serial replaced, a mis-read DIMM name restored, network filter-driver duplicates and unused adapters left out.",
+ "lhmVersion": "0.9.6",
+ "readings": [
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/clock/0",
+   "SensorType": "Clock",
+   "Name": "GPU Core",
+   "Value": 600
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/clock/2",
+   "SensorType": "Clock",
+   "Name": "GPU Memory",
+   "Value": 3000
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/clock/1",
+   "SensorType": "Clock",
+   "Name": "GPU SoC",
+   "Value": 1200
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/factor/0",
+   "SensorType": "Factor",
+   "Name": "Fullscreen FPS",
+   "Value": -1
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/2",
+   "SensorType": "Load",
+   "Name": "D3D 3D",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/3",
+   "SensorType": "Load",
+   "Name": "D3D Compute 0",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/4",
+   "SensorType": "Load",
+   "Name": "D3D Compute 1",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/5",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/6",
+   "SensorType": "Load",
+   "Name": "D3D High Priority 3D",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/7",
+   "SensorType": "Load",
+   "Name": "D3D High Priority Compute",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/8",
+   "SensorType": "Load",
+   "Name": "D3D Security 1",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/9",
+   "SensorType": "Load",
+   "Name": "D3D Timer 0",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/10",
+   "SensorType": "Load",
+   "Name": "D3D Video Codec 0",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/11",
+   "SensorType": "Load",
+   "Name": "D3D Video Decode 1",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/12",
+   "SensorType": "Load",
+   "Name": "D3D Video JPEG 0",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/load/0",
+   "SensorType": "Load",
+   "Name": "GPU Core",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/power/0",
+   "SensorType": "Power",
+   "Name": "GPU Core",
+   "Value": 4
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/power/2",
+   "SensorType": "Power",
+   "Name": "GPU SoC",
+   "Value": 13
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/4",
+   "SensorType": "SmallData",
+   "Name": "D3D Dedicated Memory Free",
+   "Value": 479.02
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/5",
+   "SensorType": "SmallData",
+   "Name": "D3D Dedicated Memory Total",
+   "Value": 485.762
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/3",
+   "SensorType": "SmallData",
+   "Name": "D3D Dedicated Memory Used",
+   "Value": 6.742
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/7",
+   "SensorType": "SmallData",
+   "Name": "D3D Shared Memory Free",
+   "Value": 15951.682
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/8",
+   "SensorType": "SmallData",
+   "Name": "D3D Shared Memory Total",
+   "Value": 15968.998
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/6",
+   "SensorType": "SmallData",
+   "Name": "D3D Shared Memory Used",
+   "Value": 17.316
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/1",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Free",
+   "Value": 506
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/2",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Total",
+   "Value": 512
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/smalldata/0",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Used",
+   "Value": 6
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/temperature/4",
+   "SensorType": "Temperature",
+   "Name": "GPU VR SoC",
+   "Value": 55
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/voltage/0",
+   "SensorType": "Voltage",
+   "Name": "GPU Core",
+   "Value": 1.209
+  },
+  {
+   "Hardware": "AMD Radeon(TM) Graphics",
+   "HardwareType": "GpuAmd",
+   "SensorId": "/gpu-amd/0/voltage/2",
+   "SensorType": "Voltage",
+   "Name": "GPU SoC",
+   "Value": 1.24
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/0",
+   "SensorType": "Clock",
+   "Name": "Bus Speed",
+   "Value": 99.997
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/3",
+   "SensorType": "Clock",
+   "Name": "Core #1",
+   "Value": 5248
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/4",
+   "SensorType": "Clock",
+   "Name": "Core #1 (Effective)",
+   "Value": 356.5
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/5",
+   "SensorType": "Clock",
+   "Name": "Core #2",
+   "Value": 5390
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/6",
+   "SensorType": "Clock",
+   "Name": "Core #2 (Effective)",
+   "Value": 388.5
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/7",
+   "SensorType": "Clock",
+   "Name": "Core #3",
+   "Value": 3921
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/8",
+   "SensorType": "Clock",
+   "Name": "Core #3 (Effective)",
+   "Value": 19.5
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/9",
+   "SensorType": "Clock",
+   "Name": "Core #4",
+   "Value": 5390
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/10",
+   "SensorType": "Clock",
+   "Name": "Core #4 (Effective)",
+   "Value": 421.5
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/11",
+   "SensorType": "Clock",
+   "Name": "Core #5",
+   "Value": 3868
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/12",
+   "SensorType": "Clock",
+   "Name": "Core #5 (Effective)",
+   "Value": 63.5
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/13",
+   "SensorType": "Clock",
+   "Name": "Core #6",
+   "Value": 3885
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/14",
+   "SensorType": "Clock",
+   "Name": "Core #6 (Effective)",
+   "Value": 32
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/15",
+   "SensorType": "Clock",
+   "Name": "Core #7",
+   "Value": 3858
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/16",
+   "SensorType": "Clock",
+   "Name": "Core #7 (Effective)",
+   "Value": 64
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/17",
+   "SensorType": "Clock",
+   "Name": "Core #8",
+   "Value": 4317
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/18",
+   "SensorType": "Clock",
+   "Name": "Core #8 (Effective)",
+   "Value": 27
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/2",
+   "SensorType": "Clock",
+   "Name": "Cores (Average Effective)",
+   "Value": 172
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/clock/1",
+   "SensorType": "Clock",
+   "Name": "Cores (Average)",
+   "Value": 4485
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/0",
+   "SensorType": "Factor",
+   "Name": "Core #1",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/1",
+   "SensorType": "Factor",
+   "Name": "Core #2",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/2",
+   "SensorType": "Factor",
+   "Name": "Core #3",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/3",
+   "SensorType": "Factor",
+   "Name": "Core #4",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/4",
+   "SensorType": "Factor",
+   "Name": "Core #5",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/5",
+   "SensorType": "Factor",
+   "Name": "Core #6",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/6",
+   "SensorType": "Factor",
+   "Name": "Core #7",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/factor/7",
+   "SensorType": "Factor",
+   "Name": "Core #8",
+   "Value": 53.901
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/2",
+   "SensorType": "Load",
+   "Name": "CPU Core #1",
+   "Value": 10.17
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/11",
+   "SensorType": "Load",
+   "Name": "CPU Core #10",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/12",
+   "SensorType": "Load",
+   "Name": "CPU Core #11",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/13",
+   "SensorType": "Load",
+   "Name": "CPU Core #12",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/14",
+   "SensorType": "Load",
+   "Name": "CPU Core #13",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/15",
+   "SensorType": "Load",
+   "Name": "CPU Core #14",
+   "Value": 2.54
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/16",
+   "SensorType": "Load",
+   "Name": "CPU Core #15",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/17",
+   "SensorType": "Load",
+   "Name": "CPU Core #16",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/3",
+   "SensorType": "Load",
+   "Name": "CPU Core #2",
+   "Value": 2.54
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/4",
+   "SensorType": "Load",
+   "Name": "CPU Core #3",
+   "Value": 6.78
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/5",
+   "SensorType": "Load",
+   "Name": "CPU Core #4",
+   "Value": 5.93
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/6",
+   "SensorType": "Load",
+   "Name": "CPU Core #5",
+   "Value": 0.84
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/7",
+   "SensorType": "Load",
+   "Name": "CPU Core #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/8",
+   "SensorType": "Load",
+   "Name": "CPU Core #7",
+   "Value": 5.88
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/9",
+   "SensorType": "Load",
+   "Name": "CPU Core #8",
+   "Value": 6.78
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/10",
+   "SensorType": "Load",
+   "Name": "CPU Core #9",
+   "Value": 3.39
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/1",
+   "SensorType": "Load",
+   "Name": "CPU Core Max",
+   "Value": 10.17
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/load/0",
+   "SensorType": "Load",
+   "Name": "CPU Total",
+   "Value": 2.8
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/1",
+   "SensorType": "Power",
+   "Name": "Core #1 (SMU)",
+   "Value": 1.469
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/2",
+   "SensorType": "Power",
+   "Name": "Core #2 (SMU)",
+   "Value": 1.789
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/3",
+   "SensorType": "Power",
+   "Name": "Core #3 (SMU)",
+   "Value": 0.119
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/4",
+   "SensorType": "Power",
+   "Name": "Core #4 (SMU)",
+   "Value": 1.776
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/5",
+   "SensorType": "Power",
+   "Name": "Core #5 (SMU)",
+   "Value": 0.294
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/6",
+   "SensorType": "Power",
+   "Name": "Core #6 (SMU)",
+   "Value": 0.156
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/7",
+   "SensorType": "Power",
+   "Name": "Core #7 (SMU)",
+   "Value": 0.258
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/8",
+   "SensorType": "Power",
+   "Name": "Core #8 (SMU)",
+   "Value": 0.114
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/power/0",
+   "SensorType": "Power",
+   "Name": "Package",
+   "Value": 33.078
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "CCD1 (Tdie)",
+   "Value": 48.75
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Core (Tctl/Tdie)",
+   "Value": 59.0
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/2",
+   "SensorType": "Voltage",
+   "Name": "Core #1 VID",
+   "Value": 0.275
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/3",
+   "SensorType": "Voltage",
+   "Name": "Core #2 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/4",
+   "SensorType": "Voltage",
+   "Name": "Core #3 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/5",
+   "SensorType": "Voltage",
+   "Name": "Core #4 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/6",
+   "SensorType": "Voltage",
+   "Name": "Core #5 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/7",
+   "SensorType": "Voltage",
+   "Name": "Core #6 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/8",
+   "SensorType": "Voltage",
+   "Name": "Core #7 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "AMD Ryzen 7 9850X3D",
+   "HardwareType": "Cpu",
+   "SensorId": "/amdcpu/0/voltage/9",
+   "SensorType": "Voltage",
+   "Name": "Core #8 VID",
+   "Value": 0.269
+  },
+  {
+   "Hardware": "Ethernet",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000001%7D/data/3",
+   "SensorType": "Data",
+   "Name": "Data Downloaded",
+   "Value": 0.239
+  },
+  {
+   "Hardware": "Ethernet",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000001%7D/data/2",
+   "SensorType": "Data",
+   "Name": "Data Uploaded",
+   "Value": 0.072
+  },
+  {
+   "Hardware": "Ethernet",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000001%7D/load/1",
+   "SensorType": "Load",
+   "Name": "Network Utilization",
+   "Value": 0.034
+  },
+  {
+   "Hardware": "Ethernet",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000001%7D/throughput/8",
+   "SensorType": "Throughput",
+   "Name": "Download Speed",
+   "Value": 3181.082
+  },
+  {
+   "Hardware": "Ethernet",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000001%7D/throughput/7",
+   "SensorType": "Throughput",
+   "Name": "Upload Speed",
+   "Value": 104076.039
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/data/50",
+   "SensorType": "Data",
+   "Name": "Capacity",
+   "Value": 16
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "DIMM #3",
+   "Value": 39.75
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Temperature Sensor Resolution",
+   "Value": 0.25
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/5",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Critical High Limit",
+   "Value": 85
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/4",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Critical Low Limit",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor High Limit",
+   "Value": 55
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Low Limit",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/22",
+   "SensorType": "Timing",
+   "Name": "tAA (CAS Latency Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/21",
+   "SensorType": "Timing",
+   "Name": "tCKAVGmax (Maximum Cycle Time)",
+   "Value": 1.01
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/20",
+   "SensorType": "Timing",
+   "Name": "tCKAVGmin (Minimum Cycle Time)",
+   "Value": 0.416
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/25",
+   "SensorType": "Timing",
+   "Name": "tRAS (Active to Precharge Delay Time)",
+   "Value": 32
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/26",
+   "SensorType": "Timing",
+   "Name": "tRC (Active to Active/Refresh Delay Time)",
+   "Value": 48.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/23",
+   "SensorType": "Timing",
+   "Name": "tRCD (RAS to CAS Delay Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/28",
+   "SensorType": "Timing",
+   "Name": "tRFC1 (Normal Refresh Recovery Time)",
+   "Value": 295
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/31",
+   "SensorType": "Timing",
+   "Name": "tRFC1_dlr (Normal Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/29",
+   "SensorType": "Timing",
+   "Name": "tRFC2 (Fine Granularity Refresh Recovery Time)",
+   "Value": 160
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/32",
+   "SensorType": "Timing",
+   "Name": "tRFC2_dlr (Fine Granularity Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/30",
+   "SensorType": "Timing",
+   "Name": "tRFCsb (Same Bank Refresh Recovery Time)",
+   "Value": 130
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/33",
+   "SensorType": "Timing",
+   "Name": "tRFCsb_dlr (Same Bank Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/24",
+   "SensorType": "Timing",
+   "Name": "tRP (Row Precharge Delay Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#3)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/3/timing/27",
+   "SensorType": "Timing",
+   "Name": "tWR (Write Recovery Time)",
+   "Value": 30
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/data/50",
+   "SensorType": "Data",
+   "Name": "Capacity",
+   "Value": 16
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "DIMM #1",
+   "Value": 40.5
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Temperature Sensor Resolution",
+   "Value": 0.25
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/5",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Critical High Limit",
+   "Value": 85
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/4",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Critical Low Limit",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor High Limit",
+   "Value": 55
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Thermal Sensor Low Limit",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/22",
+   "SensorType": "Timing",
+   "Name": "tAA (CAS Latency Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/21",
+   "SensorType": "Timing",
+   "Name": "tCKAVGmax (Maximum Cycle Time)",
+   "Value": 1.01
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/20",
+   "SensorType": "Timing",
+   "Name": "tCKAVGmin (Minimum Cycle Time)",
+   "Value": 0.416
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/25",
+   "SensorType": "Timing",
+   "Name": "tRAS (Active to Precharge Delay Time)",
+   "Value": 32
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/26",
+   "SensorType": "Timing",
+   "Name": "tRC (Active to Active/Refresh Delay Time)",
+   "Value": 48.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/23",
+   "SensorType": "Timing",
+   "Name": "tRCD (RAS to CAS Delay Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/28",
+   "SensorType": "Timing",
+   "Name": "tRFC1 (Normal Refresh Recovery Time)",
+   "Value": 295
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/31",
+   "SensorType": "Timing",
+   "Name": "tRFC1_dlr (Normal Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/29",
+   "SensorType": "Timing",
+   "Name": "tRFC2 (Fine Granularity Refresh Recovery Time)",
+   "Value": 160
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/32",
+   "SensorType": "Timing",
+   "Name": "tRFC2_dlr (Fine Granularity Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/30",
+   "SensorType": "Timing",
+   "Name": "tRFCsb (Same Bank Refresh Recovery Time)",
+   "Value": 130
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/33",
+   "SensorType": "Timing",
+   "Name": "tRFCsb_dlr (Same Bank Refresh Recovery Time 3DS)",
+   "Value": 0
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/24",
+   "SensorType": "Timing",
+   "Name": "tRP (Row Precharge Delay Time)",
+   "Value": 16.666
+  },
+  {
+   "Hardware": "G Skill Intl - F5-6000J3636F16G (#1)",
+   "HardwareType": "Memory",
+   "SensorId": "/memory/dimm/1/timing/27",
+   "SensorType": "Timing",
+   "Name": "tWR (Write Recovery Time)",
+   "Value": 30
+  },
+  {
+   "Hardware": "Local Area Connection* 2",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000002%7D/data/3",
+   "SensorType": "Data",
+   "Name": "Data Downloaded",
+   "Value": 0
+  },
+  {
+   "Hardware": "Local Area Connection* 2",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000002%7D/data/2",
+   "SensorType": "Data",
+   "Name": "Data Uploaded",
+   "Value": 0
+  },
+  {
+   "Hardware": "Local Area Connection* 2",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000002%7D/load/1",
+   "SensorType": "Load",
+   "Name": "Network Utilization",
+   "Value": 0
+  },
+  {
+   "Hardware": "Local Area Connection* 2",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000002%7D/throughput/8",
+   "SensorType": "Throughput",
+   "Name": "Download Speed",
+   "Value": 0
+  },
+  {
+   "Hardware": "Local Area Connection* 2",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000002%7D/throughput/7",
+   "SensorType": "Throughput",
+   "Name": "Upload Speed",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/0",
+   "SensorType": "Control",
+   "Name": "Fan #1",
+   "Value": 71.373
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/1",
+   "SensorType": "Control",
+   "Name": "Fan #2",
+   "Value": 42.353
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/2",
+   "SensorType": "Control",
+   "Name": "Fan #3",
+   "Value": 71.373
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/3",
+   "SensorType": "Control",
+   "Name": "Fan #4",
+   "Value": 71.373
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/4",
+   "SensorType": "Control",
+   "Name": "Fan #5",
+   "Value": 60
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/5",
+   "SensorType": "Control",
+   "Name": "Fan #6",
+   "Value": 71.373
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/control/6",
+   "SensorType": "Control",
+   "Name": "Fan #7",
+   "Value": 100
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/0",
+   "SensorType": "Fan",
+   "Name": "Fan #1",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/1",
+   "SensorType": "Fan",
+   "Name": "Fan #2",
+   "Value": 707.177
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/2",
+   "SensorType": "Fan",
+   "Name": "Fan #3",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/3",
+   "SensorType": "Fan",
+   "Name": "Fan #4",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/4",
+   "SensorType": "Fan",
+   "Name": "Fan #5",
+   "Value": 721.154
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/5",
+   "SensorType": "Fan",
+   "Name": "Fan #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/fan/6",
+   "SensorType": "Fan",
+   "Name": "Fan #7",
+   "Value": 0
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Temperature #1",
+   "Value": 42
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Temperature #2",
+   "Value": 38
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "Temperature #3",
+   "Value": 3
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/4",
+   "SensorType": "Temperature",
+   "Name": "Temperature #4",
+   "Value": 6
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/5",
+   "SensorType": "Temperature",
+   "Name": "Temperature #5",
+   "Value": 19
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/temperature/6",
+   "SensorType": "Temperature",
+   "Name": "Temperature #6",
+   "Value": 25
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/3",
+   "SensorType": "Voltage",
+   "Name": "+3.3V",
+   "Value": 3.36
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/7",
+   "SensorType": "Voltage",
+   "Name": "+3V Standby",
+   "Value": 3.392
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/2",
+   "SensorType": "Voltage",
+   "Name": "AVCC",
+   "Value": 3.392
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/8",
+   "SensorType": "Voltage",
+   "Name": "CMOS Battery",
+   "Value": 3.28
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/9",
+   "SensorType": "Voltage",
+   "Name": "CPU Termination",
+   "Value": 1.68
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/0",
+   "SensorType": "Voltage",
+   "Name": "Vcore",
+   "Value": 1.16
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/10",
+   "SensorType": "Voltage",
+   "Name": "Voltage #11",
+   "Value": 0.688
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/11",
+   "SensorType": "Voltage",
+   "Name": "Voltage #12",
+   "Value": 0.56
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/12",
+   "SensorType": "Voltage",
+   "Name": "Voltage #13",
+   "Value": 1.04
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/13",
+   "SensorType": "Voltage",
+   "Name": "Voltage #14",
+   "Value": 1
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/14",
+   "SensorType": "Voltage",
+   "Name": "Voltage #15",
+   "Value": 1.016
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/1",
+   "SensorType": "Voltage",
+   "Name": "Voltage #2",
+   "Value": 1.008
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/4",
+   "SensorType": "Voltage",
+   "Name": "Voltage #5",
+   "Value": 1.008
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/5",
+   "SensorType": "Voltage",
+   "Name": "Voltage #6",
+   "Value": 0.696
+  },
+  {
+   "Hardware": "Nuvoton NCT6701D",
+   "HardwareType": "SuperIO",
+   "SensorId": "/lpc/nct6701d/0/voltage/6",
+   "SensorType": "Voltage",
+   "Name": "Voltage #7",
+   "Value": 1.008
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/clock/0",
+   "SensorType": "Clock",
+   "Name": "GPU Core",
+   "Value": 427
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/clock/4",
+   "SensorType": "Clock",
+   "Name": "GPU Memory",
+   "Value": 405
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/control/1",
+   "SensorType": "Control",
+   "Name": "GPU Fan 1",
+   "Value": 30
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/control/2",
+   "SensorType": "Control",
+   "Name": "GPU Fan 2",
+   "Value": 30
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/fan/1",
+   "SensorType": "Fan",
+   "Name": "GPU Fan 1",
+   "Value": 1101
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/fan/2",
+   "SensorType": "Fan",
+   "Name": "GPU Fan 2",
+   "Value": 1099
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/7",
+   "SensorType": "Load",
+   "Name": "D3D 3D",
+   "Value": 3.768
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/8",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/9",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0.029
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/10",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/11",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/12",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/13",
+   "SensorType": "Load",
+   "Name": "D3D Copy",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/14",
+   "SensorType": "Load",
+   "Name": "D3D JPEG Decode 3",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/15",
+   "SensorType": "Load",
+   "Name": "D3D Optical Flow Accelerator 0",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/16",
+   "SensorType": "Load",
+   "Name": "D3D Security",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/17",
+   "SensorType": "Load",
+   "Name": "D3D Security_1",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/18",
+   "SensorType": "Load",
+   "Name": "D3D Video Decode",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/19",
+   "SensorType": "Load",
+   "Name": "D3D Video Decode",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/20",
+   "SensorType": "Load",
+   "Name": "D3D Video Encode",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/21",
+   "SensorType": "Load",
+   "Name": "D3D Video Encode",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/22",
+   "SensorType": "Load",
+   "Name": "D3D Video Encode",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/23",
+   "SensorType": "Load",
+   "Name": "D3D VR",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/5",
+   "SensorType": "Load",
+   "Name": "GPU Board Power",
+   "Value": 8.071
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/3",
+   "SensorType": "Load",
+   "Name": "GPU Bus",
+   "Value": 32
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/0",
+   "SensorType": "Load",
+   "Name": "GPU Core",
+   "Value": 4
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/3",
+   "SensorType": "Load",
+   "Name": "GPU Memory",
+   "Value": 9.119
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/1",
+   "SensorType": "Load",
+   "Name": "GPU Memory Controller",
+   "Value": 23
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/4",
+   "SensorType": "Load",
+   "Name": "GPU Power",
+   "Value": 8.396
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/load/2",
+   "SensorType": "Load",
+   "Name": "GPU Video Engine",
+   "Value": 0
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/power/0",
+   "SensorType": "Power",
+   "Name": "GPU Package",
+   "Value": 47.699
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/smalldata/3",
+   "SensorType": "SmallData",
+   "Name": "D3D Dedicated Memory Used",
+   "Value": 2567.098
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/smalldata/4",
+   "SensorType": "SmallData",
+   "Name": "D3D Shared Memory Used",
+   "Value": 56.289
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/smalldata/0",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Free",
+   "Value": 29633
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/smalldata/2",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Total",
+   "Value": 32607
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/smalldata/1",
+   "SensorType": "SmallData",
+   "Name": "GPU Memory Used",
+   "Value": 2973
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "GPU Core",
+   "Value": 41.383
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "GPU Memory Junction",
+   "Value": 56
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/throughput/0",
+   "SensorType": "Throughput",
+   "Name": "GPU PCIe Rx",
+   "Value": 14649344
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/throughput/1",
+   "SensorType": "Throughput",
+   "Name": "GPU PCIe Tx",
+   "Value": 2680832
+  },
+  {
+   "Hardware": "NVIDIA GeForce RTX 5090",
+   "HardwareType": "GpuNvidia",
+   "SensorId": "/gpu-nvidia/0/voltage/0",
+   "SensorType": "Voltage",
+   "Name": "GPU Core Voltage",
+   "Value": 0.825
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/0",
+   "SensorType": "Current",
+   "Name": "Fan #1",
+   "Value": 0.01
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/1",
+   "SensorType": "Current",
+   "Name": "Fan #2",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/2",
+   "SensorType": "Current",
+   "Name": "Fan #3",
+   "Value": 0.001
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/3",
+   "SensorType": "Current",
+   "Name": "Fan #4",
+   "Value": 0.002
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/4",
+   "SensorType": "Current",
+   "Name": "Fan #5",
+   "Value": 0.001
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/5",
+   "SensorType": "Current",
+   "Name": "Fan #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/6",
+   "SensorType": "Current",
+   "Name": "Fan #7",
+   "Value": 0.002
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/current/7",
+   "SensorType": "Current",
+   "Name": "Fan #8",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/0",
+   "SensorType": "Fan",
+   "Name": "Fan #1",
+   "Value": 490
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/1",
+   "SensorType": "Fan",
+   "Name": "Fan #2",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/2",
+   "SensorType": "Fan",
+   "Name": "Fan #3",
+   "Value": 500
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/3",
+   "SensorType": "Fan",
+   "Name": "Fan #4",
+   "Value": 430
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/4",
+   "SensorType": "Fan",
+   "Name": "Fan #5",
+   "Value": 422
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/5",
+   "SensorType": "Fan",
+   "Name": "Fan #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/6",
+   "SensorType": "Fan",
+   "Name": "Fan #7",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/fan/7",
+   "SensorType": "Fan",
+   "Name": "Fan #8",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/0",
+   "SensorType": "Power",
+   "Name": "Fan #1",
+   "Value": 0.12
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/1",
+   "SensorType": "Power",
+   "Name": "Fan #2",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/2",
+   "SensorType": "Power",
+   "Name": "Fan #3",
+   "Value": 0.01
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/3",
+   "SensorType": "Power",
+   "Name": "Fan #4",
+   "Value": 0.02
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/4",
+   "SensorType": "Power",
+   "Name": "Fan #5",
+   "Value": 0.01
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/5",
+   "SensorType": "Power",
+   "Name": "Fan #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/6",
+   "SensorType": "Power",
+   "Name": "Fan #7",
+   "Value": 0.02
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/power/7",
+   "SensorType": "Power",
+   "Name": "Fan #8",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "Temperature #1",
+   "Value": null
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Temperature #2",
+   "Value": null
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Temperature #3",
+   "Value": null
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "Temperature #4",
+   "Value": null
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/1",
+   "SensorType": "Voltage",
+   "Name": "Fan #1",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/2",
+   "SensorType": "Voltage",
+   "Name": "Fan #2",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/3",
+   "SensorType": "Voltage",
+   "Name": "Fan #3",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/4",
+   "SensorType": "Voltage",
+   "Name": "Fan #4",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/5",
+   "SensorType": "Voltage",
+   "Name": "Fan #5",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/6",
+   "SensorType": "Voltage",
+   "Name": "Fan #6",
+   "Value": 0
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/7",
+   "SensorType": "Voltage",
+   "Name": "Fan #7",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/8",
+   "SensorType": "Voltage",
+   "Name": "Fan #8",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "OCTO",
+   "HardwareType": "Cooler",
+   "SensorId": "/usbhid/0C70/F011/00000-00000/voltage/0",
+   "SensorType": "Voltage",
+   "Name": "Input",
+   "Value": 12.13
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/data/21",
+   "SensorType": "Data",
+   "Name": "Data Read",
+   "Value": 246814
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/data/22",
+   "SensorType": "Data",
+   "Name": "Data Written",
+   "Value": 70458
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/data/31",
+   "SensorType": "Data",
+   "Name": "Free Space",
+   "Value": 894.458
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/data/32",
+   "SensorType": "Data",
+   "Name": "Total Space",
+   "Value": 2000.399
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/factor/23",
+   "SensorType": "Factor",
+   "Name": "Power On Count",
+   "Value": 1651
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/factor/24",
+   "SensorType": "Factor",
+   "Name": "Power On Hours",
+   "Value": 10504
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/level/100",
+   "SensorType": "Level",
+   "Name": "Available Spare",
+   "Value": 100
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/level/101",
+   "SensorType": "Level",
+   "Name": "Available Spare Threshold",
+   "Value": 10
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/level/20",
+   "SensorType": "Level",
+   "Name": "Life",
+   "Value": 97
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/level/102",
+   "SensorType": "Level",
+   "Name": "Percentage Used",
+   "Value": 3
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/load/51",
+   "SensorType": "Load",
+   "Name": "Read Activity",
+   "Value": 0
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/load/53",
+   "SensorType": "Load",
+   "Name": "Total Activity",
+   "Value": 0.083
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/load/30",
+   "SensorType": "Load",
+   "Name": "Used Space",
+   "Value": 55.286
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/load/52",
+   "SensorType": "Load",
+   "Name": "Write Activity",
+   "Value": 0.06
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "Composite Temperature",
+   "Value": 49
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/temperature/11",
+   "SensorType": "Temperature",
+   "Name": "Critical Temperature",
+   "Value": 84
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Temperature #1",
+   "Value": 48.85
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "Temperature #2",
+   "Value": 56.85
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/temperature/10",
+   "SensorType": "Temperature",
+   "Name": "Warning Temperature",
+   "Value": 81
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/throughput/54",
+   "SensorType": "Throughput",
+   "Name": "Read Rate",
+   "Value": 0
+  },
+  {
+   "Hardware": "Samsung SSD 980 PRO 2TB",
+   "HardwareType": "Storage",
+   "SensorId": "/nvme/0/throughput/55",
+   "SensorType": "Throughput",
+   "Name": "Write Rate",
+   "Value": 58912.59
+  },
+  {
+   "Hardware": "Total Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/ram/data/1",
+   "SensorType": "Data",
+   "Name": "Memory Available",
+   "Value": 21.054
+  },
+  {
+   "Hardware": "Total Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/ram/data/0",
+   "SensorType": "Data",
+   "Name": "Memory Used",
+   "Value": 10.135
+  },
+  {
+   "Hardware": "Total Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/ram/load/0",
+   "SensorType": "Load",
+   "Name": "Memory",
+   "Value": 32.496
+  },
+  {
+   "Hardware": "Virtual Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/vram/data/3",
+   "SensorType": "Data",
+   "Name": "Memory Available",
+   "Value": 25.686
+  },
+  {
+   "Hardware": "Virtual Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/vram/data/2",
+   "SensorType": "Data",
+   "Name": "Memory Used",
+   "Value": 15.503
+  },
+  {
+   "Hardware": "Virtual Memory",
+   "HardwareType": "Memory",
+   "SensorId": "/vram/load/1",
+   "SensorType": "Load",
+   "Name": "Memory",
+   "Value": 37.638
+  },
+  {
+   "Hardware": "Wi-Fi",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000003%7D/data/3",
+   "SensorType": "Data",
+   "Name": "Data Downloaded",
+   "Value": 0
+  },
+  {
+   "Hardware": "Wi-Fi",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000003%7D/data/2",
+   "SensorType": "Data",
+   "Name": "Data Uploaded",
+   "Value": 0
+  },
+  {
+   "Hardware": "Wi-Fi",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000003%7D/load/1",
+   "SensorType": "Load",
+   "Name": "Network Utilization",
+   "Value": 0
+  },
+  {
+   "Hardware": "Wi-Fi",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000003%7D/throughput/8",
+   "SensorType": "Throughput",
+   "Name": "Download Speed",
+   "Value": 0
+  },
+  {
+   "Hardware": "Wi-Fi",
+   "HardwareType": "Network",
+   "SensorId": "/nic/%7B00000000-0000-0000-0000-000000000003%7D/throughput/7",
+   "SensorType": "Throughput",
+   "Name": "Upload Speed",
+   "Value": 0
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/21",
+   "SensorType": "Current",
+   "Name": "Pin 1 Current",
+   "Value": 0.704
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/22",
+   "SensorType": "Current",
+   "Name": "Pin 2 Current",
+   "Value": 0.713
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/23",
+   "SensorType": "Current",
+   "Name": "Pin 3 Current",
+   "Value": 0.705
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/24",
+   "SensorType": "Current",
+   "Name": "Pin 4 Current",
+   "Value": 0.67
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/25",
+   "SensorType": "Current",
+   "Name": "Pin 5 Current",
+   "Value": 0.728
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/26",
+   "SensorType": "Current",
+   "Name": "Pin 6 Current",
+   "Value": 0.7
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/current/20",
+   "SensorType": "Current",
+   "Name": "Total Current",
+   "Value": 4.22
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/fan/40",
+   "SensorType": "Fan",
+   "Name": "Fan",
+   "Value": 0
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/power/30",
+   "SensorType": "Power",
+   "Name": "Total Power",
+   "Value": 51.251
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/temperature/2",
+   "SensorType": "Temperature",
+   "Name": "External Temperature 1",
+   "Value": 35.7
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/temperature/3",
+   "SensorType": "Temperature",
+   "Name": "External Temperature 2",
+   "Value": -100
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/temperature/0",
+   "SensorType": "Temperature",
+   "Name": "Onboard Temperature In",
+   "Value": 29.2
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/temperature/1",
+   "SensorType": "Temperature",
+   "Name": "Onboard Temperature Out",
+   "Value": 29.2
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/10",
+   "SensorType": "Voltage",
+   "Name": "Pin 1 Voltage",
+   "Value": 12.147
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/11",
+   "SensorType": "Voltage",
+   "Name": "Pin 2 Voltage",
+   "Value": 12.141
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/12",
+   "SensorType": "Voltage",
+   "Name": "Pin 3 Voltage",
+   "Value": 12.15
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/13",
+   "SensorType": "Voltage",
+   "Name": "Pin 4 Voltage",
+   "Value": 12.137
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/14",
+   "SensorType": "Voltage",
+   "Name": "Pin 5 Voltage",
+   "Value": 12.144
+  },
+  {
+   "Hardware": "WireView Pro II",
+   "HardwareType": "PowerMonitor",
+   "SensorId": "/gpu-powermonitor/COM9/voltage/15",
+   "SensorType": "Voltage",
+   "Name": "Pin 6 Voltage",
+   "Value": 12.15
+  }
+ ]
+}

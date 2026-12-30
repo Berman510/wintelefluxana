@@ -204,6 +204,9 @@ Describe 'The signed package of a release (from 1.14.0 on)' {
     It 'is part of <v>: <has>' -ForEach @(@{ v = '1.13.1'; has = $false }, @{ v = '1.13.99'; has = $false }, @{ v = '1.14.0'; has = $true }, @{ v = '1.14.1'; has = $true }, @{ v = '2.0.0'; has = $true }, @{ v = '0.0.99'; has = $false }) {
         Test-ReleaseHasMsi $v | Should -Be $has
     }
+    It 'the signed app and collector are part of <v>: <has>' -ForEach @(@{ v = '1.15.0'; has = $false }, @{ v = '1.99.99'; has = $false }, @{ v = '2.0.0'; has = $true }, @{ v = '2.1.0'; has = $true }, @{ v = '10.0.0'; has = $true }, @{ v = '0.0.99'; has = $false }) {
+        Test-ReleaseHasProgram $v | Should -Be $has
+    }
     It 'adds two files to the release, and to nothing before 1.14.0' {
         $old = @(Get-ReleaseAssetName 1.13.2); $old | Should -HaveCount 9; $old -join ' ' | Should -Not -Match '\.msi'
         @(Get-ReleaseAssetName 1.14.0 | Where-Object { $_ -notin @(Get-ReleaseAssetName 1.14.0 -WithoutMsi) }) | Should -Be @($msi, "$msi.sha256")
@@ -263,19 +266,22 @@ Describe 'Publish-Release.ps1, its two phases (a stand-in repository, build and 
             # The scripts under test with two stand-ins: a build that writes one line per file, and a payload of one script.
             $r = New-TestDirectory 'publish'; $script:Folders.Add($r)
             foreach ($d in 'tools', 'src\scripts') { [void][IO.Directory]::CreateDirectory("$r\$d") }
-            foreach ($f in 'Publish-Release.ps1', 'Release.psm1', 'SignedMsi.psm1', 'Msi.psm1') { Copy-Item (Join-Path $script:Tools $f) "$r\tools" }
+            foreach ($f in 'Publish-Release.ps1', 'Release.psm1', 'SignedMsi.psm1', 'Msi.psm1', 'CollectorPackage.psm1') { Copy-Item (Join-Path $script:Tools $f) "$r\tools" }
             Copy-Item (Join-Path $script:Tools '..\src\scripts\*.psm1') "$r\src\scripts"
             [IO.File]::WriteAllText("$r\tools\Build-Release.ps1", @'
-param($Version, $OutDir, [switch]$SmokeTest, $PreviousTag)
+param($Version, $OutDir, [switch]$SmokeTest, $PreviousTag, [switch]$TestBuild)
 Import-Module (Join-Path $PSScriptRoot 'Release.psm1') -Force
+if ([bool]$TestBuild -ne (Test-ReleaseHasProgram $Version)) { throw 'only a build without the programs it should have is a test build' }
 $null = New-Item -ItemType Directory -Force -Path "$OutDir\wintelefluxana-$Version"
 foreach ($n in @(Get-ReleaseAssetName $Version -WithoutMsi) + "wintelefluxana-$Version.notes.md") { [IO.File]::WriteAllText("$((Resolve-Path $OutDir).ProviderPath)\$n", "$n`n") }
 '@, $script:Utf8)
             [IO.File]::WriteAllText("$r\tools\New-MsiSigningInput.ps1", @'
-param($ReleaseStage, $HandoffDir)
+param($ReleaseStage, $HandoffDir, $AppPackage, $CollectorPackage)
+[IO.File]::AppendAllText("$PSScriptRoot\..\signing-input.txt", "app=$AppPackage collector=$CollectorPackage`n")
 $s = "$HandoffDir-stage"; [void][IO.Directory]::CreateDirectory($s); [IO.File]::WriteAllText("$s\a.ps1", "1`n")
 @{ 'payload-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\payload"; 'scripts-sha256' = New-Handoff -Source $s -Destination "$HandoffDir\scripts" }
 '@, $script:Utf8)
+            [IO.File]::WriteAllText("$r\tools\Build-Programs.ps1", 'param($Version, $OutDir) @{ AppPackage = "app-$Version"; CollectorPackage = "collector-$Version" }', $script:Utf8)
             $null = Invoke-GitIn $r init -q -b master
             foreach ($v in $Before, $Version) { [IO.File]::WriteAllText("$r\src\VERSION", "$v`n", $script:Utf8); $null = Invoke-GitIn $r add -A; $null = Invoke-GitIn $r commit -q --allow-empty -m $v }
             $r
@@ -334,17 +340,28 @@ Set-Location '$Repo'
         $x = Invoke-Publish $r $Prepare
         $x.Out.action | Should -Be 'create' -Because $x.Text
         $x.Out.msi | Should -Be 'sign'
-        foreach ($k in 'files', 'payload', 'scripts') { $x.Out["$k-sha256"] | Should -Match '^[0-9a-f]{64}$' }
+        foreach ($k in 'payload', 'scripts') { $x.Out["$k-sha256"] | Should -Match '^[0-9a-f]{64}$' }
         $x.Gh | Should -Not -Match '(?m)^release '
-        $files = $x.Out['files-sha256']
+        # The release's files come from the signing workflow then: nothing that could be published goes on from here.
+        $x.Out.ContainsKey('files-sha256') | Should -BeFalse; "$r\handoff\release" | Should -Not -Exist
+        [IO.File]::ReadAllText("$r\signing-input.txt").Trim() | Should -Be 'app= collector='
+        Import-Module (Join-Path $script:Tools 'SignedMsi.psm1') -Force
+        $files = New-Handoff -Source "$r\dist" -Destination "$r\handoff\release" -File @(@(Get-ReleaseAssetName 1.14.0 -WithoutMsi) + 'wintelefluxana-1.14.0.notes.md')
         $y = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist2"
         $y.Text | Should -Match 'not published without its signed package'; $y.Gh | Should -Not -Match '(?m)^release '
         # With a package that is not signed by the project: refused too.
         [void][IO.Directory]::CreateDirectory("$r\m"); foreach ($n in 'wintelefluxana-1.14.0.msi', 'wintelefluxana-1.14.0.msi.sha256') { [IO.File]::WriteAllText("$r\m\$n", 'not a package') }
-        Import-Module (Join-Path $script:Tools 'SignedMsi.psm1') -Force
         $sha = New-Handoff -Source "$r\m" -Destination "$r\handoff\msi"
         $z = Invoke-Publish $r "-PreparedDir handoff\release -PreparedSha256 $files -OutDir dist3 -MsiDir handoff\msi -MsiSha256 $sha"
         $z.Text | Should -Match 'Not publishing wintelefluxana-1\.14\.0\.msi'; $z.Gh | Should -Not -Match '(?m)^release '
+    }
+    It '2.0.0: the app and the collector are built and go to be signed; the build without them is only compared with CI''s' {
+        $r = New-StandInRepository 2.0.0 -Before 1.15.0
+        $x = Invoke-Publish $r $Prepare
+        $x.Out.msi | Should -Be 'sign' -Because $x.Text
+        [IO.File]::ReadAllText("$r\signing-input.txt").Trim() | Should -Be 'app=app-2.0.0 collector=collector-2.0.0'
+        $x.Out.ContainsKey('files-sha256') | Should -BeFalse; "$r\handoff\release" | Should -Not -Exist
+        $x.Gh | Should -Not -Match '(?m)^release '
     }
     It 'downloads the package an earlier run kept, with the header GitHub accepts for artifacts, and still checks it' {
         # The backup run after 1.15.0 stopped at this download: GitHub answers 415 to application/octet-stream here.
@@ -395,6 +412,34 @@ Describe 'Release notes: the package alone does not update the collector' {
     }
 }
 
+Describe 'Release notes: the written notes of a version' {
+    BeforeAll {
+        $script:notesRepo = Join-Path ([IO.Path]::GetTempPath()) ('notes-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path "$notesRepo\docs" -Force | Out-Null
+        [IO.File]::WriteAllText("$notesRepo\docs\release-notes-3.1.0.md", ("# Release notes: 3.1.0`r`n`r`n[Back](../README.md)`r`n`r`n### Highlights`r`n`r`n" +
+                "- [a](tray.md#x), [b](features.md), [c](../README.md#y), [d](https://example.org/z.md), [e](#here)`r`n"))
+        [IO.File]::WriteAllText("$notesRepo\docs\release-notes-3.2.0.md", "# Release notes: 3.2.0`nnothing")
+        $script:text = Get-ReleaseNoteText -Repo $notesRepo -Version '3.1.0'
+        $script:base = 'https://github.com/Berman510/wintelefluxana/blob/v3.1.0/'
+    }
+    AfterAll { [IO.Directory]::Delete($notesRepo, $true) }
+    It 'start at the first section' { $text | Should -Match '\A### Highlights\n' }
+    It 'link to the documentation of that version' {
+        $text.Contains("[a](${base}docs/tray.md#x), [b](${base}docs/features.md), [c](${base}README.md#y), [d](https://example.org/z.md), [e](#here)") | Should -BeTrue -Because $text
+    }
+    It 'are nothing for a version without them, and an error without a section' {
+        Get-ReleaseNoteText -Repo $notesRepo -Version '3.1.1' | Should -BeNullOrEmpty
+        { Get-ReleaseNoteText -Repo $notesRepo -Version '3.2.0' } | Should -Throw '*has no*section*'
+    }
+    It 'are in the notes Build-Release.ps1 writes, before the commits, for 2.0.0' {
+        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -Version 2.0.0 -TestBuild -OutDir "$notesRepo\out" 6>$null 3>$null | Out-Null
+        $body = [IO.File]::ReadAllText("$notesRepo\out\wintelefluxana-2.0.0.notes.md")
+        $body | Should -Match '(?s)\n### User-facing changes\n.+\n### Upgrading from 1\.x\n.+\n### All commits'
+        $body.Length | Should -BeLessThan 100000 -Because 'GitHub takes at most 125,000 characters'
+        $body | Should -Not -Match '\]\((?!https://|#)' -Because 'a relative link does not work on the release page'
+    }
+}
+
 Describe 'VERSION bump check (pull requests)' {
     It 'accepts <case>' -TestCases @(
         @{ case = 'no change (merge releases nothing)'; v = '1.2.0'; b = '1.2.0'; tags = @('v1.2.0') }
@@ -408,6 +453,19 @@ Describe 'VERSION bump check (pull requests)' {
         @{ case = 'a version already released'; v = '1.2.0'; b = '1.1.0'; tags = @('v1.2.0'); rx = 'already released' }
         @{ case = 'a version below the latest release'; v = '1.2.1'; b = '1.2.0'; tags = @('v1.3.0'); rx = 'latest release v1.3.0' }
     ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags $tags) -join '; ') | Should -Match $rx }
+    It 'accepts the released version master brings into a branch that never releases' {
+        @(Test-VersionBump -Version '1.13.1' -BaseVersion '1.13.0' -Tags 'v1.13.0', 'v1.13.1' -MergedVersion '1.13.1') | Should -BeNullOrEmpty
+    }
+    It 'with a version merged from master, still rejects <case>' -TestCases @(
+        @{ case = 'another released version'; v = '1.13.0'; b = '1.12.0'; m = '1.13.1'; rx = 'already released' }
+        @{ case = 'going back below the branch'; v = '1.13.1'; b = '2.0.0'; m = '1.13.1'; rx = 'not higher than the target' }
+        @{ case = 'an unreleased version below the latest release'; v = '1.12.9'; b = '1.12.0'; m = '1.13.1'; rx = 'latest release' }
+    ) { (@(Test-VersionBump -Version $v -BaseVersion $b -Tags 'v1.12.0', 'v1.13.0', 'v1.13.1' -MergedVersion $m) -join '; ') | Should -Match $rx }
+    It 'CI allows a merged version only when the target is 2.0-beta' {
+        $ci = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\.github\workflows\ci.yml'))
+        [regex]::Matches($ci, '\$merged = "').Count | Should -Be 1
+        $ci | Should -Match ([regex]::Escape("if (`$env:TARGET -ceq '2.0-beta') { `$merged = "))
+    }
     It 'the repository VERSION file is valid semver' {
         ConvertTo-ReleaseVersion ((Get-Content (Join-Path $PSScriptRoot '..\src\VERSION') -Raw).Trim()) | Should -Not -BeNullOrEmpty
     }
@@ -417,8 +475,8 @@ Describe 'Release build is reproducible' {
     It 'builds identical ZIP and SBOM bytes twice from the same commit, with the stable asset equal to the versioned one' {
         $o1 = Join-Path $TestDrive 'r1'; $o2 = Join-Path $TestDrive 'r2'
         $build = Join-Path $PSScriptRoot '..\tools\Build-Release.ps1'
-        & $build -OutDir $o1 3>$null 6>$null | Out-Null
-        & $build -OutDir $o2 3>$null 6>$null | Out-Null
+        & $build -OutDir $o1 -TestBuild 3>$null 6>$null | Out-Null
+        & $build -OutDir $o2 -TestBuild 3>$null 6>$null | Out-Null
         $z = @(Get-ChildItem $o1 -Filter 'wintelefluxana-*.zip')[0]
         $z.Name | Should -Be "wintelefluxana-$((Get-Content (Join-Path $PSScriptRoot '..\src\VERSION') -Raw).Trim()).zip"
         foreach ($n in $z.Name, 'wintelefluxana.zip', ($z.BaseName + '.sbom.cdx.json')) {
@@ -448,7 +506,7 @@ Describe 'Release build is reproducible' {
         foreach ($c in $c1, $c2) {
             & git -C $d checkout -q $c 2>$null; $LASTEXITCODE | Should -Be 0
             $out[$c] = Join-Path $TestDrive "twin-$c"
-            & (Join-Path $d 'tools\Build-Release.ps1') -OutDir $out[$c] 3>$null 6>$null | Out-Null
+            & (Join-Path $d 'tools\Build-Release.ps1') -OutDir $out[$c] -TestBuild 3>$null 6>$null | Out-Null
         }
         $z = @(Get-ChildItem $out[$c1] -Filter 'wintelefluxana-*.zip')[0]
         foreach ($n in $z.Name, "$($z.Name).sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', 'get.ps1') {
@@ -468,10 +526,74 @@ Describe 'Release build is reproducible' {
     }
 }
 
+Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot '..\src\scripts\Wtf.Common.psm1') -Force
+        $script:buildRelease = Join-Path $PSScriptRoot '..\tools\Build-Release.ps1'
+        $script:packs = @{ app = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'a') -Kind app); collector = (New-TestCollectorPackage -Dir (Join-Path $TestDrive 'c')) }      # both say 1.13.0
+    }
+    It 'carries both where install.ps1 finds them, intact, with the notices, and names what is inside in the SBOM' {
+        $o = Join-Path $TestDrive 'output\with'      # below a folder named output, as the default -OutDir is
+        $said = & $buildRelease -Version 1.13.0 -OutDir $o -AppDir $packs.app -CollectorDir $packs.collector -SmokeTest 3>&1 6>$null | Out-String -Width 4000
+        $said | Should -Match 'only with -AllowUntrustedApp'; $said | Should -Match 'only with -AllowUntrustedCollector'
+        $x = Join-Path $TestDrive 'x'; Expand-Archive -LiteralPath (Join-Path $o 'wintelefluxana-1.13.0.zip') -DestinationPath $x
+        foreach ($k in 'app', 'collector') {
+            Test-CollectorPackage -Path "$x\wintelefluxana\$k" -Kind $k | Should -BeNullOrEmpty
+            Get-TestManifestSha256 "$x\wintelefluxana\$k" $k | Should -Be (Get-TestManifestSha256 $packs[$k] $k)
+        }
+        "$x\wintelefluxana\THIRD-PARTY-NOTICES.txt" | Should -Exist
+        "$x\wintelefluxana\licenses\MPL-2.0.txt" | Should -Exist
+        $bom = [IO.File]::ReadAllText((Join-Path $o 'wintelefluxana-1.13.0.sbom.cdx.json')) | ConvertFrom-Json
+        foreach ($n in 'wtf-app', 'wtf-collector', 'LibreHardwareMonitorLib') { @($bom.components | Where-Object name -eq $n).Count | Should -Be 1 -Because $n }
+        @($bom.components | Where-Object name -eq 'wtf-app')[0].hashes[0].content | Should -Be (Get-FileHash -LiteralPath "$($packs.app)\wintelefluxana.exe").Hash.ToLower()
+    }
+    It 'takes neither another version nor a changed package' {
+        { & $buildRelease -Version 1.14.0 -OutDir (Join-Path $TestDrive 'v') -AppDir $packs.app 3>$null 6>$null } | Should -Throw '*Not adding the app*it is version 1.13.0, and the release is 1.14.0*'
+        $bad = New-TestCollectorPackage -Dir (Join-Path $TestDrive 'bad'); [IO.File]::WriteAllText("$bad\Wtf.Collector.exe", 'exe xx')
+        { & $buildRelease -Version 1.13.0 -OutDir (Join-Path $TestDrive 'v') -CollectorDir $bad 3>$null 6>$null } | Should -Throw '*Not adding the collector*does not match its SHA-256*'
+    }
+    It 'from 2.0.0 on, a release is not built without the app and the collector, or with unsigned ones; only a test build is' {
+        $o = Join-Path $TestDrive 'v2'; $two = @{}
+        foreach ($k in 'app', 'collector') { $two[$k] = New-SingleFileDouble -Dir (Join-Path $TestDrive "two-$k") -Kind $k -Version 2.0.0 -Commit abc1234 }
+        $build = { & $buildRelease -Version 2.0.0 -OutDir $o @args 3>$null 6>$null | Out-Null }
+        $build | Should -Throw '*2.0.0 is not released without the app: pass -AppDir*'
+        { & $build -AppDir $two.app } | Should -Throw '*2.0.0 is not released without the collector: pass -CollectorDir*'
+        { & $build -CollectorDir $two.collector } | Should -Throw '*not released without the app*'
+        { & $build -AppDir $two.app -CollectorDir $two.collector } | Should -Throw '*Not adding the app*not an app release this installer trusts*'
+        "$o\wintelefluxana-2.0.0.zip" | Should -Not -Exist
+        & $build -AppDir $two.app -CollectorDir $two.collector -TestBuild
+        "$o\wintelefluxana-2.0.0.zip" | Should -Exist
+    }
+    It 'New-TestPackage.ps1 makes an unpacked setup folder of them that says what it is, and replaces only its own' {
+        $version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\VERSION')).Trim()
+        $mine = @{}
+        foreach ($k in 'app', 'collector') {
+            $mine[$k] = New-TestCollectorPackage -Dir (Join-Path $TestDrive "t-$k") -Kind $k
+            $mf = Join-Path $mine[$k] "$k-manifest.json"; $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json; $m.version = $version
+            [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+        }
+        $o = Join-Path $TestDrive 'tp'; $new = Join-Path $PSScriptRoot '..\tools\New-TestPackage.ps1'; $t = Join-Path $o "test-$version"
+        $run = { & $new -OutDir $o -AppPackage $mine.app -CollectorPackage $mine.collector 3>$null 6>$null | Out-Null }
+        [void][IO.Directory]::CreateDirectory($t); [IO.File]::WriteAllText("$t\mine.txt", 'keep')
+        $run | Should -Throw '*is not a test folder of this script*'
+        "$t\mine.txt" | Should -Exist
+        Remove-Item -LiteralPath $t -Recurse
+        & $run
+        [IO.File]::ReadAllText("$t\DEVELOPMENT-BUILD.txt") | Should -Match "^DEVELOPMENT BUILD - for testing only(.|\n)*Version:  $([regex]::Escape($version)) (.|\n)*not signed"
+        foreach ($f in 'install.ps1', 'scripts\Invoke-Setup.ps1', 'VERSION', 'docs\installation.md') { "$t\$f" | Should -Exist }
+        foreach ($k in 'app', 'collector') { (Confirm-CollectorPackage -Path "$t\$k" -Kind $k -AllowUntrusted).Trust | Should -Be 'untrusted' }
+        [IO.File]::WriteAllText("$t\left.txt", 'x')
+        & $run
+        "$t\left.txt" | Should -Not -Exist
+        @(Get-ChildItem -LiteralPath $o | ForEach-Object Name) | Should -Be @("test-$version") -Because 'nothing it worked with stays'
+    }
+}
+
 Describe 'Release SBOM (CycloneDX 1.5)' {
     BeforeAll {
         $o = Join-Path $TestDrive 'sbom'
-        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -OutDir $o 3>$null 6>$null | Out-Null
+        & (Join-Path $PSScriptRoot '..\tools\Build-Release.ps1') -OutDir $o -TestBuild 3>$null 6>$null | Out-Null
         $script:zip = @(Get-ChildItem $o -Filter 'wintelefluxana-*.zip')[0]
         $script:bom = Get-Content (Join-Path $o ($zip.BaseName + '.sbom.cdx.json')) -Raw -Encoding UTF8 | ConvertFrom-Json
         $script:deps = Get-Content (Join-Path $PSScriptRoot '..\src\dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -594,6 +716,16 @@ exit 7
         { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*not an earlier wintelefluxana setup folder*'
         Get-Content "$fake\setup\mine.txt" | Should -Be 'keep'
     }
+    It 'says what to close when a program runs from the earlier setup folder, and leaves the folder as it was' {
+        $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
+        New-Item -ItemType Directory "$fake\setup\app" | Out-Null
+        foreach ($f in 'install.ps1', 'VERSION', 'app\wintelefluxana.exe') { Set-Content "$fake\setup\$f" 'old' }
+        $open = [IO.File]::Open("$fake\setup\app\wintelefluxana.exe", 'Open', 'Read', 'Read')      # as the running program holds it
+        try { { & ([scriptblock]::Create($getSrc)) -Version 9.9.9 -BaseUrl $u -DownloadOnly -Destination "$fake\setup" } | Should -Throw '*nothing was changed*setup window*close it and try again*' }
+        finally { $open.Dispose() }
+        Get-Content "$fake\setup\VERSION" | Should -Be 'old'
+        @(Get-ChildItem $fake -Directory | ForEach-Object Name | Where-Object { $_ -like 'setup.*' }).Count | Should -Be 0
+    }
     It 'passes installer options through unchanged, including -Switch:$false and quotes (needs admin)' -Skip:(-not $isAdminDiscovery) {
         $fake = (New-TestDirectory 'wtf-get'); $u = New-FakeRelease $fake
         $prot = New-AdminOnlyDirectory
@@ -603,6 +735,32 @@ exit 7
             $a = Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json
             $a.Local | Should -BeTrue; $a.AnonGiven | Should -BeTrue; $a.GrafanaAnonymous | Should -BeFalse
             $a.InfluxUrl | Should -Be 'http://a b:8086'; $a.Database | Should -Be "it's"; $a.RetentionDays | Should -Be 30
+        } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
+    }
+    It 'without options it opens the setup window of a release that has the app, and waits for it; with options, or without the app, the console installer runs (needs admin)' -Skip:(-not $isAdminDiscovery) {
+        $fake = (New-TestDirectory 'wtf-get'); $null = New-FakeRelease $fake
+        # The app's stand-in writes down how it was started, next to itself.
+        $app = Join-Path $fake 'pkg\wintelefluxana\app'; [void][IO.Directory]::CreateDirectory($app)
+        [IO.File]::WriteAllText("$fake\app.cs", 'using System; using System.IO; static class P { static int Main(string[] a) { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "started.txt"), string.Join(" ", a) + "|" + Environment.CurrentDirectory); return 3; } }')
+        $null = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe "/out:$app\wintelefluxana.exe" "$fake\app.cs"
+        Remove-Item "$fake\wintelefluxana-9.9.9.zip*"
+        Compress-Archive -Path (Join-Path $fake 'pkg\wintelefluxana') -DestinationPath "$fake\wintelefluxana-9.9.9.zip"
+        [IO.File]::WriteAllText("$fake\wintelefluxana-9.9.9.zip.sha256", (Get-FileHash "$fake\wintelefluxana-9.9.9.zip" -Algorithm SHA256).Hash.ToLower())
+        $u = ([uri]$fake).AbsoluteUri
+        $getSrc | Should -Match ([regex]::Escape('[Environment]::UserInteractive -and'))
+        $prot = New-AdminOnlyDirectory
+        try {
+            $run = { param([bool]$Someone, [object[]]$More = @()) & ([scriptblock]::Create($getSrc.Replace('[Environment]::UserInteractive', "`$$Someone"))) -Version 9.9.9 -BaseUrl $u -Destination "$prot\setup" @More 3>$null 6>$null }
+            & $run $true
+            $LASTEXITCODE | Should -Be 3
+            [IO.File]::ReadAllText("$prot\setup\app\started.txt") | Should -Be "setup|$([Environment]::GetFolderPath('System'))"
+            Test-Path "$prot\setup\args.json" | Should -BeFalse
+            foreach ($case in @{ Someone = $true; More = @('-Local') }, @{ Someone = $false; More = @() }) {
+                & $run $case.Someone $case.More
+                $LASTEXITCODE | Should -Be 7
+                Test-Path "$prot\setup\app\started.txt" | Should -BeFalse
+                (Get-Content "$prot\setup\args.json" -Raw | ConvertFrom-Json).Local | Should -Be ([bool]$case.More.Count)
+            }
         } finally { Remove-Item -LiteralPath $prot -Recurse -Force }
     }
     It 'names a mistyped option with the closest one, runs nothing, and never takes it as -Version (needs admin)' -Skip:(-not $isAdminDiscovery) {

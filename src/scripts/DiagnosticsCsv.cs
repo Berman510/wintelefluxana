@@ -127,8 +127,37 @@ namespace Wtf
             return v;
         }
 
+        // The form a name has inside a 2.0 sensor's identity (HwinfoMapper.NormalizeName): lower case, everything but
+        // letters and digits as one underscore. DESK-TOP is desk_top there.
+        public static string NormalForm(string v)
+        {
+            if (string.IsNullOrEmpty(v)) return "";
+            var sb = new StringBuilder(v.Length);
+            foreach (char c in v.ToLowerInvariant())
+            {
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+                else if (sb.Length > 0 && sb[sb.Length - 1] != '_') sb.Append('_');
+            }
+            return sb.ToString().TrimEnd('_');
+        }
+
+        // The values, then the normal form of each that has another one.
+        public static string[] WithNormalForms(string[] values)
+        {
+            var all = new List<string>();
+            if (values == null) return all.ToArray();
+            all.AddRange(values);
+            foreach (string v in values)
+            {
+                string n = NormalForm(v);
+                if (n.Length >= 3 && !string.Equals(n, v, StringComparison.OrdinalIgnoreCase) && !all.Contains(n)) all.Add(n);
+            }
+            return all.ToArray();
+        }
+
         public static Regex KnownRegex(string[] values)
         {
+            values = WithNormalForms(values);
             var parts = new List<string>();
             var list = new List<string>();
             if (values != null) foreach (string x in values) if (!string.IsNullOrEmpty(x) && x.Length >= 3 && !list.Contains(x)) list.Add(x);
@@ -137,7 +166,7 @@ namespace Wtf
             {
                 string e = Regex.Escape(x);
                 // An address or number-like value only as a whole: 10.0.0.1 is not part of 10.0.0.15.
-                if (Regex.IsMatch(x, @"^[0-9.:]+$")) e = @"(?<![0-9.])" + e + @"(?![0-9])";
+                if (Regex.IsMatch(x, @"^[0-9.:_]+$")) e = @"(?<![0-9.])" + e + @"(?![0-9])";
                 parts.Add(e);
             }
             if (parts.Count == 0) return null;
@@ -145,6 +174,7 @@ namespace Wtf
         }
 
         // Rules per output column: time (normalized to UTC ISO 8601), num (as returned), text (sanitized when shareable),
+        // adapter (text, with 2.0 network adapter names numbered when shareable),
         // raw (as returned). Text values are protected against spreadsheet formulas. An output column is read from the
         // input column of the same name, else from the InfluxDB "tags" column. maxRows caps the rows written;
         // dropLastRecord drops a record that a byte limit may have cut off.
@@ -154,6 +184,7 @@ namespace Wtf
             var res = new DiagCsvResult();
             Regex known = shareable ? KnownRegex(knownValues) : null;
             var series = new HashSet<string>(StringComparer.Ordinal);
+            var adapters = new Dictionary<string, string>(StringComparer.Ordinal);
             var enc = new UTF8Encoding(false);
             using (var r = new StreamReader(inPath, enc, true, 1 << 16))
             using (var w = new StreamWriter(outPath, false, enc, 1 << 16))
@@ -167,7 +198,9 @@ namespace Wtf
                     return res;
                 }
                 var index = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (int i = 0; i < header.Count; i++) if (!index.ContainsKey(header[i])) index[header[i]] = i;
+                // InfluxDB 1.x/2.x CSV starts with "name,tags": that "name" is the measurement, not a tag or field called name.
+                bool measurementFirst = header.Count > 1 && header[0] == "name" && header[1] == "tags";
+                for (int i = measurementFirst ? 1 : 0; i < header.Count; i++) if (!index.ContainsKey(header[i])) index[header[i]] = i;
                 if (!index.ContainsKey("time")) throw new InvalidDataException("unexpected response: no time column");
                 int tagsAt = index.ContainsKey("tags") ? index["tags"] : -1;
                 var missing = new List<string>();
@@ -205,6 +238,7 @@ namespace Wtf
                                 case "time": v = NormalizeTime(v); break;
                                 case "num": break;
                                 case "text": v = NoFormula(shareable ? Sanitize(v, known) : v); break;
+                                case "adapter": v = NoFormula(shareable ? Pseudonym(v, adapters, known) : v); break;
                                 default: v = NoFormula(v); break;
                             }
                             outv[i] = v;
@@ -226,6 +260,16 @@ namespace Wtf
             }
             res.Series = series.Count;
             return res;
+        }
+
+        // A 2.0 sensor identity in a shareable export: a network adapter's name (the connection's, which the user can
+        // choose) is replaced by a number, the same one for the same adapter within a file. Others are sanitized.
+        public static string Pseudonym(string v, Dictionary<string, string> seen, Regex known)
+        {
+            if (string.IsNullOrEmpty(v) || !v.StartsWith("nic[", StringComparison.Ordinal)) return Sanitize(v, known);
+            string alias;
+            if (!seen.TryGetValue(v, out alias)) { alias = "nic[adapter " + (seen.Count + 1) + "]"; seen[v] = alias; }
+            return alias;
         }
 
         // The first leak in a text stream, or null: what kind (never the value) and on which line.

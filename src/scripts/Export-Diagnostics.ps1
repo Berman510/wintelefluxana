@@ -22,9 +22,9 @@ generic formats (e-mail, IPv6, MAC, SIDs, network paths, profile folders, tokens
 nothing is published. -Privacy Full exports every tag and field of the schema's measurements, for your own analysis;
 it is checked for the install's credentials only.
 
-HWiNFO readings follow the window's length: every sample up to 15 minutes; mean and max per 10 s up to 1 hour, per
-minute up to 6 hours, per 5 minutes up to 24 hours. Limits (Get-DiagnosticsLimit): 1 million rows per measurement,
-3000 HWiNFO series, 600 MB per query and 2 GB in all from InfluxDB, 10 minutes per query, 45 minutes in all, 3 GB
+Sensor readings (1.x hwinfo, 2.0 wtf_sensor) follow the window's length: every sample up to 15 minutes; mean and max
+per 10 s up to 1 hour, per minute up to 6 hours, per 5 minutes up to 24 hours. Limits (Get-DiagnosticsLimit): 1 million
+rows per measurement, 3000 sensor series per measurement, 600 MB per query and 2 GB in all from InfluxDB, 10 minutes per query, 45 minutes in all, 3 GB
 free disk. A measurement cut short by a limit is marked truncated, with the time it reaches.
 
 .EXAMPLE
@@ -69,7 +69,7 @@ try {
     $rep = Join-Path $work 'report'
     $repArgs = @{ Start = $plan.Start.ToLocalTime(); End = $plan.End.ToLocalTime(); HostName = $HostName; OutDir = $rep; Bundle = $true } + $connArgs
     $repArgs.Remove('DataRoot')
-    if ($Privacy -eq 'Shareable') { $repArgs.Redact = $true; $repArgs.OmitFreeText = $true; $repArgs.RedactWords = $knownValues }
+    if ($Privacy -eq 'Shareable') { $repArgs.Redact = $true; $repArgs.OmitFreeText = $true; $repArgs.RedactWords = [Wtf.DiagCsv]::WithNormalForms($knownValues) }
     $reportFailed = $null
     try { & (Join-Path $PSScriptRoot 'Get-IncidentReport.ps1') @repArgs 6>$null | Out-Null }
     catch {

@@ -1,0 +1,85 @@
+{
+  "description": "Sensor choices (docs/sensor-choices.md), read by the tests of both implementations: src/scripts/SensorChoices.psm1 and the collector's CollectorChoices must give each reading the same id and accept the same files.",
+  "readings": [
+    {
+      "component": "cpu", "sensor": "cpu", "reading": "cpu_package_temperature", "unit": "celsius", "tags": { "cpuIndex": "0" },
+      "metricKey": "Cpu|cpu|cpu_package_temperature|Celsius|cpuIndex=0",
+      "id": "Cpu|cpu|cpu_package_temperature|Celsius|cpuIndex=0"
+    },
+    {
+      "component": "gpu", "sensor": "gpu[1]", "reading": "gpu_power", "unit": "watt", "tags": { "gpuKind": "discrete", "gpuIndex": "1" },
+      "metricKey": "Gpu|gpu[1]|gpu_power|Watt|gpuIndex=1|gpuKind=discrete",
+      "id": "Gpu|gpu[1]|gpu_power|Watt|gpuIndex=1|gpuKind=discrete"
+    },
+    {
+      "component": "drive", "sensor": "drive[x|y=z]", "reading": "temperature", "unit": "celsius", "tags": { "driveId": "D:\\data|1" },
+      "metricKey": "Drive|drive[x\\|y\\=z]|temperature|Celsius|driveId=D:\\\\data\\|1",
+      "id": "Drive|drive[x\\|y\\=z]|temperature|Celsius|driveId=D:\\\\data\\|1"
+    },
+    {
+      "component": "addon", "sensor": "addon[kühler \"A\" <&'>]", "reading": "flow", "unit": "none", "tags": {},
+      "metricKey": "Addon|addon[kühler \"A\" <&'>]|flow|None",
+      "id": "Addon|addon[kühler \"A\" <&'>]|flow|None"
+    },
+    {
+      "component": "network", "sensor": "nic[Ethernet]", "reading": "download_speed", "unit": "bytes_per_second", "tags": {},
+      "metricKey": "Network|nic[Ethernet]|download_speed|BytesPerSecond",
+      "id": "Network|nic[Ethernet]|download_speed|BytesPerSecond"
+    },
+    {
+      "component": "network", "sensor": "nic[ethernet]", "reading": "download_speed", "unit": "bytes_per_second", "tags": {},
+      "metricKey": "Network|nic[ethernet]|download_speed|BytesPerSecond",
+      "id": "Network|nic[ethernet]|download_speed|BytesPerSecond"
+    },
+    {
+      "component": "other", "sensor": "other[presentmon_game_exe]", "reading": "framerate_presented", "unit": "fps", "tags": { "process": "game.exe" },
+      "metricKey": "Other|other[presentmon_game_exe]|framerate_presented|FramesPerSecond|process=game.exe",
+      "id": "presentmon|framerate_presented|fps"
+    },
+    {
+      "component": "other", "sensor": "other[presentmon_second_game_exe]", "reading": "framerate_presented", "unit": "fps", "tags": { "process": "Second Game.exe" },
+      "metricKey": "Other|other[presentmon_second_game_exe]|framerate_presented|FramesPerSecond|process=Second Game.exe",
+      "id": "presentmon|framerate_presented|fps"
+    },
+    {
+      "component": "other", "sensor": "other[presentmon_game_exe]", "reading": "gpu_busy_avg", "unit": "ms", "tags": { "process": "game.exe" },
+      "metricKey": "Other|other[presentmon_game_exe]|gpu_busy_avg|Milliseconds|process=game.exe",
+      "id": "presentmon|gpu_busy_avg|ms"
+    },
+    {
+      "component": "other", "sensor": "other[overlay]", "reading": "framerate_presented", "unit": "fps", "tags": {},
+      "metricKey": "Other|other[overlay]|framerate_presented|FramesPerSecond",
+      "id": "Other|other[overlay]|framerate_presented|FramesPerSecond"
+    }
+  ],
+  "processReadings": [
+    { "component": "other", "sensor": "other[presentmon]", "reading": "framerate_presented", "unit": "fps", "id": "presentmon|framerate_presented|fps" }
+  ],
+  "valid": [
+    { "name": "everything on", "text": "{ \"schemaVersion\": 1, \"notCollected\": [], \"hiddenSensors\": [], \"hiddenPanels\": [] }", "notCollected": [] },
+    { "name": "one entry", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[\"p301\"]}", "notCollected": ["a"] },
+    { "name": "unsorted and repeated entries, and a member of no meaning", "text": "{\"note\":\"x\",\"schemaVersion\":1,\"notCollected\":[\"b\",\"a\",\"B\",\"b\"],\"hiddenSensors\":[\"x\"],\"hiddenPanels\":[\"rest|cpu|celsius\"]}", "notCollected": ["B", "a", "b"] }
+  ],
+  "invalid": [
+    { "name": "a comma too many", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[],}" },
+    { "name": "a comma too many in a list", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\",],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a comment", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[]} // why" },
+    { "name": "single quotes", "text": "{'schemaVersion':1,'notCollected':['a'],'hiddenSensors':[],'hiddenPanels':[]}" },
+    { "name": "an empty file", "text": "" },
+    { "name": "not JSON", "text": "{ not" },
+    { "name": "a list", "text": "[]" },
+    { "name": "no schema version", "text": "{\"notCollected\":[],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a newer schema version", "text": "{\"schemaVersion\":2,\"notCollected\":[],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a schema version that is a text", "text": "{\"schemaVersion\":\"1\",\"notCollected\":[],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "names in another case", "text": "{\"SchemaVersion\":1,\"NotCollected\":[],\"HiddenSensors\":[],\"HiddenPanels\":[]}" },
+    { "name": "a list left out", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[]}" },
+    { "name": "a list that is null", "text": "{\"schemaVersion\":1,\"notCollected\":null,\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a list that is a text", "text": "{\"schemaVersion\":1,\"notCollected\":\"a\",\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a list that is an object", "text": "{\"schemaVersion\":1,\"notCollected\":{},\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "an entry that is a number", "text": "{\"schemaVersion\":1,\"notCollected\":[1],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "an entry that is null", "text": "{\"schemaVersion\":1,\"notCollected\":[null],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "an empty entry", "text": "{\"schemaVersion\":1,\"notCollected\":[\"\"],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "an entry with a control character", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\\u0001b\"],\"hiddenSensors\":[],\"hiddenPanels\":[]}" },
+    { "name": "a bad entry in a list the collector does not use", "text": "{\"schemaVersion\":1,\"notCollected\":[\"a\"],\"hiddenSensors\":[],\"hiddenPanels\":[\"a\\nb\"]}" }
+  ]
+}

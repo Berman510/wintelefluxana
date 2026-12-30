@@ -14,14 +14,18 @@ function Test-VersionBump {
     Checks the VERSION file of a change against the target branch and the released tags. Returns
     the problems (empty = fine). Not changing VERSION is fine: the merge then releases nothing.
     A changed VERSION must be MAJOR.MINOR.PATCH, higher than the branch's and than every release.
+    -MergedVersion is for a branch that never releases (2.0-beta) and only for it: master's VERSION.
+    Merging master back brings that already released version, so exactly that one is accepted.
     #>
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Version, [AllowEmptyString()][string]$BaseVersion, [string[]]$Tags = @())
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Version, [AllowEmptyString()][string]$BaseVersion, [string[]]$Tags = @(),
+        [AllowEmptyString()][string]$MergedVersion)
     $p = New-Object System.Collections.Generic.List[string]
     $v = ConvertTo-ReleaseVersion $Version
     if (-not $v) { $p.Add("VERSION '$Version' is not MAJOR.MINOR.PATCH (for example 1.4.0)"); return $p.ToArray() }
     if ($Version -eq $BaseVersion) { return $p.ToArray() }
     $base = ConvertTo-ReleaseVersion $BaseVersion
     if ($base -and $v -le $base) { $p.Add("VERSION $Version is not higher than the target branch's $BaseVersion") }
+    if ($MergedVersion -and $Version -eq $MergedVersion -and $Tags -contains "v$Version") { return $p.ToArray() }
     if ($Tags -contains "v$Version") { $p.Add("v$Version is already released") }
     $max = @($Tags | ForEach-Object { ConvertTo-ReleaseVersion $_ } | Where-Object { $_ } | Sort-Object -Descending) | Select-Object -First 1
     if ($max -and $v -le $max -and -not ($Tags -contains "v$Version")) { $p.Add("VERSION $Version is not higher than the latest release v$max") }
@@ -35,11 +39,13 @@ function Get-ReleaseRequiredJob {
     the workflow, so adding a CI job without deciding about it here fails the tests.
     #>
     @('Detect changes', 'Version check', 'Unit tests and lint', 'Unit tests (PowerShell 7)', 'Integration (InfluxDB 1/2/3, Grafana)',
-        'Lifecycle part (install and tray)', 'Lifecycle part (frame capture and package)',
+        'Unit test part (5.1 dashboards)', 'Unit test part (5.1 setup)', 'Unit test part (5.1 rest)', 'Unit test part (lint)', 'Unit test part (PowerShell 7 dashboards)', 'Unit test part (PowerShell 7 setup)', 'Unit test part (PowerShell 7 rest)',
+        'Integration servers (InfluxDB 1 and Grafana)', 'Integration servers (InfluxDB 2)', 'Integration servers (InfluxDB 3)',
+        'Lifecycle part (install and tray)', 'Lifecycle part (frame capture and package)', 'Lifecycle part (2.0 refused and first installs)', 'Lifecycle part (2.0 upgrade)', 'Lifecycle part (2.0 app and tray)',
         'Install lifecycle (install, rollback, upgrade, uninstall)', 'MSI lifecycle (install, upgrade, take-over, uninstall)',
         'Local stack (real InfluxDB + Grafana start, rollback)',
         'Release package (build + smoke test)', 'Secret scan (Gitleaks)', 'Docker Compose examples', 'Traffic statistics tools',
-        'Pinned components inventory', 'Website content')
+        'Pinned components inventory', 'Website content', 'App build and tests (.NET)', 'Program packages (.NET)')
 }
 
 function Test-WorkflowPath([string]$Path, [string]$Expected) { $Path -eq $Expected -or $Path -like "$Expected@*" }
@@ -184,6 +190,31 @@ function Test-ReleaseHasMsi {
     $v -ge [version]'1.14.0'
 }
 
+function Test-ReleaseHasProgram {
+    <# Whether a version's release contains the compiled app and collector, both signed: every one from 2.0.0 on. #>
+    param([Parameter(Mandatory)][string]$Version)
+    $v = ConvertTo-ReleaseVersion $Version
+    if (-not $v) { throw "'$Version' is not MAJOR.MINOR.PATCH." }
+    $v -ge [version]'2.0.0'
+}
+
+function Get-ReleaseNoteText {
+    <#
+    The written notes of a version, docs/release-notes-<version>.md in -Repo, for the body of its GitHub release: without
+    the page's title, back link and introduction (all before the first "### "), and with links that work outside docs/.
+    Nothing when the version has no such file: most releases have only the list of commits.
+    #>
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Version)
+    $file = Join-Path $Repo "docs\release-notes-$Version.md"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    $text = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
+    $at = $text.IndexOf("`n### ")
+    if ($at -lt 0) { throw "docs/release-notes-$Version.md has no '### ' section." }
+    $base = "https://github.com/Berman510/wintelefluxana/blob/v$Version/"
+    $text = [regex]::Replace($text.Substring($at).Trim(), '\]\(\.\./(?=[^)\s])', "]($base")
+    [regex]::Replace($text, '\]\((?=[A-Za-z0-9._-]+\.md[)#])', "](${base}docs/")
+}
+
 function Test-VersionChanged {
     <# Whether a merge changed VERSION, from the text of the file at its parent commit ('' = there was none). #>
     param([Parameter(Mandatory)][string]$Version, [AllowEmptyString()][AllowNull()][string]$Before)
@@ -191,7 +222,7 @@ function Test-VersionChanged {
 }
 
 function Get-ReleaseAssetName {
-    <# The files of a version's release. -WithoutMsi: those the prepare job builds, before anything is signed. #>
+    <# The files of a version's release. -WithoutMsi: those tools/Build-Release.ps1 builds. #>
     param([Parameter(Mandatory)][string]$Version, [switch]$WithoutMsi)
     "wintelefluxana-$Version.zip", "wintelefluxana-$Version.zip.sha256", 'wintelefluxana.zip', 'wintelefluxana.zip.sha256', "wintelefluxana-$Version.sbom.cdx.json", 'get.ps1',
         "website-content-$Version.zip", "website-content-$Version.zip.sha256", "website-content-$Version.manifest.json"
@@ -288,4 +319,4 @@ function Invoke-Gh {
     $out
 }
 
-Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh
+Export-ModuleMember -Function ConvertTo-ReleaseVersion, Test-VersionBump, Get-ReleaseRequiredJob, Test-ReleaseChecksum, Test-PullRequestRunTrust, Test-ReleaseTrigger, Select-PreviousRelease, Test-ShouldBeLatest, Get-ReleaseAction, Test-ReleaseHasMsi, Test-ReleaseHasProgram, Test-VersionChanged, Get-ReleaseAssetName, Get-ReleaseMsiArtifactName, Select-ReleaseMsiArtifact, Get-ReleaseMsiPlan, Invoke-PackageSmokeTest, Invoke-Gh, Get-ReleaseNoteText

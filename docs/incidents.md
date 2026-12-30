@@ -29,8 +29,9 @@ events, counters and NVIDIA data, and says which sources were missing. See
 ## What it collects
 
 - **Coverage, per source:** the share of polling intervals with data for Telegraf's own
-  Windows metrics and for HWiNFO, each at its own interval (from the install; override with
-  `-IntervalSeconds` and `-HwinfoIntervalSeconds`), with the longest gap. The lowest of the two
+  Windows metrics and for the sensors, each at its own interval (from the install; override with
+  `-IntervalSeconds` and `-HwinfoIntervalSeconds`), with the longest gap. 1.x sensor data is HWiNFO's;
+  2.0 data is the sensor collector's, at Telegraf's interval. The lowest of the two
   is the headline figure. Also whether Windows restarted (uptime reset). When coverage is low,
   every conclusion is weaker, and the report says so.
 - **Windows events:** GPU driver faults and timeouts (nvlddmkm, amdkmdag, Display 4101), WHEA
@@ -49,8 +50,13 @@ events, counters and NVIDIA data, and says which sources were missing. See
 GPU values are read per GPU, and the report names the GPU each peak came from, so a PC with an
 integrated and a dedicated GPU is not reported as "GPU 0". The NVIDIA slowdown temperature and
 power limit are used only for the GPU they belong to (nvidia-smi and HWiNFO number GPUs
-differently, so they are matched by name, and only when the match is unique). Sampled FPS comes
+differently, so they are matched by name, and only when the match is unique; 2.0 data has no GPU names, so
+there only when there is one NVIDIA GPU and one dedicated GPU). Sampled FPS comes
 from one application, as in [benchmarks](benchmarks.md#telemetry-recorded-with-every-session).
+
+**1.x and 2.0 data.** The report reads both, so a window before, after or across the upgrade works. 2.0 data
+numbers the GPUs (`GPU 0 (discrete)`) instead of naming them. When the PC's sensors gave no
+game FPS in the window, the report says so.
 
 ## When data is missing
 

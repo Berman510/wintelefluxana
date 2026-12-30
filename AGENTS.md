@@ -24,9 +24,13 @@ file adds what agents tend to miss.
 - **Do not** add credentials, cloud permissions or write access to other repositories to this
   repository's workflows, and do not change the website repository from here. Two exceptions, both
   signing with Azure Artifact Signing behind the `release-signing` environment:
-  [`signed-msi.yml`](.github/workflows/signed-msi.yml) signs a release's Windows Installer package
+  [`signed-msi.yml`](.github/workflows/signed-msi.yml) signs a release's scripts, `wintelefluxana.exe`,
+  `Wtf.Collector.exe` and Windows Installer package, and nothing else
   (`tests/ReleaseSigning.Tests.ps1` holds its shape), and
-  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector. The
-  second is here only because GitHub starts manual workflows from the default branch;
-  its jobs run on `2.0-beta` only, where its tests and documentation are. Keep the copies identical.
+  [`sign-collector.yml`](.github/workflows/sign-collector.yml) signs the 2.0 collector through its
+  `sign` job and does nothing else in Azure ([signing](docs/development.md#signing-the-20-collector);
+  `tests/CollectorSigning.Tests.ps1` holds its shape). Do not give any other workflow, job or
+  environment that identity, and do not widen these two. `sign-collector.yml` is on `master` as well
+  only because GitHub starts manual workflows from the default branch; its jobs run on `2.0-beta`
+  only. Keep the copies identical.
 - Run `.\tests\Invoke-Tests.ps1 -Analyze` before opening a pull request.

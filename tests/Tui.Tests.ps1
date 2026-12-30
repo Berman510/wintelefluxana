@@ -5,6 +5,7 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'src\scripts\Influx.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Tui.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\FrameCapture.psm1') -Force      # Get-FrameCaptureChoice (the wizard's options); the file must not depend on others loading it
+    Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force  # Get-SensorSourceNote
     . (Join-Path $script:Repo 'src\scripts\Install-Wizard.ps1')
 
     function New-MenuState([int]$Count = 3, [switch]$Multi) {
@@ -123,6 +124,67 @@ Describe 'Install wizard (numbered fallback)' {
         Set-Answers @('4', '', '2', '', '-', '', '2')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $m
         [bool]$r.GrafanaAnonymous | Should -BeTrue
+    }
+    Context 'the sensor source (2.0 collector)' {
+        BeforeEach {
+            $script:Said = New-Object Collections.Generic.List[string]
+            Mock Write-Host { $script:Said.Add("$Object") }
+            Mock Show-TuiSummary { $script:Rows = $Rows }
+            Mock Get-SensorSourceNote { 'It can show fewer sensors than HWiNFO.' } -ParameterFilter { $Source -eq 'lhm' -and $NoOption }
+            function New-SourceManifest([string]$Source) { [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{ sensorSource = $Source; presentMon = $true; tray = $true; caseDisplay = 'Tall' } } }
+            $script:p = Get-BaseParams; $p.CollectorDir = 'C:\collector'
+        }
+        It 'a new install: HWiNFO is first and preselected, so Enter chooses it, without a warning' {
+            #          action days lan  sign-in source options case ready
+            Set-Answers @('1', '', '', '', '', '', '', '1')
+            $r = Invoke-InstallWizard -Current $p -Manifest $null
+            $r.SensorSource | Should -Be 'hwinfo'
+            $script:Answers.Count | Should -Be 0
+            ($script:Said -join ' ') | Should -Not -Match 'fewer sensors'
+            $script:Rows['Sensors from'] | Should -Be 'HWiNFO'
+        }
+        It 'LibreHardwareMonitor: says it can show fewer sensors before anything is installed, and again in the summary; the gaming option is on' {
+            $p.GameReadings = $true      # as install.ps1 gives it: on until it is turned off
+            #          action days lan  sign-in source confirm options (as they are, and WireView) case ready
+            Set-Answers @('1', '', '', '', '2', '', '1,2', '', '1')
+            $r = Invoke-InstallWizard -Current $p -Manifest $null
+            $r.SensorSource | Should -Be 'lhm'
+            ($script:Said -join ' ') | Should -Match 'fewer sensors than HWiNFO'
+            $script:Rows['Sensors from'] | Should -Match 'fewer sensors'
+            [bool]$r.WireView | Should -BeTrue; [bool]$r.PresentMon | Should -BeTrue
+        }
+        It 'LibreHardwareMonitor: turned off, the gaming option is recorded as off, and a recorded off is what is shown' {
+            $p.GameReadings = $true
+            Set-Answers @('1', '', '', '', '2', '', '-', '', '1')
+            $r = Invoke-InstallWizard -Current $p -Manifest $null
+            [bool]$r.PresentMon | Should -BeFalse; $r.ContainsKey('PresentMon') | Should -BeTrue
+            $q = $p.Clone(); $q.GameReadings = $false
+            Set-Answers @('1', '', '', '', '2', '', '', '', '1')
+            [bool](Invoke-InstallWizard -Current $q -Manifest $null).PresentMon | Should -BeFalse
+        }
+        It 'answering no to the notice goes back to the question, with HWiNFO preselected' {
+            Set-Answers @('1', '', '', '', '2', '2', '', '', '', '1')
+            (Invoke-InstallWizard -Current $p -Manifest $null).SensorSource | Should -Be 'hwinfo'
+            $script:Answers.Count | Should -Be 0
+        }
+        It 'change settings on a PC with <Source>: Enter keeps it, without asking twice' -ForEach @(@{ Source = 'lhm' }, @{ Source = 'hwinfo' }) {
+            $c = Get-BaseParams; $c.ChangeSettings = $true
+            Set-Answers @('', '', '', '', '', '', '', '1')
+            (Invoke-InstallWizard -Current $c -Manifest (New-SourceManifest $Source)).SensorSource | Should -Be $Source
+            $script:Answers.Count | Should -Be 0
+        }
+        It 'an upgrade of a 1.x PC given the collector asks; one of a 2.0 PC keeps its source' {
+            Set-Answers @('2', '1', '')
+            (Invoke-InstallWizard -Current $p -Manifest (New-SourceManifest '')).SensorSource | Should -Be 'hwinfo'
+            Set-Answers @('2', '1')
+            (Invoke-InstallWizard -Current $p -Manifest (New-SourceManifest 'lhm')).ContainsKey('SensorSource') | Should -BeFalse
+        }
+        It 'does not ask without the collector (1.x), nor when only generating files' {
+            Set-Answers @('1', '', '', '', '', '', '1')
+            (Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null).ContainsKey('SensorSource') | Should -BeFalse
+            Set-Answers @('3', 'https://influx.lan:8086', '', '', '', '1')
+            (Invoke-InstallWizard -Current $p -Manifest $null).ContainsKey('SensorSource') | Should -BeFalse
+        }
     }
     It 'change settings (the tray''s Settings): pre-filled from the install, Enter everywhere keeps it, applied as an upgrade' {
         $m = [pscustomobject]@{ mode = 'local'; installedAt = '2026-12-08'; settings = [pscustomobject]@{

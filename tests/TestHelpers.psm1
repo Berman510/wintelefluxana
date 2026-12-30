@@ -1,5 +1,5 @@
 # Helpers shared by the Pester tests. Tests run on Windows PowerShell 5.1 (and PowerShell 7 where noted)
-# without gaming hardware: hardware comes from fixtures, Telegraf from WTF_TELEGRAF or a local install.
+# without gaming hardware: hardware comes from fixtures, Telegraf from WTF_TELEGRAF or a copy of a local install.
 
 $script:Repo = Split-Path -Parent $PSScriptRoot
 
@@ -8,7 +8,19 @@ function Get-RepoRoot { $script:Repo }
 function Get-TestTelegraf {
     <# Path to a telegraf.exe for tests that run the real binary, or $null (those tests are skipped). #>
     foreach ($c in @($env:WTF_TELEGRAF, (Join-Path $env:ProgramFiles 'wintelefluxana\telegraf\telegraf.exe'), (Join-Path $env:ProgramFiles 'Telegraf\telegraf.exe'))) {
-        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+        # A protected install (the product's normal state) denies a non-elevated run's Test-Path: that is "not here", not a failure.
+        if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) {
+            if ($c -eq $env:WTF_TELEGRAF) { return $c }
+            # Never the installed one itself: while a test runs it, an upgrade on this PC cannot replace it.
+            $i = Get-Item -LiteralPath $c
+            $copy = Join-Path ([IO.Path]::GetTempPath()) "wtf-test-telegraf\$($i.Length)-$($i.LastWriteTimeUtc.Ticks)\telegraf.exe"
+            if (-not (Test-Path -LiteralPath $copy)) {
+                [void][IO.Directory]::CreateDirectory((Split-Path -Parent $copy))
+                $new = "$copy.$PID"; Copy-Item -LiteralPath $c $new
+                try { [IO.File]::Move($new, $copy) } catch { Remove-Item -LiteralPath $new -Force }      # another run made it meanwhile
+            }
+            return $copy
+        }
     }
     $null
 }
@@ -113,4 +125,93 @@ function Find-Secret {
     @($Text -split "`n" | Where-Object { $l = $_; @($Secrets | Where-Object { $_ -and $l.Contains($_) }).Count })
 }
 
-Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser
+function New-TestCollectorPackage {
+    <#
+    A collector package shaped like what tools/Build-Collector.ps1 writes, with small stand-in files (no
+    .NET build): Wtf.Collector.exe and lib\Helper.dll, and collector-manifest.json listing both. -Tag
+    changes the bytes, so two packages differ (and so do their manifests' SHA-256). -Entries replaces the
+    manifest's file list (for manifests that must be refused). -ExtraFile (relative path -> text) adds
+    files to the package and its manifest, such as Wtf.Collector.runtimeconfig.json. -Kind app: an app package
+    (wintelefluxana.exe, app-manifest.json). Returns the folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1', [object[]]$Entries, [hashtable]$ExtraFile = @{}, [ValidateSet('collector', 'app')][string]$Kind = 'collector')
+    $exeName, $manifestName, $packageName = if ($Kind -eq 'app') { 'wintelefluxana.exe', 'app-manifest.json', 'wtf-app' } else { 'Wtf.Collector.exe', 'collector-manifest.json', 'wtf-collector' }
+    [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'lib'))
+    $exe = Join-Path $Dir $exeName; [IO.File]::WriteAllText($exe, "exe $Tag")
+    $dll = Join-Path $Dir 'lib\Helper.dll'; [IO.File]::WriteAllText($dll, "dll $Tag")
+    if (-not $PSBoundParameters.ContainsKey('Entries')) {
+        $Entries = @(foreach ($f in @(@($exeName, $exe), @('lib/Helper.dll', $dll))) {
+            [pscustomobject]@{ path = $f[0]; sha256 = (Get-FileHash -LiteralPath $f[1] -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f[1]).Length }
+        })
+    }
+    foreach ($k in $ExtraFile.Keys) {
+        $f = Join-Path $Dir $k.Replace('/', '\'); [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f)); [IO.File]::WriteAllText($f, [string]$ExtraFile[$k])
+        $Entries = @($Entries) + [pscustomobject]@{ path = $k; sha256 = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(); bytes = (Get-Item -LiteralPath $f).Length }
+    }
+    $m = [ordered]@{ schemaVersion = 1; name = $packageName; version = '1.13.0'; commit = $Tag; executable = $exeName; files = @($Entries) }
+    [IO.File]::WriteAllText((Join-Path $Dir $manifestName), (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
+function New-CollectorDouble {
+    <#
+    A collector package whose Wtf.Collector.exe is tests/CollectorDouble.cs, compiled here with the C# compiler that
+    comes with Windows: it can run, and does what -Behaviour says (listed there). It is unsigned, so only
+    -AllowUntrustedCollector (install.ps1) installs it. Returns the package folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [ValidateSet('ok', 'none', 'crash', 'hang', 'garbage', 'nofile', 'old', 'silent', 'nochoices', 'nogames')][string]$Behaviour = 'ok')
+    $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $scan = [IO.File]::ReadAllText((Join-Path $script:Repo 'tests\fixtures\scans\lhm-reference-scan.json'))
+    $null = New-TestCollectorPackage -Dir $Dir -Tag "double-$Behaviour" -ExtraFile @{ 'behaviour.txt' = $Behaviour; 'scan.json' = $scan }
+    $exe = Join-Path $Dir 'Wtf.Collector.exe'
+    Remove-Item -LiteralPath $exe
+    $said = & $csc /nologo /target:exe /platform:x64 "/out:$exe" (Join-Path $script:Repo 'tests\CollectorDouble.cs')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the collector test double failed: $said" }
+    $mf = Join-Path $Dir 'collector-manifest.json'
+    $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json
+    $entry = @($m.files | Where-Object path -eq 'Wtf.Collector.exe')[0]
+    $entry.sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower(); $entry.bytes = (Get-Item -LiteralPath $exe).Length
+    [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
+function New-AppDouble {
+    <# An app package whose wintelefluxana.exe is tests/AppDouble.cs, compiled as in New-CollectorDouble. -Tag makes packages differ. Unsigned. Returns the folder. #>
+    param([Parameter(Mandatory)][string]$Dir, [string]$Tag = 'v1')
+    $null = New-TestCollectorPackage -Dir $Dir -Tag $Tag -Kind app
+    $exe = Join-Path $Dir 'wintelefluxana.exe'
+    Remove-Item -LiteralPath $exe
+    $said = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /platform:x64 "/out:$exe" (Join-Path $script:Repo 'tests\AppDouble.cs')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the app test double failed: $said" }
+    $mf = Join-Path $Dir 'app-manifest.json'
+    $m = [IO.File]::ReadAllText($mf) | ConvertFrom-Json
+    $entry = @($m.files | Where-Object path -eq 'wintelefluxana.exe')[0]
+    $entry.sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower(); $entry.bytes = (Get-Item -LiteralPath $exe).Length
+    [IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject $m -Depth 5))
+    $Dir
+}
+
+function New-SingleFileDouble {
+    <#
+    An unsigned package as tools/Build-App.ps1 and Build-Collector.ps1 -SingleFile make it, with a small real program in place
+    of the 100 MB one: one executable that carries -Version and -Commit, the notices and licences of src, and the manifest
+    those tools write. Returns the folder.
+    #>
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][ValidateSet('app', 'collector')][string]$Kind, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Commit)
+    Import-Module (Join-Path $script:Repo 'tools\CollectorPackage.psm1')
+    [void][IO.Directory]::CreateDirectory("$Dir\licenses")
+    Copy-Item -Path (Join-Path $script:Repo 'src\licenses\*.txt') -Destination "$Dir\licenses"
+    Copy-Item -LiteralPath (Join-Path $script:Repo 'src\THIRD-PARTY-NOTICES.txt') -Destination $Dir
+    foreach ($n in 'LICENSE', 'THIRD-PARTY-NOTICES') { [IO.File]::WriteAllText("$Dir\licenses\dotnet-$n.txt", ".NET $n") }
+    $exe = Join-Path $Dir $(if ($Kind -eq 'app') { 'wintelefluxana.exe' } else { 'Wtf.Collector.exe' })
+    [IO.File]::WriteAllText("$Dir.cs", "[assembly: System.Reflection.AssemblyInformationalVersion(`"$Version+$Commit`")] static class P { static int Main() { return 0; } }")
+    $said = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /platform:x64 "/out:$exe" "$Dir.cs"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw "Compiling the $Kind double failed: $said" }
+    [IO.File]::Delete("$Dir.cs")
+    $null = Write-CollectorManifest -Package $Dir -Version $Version -Commit $Commit -Runtime 'double single-file' -Kind $Kind
+    $Dir
+}
+
+function Get-TestManifestSha256([string]$Dir, [string]$Kind = 'collector') { (Get-FileHash -LiteralPath (Join-Path $Dir "$Kind-manifest.json") -Algorithm SHA256).Hash.ToLower() }
+
+Export-ModuleMember -Function Get-RepoRoot, Get-TestTelegraf, New-TestDirectory, Invoke-TelegrafOnce, Invoke-PcieScenario, Get-FixtureProfilePaths, Find-Secret, Invoke-AsStandardUser, New-TestCollectorPackage, New-CollectorDouble, New-AppDouble, New-SingleFileDouble, Get-TestManifestSha256

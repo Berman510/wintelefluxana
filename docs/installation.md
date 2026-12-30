@@ -15,6 +15,11 @@
 - [Local install: InfluxDB and Grafana on the PC](#local-install-influxdb-and-grafana-on-the-pc)
 - [What the installer does](#what-the-installer-does)
 - [Modes, parameters and exit codes](#modes-parameters-and-exit-codes)
+- [The setup window](#the-setup-window)
+- [The settings window](#the-settings-window)
+- [The collector](#the-collector)
+- [Choosing sensors and panels](#choosing-sensors-and-panels)
+- [The app](#the-app)
 - [Upgrade, repair and rollback](#upgrade-repair-and-rollback)
 - [Moving an older install (legacy `telegraf` service)](#moving-an-older-install-legacy-telegraf-service)
 - [Credential rotation](#credential-rotation)
@@ -23,21 +28,23 @@
 
 ## Prerequisites
 
+The sensor readings come from HWiNFO, the default and the most complete source, or from LibreHardwareMonitor on a PC without HWiNFO, which exposes fewer sensors ([the two sources](#the-collector)).
 HWiNFO is separate, proprietary software by REALiX and is never included in this project ([HWiNFO licensing](../README.md#hwinfo-licensing)); the installer can install and set it up for you, asking first ([how](#hwinfo-setup-by-the-installer)). For a first install, let
-the installer put InfluxDB and Grafana on this PC (`install.ps1 -Local`, the wizard's recommended
-choice); if you already run them on another machine, send the data there instead.
+the installer put InfluxDB and Grafana on this PC (`install.ps1 -Local`, the recommended
+choice of the setup window); if you already run them on another machine, send the data there instead.
 
 | Component | Requirement |
 |---|---|
 | **Windows 10/11** | Windows PowerShell 5.1 (built in). Administrator rights to install the service. |
-| **[HWiNFO64](https://www.hwinfo.com/download/)** | **Required**, running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version publishes shared memory for up to 12 hours per session: enough for troubleshooting, while always-on collection needs **Pro** ([which one?](#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana)). You are responsible for your HWiNFO license. |
+| **[HWiNFO64](https://www.hwinfo.com/download/)** | For the default sensor source: running in sensors mode with Shared Memory Support (see [settings](#hwinfo64-settings)). The installer can install it through WinGet and set it up. The free version publishes shared memory for up to 12 hours per session: enough for troubleshooting, while always-on collection needs **Pro** ([which one?](#hwinfo-free-or-pro-two-ways-to-use-wintelefluxana)). You are responsible for your HWiNFO license. |
+| **LibreHardwareMonitor** | Instead of HWiNFO. Its library is part of the collector. For game FPS setup also installs Intel's PresentMon (about 1 MB, checked like every download), unless that is turned off. The CPU, the motherboard, the fans and the memory modules also need the separate, optional [PawnIO](https://pawnio.eu) driver, which the installer offers. |
 | **InfluxDB 1.x, 2.x or 3.x** | Reachable from the PC, or installed locally with `-Local`. `setup-influxdb.ps1` can create the database/bucket and credentials. |
 | **Grafana 10+** | With an **InfluxDB datasource using InfluxQL** pointing at that database. Name it **`PC Metrics`** and the dashboard selects it automatically. `-Local` sets this up for you. |
 
 ## Where to run InfluxDB and Grafana
 
 > [!TIP]
-> **First install: put InfluxDB and Grafana on this PC** (`-Local`, the wizard's first choice).
+> **First install: put InfluxDB and Grafana on this PC** (`-Local`, the first choice in setup).
 > Nothing else to set up, and you can move to a server later.
 >
 > **Already run InfluxDB and Grafana elsewhere** (NAS, Home Assistant box, home server, Docker host,
@@ -78,7 +85,7 @@ uses InfluxQL, which InfluxDB 2.x and 3.x still answer.
 
 ## HWiNFO64 settings
 
-In HWiNFO64, open **Settings**:
+For a PC that reads its sensors with HWiNFO. In HWiNFO64, open **Settings**:
 
 - **Shared Memory Support**: on. This is required.
 - **Sensors-only**: on. HWiNFO then opens straight to the sensors window, which is what publishes shared memory.
@@ -94,7 +101,7 @@ HWiNFO is proprietary software by REALiX, licensed separately from this project
 of assisted install and setup is permissible; that confirmation covers this integration only, and
 it is not an endorsement. You remain responsible for your own HWiNFO license.
 
-In the preflight step the installer looks for HWiNFO in the uninstall registry, among running
+Not used with LibreHardwareMonitor as the source. Otherwise, in the preflight step, the installer looks for HWiNFO in the uninstall registry, among running
 programs and in `Program Files`, plus a portable copy given with `-HWiNFOPath` (the exe or its
 folder; the disk is never searched). It then checks that shared memory publishes **fresh**
 readings. What happens next depends on what it finds:
@@ -146,7 +153,7 @@ Check HWiNFO any time with `.\scripts\Get-HwinfoStatus.ps1` (read-only).
 
 ## HWiNFO Free or Pro: two ways to use wintelefluxana
 
-HWiNFO Pro is **not required**. It decides how long one session of sensor data can be, and so
+HWiNFO Pro is **not required**, and with LibreHardwareMonitor as the source there is no time limit at all. For a PC that uses HWiNFO, Pro decides how long one session of sensor data can be, and so
 which of two ways of working fits. Check [HWiNFO's licensing page](https://www.hwinfo.com/licenses/)
 for which license applies to you (for example for commercial use).
 
@@ -175,7 +182,7 @@ know you would need it:
   fan getting slower. These only show over weeks.
 - **Alerts:** overheating, power-connector and "collector offline" alerts need continuous data.
 - **Always-on displays:** a wall tablet, Home Assistant, or a small monitor inside the PC case
-  showing live stats (a compact dashboard for those is on the [roadmap](roadmap.md#future-ideas)).
+  showing live stats ([case display](dashboard.md#case-display)).
 - **Several PCs** in one Grafana, compared over time.
 
 ## 1. Get the files
@@ -187,8 +194,9 @@ irm https://github.com/Berman510/wintelefluxana/releases/latest/download/get.ps1
 ```
 
 This downloads the latest release, checks its SHA-256, extracts it to
-`C:\Program Files\wintelefluxana\setup` and starts `install.ps1` (steps 3 and 4 below). To pass
-installer options, use `& ([scriptblock]::Create((irm <same URL>))) -Local -GrafanaAnonymous`.
+`C:\Program Files\wintelefluxana\setup` and opens the [setup window](#the-setup-window) (steps 3 and 4 below). With
+installer options it runs `install.ps1` in the console instead:
+`& ([scriptblock]::Create((irm <same URL>))) -Local -SensorSource hwinfo -GrafanaAnonymous`.
 
 `get.ps1` has a few options of its own:
 - `-Uninstall` runs `uninstall.ps1` instead;
@@ -336,22 +344,18 @@ home dashboard. On a local install it has a Grafana of its own, whose home page 
 
 ## 3. Install
 
-The simplest way: run it with no arguments and answer the questions (arrow keys, Enter to accept
-the suggested value):
+The simplest way is the [setup window](#the-setup-window): the one-line installer and the Windows Installer package open it, and in an
+extracted ZIP it is `app\wintelefluxana.exe setup`. It asks [the questions below](#the-questions).
+
+The same questions in the console (arrow keys, Enter to accept the suggested value):
 
 ```powershell
 .\install.ps1
 ```
 
-![The install wizard's first question, What do you want to do: install InfluxDB + Grafana on this PC (recommended for a first install, highlighted), send to an existing InfluxDB server (if you already run InfluxDB + Grafana elsewhere), or only generate the files](images/install-wizard.png)
-
-Later it asks for the options (Space ticks or unticks):
-
-![The options checklist: gaming panels, GPU power connector panels, keep unsent data on disk, the tray icon, stay paused after a restart, exact benchmark FPS, and the tray icon for every user](images/install-wizard-options.png)
-
-and shows a summary before anything is changed:
-
-![The summary: install InfluxDB + Grafana on this PC, keep data 30 days, Grafana not on the LAN, no Grafana sign-in needed, tray icon, Wide case display; then Install, Only show what would be done, or Cancel](images/install-wizard-summary.png)
+> [!NOTE]
+> **Installing with flags:** without `-SensorSource` a new install reads HWiNFO. `-SensorSource lhm` reads the sensors without HWiNFO, but can show fewer of them
+> ([the collector](#the-collector)).
 
 ### The questions
 
@@ -364,6 +368,7 @@ and shows a summary before anything is changed:
 | **User name and password** (1.x), or **organization** (2.x) and **API token** (2.x/3.x); Enter keeps the installed one | existing server | `-Username`, `-Password`, `-Organization`, `-Token` |
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Options** (checklist): gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, stay paused after a restart (ticked by default), exact benchmark FPS (frame capture; off by default, ticked when PresentMon is already on the PC), tray icon for every user (off by default: only the signed-in user gets the tray) | not for upgrade / repair | `-PresentMon`, `-WireView`, `-DiskBuffer`, `-Tray`, `-ResumeAfterRestart`, `-FrameCapture` and `-TrayAllUsers` (the last two unticked by default) |
+| **Sensor source**: HWiNFO (preselected) or LibreHardwareMonitor | a new install, changing settings, and the upgrade of a 1.x install | `-SensorSource` ([the two sources](#the-collector)) |
 | **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
 | **Grafana dashboard**: send it now (URL, a token or a user name and password, datasource name; checked on the spot) or import it later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken` or `-GrafanaCredential`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
@@ -385,9 +390,9 @@ when input is redirected (CI, scheduled tasks): a missing required value then fa
 Or pass everything as flags (the same flags also pre-fill the questions when you add `-Interactive`):
 
 ```powershell
-.\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf   # 1.x
-.\install.ps1 -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Organization home   # 2.x
-.\install.ps1 -InfluxUrl http://192.168.1.10:8181 -Database pcmetrics                      # 3.x
+.\install.ps1 -SensorSource hwinfo -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Username telegraf   # InfluxDB 1.x
+.\install.ps1 -SensorSource hwinfo -InfluxUrl http://192.168.1.10:8086 -Database pcmetrics -Organization home   # InfluxDB 2.x
+.\install.ps1 -SensorSource hwinfo -InfluxUrl http://192.168.1.10:8181 -Database pcmetrics                      # InfluxDB 3.x
 ```
 
 Preview first, without changing anything:
@@ -402,8 +407,8 @@ Preview first, without changing anything:
 With your own Grafana (a remote install), each PC has **its own dashboard**, built from its own
 hardware: `output\dashboard.json`, named after the PC (uid `wintelefluxana-pc-<name>`), with no
 Host dropdown and no panels for hardware it lacks. Next to it, `output\overview.json` is the
-shared **All PCs** overview: every PC side by side (when it last sent data, temperatures, load,
-power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
+shared **All PCs (1.x and 2.0)** overview: every PC side by side (when it last sent data,
+temperatures, load, power, game FPS, crash events), with links to each PC's dashboard. Both go to a `wintelefluxana`
 folder in Grafana (created when missing). Installing another PC adds its own dashboard and never
 changes this one. A local install has one PC and its own Grafana: one dashboard, as before.
 
@@ -422,9 +427,10 @@ Pick one:
 
 **After a hardware change** (a new GPU, a WireView, a fan controller), use **Rescan hardware...** in
 the [tray](tray.md), or run `.\rescan-hardware.ps1` from an elevated PowerShell in
-`C:\Program Files\wintelefluxana\setup`: HWiNFO's sensors are read again, the devices that came or
+`C:\Program Files\wintelefluxana\setup`: the sensors are read again, the devices that came or
 went are listed, and this PC's dashboards are rebuilt (no flag is needed for any device; the
-collector is not touched, as it already sends every HWiNFO sensor). A local install's Grafana gets
+service is not touched, as it already sends every sensor that is not turned off). The scan uses the installed collector,
+checked against the install manifest first; if it fails, nothing changes. (The 1.x plugin: HWiNFO's shared memory is read.) A local install's Grafana gets
 them straight away. With your own Grafana, they are sent to
 Grafana when the install has a saved token: a token given once with `-GrafanaToken` is kept for
 that Grafana (`C:\ProgramData\wintelefluxana\grafana-token.json`, administrators only;
@@ -436,8 +442,9 @@ nvidia-smi input); the rescan says so when it happens.
 first upgrade that sends to Grafana keeps that dashboard, with any edits, and adds "(replaced by one
 dashboard per PC: see All PCs)" to its title. Delete it when you no longer need it. A tray link to
 it is moved to this PC's dashboard. If it is your organization's home dashboard (what Grafana's home
-page opens), the home becomes **All PCs**, on every upgrade that finds it still set. Changing it
-needs the token's Admin role; with less, the installer says so, and an admin can choose All PCs in
+page opens), the home becomes **All PCs (1.x and 2.0)**, on every upgrade that finds it still set; so does
+a home that is still the 1.x overview. Changing it
+needs the token's Admin role; with less, the installer says so, and an admin can choose All PCs (1.x and 2.0) in
 **Administration > Default preferences > Home dashboard**. A home dashboard set per user or per
 team is theirs and is not changed.
 
@@ -514,10 +521,10 @@ If your datasource has another name, generate the dashboard with it
 ## Local install: InfluxDB and Grafana on the PC
 
 ```powershell
-.\install.ps1 -Local
+.\install.ps1 -Local -SensorSource hwinfo      # or lhm
 ```
 
-The wizard asks whether Grafana needs signing in:
+Setup asks whether Grafana needs signing in:
 
 - **Open dashboards without signing in** (`-GrafanaAnonymous`): anyone who can reach Grafana
   sees the dashboards read-only (Grafana's Viewer role) and cannot change anything. Read-only
@@ -546,14 +553,14 @@ Then it installs:
 
 | Step | Details |
 |---|---|
-| Preflight | Admin rights (unless `-GenerateOnly`/`-Validate`/`-WhatIf`), HWiNFO found and publishing fresh readings (or, after asking, installed/configured/started: [details](#hwinfo-setup-by-the-installer)), HWiNFO auto-start, and ownership of existing services: a service it did not create is never touched without `-Force`. |
+| Preflight | Admin rights (unless `-GenerateOnly`/`-Validate`/`-WhatIf`), with HWiNFO as the source: HWiNFO found and publishing fresh readings (or, after asking, installed/configured/started: [details](#hwinfo-setup-by-the-installer)), HWiNFO auto-start, and ownership of existing services: a service it did not create is never touched without `-Force`. |
 | Check InfluxDB | Detects the version, then writes one test point (measurement `wintelefluxana_install`) to confirm the credentials. On 3.x it first checks that the database exists. Skipped by `-GenerateOnly`. |
-| Discover hardware | Reads HWiNFO's shared memory directly and writes `output\hardware-profile.json` (schema-versioned, validated). Refuses stale data (HWiNFO hung or window closed). |
+| Discover hardware | Scans the sensors with the checked collector and writes `output\hardware-profile.json` (schema-versioned, validated; [the scan](#the-collector)). With the 1.x plugin it reads HWiNFO's shared memory directly. Refuses stale data (HWiNFO hung or window closed). |
 | Generate | `output\telegraf.conf` (password/token as a `${INFLUX_PASSWORD}`/`${INFLUX_TOKEN}` placeholder) and `output\dashboard.json`. Panels whose sensors no profile has are dropped. |
-| Stage | Downloads Telegraf and the hwinfo plugin into a restricted staging folder, verifies them (SHA-256 for both, Authenticode signature for Telegraf), writes the real config with the credentials (SYSTEM and Administrators only), and validates it with `telegraf --test`: every input that can run before installing is gathered once, and its errors are read per input, because `telegraf --test` succeeds even when inputs fail. A rejected event log query stops the install; other input errors (for example performance counters on a non-English Windows) are shown as warnings. Nothing running is touched yet. |
+| Stage | Downloads Telegraf into a restricted staging folder, verifies it (SHA-256 and Authenticode signature), copies and checks the collector there (with the 1.x plugin: downloads that, SHA-256), writes the real config with the credentials (SYSTEM and Administrators only), and validates it with `telegraf --test`: every input that can run before installing is gathered once, and its errors are read per input, because `telegraf --test` succeeds even when inputs fail. A rejected event log query stops the install; other input errors (for example performance counters on a non-English Windows) are shown as warnings. Nothing running is touched yet. |
 | Back up | The current install (binaries, config, service settings) goes to `C:\ProgramData\wintelefluxana\telegraf\backups\<time>`. The last 3 are kept; only the newest keeps the program files (about 350 MB), the older ones keep config, profile and scripts. |
 | Install | Stops the service, copies to `C:\Program Files\wintelefluxana\telegraf`, registers/updates the `wintelefluxana-telegraf` service (LocalSystem, delayed auto-start, restart on failure) and starts it. |
-| Verify | Waits until new HWiNFO data from this PC arrives in InfluxDB, and until this service's own statistics (tagged `wtf_collector`) show its HWiNFO plugin gathering, so another Telegraf on the same PC cannot satisfy the check (needs read access: the write user on 1.x usually has none, so pass `-ReadUsername`/`-ReadToken`, or it falls back to checking `telegraf.log`). |
+| Verify | Waits until new sensor data from this PC arrives in InfluxDB and the collector's own health says it wrote readings (with the 1.x plugin: until this service's own statistics, tagged `wtf_collector`, show it gathering), so another Telegraf on the same PC cannot satisfy the check (needs read access: the write user on 1.x usually has none, so pass `-ReadUsername`/`-ReadToken`, or it falls back to checking `telegraf.log`). |
 | Roll back | Any failure after the backup restores the previous files, service configuration and state (and an old `telegraf` service it stopped). With `-Local`, the local InfluxDB and Grafana are part of the same rollback: replaced program folders and configs are put back and the old versions restarted, and tasks, folders and the firewall rule this run created are removed. Existing data is never deleted. |
 | Record | Writes `C:\ProgramData\wintelefluxana\install-manifest.json`: every path, service, task and firewall rule it created, the versions and settings (never credentials). The uninstaller works from this file. |
 
@@ -561,7 +568,7 @@ Then it installs:
 
 | Mode | What it does |
 |---|---|
-| *(no flags, in a console)* | Asks what to do: remote / local / generate only, or upgrade / repair when an install exists. |
+| *(no flags, in a console)* | Asks what to do, as the [setup window](#the-setup-window) does: remote / local / generate only, or upgrade / repair when an install exists. |
 | `-InfluxUrl ...` | Install (or reinstall) sending to that server. |
 | `-Local` | Install InfluxDB + Grafana on this PC too. |
 | `-KeepLocalStack` | Moving a `-Local` install to your server: keep the local InfluxDB and Grafana running instead of removing them ([moving](#moving-a-local-install-to-your-server)). |
@@ -584,27 +591,307 @@ Other useful parameters:
 | `-ProfilePath`, `-ExtraProfiles` | Re-use an edited profile; add other PCs' profiles to the shared dashboard. |
 | `-HWiNFOPath` | A portable or non-standard `HWiNFO64.exe` (or its folder). |
 | `-InstallHWiNFO`, `-ConfigureHWiNFO` | Without a console: allow installing HWiNFO through WinGet, and changing its settings and starting it ([details](#hwinfo-setup-by-the-installer)). |
-| `-Interval`, `-HwinfoInterval` | Telegraf collection interval (10s) and the HWiNFO plugin's poll interval (1s). |
+| `-Interval`, `-HwinfoInterval` | How often everything is collected, the sensors included (10s); and how often the 1.x HWiNFO plugin reads (1s; not used by the 2.0 collector). |
 | `-BufferLimit`, `-DiskBuffer` | Output buffer (default: sized for ~5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
-| `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. |
+| `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now. With LibreHardwareMonitor, `-PresentMon` is the game FPS and frame times themselves, which the collector gets with Intel's PresentMon: on by default, `-PresentMon:$false` turns them off, and the choice is recorded ([game readings](data-model.md#game-readings)). |
 | `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
 | `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup) (recorded; kept by upgrades). |
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send this PC's dashboard and the All PCs overview to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). A token is kept (administrators only) for later upgrades and the tray's refresh; a password never. `-ForgetGrafanaToken` deletes the kept token. |
 | `-Tray` [`-TrayUser <account>`] | The [tray icon](tray.md) for the account signed in at the console (or the one given). On by default for a new install when someone is signed in; `-Tray:$false` leaves it out or removes it. Upgrades keep the choice. |
 | `-TrayAllUsers` | Turns the tray on for [every account that signs in](tray.md#for-every-user) to this PC, with pausing, benchmarks and exports for each (administrator approval each time). Works with nobody signed in; `-TrayAllUsers:$false` goes back to one account. Upgrades keep the choice. |
+| `-TrayStartup` | (2.0) Whether the tray starts [with Windows](tray.md#starting-with-windows): on for a new install; `-TrayStartup:$false` leaves it to the Start menu. Upgrades keep the choice; `-TrayStartup` also turns on again what was turned off in Task Manager. |
 | `-ResumeAfterRestart` | A pause from the tray ends at the next restart. By default a pause lasts until **Resume**, also across restarts ([pausing](tray.md#pausing-collection)). `-Upgrade -ResumeAfterRestart:$false` goes back to the default. |
 | `-ServiceName`, `-InstallDir`, `-DataDir` | Override the service name and folders. |
 | `-TelegrafVersion` [`-AllowUnpinnedTelegraf`] | Another Telegraf version; unpinned versions need the explicit switch (the signature is still checked). |
 | `-MigrateLegacy` / `-KeepLegacy` | See [legacy install](#moving-an-older-install-legacy-telegraf-service). |
 | `-VerifyTimeoutSec`, `-SkipVerify` | Delivery check timeout (default: max(90 s, 6 intervals)), or skip it. |
 | `-Force` | Take over an existing service named `-ServiceName` that is not recorded as wintelefluxana's. |
+| `-SensorSource` `lhm\|hwinfo` | (2.0) Where the sensor readings come from, through the project's own collector: HWiNFO, or LibreHardwareMonitor (`lhm`), which needs no HWiNFO but exposes fewer sensors. **Without it, a new install gets the 1.x HWiNFO plugin, and an upgrade keeps what the PC has**; `''` goes back to that plugin ([details](#the-collector)). |
+| `-CollectorDir` | (2.0) The unzipped collector package `-SensorSource` installs. Default: `collector\` next to `install.ps1`, where a release has it. The package must be intact (its manifest and every file's SHA-256) and trusted (pinned or signed, [below](#the-collector)), checked before anything is touched and again on the copy that is installed. |
+| `-AllowUntrustedCollector` | (2.0) Installs a `-CollectorDir` package that is neither pinned nor signed, such as a CI or local development build. Prints a warning and is recorded in the manifest; only for packages you built or trust. |
+| `-AppDir` | (2.0) The unzipped [app](#the-app) package to install: the compiled tray and setup window. Default: `app\` next to `install.ps1`, when it is there. Checked and trusted like `-CollectorDir`. |
+| `-AllowUntrustedApp` | `-AllowUntrustedCollector`, for the app package. |
+| `-InstallPawnIO` | (2.0, with `lhm`) Install the PawnIO driver without asking first; its own setup opens. `-InstallPawnIO:$false`: do not install it, and do not ask again ([missing sensors](#the-collector)). |
+| `-ExcludeSensor`, `-HideSensor`, `-HidePanel` | (2.0) Sensors that are not collected; sensors and panels that are collected but not on the dashboard ([details](#choosing-sensors-and-panels)). |
 
 **Exit codes:** `0` installed and delivery verified, `10` installed but delivery not verified
 (check Grafana), `2` invalid parameters or preflight failed, `3` InfluxDB unreachable or rejected
 the credentials, `4` install failed and was rolled back, `5` install failed and the rollback was
 incomplete (the message says what to fix), `6` conflict with an existing installation (nothing
 changed), `7` the installed version is newer than this one (nothing changed), `1` anything else.
+
+## The setup window
+
+`wintelefluxana.exe setup` asks [the questions](#the-questions) in a window, with the
+same suggested answers as the console. `install.ps1` still does the work, so the result is the same install, with the same checks and
+the same rollback. The flags and the console questions stay.
+
+![The setup window's first question, What do you want to do: install InfluxDB + Grafana on this PC (recommended for a first install, chosen), send to an existing InfluxDB server, or only generate the files](images/setup-start.png)
+
+It asks where the sensor readings come from, with HWiNFO chosen:
+
+![The setup window's question Where should the sensor readings come from: HWiNFO (recommended, the most sensors, chosen) or LibreHardwareMonitor (works without HWiNFO, but can show fewer sensors)](images/setup-sensor-source.png)
+
+then for the options:
+
+![The setup window's options: gaming panels, GPU power connector panels, keep unsent data on disk, tray icon, tray icon for every user, stay paused after a restart, and exact benchmark FPS](images/setup-options.png)
+
+and shows a summary before anything is changed:
+
+![The setup window's summary before a local install, with the choices made, a button that only shows what would be done, and Install](images/setup-summary.png)
+
+More of its pages: [InfluxDB and Grafana on this PC](images/setup-local.png), [PawnIO](images/setup-pawnio.png), [HWiNFO is missing](images/setup-hwinfo.png),
+[case display](images/setup-case-display.png), [finished](images/setup-finished.png), [a PC with 1.x](images/setup-upgrade.png).
+
+Ways to open it:
+
+- `app\wintelefluxana.exe setup` in the setup folder;
+- the [one-liner](#1-get-the-files) without options;
+- **wintelefluxana setup** in the Start menu, with the Windows Installer package.
+
+**Change the settings of this install** opens the [settings window](#the-settings-window).
+
+What it does:
+
+- **Administrator rights:** Windows asks for them after the first page, before you type a password. Only generating the
+  files does not need them; it suggests a folder in your documents when the usual one is for administrators only.
+- **Checks on the way:** the InfluxDB address, the Grafana address and account, and HWiNFO are checked when you press
+  **Next**. A wrong answer is said on the page it belongs to.
+- **Sensor source:** HWiNFO is preselected; LibreHardwareMonitor says
+  what can be missing. On a PC with 1.x, the page also says what changes with 2.0 ([from 1.x to 2.0](#the-collector)).
+  **Repair** keeps the 1.x plugin. With LibreHardwareMonitor,
+  setup offers the PawnIO driver and explains what it is. After a no, an upgrade or repair does not ask again;
+  the settings window has a box for it.
+- **HWiNFO** has a page of its own when it is missing, closed, or does not share its readings. Setup installs, changes
+  or starts HWiNFO only if you choose that. HWiNFO's and PawnIO's own installers open their own window, which can be
+  behind the wizard: answer them there.
+- **Moving from InfluxDB on this PC to a server:** an option keeps the InfluxDB and Grafana here (`-KeepLocalStack`).
+  They are removed unless you untick it; their data is kept either way.
+- **Unsigned builds:** a release is signed. When the app or the collector in the setup folder is not (a development build), one page names them and asks
+  whether to install them. The box is not ticked in advance. It does not ask again for a build this PC has already. When their
+  files are damaged, setup says so and installs nothing.
+- **Summary:** nothing is changed before you press **Install** there. **Only show what would be done** lists the steps
+  and makes the files to look at. It is not there for generating files, which writes them either way, nor while HWiNFO
+  still has to be installed or started: setup plans from its readings.
+- **While it works** you see the current step and the log. Closing the window asks first. If you stop an install, its
+  programs are ended and it cannot be rolled back at that moment: run setup again to complete it.
+- **At the end** it says how it went and what is left to do. **Copy the log** copies everything it wrote; passwords and
+  tokens are blanked out. After most failures, **Try again** starts it once more with the same answers.
+- **Another setup or settings window** that is open can be in the way of the files. Setup then asks you to close it, and has
+  changed nothing.
+
+Passwords and tokens you type go to the installer through a private channel (its standard input). They are not in a
+command line, an environment variable, a file or the log ([details](security.md#the-20-app-package)).
+
+It works with the keyboard alone (Tab, arrow keys, Space, Enter for **Next**, Esc for **Cancel**), names its fields for
+screen readers, and follows Windows' display scaling and contrast themes.
+
+## The settings window
+
+**wintelefluxana** in the Start menu, **Settings...** in the tray, or `app\wintelefluxana.exe settings` in the setup folder, opens one window with every setting
+of the install. Windows asks for administrator rights once, when it opens.
+
+![The settings window's General tab: tray icon, tray icon for every user, Start with Windows, stay paused after a restart and keep unsent data on disk](images/settings-general.png)
+
+| Tab | Settings |
+|---|---|
+| **General** | tray icon, start with Windows, tray icon for every user, stay paused after a restart, keep unsent data on disk |
+| **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS, and which sensors are collected |
+| **Dashboard** | which panels and which sensors the dashboard shows |
+| **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
+| **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
+| **Case display** | Wide, Tall, Small or None |
+| **About** | installed version, version of the setup files, folders, and links to the website, the releases and setup |
+
+- **OK** and **Apply** run the installer with what you changed; everything else stays as it is. Collecting restarts briefly.
+  When the setup files are newer than the install, it is upgraded too: the line above the buttons says so. **Apply** is off
+  until something is changed and nothing is wrong with it.
+- **Sensors to collect** lists every sensor of the last scan by device, with a box each. All are on until you turn one off. One that is
+  off is not stored any more and is not in the dashboard; what was stored before stays. A new device is collected without asking.
+- **Dashboard** hides a panel or a sensor that is still collected: show it again later, and its history is there. The installer builds
+  the dashboard again when you apply. When it does not send dashboards to your Grafana, import the changed `dashboard.json` yourself.
+- A search in these lists changes nothing by itself. **All shown** and **None shown** change only what the search shows.
+- These lists need the 2.0 collector. Right after changing to it they appear with the next upgrade.
+- **Passwords and tokens** that are saved are not shown. Leave a field empty to keep the saved one. Another InfluxDB server,
+  another user or another Grafana address needs its own.
+- A setting that does not apply to this install is greyed out, with the reason under it, or is not there.
+- You see the current step and the log while it works, as in setup, and then how it went. **Back to the settings** shows them
+  again.
+- Moving between InfluxDB on this PC and a server, an upgrade and a repair stay in setup. Links in the window open it.
+- Opening it a second time brings the open window to the front.
+
+## The collector
+
+The project's own [collector](data-model.md#the-collector) reads the sensors and hands them to Telegraf. It replaces the HWiNFO
+plugin of 1.x. One PC has one sensor source, `-SensorSource`:
+
+| | `hwinfo` (default in setup) | `lhm` (LibreHardwareMonitor) |
+|---|---|---|
+| Needs | HWiNFO64 running, with Shared Memory Support on | no other sensor program; PresentMon for game FPS (setup installs it); PawnIO for the CPU, the motherboard, the fans and the memory modules |
+| Sensors | the most: 422 readings on the reference PC | fewer: 310 on the same PC; what is missing depends on the hardware |
+| Time limit | HWiNFO Free: 12 hours per session; Pro: none | none |
+| Game FPS on the dashboard | from HWiNFO's PresentMon sensor, when it is turned on | from Intel's PresentMon, which the collector runs |
+
+The release has the collector in the `collector\` folder next to `install.ps1`, signed, so nothing else is needed:
+
+```powershell
+.\install.ps1 -Upgrade -SensorSource hwinfo      # or lhm
+```
+
+**Which one is used.** Setup's questions ask for it: HWiNFO is first and preselected, a PC keeps the source it has, and choosing
+LibreHardwareMonitor says what can be missing before it goes on. With flags, `-SensorSource` names it. Without it a new install and
+the first upgrade from 1.x use the collector with HWiNFO, and later upgrades keep what the PC has. `-SensorSource ''` stays on the 1.x plugin, and that is
+remembered. So does a 1.x hardware profile given with `-ProfilePath`.
+
+**LibreHardwareMonitor exposes fewer sensors.** Some CPU, GPU and memory temperatures, voltages and power readings are often
+missing. The installer says this before it changes anything, and lists the key sensors it did not find at the end.
+
+**The package.** `-SensorSource` takes the package in `collector\`; `-CollectorDir` names another one, such as a
+[development build](development.md#the-20-packages). It is a self-contained Windows x64 build with a manifest that lists
+every file and its SHA-256. The installer accepts it only when it is both intact and trusted:
+
+- **Intact:** the manifest is well formed (relative file names inside the package only, each listed
+  once, `Wtf.Collector.exe` as the program), every listed file has its recorded size and SHA-256,
+  and the folder holds nothing else and no links or junctions.
+- **Trusted:** the manifest itself cannot vouch for the package, so one of these must hold: the
+  SHA-256 of its `collector-manifest.json` is pinned in [`dependencies.json`](../src/dependencies.json)
+  (`collector.pinned`), or the package is a single-file build whose `Wtf.Collector.exe` and every
+  other program file in it carry a valid Authenticode signature by the publisher and signing identity configured there
+  (a package listing `*.runtimeconfig.json` or `*.deps.json` is never accepted as signed), or you
+  pass `-AllowUntrustedCollector`. That is for development builds, which are not signed: the installer prints a warning
+  and records the opt-in and the package's trust (`untrusted`) in the manifest.
+
+A package that is not accepted stops the install before anything is touched (exit `2`). An accepted
+package is copied, file by file as its manifest lists them, into a new administrators-only folder
+in `C:\Program Files\wintelefluxana`, and checked again there; that checked copy is what is moved
+into place. From there it is the normal transaction: the collector lands in an admin-only
+`C:\Program Files\wintelefluxana\telegraf\collector`, the 1.x plugin is removed, and any failure
+rolls back: a collector this run added is removed, one it replaced is put back, and after a failed
+switch from 1.x the 1.x plugin returns. The choice is recorded in the manifest, so a plain
+`-Upgrade` keeps collector mode and the installed collector, which must still match the manifest's
+recorded SHA-256; a failed plain upgrade leaves that collector as it was. If an install is
+interrupted (power loss, closed window) after it moved the previous collector aside, the next run
+puts that copy back, or deletes it once the new one is the recorded one; it never deletes the only
+working copy, and refuses (exit `2`) when neither copy can be shown to work. `-GenerateOnly` and
+`-Validate` do not resolve the package. With `-SensorSource lhm` the HWiNFO preflight, its setup and
+its auto-start check are skipped. [Security](security.md#the-20-collector-package) has the details.
+
+**The sensor scan.** With `-SensorSource` the installer reads the PC's hardware with the collector
+itself, so `lhm` needs no HWiNFO; `hwinfo` still needs HWiNFO installed and running. In order:
+
+1. The settings are checked, then the package (above). It is copied into the administrators-only
+   folder and checked again there. Without `-CollectorDir`, the installed collector is checked
+   against the manifest instead.
+2. That checked collector scans the sensors, for about ten seconds and never longer than two
+   minutes: then it is stopped, with everything it started.
+3. The [2.0 hardware profile](data-model.md#the-20-hardware-profile) is made from the scan, and from
+   that the Telegraf config, the dashboard and the case display.
+4. From there it is the install described above. The delivery check also requires the collector's own
+   health line (`wtf_collector_health`) to say that it wrote readings: a service that runs but reads
+   nothing fails the install, which rolls back.
+
+A scan that finds no sensors, crashes or takes too long stops the install before step 3 with exit
+`2` and the reason; an existing install keeps running. What the scan runs is only ever a checked
+collector:
+
+| Run | The collector | The hardware profile |
+|---|---|---|
+| install, `-Upgrade` | scans | from the scan, or `-ProfilePath` (then no scan) |
+| `-Repair` | no scan | the installed one; a scan if that is still a 1.x one |
+| `-WhatIf` | not copied, not run; the scan is listed as a step | `-ProfilePath`, or the installed 2.0 one if it can be read; with neither, no files are generated |
+| `-GenerateOnly` | not run | `-ProfilePath` is required |
+| `-Validate` | not run | not used |
+
+`-ProfilePath` and `-ExtraProfiles` must be of the same generation: a 1.x profile with
+`-SensorSource`, or a 2.0 one without it, is refused (exit `2`) before anything is changed.
+
+**Missing sensors.** LibreHardwareMonitor reads the CPU, the motherboard and the memory modules
+through the PawnIO driver. Without it the install works, with fewer readings, and its summary lists
+which key readings have no value and whether the driver is there. The installer offers to
+install PawnIO when it is missing: it asks first, or `-InstallPawnIO` agrees in advance, and PawnIO's own
+setup opens through WinGet. It is separate software by namazso and optional: after a no, or a failed
+driver install, the install goes on, and a no (`-InstallPawnIO:$false` says it in advance) is not asked about again. If you install PawnIO yourself,
+run `.\rescan-hardware.ps1` for the new panels.
+
+**From 1.x to 2.0.** The two read different data, so the 1.x dashboard stays as it is, with what was
+collected until the upgrade, and the PC gets a 2.0 dashboard next to it:
+
+- The 2.0 dashboard has its own uid (`wintelefluxana-pc2-<name>`, local `wintelefluxana-gaming2`) and
+  " 2.0" at the end of its title. Its **1.x history** menu lists the 1.x dashboards. With your own Grafana
+  the 1.x dashboard's PC menu lists the 2.0 one too; a local install's 1.x dashboard has no link to it.
+- The 1.x hardware profile is kept as `hardware-profile-1.x.json` in
+  `C:\ProgramData\wintelefluxana\telegraf`, and a 1.x `dashboard.json` in the output folder as
+  `dashboard-1.x.json`. The manifest records the upgrade (`settings.upgradedFrom1x`: when, from which
+  version, the 1.x dashboard's uid and title, the database).
+- The tray's dashboard link moves to the 2.0 dashboard. The case display's kiosk link stays the same
+  and shows the 2.0 one once the installer can send it to Grafana; it says so when it could not.
+- The All PCs overview and the [alert rules](alerting.md#1x-and-20-pcs) read both: an upgraded PC
+  is one row, tile and line, across the upgrade. The overview is a dashboard of its own, **All PCs (1.x
+  and 2.0)** (uid `wintelefluxana-overview2`). The 1.x overview (**All PCs**, uid `wintelefluxana-overview`)
+  stays as it is: PCs still on 1.x keep sending it, and it shows 1.x data only. Delete it once no PC
+  runs 1.x. If it was your organization's home dashboard, the new one becomes the home. Alert rules installed before need the script run again.
+- Nothing offers to delete the 1.x dashboard yet. `.\install.ps1 -Repair -SensorSource ''` goes back to
+  1.x, its dashboard and the kept 1.x hardware profile; HWiNFO is needed again to collect.
+
+One thing changes for the user: lines arrive about every ten seconds (the collection interval)
+instead of every second ([data model](data-model.md#the-collector)). The tray's sensor line reads the
+collector's own health.
+
+## Choosing sensors and panels
+
+With the 2.0 collector, everything found is collected and shown. The **Sensors** and **Dashboard** tabs of the
+[settings window](#the-settings-window) turn off what you do not want.
+
+![The settings window's Sensors tab: the source, HWiNFO, and a list of every sensor by device with a checkbox each; 446 of 446 are collected](images/settings-sensors.png)
+
+![The settings window's Dashboard tab: the dashboard's rows and panels with a checkbox each; 98 of 98 are shown](images/settings-dashboard.png)
+
+`install.ps1` does the same:
+
+```powershell
+.\install.ps1 -Upgrade -ExcludeSensor 'Network|nic[ethernet]|nic_rate|BytesPerSecond|nicName=Ethernet|op=upload'   # not collected
+.\install.ps1 -Upgrade -HidePanel p301, p404                 # collected, but not on the dashboard
+.\install.ps1 -Upgrade -ExcludeSensor @() -HidePanel @()     # everything on again
+```
+
+- **Not collected** (`-ExcludeSensor`): the sensor is not written to InfluxDB and not shown. What was already
+  written stays. Turned on again, it is recorded from then on.
+- **Not shown** (`-HideSensor`, `-HidePanel`): still collected, so it can be shown later with its history.
+- **Names.** The ids of the sensors and the keys of the panels of this PC are in `dashboard-catalog.json`, in the
+  output folder of an install. One this PC does not have is kept, with a warning: the device may come back.
+- **Each switch replaces its whole list**; one that is not given stays as it is. Upgrades, repairs and
+  `rescan-hardware.ps1` keep the choices, and a failed install puts the previous ones back.
+- **What is refused** (exit `2`, nothing changed): choices that leave nothing to collect, and a collector package from
+  before the choices existed. Without the 2.0 collector the three switches are refused too.
+- With `-GenerateOnly` only the lists given count, not those of the installed version.
+- Run these at a PowerShell prompt. `powershell.exe -File install.ps1` passes a list as one text.
+
+## The app
+
+The app is one Windows program, `wintelefluxana.exe`: the [setup window](#the-setup-window) (`setup`), the
+[settings window](#the-settings-window) (`settings`) and the [tray icon](tray.md) (`tray`). Every install or upgrade from a release installs it. It works with
+either sensor source, and with the 1.x plugin.
+
+- **Where it comes from.** `-AppDir`, or else `app\` next to `install.ps1`, where a release has it, signed. An unsigned
+  [development build](development.md#the-20-packages) needs `-AllowUntrustedApp`. A setup folder without the package, such as a source checkout, installs the PowerShell tray.
+- **What is accepted.** The same rules as for the collector: intact, and pinned, signed or allowed with
+  `-AllowUntrustedApp` ([security](security.md#the-20-app-package)). A refused package stops the install before anything is touched (exit `2`).
+- **What changes.** The app goes to `C:\Program Files\wintelefluxana\app`, which only administrators can
+  change. The tray starts [with Windows](tray.md#starting-with-windows) from the PC's startup items, in place of the
+  scheduled task an earlier version made, and **wintelefluxana** is in the Start menu of every user: it opens the
+  tray and the settings. The manifest records all of it.
+- **Names in use.** A startup item called `wintelefluxana` that starts another program stops the install before
+  anything is touched (exit `6`), unless `-TrayStartup:$false` leaves the name alone. Another program's Start menu entry
+  of that name stays, with a warning, and none is made.
+- **If the install fails,** the previous app, startup item, Start menu entry and tray task come back, and what was new
+  is removed.
+- **While it runs.** A running tray is ended for the change and started again, for each signed-in person who had one. The
+  installer then looks whether it runs, and says so if it does not. A setup window that runs from
+  a folder the install replaces is yours to close: the installer says so and changes nothing (exit `2`).
+- **Later runs.** An upgrade or repair without a package keeps the installed app. If its files are missing or
+  changed, the installer warns and the PowerShell tray is used.
+- **Uninstalling** ends the app and removes it.
 
 ## Upgrade, repair and rollback
 
@@ -613,7 +900,8 @@ changed), `7` the installed version is newer than this one (nothing changed), `1
 .\install.ps1 -Repair       # service broken or files damaged: same settings, same hardware profile
 ```
 
-Both read the settings from the manifest; any flag you pass overrides the recorded value. The
+Both read the settings from the manifest; any flag you pass overrides the recorded value. The first `-Upgrade` of a 1.x install
+changes it to the 2.0 collector with HWiNFO, unless `-SensorSource` says otherwise ([from 1.x to 2.0](#the-collector); [what changes](release-notes-2.0.0.md#upgrading-from-1x)). The
 upgrade follows the same staged path as an install: if the new version fails validation, nothing is
 replaced; if it fails after the swap (service won't start, no data arrives), the previous version is
 restored automatically and the exit code is `4`. Exit code `5` means the restore itself failed: the
@@ -657,7 +945,7 @@ if ($p.ExitCode -notin 0, 3010) { throw "The package was not installed (exit cod
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\wintelefluxana-setup\install.ps1" -Upgrade -NonInteractive
 ```
 
-On a new PC, replace `-Upgrade` with the settings of the install, such as `-Local`
+On a new PC, replace `-Upgrade` with the settings of the install, such as `-Local -SensorSource hwinfo`; a PC with 1.x changes to the 2.0 collector by itself
 ([parameters](#modes-parameters-and-exit-codes)). Check the second command's
 [exit code](#modes-parameters-and-exit-codes) too: it says whether the collector was updated.
 
@@ -712,7 +1000,7 @@ the backups next to it, which have the same permissions.
 
 - **Remote InfluxDB:** back it up the way that server recommends (`influxd backup`, the Home Assistant backup, volume snapshots). Nothing on the PC needs backing up except, optionally, `output\hardware-profile.json` if you edited it.
 - **Local stack:** stop both scheduled tasks, copy `C:\ProgramData\wintelefluxana` (InfluxDB data and Grafana settings), start them again. Restore = the same in reverse.
-- **Retention:** `-RetentionDays` on `setup-influxdb.ps1` (remote) or `install.ps1 -Local`. Roughly 0.5-4 GB per month per PC, depending on how many sensors HWiNFO reports (HWiNFO data is sent every second).
+- **Retention:** `-RetentionDays` on `setup-influxdb.ps1` (remote) or `install.ps1 -Local`. Roughly 0.5-4 GB per month per PC, with the 1.x plugin, which sends every HWiNFO reading every second. The 2.0 collector sends them every 10 seconds by default, so much less.
 
 ## Uninstall
 
@@ -728,11 +1016,12 @@ optional part this install added is listed, checked to be removed or not, with a
 
 | Part | What it is | Default | Flag |
 |---|---|---|---|
-| Frame capture | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
+| Frame capture and game readings | the PresentMon copy in `C:\Program Files\wintelefluxana\presentmon` | removed | `-KeepFrameCapture` |
 | Local InfluxDB and Grafana | the programs, their logon tasks and firewall rule (`-Local` installs) | removed | `-KeepLocalStack`: they keep running |
 | Local history | their data in `C:\ProgramData\wintelefluxana\influxdb` and `grafana` (history, Grafana settings and dashboards) | kept | `-RemoveData` |
 | Reports | incident reports, diagnostics exports and raw benchmark captures | removed | `-KeepReports` |
 | HWiNFO | only if the installer installed it (through WinGet) and it is still that install: the same uninstall entry, folder and version | kept | `-RemoveHWiNFO` |
+| PawnIO driver | the same rule as HWiNFO | kept | `-RemovePawnIO` |
 
 ```powershell
 .\uninstall.ps1                               # the defaults above
@@ -749,11 +1038,11 @@ is refused before anything is changed. Benchmark results stay in the sessions wh
 captures go.
 
 `-NonInteractive` shows no menu and no confirmation, also when PowerShell is set to ask. The other
-flags change what it removes. It cannot be combined with `-Interactive`, `-Confirm` or
-`-RemoveHWiNFO`, whose uninstaller opens a window.
+flags change what it removes. It cannot be combined with `-Interactive`, `-Confirm`,
+`-RemoveHWiNFO` or `-RemovePawnIO`, whose uninstallers open a window.
 
-**Exit codes of `uninstall.ps1`:** `0` done, `1` error (including a requested HWiNFO removal that did
-not happen), `2` not elevated, or options that cannot be used (nothing changed), `3` cancelled in the
+**Exit codes of `uninstall.ps1`:** `0` done, `1` error (including a requested HWiNFO or PawnIO removal
+that did not happen), `2` not elevated, or options that cannot be used (nothing changed), `3` cancelled in the
 menu (nothing changed).
 
 What is kept of wintelefluxana's own parts is recorded in
@@ -770,6 +1059,7 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
   folder, and they are not reached through a junction or link. Otherwise the uninstaller stops
   with exit code 1 before changing anything (`-WhatIf` warns and only shows what they list);
 - a service is removed only if it runs exactly the recorded program;
+- the startup item and the Start menu entry of 2.0 only if they start this install's own program;
 - a scheduled task only if every action runs a program (or a PowerShell script) inside that
   part's own folders; a firewall rule only if it allows the local Grafana program and nothing else;
 - every folder is checked before it is deleted (no junctions or links, nothing outside the install
@@ -780,7 +1070,7 @@ wintelefluxana's. A name, or a path that merely contains the right folder, is no
   be the `influxdb` and `grafana` folders of the install folder. Otherwise it is not used.
 
 Whatever fails a check is kept, with the reason shown. Anything that was on the PC before the
-install (HWiNFO, PresentMon, an InfluxDB or Grafana) is never listed. Data in a remote InfluxDB and
+install (HWiNFO, PawnIO, PresentMon, an InfluxDB or Grafana) is never listed. Data in a remote InfluxDB and
 dashboards in a remote Grafana are never touched.
 
 An interrupted uninstall can be run again: what is to be kept is recorded first, and the manifest
