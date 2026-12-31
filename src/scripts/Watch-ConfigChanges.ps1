@@ -84,9 +84,10 @@ if ($lines) {
         $stdout = [Console]::OpenStandardOutput(); $stdout.Write($bytes, 0, $bytes.Length); $stdout.Flush()
     }
     else {
+        Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
         $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -Database $Database -Username $Username -Password $Password -Token $Token
-        $hostTag = 'host=' + ($env:COMPUTERNAME -replace '([,= ])', '\$1')
+        $hostTag = 'host=' + ((Get-WtfHostName) -replace '([,= ])', '\$1')
         Write-WtfPoint -Connection $conn -Lines @($lines | ForEach-Object { $_ -replace '^wtf_annotation,', "wtf_annotation,$hostTag," })
         Write-Host "Recorded $($lines.Count) change(s)."
         foreach ($c in $changes) { Write-Host "  $($c.Label): $($c.Old) -> $($c.New)" }

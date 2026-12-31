@@ -342,7 +342,7 @@ function Get-DiagnosticsIdentity {
     $genericAccount = '^(?i)(admin|administrator|root|user|users|guest|default|telegraf|influx|influxdb|grafana|kapacitor|homeassistant|hassio|pcmetrics|metrics|wintelefluxana|reader|writer|readonly|read|write|monitor|monitoring)$'
     $addAccount = { param([string]$kind, [string]$name) if ($name -notmatch $genericAccount) { & $add $known $kind $name } }
     $addServer = { param([string]$kind, [string]$url) try { $h = ([uri]$url).Host.Trim('[', ']'); if ($h -and $h -notmatch '^(?i)(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$') { & $add $known $kind $h } } catch { Write-Verbose "$_" } }
-    & $add $known 'the PC name' @($HostName, $env:COMPUTERNAME, [Net.Dns]::GetHostName())
+    & $add $known 'the PC name' @($HostName, (Get-WtfHostName), $env:COMPUTERNAME, [Net.Dns]::GetHostName())
     # A DNS suffix only when it names something (a LAN's "home" or "lan" is in ordinary words too).
     $generic = '^(?i)(home|local|lan|localdomain|domain|internal|intranet|workgroup|corp|home\.arpa)$'
     try { $ip = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); if ($ip.DomainName) { & $add $known 'the PC name' "$($ip.HostName).$($ip.DomainName)"; if ($ip.DomainName -notmatch $generic) { & $add $known 'the domain' $ip.DomainName } } } catch { Write-Verbose "$_" }

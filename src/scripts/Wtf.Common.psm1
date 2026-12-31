@@ -1962,6 +1962,52 @@ function Invoke-Native {
     $out
 }
 
+function Get-PhysicalDnsHostName {
+    <# GetComputerNameExW(ComputerNamePhysicalDnsHostname): what Go's os.Hostname, and so Telegraf, asks on Windows. #>
+    if (-not ('Wtf.HostName' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace Wtf {
+    public static class HostName {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetComputerNameExW(int type, StringBuilder name, ref int size);
+        public static string PhysicalDns() {
+            var name = new StringBuilder(256); int size = name.Capacity;
+            if (!GetComputerNameExW(5, name, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return name.ToString();
+        }
+    }
+}
+'@
+    }
+    [Wtf.HostName]::PhysicalDns()
+}
+
+function Get-WtfHostName {
+    <#
+    This PC's name exactly as Telegraf writes it in the host tag. InfluxDB tags are case-sensitive, so everything that
+    writes or queries that tag uses this, never $env:COMPUTERNAME: the Windows machine name is usually in capitals, and
+    cut at 15 characters. Falls back to [Net.Dns]::GetHostName(), then to the machine name.
+    -Source: the ways to ask, in order (for tests).
+    #>
+    param([scriptblock[]]$Source = @({ Get-PhysicalDnsHostName }, { [Net.Dns]::GetHostName() }, { [Environment]::MachineName }))
+    foreach ($s in $Source) {
+        try { $name = "$(& $s)" } catch { Write-Verbose "The host name could not be read: $_"; continue }
+        if ($name) { return $name }
+    }
+}
+
+function Resolve-WtfHostName {
+    <#
+    The host tag for a name that was stored: this PC's (Get-WtfHostName) when -Name means this PC, else -Name as it is.
+    Releases up to 2.1.1 stored the Windows machine name (usually capitals, at most 15 characters) in benchmark sessions.
+    #>
+    param([Parameter(Mandatory)][string]$Name)
+    $own = Get-WtfHostName
+    if ($Name -eq $own -or $Name -eq [Environment]::MachineName) { $own } else { $Name }
+}
+
 function Get-TelegrafInputName {
     <# Input plugin names in a Telegraf config ([[inputs.x]] tables), each once, in order. #>
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Config)
@@ -2289,7 +2335,7 @@ Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-Wt
     Get-ServerAddress, Test-SameServer, Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, Initialize-ProtectedDataDirectory, New-ProtectedInstallDirectory, Initialize-ProtectedDataDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Wait-FileFree, Wait-ServiceRunning, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
-    Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
+    Get-WtfHostName, Resolve-WtfHostName, Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate
 # The local stack (LocalStack.psm1) uses these two as well.

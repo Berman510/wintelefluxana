@@ -307,6 +307,12 @@ truth. It is written atomically, before a capture starts and before anything is 
   `.\scripts\Stop-Benchmark.ps1 -Id <id> -ImportFromProfile` and, for a finished one, `-Resync` or `-App <name>`. Look at it first
   (`Get-Benchmark.ps1 -Id <id> -Detail`): any program of your account could have written it. Only a session of this PC with
   sensible values is accepted. The file in your profile stays as it is.
+- **Missing from the dashboard although it was saved** (2.1.1 and earlier, on a PC whose name has lowercase letters or more than
+  15 characters): the session was stored under the Windows machine name, which the dashboard does not look for. From 2.1.2,
+  `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync` sends the stored result under the PC's `host` tag. Its telemetry values
+  stay missing that way; `-App <program>` measures the session again, with them, while its frame capture is kept. A session
+  without a capture cannot be measured again. A [list of sessions](#listing-and-comparing) shows the ids. Sessions started
+  from the tray need PowerShell as administrator ([details](release-notes-2.1.2.md#benchmarks-recorded-before-the-upgrade)).
 - **InfluxDB unreachable at stop:** the result is kept locally with `synced = false`. Send it
   later with `.\scripts\Stop-Benchmark.ps1 -Id <id> -Resync`. A session whose start could not be sent goes on, and its start is
   sent with the result. Re-sending overwrites the same point;

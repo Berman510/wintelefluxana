@@ -87,6 +87,7 @@ $excludePattern = @(Get-DefaultPresentMonExclude) -join '|'
 if ($Resync) {
     if ($s.status -eq 'running') { throw "Session $($s.id) is still running; stop it first." }
     if (-not $s.results) { throw "Session $($s.id) has no stored result to send." }
+    & $set 'host' (Resolve-WtfHostName $s.host)          # the dashboards filter by Telegraf's spelling of this PC's name
     Send-BenchmarkResult -Session $s -Connection (& $connect) -Replace      # it may have a result from before -App
     & $set 'synced' $true; & $set 'startSent' $true
     $null = Save-BenchmarkSession -Session $s -Root $root
@@ -191,6 +192,9 @@ if (-not $measured) {
     }
     if ($App) { $game = $App }          # with no capture, whose samples count
 }
+# A session of this PC stored under the Windows machine name (up to 2.1.1) is queried, and sent, under the host tag.
+& $set 'host' (Resolve-WtfHostName $s.host)
+
 # ---- telemetry summary, and everything together
 $conn = $null
 if (-not $NoInflux -and $s.influx) {

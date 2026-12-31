@@ -34,7 +34,7 @@ param(
     [Parameter(ParameterSetName = 'Around')][ValidateRange(0, 1440)][int]$After = 5,      # minutes after -Time
     [Parameter(Mandatory, ParameterSetName = 'Range')][datetime]$Start,
     [Parameter(Mandatory, ParameterSetName = 'Range')][datetime]$End,
-    [string]$HostName = $env:COMPUTERNAME,
+    [string]$HostName,                       # the host tag (case counts); default: this PC, as Telegraf names it
     [string]$OutDir,                         # default: %ProgramData%\wintelefluxana\incidents (admin-only) for an install, else .\output\incidents
     [switch]$Redact,
     [string[]]$RedactWords = @(),            # more words to redact (with -Redact): Export-Diagnostics passes this PC's identifiers
@@ -51,6 +51,7 @@ Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Incident.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Benchmark.psm1') -Force
+if (-not $HostName) { $HostName = Get-WtfHostName }
 if ($PSCmdlet.ParameterSetName -eq 'Around') { $Start = $Time.AddMinutes(-$Before); $End = $Time.AddMinutes($After); $focus = $Time } else { $focus = $null }
 if ($End -le $Start) { throw '-End must be after -Start.' }
 if (-not $OutDir) {
@@ -215,7 +216,12 @@ $fpsNote = if (-not $apps.Count -and -not ($legacy -and $legacy.Times.Count) -an
     'No sampled game FPS: the PC''s sensors gave no game readings in this window.' }
 
 # ---- changes in the 7 days before
-$chWin = """host"" = $h AND time >= $(& $iso $Start.AddDays(-7)) AND time <= $(& $iso $End)"
+# Up to 2.1.1, notes and configuration changes of this PC were stored under the Windows machine name: still this PC's.
+$chHost = """host"" = $h"
+if ($HostName -ceq (Get-WtfHostName) -and $HostName -cne [Environment]::MachineName) {
+    $chHost = "($chHost OR ""host"" = $(ConvertTo-InfluxQLString ([Environment]::MachineName)))"
+}
+$chWin = "$chHost AND time >= $(& $iso $Start.AddDays(-7)) AND time <= $(& $iso $End)"
 $changes = @(ConvertFrom-InfluxSeries (Q 'changes' "SELECT ""title"", ""text"", ""category"", ""kind"" FROM ""wtf_annotation"" WHERE $chWin AND ""category"" != 'defender' ORDER BY time DESC LIMIT 101") | ForEach-Object {
     [pscustomobject]@{ Time = ToLocal $_.time; Title = "$($_.title)"; Text = "$($_.text)"; Category = "$($_.category)"; Kind = "$($_.kind)" }
 })
@@ -232,7 +238,7 @@ $findings = Get-IncidentFindings -Events $events -Metrics $metrics -CoveragePct 
 $redactWords = @()
 if ($Redact) {
     $serials = @(try { Get-CimInstance Win32_DiskDrive -ErrorAction Stop | ForEach-Object { "$($_.SerialNumber)".Trim(' ', '.', '_') } } catch { @() }) | Where-Object { $_.Length -ge 4 }
-    $redactWords = @(@($HostName, $env:COMPUTERNAME, $env:USERNAME) + $serials + @($RedactWords)) | Where-Object { $_ } | Select-Object -Unique
+    $redactWords = @(@($HostName, (Get-WtfHostName), $env:COMPUTERNAME, $env:USERNAME) + $serials + @($RedactWords)) | Where-Object { $_ } | Select-Object -Unique
     $events = @($events | ForEach-Object { $_.Message = Protect-IncidentText $_.Message -Words $redactWords; $_ })
     $changes = @($changes | ForEach-Object { $_.Title = Protect-IncidentText $_.Title -Words $redactWords; $_.Text = Protect-IncidentText $_.Text -Words $redactWords; $_ })
     $findings = @($findings | ForEach-Object {
