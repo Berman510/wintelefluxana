@@ -89,13 +89,22 @@ release instead of a hand-kept copy (first published with 1.13.0).
 7. **The Canvas overview on more PCs** (2.x). Setup makes it and it opens first (2.1.1,
    [Canvas overview](canvas-dashboard.md#opening-first)), with Grafana 11.6 or newer. Left: small screens and
    kiosk use, real PCs with other hardware, and text alternatives.
-8. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
+8. **Say WTFA instead of wintelefluxana** (2.x), where people read the name: the installer and its entry in Windows' apps,
+   the setup, settings and update windows, the tray, the Start menu, messages, documentation and the website.
+   - The long form becomes **Windows Telemetry and Failure Analysis**. A historical note stays: WinTeleFluxAna was put
+     together from Windows, Telegraf, InfluxDB and Grafana.
+   - With Linux support (item 10), the Linux edition could be **LTFA**: Linux Telemetry and Failure Analysis, or LinTeleFluxAna.
+   - First a list of every place, split into what is only read and what other things depend on. Names that installs,
+     scripts and links rely on stay for now: the service, folders, registry keys, `wintelefluxana.exe`, dashboard addresses,
+     database names, file names of downloads, and this repository. Changing those belongs to a full rebrand, with a migration.
+   - Side note: find a much better name for that full rebrand. WTFA is the step until then.
+9. **Tray phase 2: privileged broker proof of concept.** A named-pipe broker
    ([tray design](tray-design.md)) proven on real Windows: server authentication, explicit pipe
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-9. **Linux in 2.x**, on the 2.0 collector and data model.
-10. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
+10. **Linux in 2.x**, on the 2.0 collector and data model.
+11. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
     - evidence from real PCs: an install on a PC that never had HWiNFO, changes applied in the settings window, the overhead of 2.0;
     - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;
     - the offer to delete the 1.x dashboard once its data has expired.
@@ -181,7 +190,7 @@ One line per release; the full notes are on the
 ## 2.0 plan
 
 **Status:** released as 2.0.0 on 2026-12-29; what it brings is in the [release notes](release-notes-2.0.0.md), and what
-it leaves open is item 9 of [Next up](#next-up). The rest of this section is the plan as it was made, with its decisions and dates.
+it leaves open is item 11 of [Next up](#next-up). The rest of this section is the plan as it was made, with its decisions and dates.
 
 Re-planned 2026-12-09. The goal of 2.0: **monitoring with no manual steps on the PC** (only the parts of a
 remote InfluxDB or Grafana that this project cannot control stay manual). HWiNFO64 is today the one
@@ -601,4 +610,4 @@ readings per second, community Grafana plugin), InfluxDB 3 Core, TimescaleDB and
 
 ### System tray app
 
-Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 8 of [Next up](#next-up). 2.0.0 moved the tray into the compiled app (decided 2026-12-14), with the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.
+Phase 1 is released (1.4.0 onwards: health, links, update notices, pause, Settings, benchmarks; [tray](tray.md)). The design and the decisions behind it are in [tray-design](tray-design.md); the original proposal is in [roadmap history](roadmap-history.md#system-tray-app-planned). Phase 2 is item 9 of [Next up](#next-up). 2.0.0 moved the tray into the compiled app (decided 2026-12-14), with the same behaviour and the same security model; the design's PowerShell-first choice was for the first version.

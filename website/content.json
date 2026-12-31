@@ -822,6 +822,13 @@
         }
       },
       {
+        "text": "**The name WTFA everywhere you read it** (planned for 2.x), in the installer, the windows and the tray: Windows Telemetry and Failure Analysis. Existing installs and links keep working.",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**Say WTFA instead of wintelefluxana** (2.x), where people read the name"
+        }
+      },
+      {
         "text": "**Tray without the administrator prompt** for pausing: a proof of concept first.",
         "source": {
           "file": "docs/roadmap.md",

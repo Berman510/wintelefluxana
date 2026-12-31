@@ -74,7 +74,7 @@ Baseline (2026-12-16): #75 head 9793eae, unit 228 passed; #74 head 87b61da; both
   scan, without HWiNFO'; lifecycle step '2.0: a first install without HWiNFO: collector, scan,
   dashboards, verified delivery; then uninstalled completely' (real collector, on a CI runner).
 - Not verified: a physical PC that never had HWiNFO
-  ([operations](operations.md#what-has-been-verified-and-how), roadmap item 9).
+  ([operations](operations.md#what-has-been-verified-and-how), roadmap item 11).
 
 ### WTFA-003 (done, fix/2.0-review)
 - `Wtf.Core/ProfileFile.cs` replaces `CollectorProfile.WriteAtomically` (fixed `<path>.tmp`): absolute path
