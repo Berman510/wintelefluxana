@@ -708,6 +708,13 @@
   "roadmap": {
     "recent": [
       {
+        "text": "**Benchmarks, notes and reports on any PC name** (2.1.2): PCs whose name has lowercase letters or more than 15 characters now show them ([release notes](docs/release-notes-2.1.2.md)).",
+        "source": {
+          "file": "docs/roadmap.md",
+          "quote": "**Benchmarks, notes and reports on any PC name.** On a PC whose name has a lowercase letter or more than 15 characters"
+        }
+      },
+      {
         "text": "**Update from the tray** (2.1.1): **Check for updates** shows the new version, and **Update** downloads, checks and installs it ([release notes](docs/release-notes-2.1.1.md)).",
         "source": {
           "file": "docs/roadmap.md",
@@ -1853,6 +1860,10 @@
     {
       "path": "docs/installation.md",
       "title": "Installation"
+    },
+    {
+      "path": "docs/release-notes-2.1.2.md",
+      "title": "Release notes: 2.1.2"
     },
     {
       "path": "docs/release-notes-2.1.1.md",

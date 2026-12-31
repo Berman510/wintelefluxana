@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-31 (2.1.1).
+Last updated: 2026-12-31 (2.1.2).
 
 ## Next up
 
@@ -19,12 +19,6 @@ benchmark Start column (1.12.3), a weekly check of the pinned components for kno
 vulnerabilities ([security scanning](security-scanning.md)), the tray for every user (1.13.0), and
 the [website content](website-content.md) contract, so the website takes product facts from each
 release instead of a hand-kept copy (first published with 1.13.0).
-
-**Fixed, waiting for a release (2.1.2): the PC's name in the case Telegraf writes it.** InfluxDB tags are case-sensitive, and
-benchmarks, annotations, configuration markers, incident reports and diagnostics exports used the Windows machine name (capitals,
-at most 15 characters). On a PC whose name has lowercase letters the benchmark table and the purple ranges stayed empty; with a
-longer name the install could not verify delivery either. Sessions stored that way can be sent or measured again
-([benchmarks](benchmarks.md#interrupted-sessions)).
 
 1. **Dependency updates that mostly run by themselves** (after 2.0.1). The weekly **Security**
    workflow already reports known vulnerabilities, changed downloads, what is compiled into the Go
@@ -156,6 +150,7 @@ One line per release; the full notes are on the
 
 | Version | Date | What it brought |
 |---|---|---|
+| 2.1.2 | 2026-12-31 | **Benchmarks, notes and reports on any PC name.** On a PC whose name has a lowercase letter or more than 15 characters, benchmarks, notes, configuration markers, incident reports and diagnostics exports now use the name the collected data has. Benchmarks recorded before stay hidden until sent again. [Release notes](release-notes-2.1.2.md) |
 | 2.1.1 | 2026-12-30 | **The Canvas overview is made by setup and opens first** (Grafana 11.6 or newer; the full dashboard can open first instead). **Check for updates opens a window**: it says that the latest release is installed, or shows the new version with a link to its release page, and **Update** downloads, checks and installs it. [Release notes](release-notes-2.1.1.md) |
 | 2.1.0 | 2026-12-30 | **Your PC as a picture**: the [Canvas overview](canvas-dashboard.md), an optional Grafana dashboard that draws the PC's own parts with live values and a status card that names the most important problem; made with a command, not by setup. **A Grafana folder for each PC**, in a folder `WTFA` (an upgrade renames `wintelefluxana` and moves the dashboards; addresses stay the same), shorter dashboard names, and **All PCs** starts with a table of every PC. [Release notes](release-notes-2.1.0.md). |
 | 2.0.1 | 2026-12-30 | **Security and reliability hardening.** What runs or is read with administrator rights must be changeable by Windows' administrator identities only, not by a single account: an install whose record or data folder an account owns is refused, with what to change. The installed InfluxDB password or token is used only for the server it was given for (`-ReuseInfluxCredential` allows another), and redirects that would take a credential elsewhere are not followed. Benchmarks run with administrator rights keep their sessions in an administrators-only folder; sessions in your profile are still listed (`Stop-Benchmark.ps1 -ImportFromProfile` takes one over). `-GenerateOnly` and `-WhatIf` leave an install as it is. Game readings with LibreHardwareMonitor count each frame at the time it was drawn, so they are 2 seconds behind the game. A name InfluxDB cannot store unchanged is refused with the reason. The local InfluxDB and Grafana are installed from checked files only, and an upgrade stops when others could have changed their data ([what to do](troubleshooting.md#the-data-of-the-local-influxdb-and-grafana-is-refused)); the first upgrade downloads both once more. **Grafana 13.4.1** for the local stack and the Docker Compose examples. |

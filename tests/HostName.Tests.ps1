@@ -184,3 +184,89 @@ Describe 'Modules under the host tag' {
         $found | Should -BeNullOrEmpty
     }
 }
+
+Describe 'After an upgrade from 2.1.1, on a PC with a lowercase letter in its name' {
+    BeforeAll {
+        $script:Ids = '20261201-200000-old', '20261202-200000-older'
+        $script:File = { param([string]$Id) Join-Path $env:WINTELEFLUXANA_BENCHMARK_ROOT "$Id\session.json" }
+    }
+    BeforeEach {
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Dir ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        # Two finished sessions as 2.1.1 stored them: in InfluxDB already, under the machine name in capitals.
+        foreach ($id in $Ids) {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent (& $File $id))
+            [IO.File]::WriteAllText((& $File $id), ([ordered]@{ schemaVersion = 3; id = $id; name = 'Run'; notes = ''; host = 'GAMING-PC'; game = $null; status = 'completed'
+                        start = '2026-12-01T20:00:00Z'; end = '2026-12-01T20:05:00Z'; capture = $null; config = $null; results = @{ fps_avg = 90 }; influx = $true; synced = $true; startSent = $true } | ConvertTo-Json -Depth 5))
+        }
+        $script:Before = @($Ids | ForEach-Object { [IO.File]::ReadAllText((& $File $_)) })
+        $theRoot = $env:WINTELEFLUXANA_BENCHMARK_ROOT
+        & $Pretend 'Gaming-Pc'
+        # Benchmark.psm1 writes and asks from inside the module: stand-ins that reach there, so that the real points are seen.
+        $script:Seen = @{ Lines = @(); Queries = @() }; $wtfSeen = $script:Seen
+        Set-Item -Path function:global:Write-PretendedPoint -Value ({ param($Connection, $Lines) $wtfSeen.Lines += @($Lines) }.GetNewClosure())
+        Set-Item -Path function:global:Invoke-PretendedQuery -Value ({ param($Connection, $Query, [switch]$Post) $wtfSeen.Queries += $Query; [pscustomobject]@{ statement_id = 0 } }.GetNewClosure())
+        Set-Alias -Name Write-WtfPoint -Value Write-PretendedPoint -Scope Global
+        Set-Alias -Name Invoke-WtfQuery -Value Invoke-PretendedQuery -Scope Global
+        Mock Initialize-BenchmarkStore { $theRoot }
+        Mock Get-BenchmarkReadRoot { $theRoot }
+        Mock Test-WtfElevated { $true }
+        Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 2 } }
+    }
+    AfterEach {
+        & $StopPretending
+        Remove-Item -LiteralPath alias:Write-WtfPoint, alias:Invoke-WtfQuery, function:Write-PretendedPoint, function:Invoke-PretendedQuery -ErrorAction SilentlyContinue
+        Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue
+    }
+
+    It 'lists the old sessions, and sends and rewrites nothing by itself' {
+        $shown = & (Join-Path $Scripts 'Get-Benchmark.ps1') | Out-String -Width 300
+        foreach ($id in $Ids) { $shown | Should -Match $id }
+        $Seen.Lines | Should -BeNullOrEmpty
+        $Seen.Queries | Should -BeNullOrEmpty
+        @($Ids | ForEach-Object { [IO.File]::ReadAllText((& $File $_)) }) | Should -BeExactly $Before
+    }
+    It 'adds the row and the range under the host tag for the session that -Resync names, and nothing else' {
+        & (Join-Path $Scripts 'Stop-Benchmark.ps1') -Id $Ids[0] -Resync 6>$null
+        $Seen.Lines.Count | Should -Be 2
+        $Seen.Lines[0] | Should -MatchExactly '^wtf_benchmark,.*host=Gaming-Pc,session=20261201-200000-old,status=completed '
+        $Seen.Lines[1] | Should -MatchExactly '^wtf_benchmark_span,.*host=Gaming-Pc,session=20261201-200000-old,'
+        # What is stored under the old name is neither deleted nor changed, and the other session stays as it is.
+        @($Seen.Queries | Where-Object { $_ -cmatch 'GAMING-PC|^DELETE' }) | Should -BeNullOrEmpty
+        [IO.File]::ReadAllText((& $File $Ids[1])) | Should -BeExactly $Before[1]
+    }
+}
+
+# The same as before this name was looked up: these pass with 2.1.1's scripts too.
+Describe 'On a PC whose name is all capitals' {
+    BeforeEach {
+        $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Dir ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        $null = New-Item -ItemType Directory -Path $env:WINTELEFLUXANA_BENCHMARK_ROOT
+        $theRoot = $env:WINTELEFLUXANA_BENCHMARK_ROOT
+        $script:Seen = @{ Lines = @(); Queries = @() }; $wtfSeen = $script:Seen
+        & $Pretend $Machine                  # Telegraf's spelling is the machine name's
+        Mock Initialize-BenchmarkStore { $theRoot }
+        Mock Get-ConfigSnapshot { @{} }
+        Mock Read-WtfManifest { }
+        Mock Out-Host { }
+        Mock Connect-WtfInflux { [pscustomobject]@{ Url = 'http://fake'; Major = 1; Headers = @{} } }
+        Mock Write-WtfPoint { $wtfSeen.Lines += @($Lines) }
+        Mock Invoke-WtfQuery { $wtfSeen.Queries += $Query; [pscustomobject]@{ statement_id = 0 } }
+    }
+    AfterEach { & $StopPretending; Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue }
+
+    It 'has a machine name with no lowercase letter to test with' {
+        $Machine | Should -BeExactly $Machine.ToUpperInvariant()
+    }
+    It 'starts a benchmark and writes a note under that name' {
+        & (Join-Path $Scripts 'Start-Benchmark.ps1') -Name 'Run' -NoCapture 6>$null 3>$null
+        & (Join-Path $Scripts 'Add-Annotation.ps1') 'note' 6>$null
+        $Seen.Lines.Count | Should -Be 2
+        foreach ($line in $Seen.Lines) { $line | Should -MatchExactly ",host=$Machine," }
+    }
+    It 'reports on that name only' {
+        & (Join-Path $Scripts 'Get-IncidentReport.ps1') -Start '2026-12-08T12:00:00Z' -End '2026-12-08T12:10:00Z' -OutDir (Join-Path $Dir 'report-capitals') -IntervalSeconds 10 6>$null | Out-Null
+        $asked = @($Seen.Queries | Where-Object { $_ -match '"host" = ' })
+        $asked.Count | Should -BeGreaterThan 3
+        @($asked | Where-Object { $_ -cnotmatch [regex]::Escape("""host"" = '$Machine'") -or $_ -match ' OR "host"' }) | Should -BeNullOrEmpty
+    }
+}
