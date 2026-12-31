@@ -1987,7 +1987,7 @@ namespace Wtf {
 function Get-WtfHostName {
     <#
     This PC's name exactly as Telegraf writes it in the host tag. InfluxDB tags are case-sensitive, so everything that
-    writes or queries that tag uses this, never $env:COMPUTERNAME: the Windows machine name is always in capitals, and
+    writes or queries that tag uses this, never $env:COMPUTERNAME: the Windows machine name is usually in capitals, and
     cut at 15 characters. Falls back to [Net.Dns]::GetHostName(), then to the machine name.
     -Source: the ways to ask, in order (for tests).
     #>
@@ -2001,7 +2001,7 @@ function Get-WtfHostName {
 function Resolve-WtfHostName {
     <#
     The host tag for a name that was stored: this PC's (Get-WtfHostName) when -Name means this PC, else -Name as it is.
-    Releases up to 2.1.1 stored the Windows machine name (capitals, at most 15 characters) in benchmark sessions.
+    Releases up to 2.1.1 stored the Windows machine name (usually capitals, at most 15 characters) in benchmark sessions.
     #>
     param([Parameter(Mandatory)][string]$Name)
     $own = Get-WtfHostName

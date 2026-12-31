@@ -6,7 +6,8 @@ BeforeAll {
     foreach ($m in 'Influx', 'HardwareProfile', 'Wtf.Common', 'ConfigSnapshot', 'FrameCapture', 'Benchmark', 'Tray', 'Diagnostics', 'Incident') { Import-Module (Join-Path $script:Scripts "$m.psm1") -Force }
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $script:Dir = New-TestDirectory 'hostname'
-    # The Windows machine name: what releases up to 2.1.1 stored (capitals, at most 15 characters).
+    # The Windows machine name: what releases up to 2.1.1 stored (at most 15 characters, usually in capitals, though
+    # not on every PC: the CI runners have it in lowercase).
     $script:Machine = [Environment]::MachineName
     # Stands in for Get-WtfHostName everywhere, also inside a module that a script under test loads again with -Force
     # (a Mock would be lost with the old module): an alias goes before a function of the same name.
@@ -236,7 +237,8 @@ Describe 'After an upgrade from 2.1.1, on a PC with a lowercase letter in its na
     }
 }
 
-# The same as before this name was looked up: these pass with 2.1.1's scripts too.
+# A name in capitals is spelled the same by Windows and by Telegraf. Where the two spellings are the same, everything
+# is as before: these pass with 2.1.1's scripts too. (This PC's machine name stands for both, in whatever case it is.)
 Describe 'On a PC whose name is all capitals' {
     BeforeEach {
         $env:WINTELEFLUXANA_BENCHMARK_ROOT = Join-Path $Dir ([guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -254,8 +256,11 @@ Describe 'On a PC whose name is all capitals' {
     }
     AfterEach { & $StopPretending; Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue }
 
-    It 'has a machine name with no lowercase letter to test with' {
-        $Machine | Should -BeExactly $Machine.ToUpperInvariant()
+    It 'keeps the capitals, for this PC and for its stored sessions' {
+        Get-WtfHostName -Source { 'GAMING-PC' } | Should -BeExactly 'GAMING-PC'
+        & $Pretend 'GAMING-PC'
+        Resolve-WtfHostName 'GAMING-PC' | Should -BeExactly 'GAMING-PC'
+        Resolve-WtfHostName 'Other-PC' | Should -BeExactly 'Other-PC'
     }
     It 'starts a benchmark and writes a note under that name' {
         & (Join-Path $Scripts 'Start-Benchmark.ps1') -Name 'Run' -NoCapture 6>$null 3>$null
