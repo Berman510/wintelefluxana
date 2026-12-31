@@ -257,6 +257,7 @@ Describe 'On a PC whose name is all capitals' {
     AfterEach { & $StopPretending; Remove-Item Env:\WINTELEFLUXANA_BENCHMARK_ROOT -ErrorAction SilentlyContinue }
 
     It 'keeps the capitals, for this PC and for its stored sessions' {
+        & $StopPretending                   # the real one first
         Get-WtfHostName -Source { 'GAMING-PC' } | Should -BeExactly 'GAMING-PC'
         & $Pretend 'GAMING-PC'
         Resolve-WtfHostName 'GAMING-PC' | Should -BeExactly 'GAMING-PC'
