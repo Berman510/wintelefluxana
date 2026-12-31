@@ -353,7 +353,7 @@ try {
     # overview. The shared dashboard of earlier versions (one uid for every PC) moves to this PC's own uid, as does a
     # tray link to it. A local install has its own Grafana and one PC: one dashboard, as before.
     $perPc = -not $Local
-    $pcHost = [Net.Dns]::GetHostName()            # the host tag Telegraf writes (as the case display's kiosk copy uses)
+    $pcHost = Get-WtfHostName                     # the host tag Telegraf writes
     if ($perPc -and -not $PSBoundParameters.ContainsKey('DashboardUid') -and $DashboardUid -eq 'wintelefluxana-gaming') { $DashboardUid = Get-PcDashboardUid $pcHost }
     # 2.0: a dashboard of its own, next to this PC's 1.x one, which stays as it is with its history (and back again).
     $dashPlan = Get-CollectorDashboardPlan -SensorSource $SensorSource -Manifest $manifest -PerPc:$perPc -HostName $pcHost -Uid $DashboardUid -UidGiven:$PSBoundParameters.ContainsKey('DashboardUid') `
@@ -861,7 +861,7 @@ try {
         }
         try {
             Invoke-InfluxWrite -Url $InfluxUrl -Major $major -Database $Database -Organization $Organization -Headers $influxHeaders `
-                -Lines "wintelefluxana_install,host=$env:COMPUTERNAME ok=1i"
+                -Lines "wintelefluxana_install,host=$pcHost ok=1i"
             Ok "$who can write to $store"
         } catch {
             $e = Get-HttpErrorText $_
@@ -1392,14 +1392,14 @@ try {
                         # Counts only when THIS service's own statistics (internal_gather, tagged wtf_collector by the
                         # generated config) show its sensor source gathering and arrived in InfluxDB: another collector
                         # on this PC cannot satisfy the check.
-                        $q = Get-DeliveryCheckQuery -HostName $env:COMPUTERNAME -Seconds $since -Source $(if ($SensorSource) { 'wtf' } else { 'hwinfo' })
+                        $q = Get-DeliveryCheckQuery -HostName $pcHost -Seconds $since -Source $(if ($SensorSource) { 'wtf' } else { 'hwinfo' })
                         $mk = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Marker
                         $gathered = 0; if ($mk.series -and $null -ne $mk.series[0].values[0][1]) { $gathered = [double]$mk.series[0].values[0][1] }
                         $r = Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Data
                         $n = 0; if ($r.series) { $n = (@($r.series[0].values[0]) | Select-Object -Skip 1 | Where-Object { $_ } | Measure-Object -Sum).Sum }
                         # 2.0: the collector's own health line is there even when it reads nothing, so it must also say that it wrote readings.
                         if ($SensorSource) { $health = ConvertFrom-CollectorHealth (Invoke-InfluxQL -Url $InfluxUrl -Database $Database -Headers $readHeaders -Query $q.Health) }
-                        if ($gathered -gt 0 -and $n -gt 0 -and (-not $SensorSource -or ($health -and $health.Written -gt 0))) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $env:COMPUTERNAME are in InfluxDB"; break }
+                        if ($gathered -gt 0 -and $n -gt 0 -and (-not $SensorSource -or ($health -and $health.Written -gt 0))) { $delivery = 'verified'; Ok "$(if ($SensorSource) { "The collector gathered $gathered readings" } else { "This service's HWiNFO plugin gathered $gathered readings" }), and $n new $(if ($SensorSource -eq 'lhm') { 'sensor' } else { 'HWiNFO' }) values from $pcHost are in InfluxDB"; break }
                     } catch { Write-Verbose "Verification query failed (will retry): $_" }
                 }
                 # Only this start's errors: the log survives upgrades, and old write errors must not roll back a working install.
@@ -1407,7 +1407,7 @@ try {
                 if ($errs.Count -ge 2) { Fail 4 "Telegraf cannot write to InfluxDB: $(($errs | Select-Object -Last 1) -replace '^\S+\s+E!\s+', '')" }
                 if (-not $canRead -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -ge [math]::Min($timeout, 40)) { break }
             }
-            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource) { Get-CollectorDeliveryProblem -Health $health -Source $SensorSource -HostName $env:COMPUTERNAME -Seconds $timeout -Log $log } else { "No new HWiNFO data from $env:COMPUTERNAME reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
+            if ($canRead -and $delivery -ne 'verified') { Fail 4 "$(if ($SensorSource) { Get-CollectorDeliveryProblem -Health $health -Source $SensorSource -HostName $pcHost -Seconds $timeout -Log $log } else { "No new HWiNFO data from $pcHost reached InfluxDB within $timeout s. Check HWiNFO (shared memory on) and $log." })" }
             if ($delivery -eq 'unverified') { Write-Warning 'Delivery NOT verified (no read access). Telegraf logged no write errors; check Grafana in a minute.' }
         }
         # The ownership record is part of the transaction: if it cannot be written, the install rolls back.
@@ -1748,7 +1748,7 @@ try {
             return
         }
         $gpu = if ($SensorSource) { $sensorProfile.Gpu } else { (Read-HardwareProfile -Path $profileFile).Gpu }
-        $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaPcFolder $installGrafana -HostName ([Net.Dns]::GetHostName()) }) -CaseDisplay $caseFile -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+        $k = Publish-KioskDashboard $installGrafana -FolderUid $(if (-not $stack) { Initialize-GrafanaPcFolder $installGrafana -HostName $pcHost }) -CaseDisplay $caseFile -HostName $pcHost -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
         $kioskUrl = $k.Url
         $m.settings.kioskUrl = $kioskUrl
         Write-WtfManifest -Manifest $m -Path $ManifestPath

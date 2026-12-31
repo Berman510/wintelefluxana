@@ -8,7 +8,7 @@ What is planned for wintelefluxana, in priority order. How this file is kept:
 - New requests go into Next up (where they belong by priority) or [Later](#later) the day they
   arrive; ideas without a plan go to [Future ideas](#future-ideas) with a one-line reason.
 
-Last updated: 2026-12-30 (2.1.1).
+Last updated: 2026-12-31 (2.1.1).
 
 ## Next up
 
@@ -19,6 +19,12 @@ benchmark Start column (1.12.3), a weekly check of the pinned components for kno
 vulnerabilities ([security scanning](security-scanning.md)), the tray for every user (1.13.0), and
 the [website content](website-content.md) contract, so the website takes product facts from each
 release instead of a hand-kept copy (first published with 1.13.0).
+
+**Fixed, waiting for a release (2.1.2): the PC's name in the case Telegraf writes it.** InfluxDB tags are case-sensitive, and
+benchmarks, annotations, configuration markers, incident reports and diagnostics exports used the Windows machine name (capitals,
+at most 15 characters). On a PC whose name has lowercase letters the benchmark table and the purple ranges stayed empty; with a
+longer name the install could not verify delivery either. Sessions stored that way can be sent or measured again
+([benchmarks](benchmarks.md#interrupted-sessions)).
 
 1. **Dependency updates that mostly run by themselves** (after 2.0.1). The weekly **Security**
    workflow already reports known vulnerabilities, changed downloads, what is compiled into the Go

@@ -133,7 +133,7 @@ if (-not $SensorIntervalSec) {
 $start = Get-Date
 $id = New-BenchmarkSessionId -Name $Name -Start $start
 $session = [ordered]@{
-    schemaVersion = 3; id = $id; name = $Name; notes = $Notes; host = $env:COMPUTERNAME
+    schemaVersion = 3; id = $id; name = $Name; notes = $Notes; host = Get-WtfHostName
     game = $(if ($Game) { $Game -replace '\.exe$', '' } else { $null }); status = 'running'
     start = $start.ToUniversalTime().ToString('o'); end = $null
     capture = $null; captureProblem = $captureProblem; config = (Get-ConfigSnapshot); results = $null; influx = [bool]$conn; synced = $false; startSent = $false

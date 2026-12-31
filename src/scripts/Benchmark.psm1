@@ -633,9 +633,10 @@ function Get-BenchmarkSessionProblem {
     <#
     Why a session read from a file must not be acted on (stopped, measured again, sent to InfluxDB, imported), or $null:
     its id, host, times, state and results must be what Start-Benchmark.ps1 and Stop-Benchmark.ps1 write. A running
-    session has no end and no results; a finished one ends after it started. -HostName: it must be this PC's.
+    session has no end and no results; a finished one ends after it started. -HostName: this PC's names; its host must be
+    one of them (case does not count).
     #>
-    param([Parameter(Mandatory)]$Session, [string]$HostName)
+    param([Parameter(Mandatory)]$Session, [string[]]$HostName)
     if ($Session -isnot [Management.Automation.PSCustomObject]) { return 'it is not a session' }
     $h = @{}; foreach ($x in $Session.PSObject.Properties) { $h[$x.Name] = $x.Value }
     $isTime = { param($v) $v -is [datetime] -or ($v -is [string] -and $v -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?(Z|[+-]\d\d:\d\d)\z' -and $null -ne ($v -as [DateTimeOffset])) }
@@ -645,7 +646,7 @@ function Get-BenchmarkSessionProblem {
     if (-not (& $isNumber $h['schemaVersion']) -or $h['schemaVersion'] -notin 1, 2, 3) { return "its schema version '$($h['schemaVersion'])' is not supported" }
     if (-not (& $isLine $h['name'] 100)) { return 'its name is not one line of 1 to 100 characters' }
     if (-not (& $isLine $h['host'] 255)) { return 'its host is not a name' }
-    if ($HostName -and "$($h['host'])" -ne $HostName) { return "it is a session of another PC ($($h['host']))" }
+    if ($HostName -and $HostName -notcontains "$($h['host'])") { return "it is a session of another PC ($($h['host']))" }
     if ($null -ne $h['notes'] -and $h['notes'] -isnot [string] -and $h['notes'] -isnot [datetime]) { return 'its notes are not text' }
     if ($null -ne $h['game'] -and "$($h['game'])" -ne '' -and -not (& $isLine $h['game'] 260)) { return 'its game is not a name' }
     foreach ($k in 'influx', 'synced', 'startSent') { if ($null -ne $h[$k] -and $h[$k] -isnot [bool]) { return "its '$k' is not true or false" } }
@@ -687,7 +688,7 @@ function Import-BenchmarkSession {
     param([string]$Id, [Parameter(Mandatory)][string]$Root)
     $found = @(if ($Id) { Get-BenchmarkSession -Id $Id -Root $script:ProfileRoot } else { Get-BenchmarkSession -Active -Root $script:ProfileRoot })
     if ($found.Count -ne 1) { throw "There $(if ($found.Count) { "are $($found.Count) sessions like that" } else { 'is no such session' }) in $($script:ProfileRoot)$(if ($found.Count) { '; give more of the id' })." }
-    $why = Get-BenchmarkSessionProblem -Session $found[0] -HostName ([Environment]::MachineName)
+    $why = Get-BenchmarkSessionProblem -Session $found[0] -HostName (Get-WtfHostName), ([Environment]::MachineName)
     if ($why) { throw "Not importing the session $($found[0].id): $why." }
     if (Test-Path -LiteralPath (Join-Path $Root $found[0].id)) { throw "The store already has the session $($found[0].id): leave out -ImportFromProfile." }
     $new = [ordered]@{}

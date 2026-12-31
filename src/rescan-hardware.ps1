@@ -132,10 +132,10 @@ try {
         Uid = $(if ($manifest.dashboardUid) { "$($manifest.dashboardUid)" } else { 'wintelefluxana-gaming' }); WireView = [bool](& $get 'wireView' $false)
         PresentMon = $games; FrameCapture = [bool](& $get 'exactColumns' $false); Datasource = (& $get 'grafanaDatasource' 'PC Metrics')
         Interval = (& $get 'interval' '10s'); HwinfoInterval = (& $get 'hwinfoInterval' '1s'); CaseDisplay = (& $get 'caseDisplay' 'Wide') }
-    if ($perPc) { $dashArgs.HostName = [Net.Dns]::GetHostName() }
+    if ($perPc) { $dashArgs.HostName = Get-WtfHostName }
     $dashName = 'wintelefluxana.json'
     if ($sensorSource) {
-        $pc = [Net.Dns]::GetHostName()
+        $pc = Get-WtfHostName
         $plan = Get-CollectorDashboardPlan -SensorSource $sensorSource -Manifest $manifest -PerPc:$perPc -HostName $pc -Uid $dashArgs.Uid -UidGiven -Title $dashArgs.Title -TitleGiven `
             -PcUid (Get-PcDashboardUid $pc) -SensorPcUid (Get-PcDashboardUid $pc -Sensor) -SensorCaseUid (Get-PcCaseDisplayUid $pc)
         $dashArgs.CaseUid = $plan.CaseUid; $dashArgs.CaseHostName = $plan.CaseHostName; $dashArgs.LinkHistory = $plan.Has1x; $dashName = $plan.File
@@ -196,7 +196,7 @@ try {
         # The case display's kiosk copy follows the hardware too, when the install made one.
         if ($files.Case -and (& $get 'kioskUrl' '') -and $check.CanShare) {
             $gpu = $new.Gpu
-            $null = Publish-KioskDashboard $conn -FolderUid (Initialize-GrafanaPcFolder $conn -HostName ([Net.Dns]::GetHostName())) -CaseDisplay $files.Case -HostName ([Net.Dns]::GetHostName()) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
+            $null = Publish-KioskDashboard $conn -FolderUid (Initialize-GrafanaPcFolder $conn -HostName (Get-WtfHostName)) -CaseDisplay $files.Case -HostName (Get-WtfHostName) -Gpu $(if ($gpu) { "$($gpu.Sensor)" }) -DatasourceUid $check.DatasourceUid
             Ok 'Updated the case display''s kiosk copy (same link)'
         }
     }

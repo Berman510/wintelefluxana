@@ -18,13 +18,14 @@ param(
     [string]$Text = '',
     [ValidateSet('note', 'overclock', 'hardware', 'driver', 'gpu-driver', 'bios', 'memory', 'windows', 'software', 'game', 'incident', 'fix', 'power-limit', 'other')][string]$Category = 'note',
     [datetime]$Time,                    # default: now
-    [string]$HostName = $env:COMPUTERNAME,
+    [string]$HostName,                  # default: this PC, as Telegraf names it
     [string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
     [string]$Username, [securestring]$Password, [securestring]$Token
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
+if (-not $HostName) { $HostName = Get-WtfHostName }
 $conn = Connect-WtfInflux -InfluxUrl $InfluxUrl -InfluxVersion $InfluxVersion -Database $Database -Organization $Organization -Username $Username -Password $Password -Token $Token
 $ts = if ($PSBoundParameters.ContainsKey('Time')) { $Time } else { Get-Date }
 $line = ConvertTo-LineProtocol -Measurement 'wtf_annotation' -Tags ([ordered]@{ host = $HostName; kind = 'manual'; category = $Category }) `

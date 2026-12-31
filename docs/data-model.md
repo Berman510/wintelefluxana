@@ -19,7 +19,7 @@ wtf_sensor,component=cpu,coreIndex=3,cpuIndex=0,host=<pc>,reading=cpu_core_clock
 
 | Tag | Values | Notes |
 |---|---|---|
-| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. |
+| `host` | the PC's name | Added by Telegraf, as in 1.x; one PC per value. It is the Windows DNS host name, in its own case and in full, and InfluxDB tells `gaming-pc` from `GAMING-PC`: the scripts that write or query it spell it the same way, not as `%COMPUTERNAME%` does (capitals, at most 15 characters). |
 | `component` | `cpu`, `gpu`, `board`, `memory`, `dimm`, `drive`, `system`, `network`, `addon`, `psu`, `battery`, `other` | |
 | `sensor` | `cpu`, `gpu[0]`, `dimm[1]`, `drive[C:]`, `nic[ethernet]`, ... | One device; the index or id is in the name. |
 | `reading` | `cpu_core_clock`, `gpu_power`, `board_voltage`, ... | The quantity, from the equivalence table. |

@@ -47,6 +47,7 @@ stopped. The Telegraf log is `C:\ProgramData\wintelefluxana\telegraf\logs\telegr
 | Pipeline status: everything stale | The PC is off/asleep, the service stopped (`Get-Service wintelefluxana-telegraf`), or InfluxDB/network is down (check the log for output errors). |
 | "Dropped / failed writes" not zero | An outage outlasted the buffer. See [durability](operations.md#durability-and-buffering). |
 | "not collected" in collector panels | That PC runs a collector from before self-monitoring: `.\install.ps1 -Upgrade`. |
+| Benchmarks, notes or configuration markers are missing, while the sensor graphs have data | Up to 2.1.1 they were stored under the Windows machine name, which differs from the `host` tag when the PC's name has lowercase letters or more than 15 characters. 2.1.2 writes the right one; for earlier benchmarks see [benchmarks](benchmarks.md#interrupted-sessions). Earlier notes and markers stay under the old name. |
 | Dashboard empty | Pick the right **InfluxDB** datasource and **Host**. The datasource must use **InfluxQL**, not Flux or SQL. On 2.x, InfluxQL needs the database-to-bucket mapping (`setup-influxdb.ps1` creates it). |
 | A panel is missing | No profile used for the dashboard had that reading. Check `Get-HwinfoReadings`, or regenerate with `-NoPrune`. |
 | New sensors don't show up after changing HWiNFO settings | **Rescan hardware...** in the tray builds the dashboard again. With the 1.x plugin, first `Restart-Service wintelefluxana-telegraf`: it reads the sensor list when it starts. |

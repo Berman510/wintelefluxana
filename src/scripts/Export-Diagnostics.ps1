@@ -38,7 +38,7 @@ param(
     [ValidateSet('Shareable', 'Full')][string]$Privacy = 'Shareable',
     [string]$OutDir,                          # also copy the finished ZIP here
     [ValidatePattern('^[a-z0-9-]{1,20}$')][string]$Label = 'custom',
-    [string]$HostName = $env:COMPUTERNAME,
+    [string]$HostName,                        # the host tag (case counts); default: this PC, as Telegraf names it
     [string]$DataRoot = (Join-Path $env:ProgramData 'wintelefluxana'),
     [ValidateRange(100, 5000000)][int]$RowLimit = 1000000,
     [string]$InfluxUrl, [ValidateSet('auto', '1', '2', '3')][string]$InfluxVersion = 'auto', [string]$Database, [string]$Organization,
@@ -48,6 +48,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Wtf.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Influx.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Diagnostics.psm1') -Force
+if (-not $HostName) { $HostName = Get-WtfHostName }
 
 $plan = Get-DiagnosticsPlan -Start $Start -End $End
 $limits = Get-DiagnosticsLimit
