@@ -291,12 +291,12 @@ Describe 'Generated files of an install from a package' {
     }
     It 'the config and hardware profile are for administrators only; a browser can read the dashboards to import; nothing can be changed (needs admin)' -Skip:(-not $isAdminD) {
         Initialize-OutputDirectory -Path $out -InstallRoot 'C:\nowhere' -DataRoot $root | Should -BeNullOrEmpty
-        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json') { [IO.File]::WriteAllText((Join-Path $out $f), '{}') }
+        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'canvas.json', 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json') { [IO.File]::WriteAllText((Join-Path $out $f), '{}') }
         Test-UserReads "$out\telegraf.conf" | Should -BeFalse -Because 'a new file is closed from the start, before the second call'
         Initialize-OutputDirectory -Path $out -InstallRoot 'C:\nowhere' -DataRoot $root | Should -BeNullOrEmpty
-        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json') { Test-UserReads "$out\$f" | Should -BeTrue -Because $f }
+        foreach ($f in 'dashboard.json', 'dashboard-1.x.json', 'overview.json', 'case-display.json', 'canvas.json') { Test-UserReads "$out\$f" | Should -BeTrue -Because $f }
         foreach ($f in 'telegraf.conf', 'hardware-profile.json', 'hardware-profile-1.x.json') { Test-UserReads "$out\$f" | Should -BeFalse -Because $f }
-        @(Invoke-AsStandardUser { [IO.Directory]::GetFiles($out) }) | Should -HaveCount 7 -Because 'a file dialog lists the folder'
+        @(Invoke-AsStandardUser { [IO.Directory]::GetFiles($out) }) | Should -HaveCount 8 -Because 'a file dialog lists the folder'
         Invoke-AsStandardUser { try { [IO.File]::WriteAllText("$out\planted.json", 'x'); 'written' } catch { 'refused' } } | Should -Be 'refused'
         Test-UserReads "$root\output\..\other" | Should -BeFalse
         Test-AdminOnlyAcl -Path $root | Should -BeTrue

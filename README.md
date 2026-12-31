@@ -50,7 +50,7 @@ More screenshots in the [dashboard guide](docs/dashboard.md).
   outage buffering, event recovery and Grafana alerts for hardware and collection issues.
 - **Everyday monitoring:** a full dashboard, an optional Windows tray icon (health at a glance,
   pause/resume collection, start/stop benchmarks), a settings window and compact case-display layouts for small monitors and tablets.
-- **Your PC as a picture (optional, new):** the [Canvas overview](docs/canvas-dashboard.md) draws the motherboard, CPU, memory, drives, GPU and fans with live
+- **Your PC as a picture:** the [Canvas overview](docs/canvas-dashboard.md) draws the motherboard, CPU, memory, drives, GPU and fans with live
   values, and one status card names the most important problem.
 - **Flexible self-hosted deployment:** a setup window for a guided local setup or an existing InfluxDB 1.x, 2.x or 3.x
   server, with multi-PC/multi-GPU dashboards, protected credentials and verified downloads.
@@ -77,9 +77,9 @@ Setup can install InfluxDB and Grafana locally if you do not already run them.
   checks the release ZIP's SHA-256, but does not itself verify the bootstrapper's provenance
   attestation ([details](docs/security.md#the-one-line-installer-irm-getps1--iex)).
 
-![A tour with example data: the setup window asks where the data goes, where the sensor readings come from and which options you want, shows a summary and finishes; the tray menu shows that everything is healthy; then the optional Canvas overview of a PC, first healthy, then with warnings for hot parts, then critical because one pin of the GPU power connector carries 9.6 A](docs/images/install-tour.png)
+![A tour with example data: the setup window asks where the data goes, where the sensor readings come from and which options you want, shows a summary and finishes; the tray menu shows that everything is healthy; then the Canvas overview of a PC, first healthy, then with warnings for hot parts, then critical because one pin of the GPU power connector carries 9.6 A](docs/images/install-tour.png)
 
-The [Canvas overview](docs/canvas-dashboard.md) at the end is optional: you make it with a command after the install.
+The [Canvas overview](docs/canvas-dashboard.md) at the end is what the tray opens first; the full dashboard is one click away.
 
 ### Quick start
 
@@ -206,6 +206,7 @@ The tray never queries InfluxDB or Grafana itself; the scripts need database cre
 | [Change tracking](docs/annotations.md) | Manual notes and automatically detected driver/BIOS/Windows/hardware changes |
 | [Alerting](docs/alerting.md) | Optional Grafana alert rules |
 | [Customization](docs/customization.md) | Hardware profile, sensor names, WireView, adding panels, Telegraf settings |
+| [Release notes: 2.1.1](docs/release-notes-2.1.1.md) | The Canvas overview opens first, updates from the tray |
 | [Release notes: 2.1.0](docs/release-notes-2.1.0.md) | The Canvas overview, a Grafana folder for each PC, shorter dashboard names |
 | [Release notes: 2.0.1](docs/release-notes-2.0.1.md) | Stricter checks, better frame times, what behaves differently |
 | [Release notes: 2.0.0](docs/release-notes-2.0.0.md) | What is new, what changed, upgrading from 1.x, going back |

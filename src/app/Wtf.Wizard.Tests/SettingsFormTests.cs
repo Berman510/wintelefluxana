@@ -431,6 +431,27 @@ public sealed class SettingsFormTests
     });
 
     [Fact]
+    public void What_opens_first_is_a_choice_and_only_with_the_2_0_collector()
+    {
+        Run(Remote(), f =>
+        {
+            f.Tabs!.SelectedIndex = (int)SettingsTab.Dashboard;
+            var open = On<ComboBox>(f, SettingsTab.Dashboard, "Open");
+            Assert.True(open.Visible);
+            Assert.StartsWith("Canvas overview", open.Text);
+            open.SelectedIndex = 1;
+            Assert.True(f.CanApply);
+            return Task.CompletedTask;
+        });
+        Run(Remote(source: ""), f =>
+        {
+            f.Tabs!.SelectedIndex = (int)SettingsTab.Dashboard;
+            Assert.False(On<ComboBox>(f, SettingsTab.Dashboard, "Open").Visible);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
     public void Without_a_list_of_sensors_both_tabs_say_why() => Run(Remote(source: ""), f =>
     {
         foreach (var tab in (SettingsTab[])[SettingsTab.Sensors, SettingsTab.Dashboard])

@@ -1,9 +1,9 @@
 # Canvas overview
 
 A dashboard that draws the PC: motherboard, CPU, memory, drives, GPU, fans, power supply and, if there is
-one, the WireView connector, with live values, a status and a few graphs. It is new and optional: setup does not
-make it, it replaces nothing, and it is not the default dashboard. It was tried with one real PC and 36 made-up ones, on Grafana 13; older
-versions of Grafana are not tried yet, and below a width of about 1500 pixels long drive names wrap.
+one, the WireView connector, with live values, a status and a few graphs. Setup makes it for every PC with the 2.0
+collector, and it is the dashboard that [opens first](#opening-first). The full dashboard is one click away. It needs Grafana
+11.6 or newer. It was tried with one real PC and 36 made-up ones; below a width of about 1500 pixels long drive names wrap.
 
 ![Canvas overview of a made-up PC, everything healthy: the motherboard with CPU, memory, drive and GPU, fans, power supply and WireView connector drawn as a picture with live values, and a status card that says Healthy, all checked parts are within their limits](images/canvas-healthy.png)
 
@@ -19,6 +19,23 @@ What a problem looks like, first warnings, then something critical (all three pi
 | [Full dashboard](dashboard.md) | Every reading and its history. A click on a part of the overview opens it there, with the same time range. |
 | [Case display](dashboard.md) | A small screen in or on the PC. |
 
+## Opening first
+
+An install, an upgrade and **Rescan hardware...** make this dashboard (`canvas.json`) and bring it to the same Grafana as the
+others. An upgrade from 2.1.0 or earlier needs nothing special: the overview is there afterwards. What opens first is a choice:
+
+- **In the settings window:** the tray's **Settings...**, tab **Dashboard**, **Dashboard that opens first**.
+- **From PowerShell:** `.\install.ps1 -Upgrade -FirstDashboard Full` (or `Canvas`). Upgrades keep the choice.
+
+| Install | What opens first |
+| --- | --- |
+| Local (`-Local`) | The tray's **Open dashboard** and Grafana's home page. |
+| Your own Grafana, dashboards sent by setup | The tray's **Open dashboard**, when its link goes to this PC's full dashboard or Canvas overview. Any other address stays as you gave it, such as the panel of Home Assistant, which opens Grafana's own home page: choose the overview there, in Grafana's preferences (**Home Dashboard**). |
+| Your own Grafana, dashboards imported by hand | Import `canvas.json` as well (**Dashboards > New > Import**), and give the tray its address in the settings window. |
+
+Setup does not send it to a Grafana older than 11.6, and the full dashboard opens first there: Grafana 10.4 says that no game is
+running while it shows the game's frame rate. Setup never changes the home page of your own Grafana to this dashboard, because other people and PCs may use it.
+
 ## Making one
 
 On the PC, in an **elevated** PowerShell in the setup folder (`C:\Program Files\wintelefluxana\setup` after the quick install):
@@ -27,19 +44,9 @@ On the PC, in an **elevated** PowerShell in the setup folder (`C:\Program Files\
 .\scripts\New-CanvasDashboard.ps1 -ProfilePath C:\ProgramData\wintelefluxana\telegraf\hardware-profile.json -OutFile "$HOME\Desktop\canvas.json" -HostName ([Net.Dns]::GetHostName())
 ```
 
-If scripts are blocked, run `Set-ExecutionPolicy -Scope Process Bypass` first. `-HostName` is the name the PC has in the
-dashboards; change it if you gave the PC another one. The hardware profile is the one an install with the 2.0 collector writes.
-
-Then import the file in Grafana (**Dashboards > New > Import**). On your own Grafana server this sends it instead, and puts it into the PC's folder:
-
-```powershell
-.\import-dashboard.ps1 -GrafanaUrl https://grafana.example.lan -Token (Read-Host -AsSecureString 'Token') -DashboardPath "$HOME\Desktop\canvas.json"
-```
-
-The dashboard has a uid
-of its own (`wtf-canvas-<host>`), so it stands next to the others, and the full dashboard's **All PCs** menu
-lists it: that is the way back. To remove it, delete it in Grafana; nothing else changes. After a change of
-hardware, make it again and import it over the old one.
+If scripts are blocked, run `Set-ExecutionPolicy -Scope Process Bypass` first. This is for trying [settings](#settings) or a
+preview; setup makes the one in use. The dashboard has a uid of its own (`wtf-canvas-<host>`), and one that was made by hand with 2.1.0
+is updated by the next upgrade. The full dashboard's **All PCs** menu lists it: that is the way back.
 
 `-Preview` makes the same dashboard with example values and a line that says so. `-PreviewState` chooses the
 example, such as `Warning`, `Missing`, `Stale` or `Idle` (`Get-CanvasSceneName` in `CanvasPreview.psm1` lists
@@ -130,7 +137,7 @@ PresentMon and the WireView from its own meter, whichever of the two is used.
 ## Settings
 
 `-SettingsPath canvas-settings.json` holds your choices, apart from the generated dashboard, so making it
-again keeps them. There is no window for it yet ([roadmap](roadmap.md)).
+again keeps them. Setup and **Rescan hardware...** use `C:\ProgramData\wintelefluxana\telegraf\canvas-settings.json` when it is there; run a rescan after changing it. There is no window for it yet ([roadmap](roadmap.md)).
 
 ```json
 {
@@ -172,9 +179,9 @@ version that needs a new number has to read the old one too and must never rewri
 | **No answer** | The data source at the top of the full dashboard: **Connections > Data sources > Save & test**. |
 | **Stale** | Is the PC on, and collection not paused in the tray? [Troubleshooting](troubleshooting.md). |
 | **No readings** | HWiNFO is closed, or its shared memory is off. |
-| **Partly unknown** | The dash among the values is the missing one. After a change of hardware, scan again and make the dashboard again. |
+| **Partly unknown** | The dash among the values is the missing one. After a change of hardware, choose **Rescan hardware...** in the tray. |
 | **Not known** at the events | The Windows event log was not read in that time. |
-| A part that is gone is still drawn | Make the dashboard again: it is drawn for the hardware of the profile. |
+| A part that is gone is still drawn | Choose **Rescan hardware...** in the tray: it is drawn for the hardware of the last scan. |
 
 ## How it is made
 

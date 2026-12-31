@@ -76,7 +76,7 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides. **Version note:** in Grafana 13 the markers are drawn from v1.4.3 on; v1.4.0–1.4.2 recorded them (and filled the tables) but Grafana 13 did not draw them.
 - Optional separate compact case-display dashboard (see below).
-- Optional [Canvas overview](canvas-dashboard.md): the PC drawn as a picture with live values, a state for each part, and a status card that names the most important problem. Made with a command, not by setup.
+- [Canvas overview](canvas-dashboard.md): the PC drawn as a picture with live values, a state for each part, and a status card that names the most important problem. It opens first; [the full dashboard can instead](canvas-dashboard.md#opening-first).
 - Panels and single sensors can be [hidden](dashboard.md#choosing-what-it-shows-20) from the dashboard and shown again with their history.
 - An upgraded PC keeps its 1.x dashboard as history, next to the new one.
 - Dashboard JSON export, manual import, Grafana API import or local provisioning; customizable titles, UIDs and datasource selection.
@@ -264,7 +264,7 @@ Part of the program `wintelefluxana.exe`, together with the setup and settings w
 - **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
 - Reads bounded, rotated, allowlisted local Telegraf health records and service status, without database credentials or direct database queries.
 - Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the [settings window](installation.md#the-settings-window): general, sensors, dashboard, database, Grafana and case display.
-- GitHub release checks with cached results and a link to the release page; no automatic downloads or installation.
+- GitHub release checks with cached results, and an update window with a link to the release page. **Update** downloads the signed package, checks it, installs it and upgrades with your settings, after the UAC prompt; nothing is downloaded or installed without a click ([updates](tray.md#updates)).
 - Settings and Rescan hardware use normal UAC and checks the recorded setup tree/ancestor permissions before starting the installed installer.
 - Runs as a normal signed-in user, not elevated; one configured user per PC, or every user who signs in (`-TrayAllUsers`), with a per-session single-instance mutex.
 - [Starts with Windows](tray.md#starting-with-windows) from the PC's startup items (can be turned off), and right after an install; **wintelefluxana** in the Start menu opens it; upgrade restart handling and removal through the installer/uninstaller.

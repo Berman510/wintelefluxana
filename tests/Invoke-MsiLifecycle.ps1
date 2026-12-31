@@ -239,6 +239,27 @@ function Assert-PackageFiles([string]$Payload) {
     Assert (-not $diff.Count) "$pkgDir differs from the payload: $(($diff | Select-Object -First 5 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject.Split('|')[0])" }) -join ', ')"
 }
 
+function Get-WindowText([int]$ProcessId) {
+    <# The texts of a program's windows, for the message when it waits for something nobody answers. #>
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $mine = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $ProcessId
+    @([Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine) | ForEach-Object { $_.FindAll('Subtree', [Windows.Automation.Condition]::TrueCondition) } |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique -First 40) -join ' | '
+}
+function Wait-App {
+    <# Runs a window of the app until -Done says so or it ends by itself; closes it. Returns its exit code. #>
+    param([Parameter(Mandatory)][string]$Program, [Parameter(Mandatory)][string]$Arguments, [scriptblock]$Done = { $false }, [int]$Minutes = 6)
+    $p = Start-Process -FilePath $Program -ArgumentList $Arguments -PassThru
+    $null = $p.Handle
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    while (-not $p.HasExited -and -not (& $Done)) {
+        if ((Get-Date) -gt $deadline) { $shows = Get-WindowText $p.Id; $p.Kill(); throw "the window of '$Arguments' was still open after $Minutes minutes. It shows: $shows" }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $p.HasExited) { Start-Sleep -Seconds 5; $null = $p.CloseMainWindow(); if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "the window of '$Arguments' did not close" } }
+    $p.ExitCode
+}
+
 # ------------------------------------------------------------------ the installer and the uninstaller, as a person runs them
 function Invoke-Installer {
     <# install.ps1 of -From in a child process; the password reaches -Password as a SecureString, from a variable set for this call. #>
@@ -448,13 +469,29 @@ try {
         "collector upgraded to $new; nothing left to finish; the app installed as pinned; one Start menu entry each for the app and setup"
     }
     Test-Step 'the package''s collector: -Upgrade -SensorSource lhm takes it from the package folder, without an -AllowUntrusted switch' {
-        Invoke-Installer -Arguments @('-Upgrade', '-SensorSource', 'lhm', '-NonInteractive', '-SkipVerify') -Name 'to-collector'
+        # Without PawnIO, and a recorded no: setup would ask about it at every upgrade otherwise.
+        Invoke-Installer -Arguments @('-Upgrade', '-SensorSource', 'lhm', '-InstallPawnIO', 'false', '-NonInteractive', '-SkipVerify') -Name 'to-collector'
+        Assert ((Read-WtfManifest -Path $manifest).settings.pawnIODeclined) 'the no to PawnIO was not recorded'
         Assert-State -Package $new -Service Running
         $at = Assert-InstalledProgram collector
         Assert ((Get-Content -LiteralPath (Join-Path $dataDir 'telegraf.conf') -Raw).Contains((Join-Path $at 'Wtf.Collector.exe').Replace('\', '\\'))) 'the config does not run the installed collector'
         $null = Assert-InstalledProgram app
         Assert-StartMenu -Package -App
         "$at runs, accepted as pinned"
+    }
+    Test-Step 'the setup window that follows an update (setup --start upgrade --now) upgrades without a click' {
+        $before = Read-WtfManifest -Path $manifest; $stamp = (Get-Item -LiteralPath $manifest).LastWriteTimeUtc
+        $service = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+        # Done when the manifest is new and no installer runs any more: then the window shows the result.
+        $code = Wait-App (Join-Path $pkgDir 'app\wintelefluxana.exe') "setup --setup-dir `"$pkgDir`" --start upgrade --now" -Done {
+            (Get-Item -LiteralPath $manifest).LastWriteTimeUtc -gt $stamp -and -not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$pkgDir*" }).Count }
+        Assert ($code -eq 0) "the window ended with $code"
+        $m = Read-WtfManifest -Path $manifest
+        Assert ($m.version -eq $new -and $m.settings.sensorSource -eq $before.settings.sensorSource -and $m.settings.influxUrl -eq $before.settings.influxUrl) 'the settings were not kept'
+        Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -ne $service) 'the collector was not upgraded'
+        Assert-State -Package $new -Service Running
+        $null = Assert-InstalledProgram app; $null = Assert-InstalledProgram collector
+        'upgraded with the recorded settings; service running'
     }
     Test-Step 'a downgrade is refused with a message, and nothing changes' {
         $before = Get-CollectorState
@@ -659,6 +696,32 @@ try {
         Assert (-not (Test-Path $manifest) -and -not (Test-Path $trayDir) -and -not (Test-Path $appDir) -and -not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'something of the install is left'
         Assert-StartMenu
         'nothing left'
+    }
+    Test-Step 'the update the tray starts (update --version) downloads, checks and installs a published, signed package' {
+        # The app of this tree in an install that says it is 2.0.0, and the published 2.1.0. Its setup does not know --now yet and ends
+        # at once: what a new setup does with it is tested above.
+        $tj = Join-Path $trayDir 'tray.json'
+        foreach ($d in $rootDir, $appDir, $trayDir) { [void][IO.Directory]::CreateDirectory($d) }
+        try {
+            Copy-Item -Path (Join-Path $payload[$new] 'app\*') -Destination $appDir -Recurse
+            [IO.File]::WriteAllText($tj, (@{ version = '2.0.0' } | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+            & "$system\icacls.exe" $rootDir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+            $code = Wait-App (Join-Path $appDir 'wintelefluxana.exe') 'update --version 2.1.0'
+            Assert ($code -eq 0) "the update ended with $code"
+            Assert ((Get-ItemProperty -Path $pkgKey).Version -eq '2.1.0' -and (Test-Path (Join-Path $pkgDir 'install.ps1'))) '2.1.0 is not installed'
+            Assert (-not @(Get-ChildItem -LiteralPath $rootDir -Force | Where-Object { $_.Name -like 'app.staging-*' -or $_.Name -eq 'update.lock' }).Count) 'the download or the lock was left behind'
+            $log = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'wintelefluxana') -Recurse -Filter 'msi.log')
+            Assert ($log.Count -eq 1 -and $log[0].Length -gt 0) 'no log of Windows Installer'
+            foreach ($f in $log[0].FullName, $log[0].DirectoryName) {
+                $who = @((Get-Acl -LiteralPath $f).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ','
+                Assert ($who -eq 'S-1-5-18,S-1-5-32-544') "$f is open to $who"
+            }
+            '2.0.0 -> the 2.1.0 package; nothing left of the download; the log for administrators only'
+        } finally {
+            Get-Process -Name wintelefluxana -ErrorAction SilentlyContinue | Stop-Process -Force
+            if (Test-Path $pkgKey) { $null = Invoke-Msi 'remove-after-update' @('/x', (Get-WtfMsiProductCode '2.1.0')) }
+            foreach ($d in $appDir, $trayDir) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+        }
     }
 } finally {
     foreach ($e in @(Get-InstalledAppsEntry | Where-Object { $_.Hidden -and $_.Key -match '^\{' })) {

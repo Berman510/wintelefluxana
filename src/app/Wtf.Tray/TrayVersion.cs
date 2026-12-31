@@ -21,6 +21,11 @@ internal static class TrayVersion
 {
     public static bool IsVersion(string? text) => text is not null && Regex.IsMatch(text, @"^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z");
 
+    /// <summary>A version a release's package can have, and only as it is written in the names of its files: MAJOR.MINOR.PATCH without
+    /// leading zeros, at most 255.255.65535 (Test-WtfMsiVersion in tools/Msi.psm1).</summary>
+    public static bool IsPackageVersion(string? text) => text is not null && Regex.IsMatch(text, @"^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z")
+        && System.Version.Parse(text) is { Major: <= 255, Minor: <= 255, Build: <= 65535 };
+
     /// <summary>Positive when <paramref name="latest"/> is newer than <paramref name="current"/>; null when they cannot be compared.</summary>
     public static int? Compare(string? current, string? latest)
     {

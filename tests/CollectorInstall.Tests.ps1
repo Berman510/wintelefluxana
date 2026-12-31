@@ -384,6 +384,42 @@ Describe 'The generated 2.0 dashboards' {
         $v = @($script:Case.templating.list | Where-Object name -eq 'host')[0]
         $v.type | Should -Be 'constant'; $v.query | Should -Be 'TEST-PC'
     }
+    It 'include the canvas overview of this PC, which links to its full dashboard' {
+        $f = New-WtfDashboardSet -ProfilePath $script:Profile2 -OutputDir (New-WorkFolder) -Title 'x' -Uid 'wintelefluxana-gaming2' -CanvasHostName 'TEST-PC' -CanvasSettingsPath (Join-Path $script:Out 'none.json')
+        $d = Get-Content -LiteralPath $f.Canvas -Raw -Encoding UTF8 | ConvertFrom-Json
+        $d.uid | Should -BeExactly 'wtf-canvas-test-pc' -Because 'one made by hand with 2.1.0 is updated, not doubled'
+        @($d.links | Where-Object title -eq 'Full dashboard')[0].url | Should -BeExactly '/d/wintelefluxana-gaming2'
+        @($d.tags) | Should -Contain (Get-PcDashboardTag)
+    }
+    It 'follow the owner''s canvas settings' {
+        $o = New-WorkFolder; $set = Join-Path $o 'canvas-settings.json'
+        $make = { (Get-Content -LiteralPath (New-WtfDashboardSet -ProfilePath $script:Profile2 -OutputDir $o -Title 'x' -Uid 'u' -CanvasHostName 'TEST-PC' -CanvasSettingsPath $set).Canvas -Raw) }
+        $plain = & $make
+        [IO.File]::WriteAllText($set, '{"schemaVersion":1,"textSize":"large"}')
+        & $make | Should -Not -BeExactly $plain
+    }
+    It 'are made without the canvas overview when that fails, and an earlier file of it goes' {
+        $o = New-WorkFolder; $set = Join-Path $o 'canvas-settings.json'
+        [IO.File]::WriteAllText($set, 'not json'); [IO.File]::WriteAllText((Join-Path $o 'canvas.json'), 'old')
+        $f = New-WtfDashboardSet -ProfilePath $script:Profile2 -OutputDir $o -Title 'x' -Uid 'u' -CanvasHostName 'TEST-PC' -CanvasSettingsPath $set -WarningVariable warned -WarningAction SilentlyContinue
+        $f.Canvas | Should -BeNullOrEmpty; Test-Path -LiteralPath (Join-Path $o 'canvas.json') | Should -BeFalse
+        Test-Path -LiteralPath $f.Dashboard | Should -BeTrue
+        "$warned" | Should -BeLike 'The Canvas overview was not made:*'
+    }
+    It 'have no canvas overview from a 1.x profile' {
+        $f = New-WtfDashboardSet -ProfilePath $script:Profile1 -OutputDir (New-WorkFolder) -Title 'x' -Uid 'u' -CanvasHostName 'TEST-PC'
+        $f.Canvas | Should -BeNullOrEmpty
+    }
+    It 'open <To> first: <Link>' -ForEach @(
+        @{ To = 'canvas'; Link = 'https://g.lan/d/main-1'; Expected = 'https://g.lan/d/canvas-1' }
+        @{ To = 'canvas'; Link = 'https://g.lan/grafana/d/main-1/pc-health?orgId=1&from=now-6h'; Expected = 'https://g.lan/grafana/d/canvas-1?orgId=1&from=now-6h' }
+        @{ To = 'main'; Link = 'https://g.lan/d/canvas-1/canvas-overview'; Expected = 'https://g.lan/d/main-1' }
+        @{ To = 'canvas'; Link = 'https://g.lan/d/main-10/other'; Expected = 'https://g.lan/d/main-10/other' }
+        @{ To = 'canvas'; Link = 'https://ha.lan/a0d7b954_grafana'; Expected = 'https://ha.lan/a0d7b954_grafana' }
+        @{ To = 'canvas'; Link = ''; Expected = '' }
+    ) {
+        Resolve-DashboardLink -Link $Link -MainUid 'main-1' -CanvasUid 'canvas-1' -OpenUid "$To-1" | Should -BeExactly $Expected
+    }
     It 'keeps every case display uid within Grafana''s 40 characters' {
         (Get-PcCaseDisplayUid ('A' * 63)).Length | Should -Be 40
         Get-PcCaseDisplayUid 'My_PC' | Should -BeExactly 'wintelefluxana-case2-my-pc'

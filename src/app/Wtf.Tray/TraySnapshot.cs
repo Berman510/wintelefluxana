@@ -35,9 +35,28 @@ internal static class TraySnapshot
         ["menu-benchmark-countdown"] = Healthy with { BenchmarkAction = new BenchmarkAction(true, Now.AddSeconds(-3), 10) },
         ["menu-benchmark-other-game"] = Healthy with { Benchmark = new BenchmarkState(null, false, "completed: Time Spy") { Choice = Recorded } },
         ["menu-update"] = Healthy with { NewVersion = "2.1.0" },
+        ["menu-updating"] = Healthy with { NewVersion = "2.1.0", Updating = "2.1.0" },
         ["menu-finish-update"] = Healthy with { Pending = new PendingSetup("2.1.0", @"C:\example", @"C:\example\msi\Open-Setup.ps1") },
         ["menu-remote-without-link"] = Healthy with { Settings = Installed with { DashboardUrl = null, CaseDisplayUrl = null, Remote = true }, Exporting = true },
         ["menu-settings-unreadable"] = new() { SettingsError = "Could not find file 'C:\\example\\tray\\tray.json'." },
+    };
+
+    /// <summary>The update window's states, by file name.</summary>
+    internal static IReadOnlyDictionary<string, UpdateView> Updates { get; } = new Dictionary<string, UpdateView>
+    {
+        ["update-checking"] = UpdateView.Checking("2.0.0"),
+        ["update-current"] = UpdateView.Current("2.0.0", "2.0.0"),
+        ["update-available"] = UpdateView.Available("2.0.0", "2.1.0"),
+        ["update-asking"] = UpdateView.Asking("2.0.0", "2.1.0"),
+        ["update-not-started"] = UpdateView.Available("2.0.0", "2.1.0", @"The update was not started: C:\example can be changed by EXAMPLE\user. Install the new version from its release page."),
+        ["update-not-set-up"] = UpdateView.Pending("2.0.0", new PendingSetup("2.1.0", @"C:\example", @"C:\example\msi\Open-Setup.ps1")),
+        ["update-check-failed"] = UpdateView.CheckFailed("2.0.0", "There was no answer from GitHub."),
+        ["update-downloading"] = UpdateView.Of("2.1.0", new UpdateProgress(UpdatePhase.Downloading, 42)),
+        ["update-checking-download"] = UpdateView.Of("2.1.0", new UpdateProgress(UpdatePhase.Checking)),
+        ["update-installing"] = UpdateView.Of("2.1.0", new UpdateProgress(UpdatePhase.Installing)),
+        ["update-restart"] = UpdateView.Of("2.1.0", new UpdateResult(UpdateEnd.RestartWanted, "2.0.0", PackageInPlace: true)),
+        ["update-failed"] = UpdateView.Of("2.1.0", new UpdateResult(UpdateEnd.Failed, "2.0.0", PackageInPlace: false, "The downloaded package has no valid signature.")),
+        ["update-not-finished"] = UpdateView.Of("2.1.0", new UpdateResult(UpdateEnd.Failed, "2.0.0", PackageInPlace: true, "Setup could not be started: Access is denied.")),
     };
 
     public static void Save(string folder)
@@ -68,6 +87,11 @@ internal static class TraySnapshot
         var export = menu.Strip.Items.OfType<ToolStripMenuItem>().Single(i => i.DropDownItems.Count > 0);
         Write("menu-export", Picture(export.DropDown));
         Write("menu-export-crash", Picture(export.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.DropDownItems.Count > 0).DropDown));
+
+        foreach (var (name, view) in Updates)
+        {
+            Write(name, Picture(() => new UpdateWindow(), w => ((UpdateWindow)w).Show(view)));
+        }
 
         Write("dialog-benchmark", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "", 60, 10), ["SomeGame"])));
         Write("dialog-benchmark-last-game", Picture(() => new BenchmarkDialog(new BenchmarkDefaults("Benchmark", "SomeGame", 60, 10), ["SomeGame"])));

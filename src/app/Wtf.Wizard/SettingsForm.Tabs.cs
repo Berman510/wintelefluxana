@@ -143,7 +143,12 @@ internal sealed partial class SettingsForm
 
     private void DashboardTab(TableLayoutPanel t)
     {
-        var g = Group(t, "What this PC's dashboard shows");
+        var m = _model!.Edited;
+        var first = Group(t, "Dashboard that opens first");
+        Combo(first, nameof(m.FirstDashboard), "&Open", [(SetupModel.Canvas, "Canvas overview: this PC as a picture"), (SetupModel.FullDashboard, "Full dashboard: every reading and its history")], () => m.FirstDashboard, v => m.FirstDashboard = v);
+        first.AddNoteUnder(m.IsLocal ? "For the tray, and Grafana's home page. Each one links to the other." : "For the tray, when its link goes to one of the two. Each one links to the other.");
+        _follow.Add(() => first.Visible = m.EffectiveSource.Length > 0);      // the 1.x plugin has no canvas overview
+        var g = Group(t, "What the full dashboard shows");
         if (_model!.Choices is not { } c) { NoChoices(g); return; }
         g.AddNote("What is hidden is still collected: tick it again later, and its history is there.");
         if (_model.ImportNote is not null || !_model.IsLocal)

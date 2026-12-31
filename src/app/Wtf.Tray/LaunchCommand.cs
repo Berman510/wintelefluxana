@@ -56,6 +56,17 @@ internal sealed record LaunchCommand(string File, string Arguments)
     /// <param name="program">wintelefluxana.exe, of the setup folder where it has one.</param>
     public static LaunchCommand SetupWindow(string program, string setupFolder, string start) => Window(program, "setup", setupFolder, $" --start {start}");
 
+    /// <summary>The setup window of a new package, which upgrades with the recorded settings without asking first. From a program that has
+    /// administrator rights: no UAC prompt.</summary>
+    public static LaunchCommand RunUpgrade(string program, string setupFolder) => Window(program, "setup", setupFolder, " --start upgrade --now") with { AsAdministrator = false };
+
+    /// <summary>The update to a version, as administrator, by the installed program: the package it installs replaces the setup folder, not
+    /// the one this runs from. The version is all it is told.</summary>
+    /// <param name="root">The install folder.</param>
+    public static LaunchCommand Update(string root, string version) => TrayVersion.IsPackageVersion(version)
+        ? new(AppProgram(root), $"update --version {version}") { AsAdministrator = true, WorkingFolder = Environment.SystemDirectory }
+        : throw new ArgumentException($"Not a version: {version}", nameof(version));
+
     /// <summary>The tray itself, as this user. Its working folder is Windows' own, for the same reason as the windows'.</summary>
     public static LaunchCommand Tray(string program) => new(program, "tray") { WorkingFolder = Environment.SystemDirectory };
 

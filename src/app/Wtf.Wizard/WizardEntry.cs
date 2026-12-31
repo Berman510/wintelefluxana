@@ -31,7 +31,7 @@ public static class WizardEntry
         // When it does not start, this one goes on: the installer then says which window is in the way.
         if (SetupFolder.Successor(folder, AppContext.BaseDirectory) is { } program && Elevation.Start(Elevation.Handover(program, folder, options.Start)) is null) return 0;
         if (options.Settings) return OpenSettings(folder);
-        using var wizard = new WizardForm(new PowerShellEngine(folder), folder, options.Start);
+        using var wizard = new WizardForm(new PowerShellEngine(folder), folder, options.Start, now: options.Now);
         Application.Run(wizard);
         return wizard.LastResult is { Ok: false } ? 1 : 0;
     }

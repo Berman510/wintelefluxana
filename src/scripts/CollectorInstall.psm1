@@ -399,5 +399,15 @@ function Get-CollectorDeliveryProblem {
     "The collector on $HostName wrote $($Health.Written) sensor readings, but this service's sensor data did not reach InfluxDB within $Seconds s.$hint See $Log."
 }
 
-Export-ModuleMember -Function Get-DefaultSensorSource, Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
+function Resolve-DashboardLink {
+    <#
+    The tray's link when it goes to one of this PC's own two dashboards (-MainUid, -CanvasUid): to -OpenUid, the one that opens
+    first, with the rest of the link as it is. Any other link (a Home Assistant panel, another dashboard) stays as given.
+    #>
+    param([string]$Link, [Parameter(Mandatory)][string]$MainUid, [Parameter(Mandatory)][string]$CanvasUid, [Parameter(Mandatory)][string]$OpenUid)
+    # After the uid comes the other dashboard's name, which goes; Grafana does not need one.
+    $Link -replace "/d/(?:$([regex]::Escape($MainUid))|$([regex]::Escape($CanvasUid)))(?:/[^?#]*)?(?=[?#]|$)", "/d/$OpenUid"
+}
+
+Export-ModuleMember -Function Resolve-DashboardLink, Get-DefaultSensorSource, Get-ProfileModeProblem, Invoke-BoundedProcess, Get-CollectorScanProblem, Invoke-CollectorScan, New-CollectorProfile, Get-InstalledCollector,
     Test-PawnIOInstalled, Get-SensorGap, Get-SensorChoiceProblem, Get-UnknownChoice, Get-CollectorChoiceProblem, Test-CollectorGame, Update-TrayMissingReading, Get-SensorSourceNote, Get-SensorSummary, Get-CollectorDashboardPlan, New-UpgradeHistory, ConvertFrom-CollectorHealth, Get-CollectorDeliveryProblem

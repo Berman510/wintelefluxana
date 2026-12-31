@@ -44,6 +44,9 @@ internal sealed record TrayModel
     /// <summary>A newer release, when there is one to get.</summary>
     public string? NewVersion { get; init; }
 
+    /// <summary>The version an update that runs now is for.</summary>
+    public string? Updating { get; init; }
+
     public BenchmarkState Benchmark { get; init; } = BenchmarkState.None;
 
     public CollectionAction? CollectionAction { get; init; }
@@ -95,7 +98,7 @@ internal sealed record TrayView
     /// <summary>Windows shows at most this much of a tooltip.</summary>
     public const int MaxTooltip = 127;
 
-    public static string FinishText(PendingSetup pending) => $"Finish the update to {pending.Version}...";
+    public static string FinishText(string version) => $"Finish the update to {version}...";
 
     public static TrayView Of(TrayModel m, DateTimeOffset now) => new()
     {
@@ -120,7 +123,7 @@ internal sealed record TrayView
             _ => new("InfluxDB: checking..."),
         },
         Gap = new($"{m.Gap?.Text}...", Visible: m.Gap is not null),
-        Finish = new(m.Pending is null ? "Finish the update..." : FinishText(m.Pending), Visible: m.Pending is not null),
+        Finish = new(m.Pending is null ? "Finish the update..." : FinishText(m.Pending.Version), Enabled: m.Updating is null, Visible: m.Pending is not null),
         Dashboard = m.Settings?.DashboardUrl is not null ? new("Open dashboard")
             : new(m.Settings?.Remote == true ? "Dashboard: open it in your Grafana" : "Open dashboard (no address configured)", Enabled: false),
         CaseDisplay = new("Open case display", Visible: m.Settings?.CaseDisplayUrl is not null),
@@ -130,7 +133,7 @@ internal sealed record TrayView
         CancelBenchmark = new("Cancel benchmark (kept, marked aborted)...", Visible: m.Benchmark.Active && m.BenchmarkAction is not { Starting: false }),
         ChangeGame = new("Change the game of the last benchmark...", Visible: m.Benchmark is { Running: null, Choice: not null } && m.BenchmarkAction is null),
         Export = new(m.Exporting ? "Exporting diagnostics..." : "Export diagnostics"),
-        Update = new(m.NewVersion is null ? "Check for updates" : $"Update available: {m.NewVersion} (open the release page)"),
+        Update = m.Updating is { } updating ? new($"Updating to {updating}...", Enabled: false) : new(m.NewVersion is null ? "Check for updates" : $"Update available: {m.NewVersion}..."),
         Icon = m.SettingsError is null && m.HealthError is null && m.Health is { } health ? health.Overall : HealthState.Unknown,
         Tooltip = Cut(TooltipOf(m), MaxTooltip),
     };

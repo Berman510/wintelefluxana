@@ -1257,7 +1257,10 @@ try {
             Assert ($d20.uid -eq $uid20 -and $d1x.uid -eq $uid1x -and $d20.title -ne $d1x.title) "dashboards: $($d20.uid) '$($d20.title)', $($d1x.uid) '$($d1x.title)'"
             Assert (@($d20.links | Where-Object { $_.title -eq '1.x history' -and @($_.tags) -contains 'hwinfo' }).Count -eq 1 -and @($d1x.tags) -contains 'hwinfo') 'the 2.0 dashboard does not link the 1.x one'
             Assert ((Get-Content (Join-Path $out20 'case-display.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -eq (Get-PcCaseDisplayUid $pcName)) 'the case display still has the uid the 1.x PCs share'
+            $cv = Get-Content (Join-Path $out20 'canvas.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            Assert ($cv.uid -ceq (Get-PcCanvasUid $pcName) -and @($cv.panels | Where-Object type -eq 'canvas').Count) "the upgrade made no Canvas overview: $($cv.uid)"
             $m = Read-WtfManifest -Path $manifest; $h = $m.settings.upgradedFrom1x
+            Assert ($m.settings.firstDashboard -ceq 'Canvas') "the dashboard that opens first is recorded as '$($m.settings.firstDashboard)'"
             Assert ($m.settings.hardwareProfileSchema -eq 2 -and $m.dashboardUid -eq $uid20) "manifest: schema $($m.settings.hardwareProfileSchema), dashboard $($m.dashboardUid)"
             Assert ($h.dashboardUid -eq $uid1x -and $h.fromVersion -eq "$($old.version)" -and $h.upgradedAt -and $h.hardwareProfile -eq $kept1x -and $h.database -eq 'pcmetrics') "manifest: upgradedFrom1x $($h | ConvertTo-Json -Compress)"
             Assert ((Get-Service $svc).Status -eq 'Running') 'service not running after the collector upgrade'
@@ -1301,13 +1304,14 @@ try {
         }
         Test-Step '2.0: a plain -Upgrade keeps collector mode (the manifest records the choice) and the installed collector' {
             $scanned = (Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt
-            $code = Invoke-Installer (@('-Upgrade', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
+            $code = Invoke-Installer (@('-Upgrade', '-FirstDashboard', 'Full', '-OutputDir', (Join-Path $work 'out-c20-keep')) + $c20)
             Assert ($code -in 0, 10) "exit $code"
             Assert ((Read-SensorProfile -Path (Join-Path $dataDir 'hardware-profile.json')).GeneratedAt -ne $scanned) 'a plain upgrade did not scan again'
             $m = Read-WtfManifest -Path $manifest
             Assert ($m.dashboardUid -eq $uid20 -and $m.settings.upgradedFrom1x.dashboardUid -eq $uid1x) 'a plain upgrade lost the 2.0 dashboard or the record of the 1.x one'
             Assert (Test-Path (Join-Path $dataDir 'hardware-profile-1.x.json')) 'a plain upgrade removed the 1.x profile'
             Assert ($m.settings.sensorSource -eq 'lhm') 'a plain upgrade did not keep collector mode'
+            Assert ($m.settings.firstDashboard -ceq 'Full') '-FirstDashboard Full was not recorded'
             Assert (Test-Path (Join-Path $cdir 'Wtf.Collector.exe')) 'a plain upgrade lost the collector'
             Assert ($m.settings.collector.manifestSha256 -eq $pkgSha -and $m.settings.collector.trust -eq 'untrusted') "a plain upgrade recorded the collector as $($m.settings.collector | ConvertTo-Json -Compress)"
             Assert ($m.settings.allowUntrustedCollector -eq $false) 'the opt-in was carried over to a run that did not give it'
@@ -1381,6 +1385,7 @@ try {
             $code = Invoke-Installer (@('-Repair', '-OutputDir', (Join-Path $work 'out-c20-repair')) + $c20)
             Assert ($code -in 0, 10 -and (Get-FileHash -LiteralPath $installed).Hash -eq $hash) "-Repair: exit $code, or it scanned again"
             Assert ((Get-Service $svc).Status -eq 'Running' -and -not (Test-CollectorPackage -Path $cdir)) 'after -Repair the service does not run, or the collector is not intact'
+            Assert ((Read-WtfManifest -Path $manifest).settings.firstDashboard -ceq 'Full') 'the choice of the first dashboard was not kept'
             $servicePid = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
             $setupDir = Join-Path $env:ProgramFiles 'wintelefluxana\setup'
             $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $setupDir 'rescan-hardware.ps1') -DashboardUpdate Copy *>&1) -join "`n"
@@ -1389,6 +1394,7 @@ try {
             Assert ((Get-FileHash -LiteralPath $installed).Hash -ne $hash -and $rescanned.Source -eq 'lhm') 'the rescan did not update the installed profile'
             $d = Get-Content (Join-Path $setupDir 'output\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             Assert ($d.uid -eq $uid20 -and @($d.links | Where-Object title -eq '1.x history').Count -eq 1) "the rescan wrote dashboard $($d.uid)"
+            Assert ((Get-Content (Join-Path $setupDir 'output\canvas.json') -Raw -Encoding UTF8 | ConvertFrom-Json).uid -ceq (Get-PcCanvasUid $pcName)) 'the rescan made no Canvas overview'
             Assert ((Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId -eq $servicePid) 'the rescan restarted the service'
             & $noLeftovers
             "repaired without a scan; rescanned with the installed collector: $(@($rescanned.Readings).Count) readings"

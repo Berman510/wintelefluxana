@@ -39,7 +39,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Token')][securestring]$Token,
     [Parameter(Mandatory, ParameterSetName = 'Credential')][pscredential]$Credential,
     [Parameter(Mandatory, ParameterSetName = 'Connection')]$Connection,   # the installer's, already checked
-    [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json and case-display.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
+    [string[]]$DashboardPath,                 # default: dashboard.json and, if there, overview.json, case-display.json and canvas.json, in .\output (from an installed package: C:\ProgramData\wintelefluxana\output)
     [string]$FolderUid,                       # for a new dashboard (default: the PC's folder in the folder 'WTFA', and that one for All PCs; made if missing); one that you moved stays where it is
     [string]$Datasource = 'PC Metrics',
     [ValidateSet('Ask', 'Keep', 'Copy', 'Replace')][string]$DashboardUpdate = 'Ask',
@@ -58,6 +58,8 @@ if (-not $DashboardPath) {
     if (Test-Path -LiteralPath $overview) { $DashboardPath += $overview }
     $case = Join-Path $output 'case-display.json'
     if (Test-Path -LiteralPath $case) { $DashboardPath += $case }
+    $canvas = Join-Path $output 'canvas.json'
+    if (Test-Path -LiteralPath $canvas) { $DashboardPath += $canvas }
 }
 $shown = { param([string]$file) if ($ShownFolder) { Join-Path $ShownFolder (Split-Path -Leaf $file) } else { $file } }
 $manual = "Import it by hand instead: in Grafana, Dashboards > New > Import, and upload $(@($DashboardPath | ForEach-Object { & $shown $_ }) -join ' and ')."

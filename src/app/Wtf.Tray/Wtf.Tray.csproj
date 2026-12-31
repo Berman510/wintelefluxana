@@ -11,6 +11,11 @@
     <InternalsVisibleTo Include="Wtf.Tray.Tests" />
   </ItemGroup>
 
+  <!-- Who signs a release (collector.signature), for the update: the one record of it, inside the signed program. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\dependencies.json" LogicalName="dependencies.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Wtf.Branding\Wtf.Branding.csproj" />
     <ProjectReference Include="..\Wtf.Core\Wtf.Core.csproj" />

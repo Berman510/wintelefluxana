@@ -231,7 +231,7 @@ $setupInstallParameters = @{
     PresentMon = 'switch'; WireView = 'switch'; DiskBuffer = 'switch'; FrameCapture = 'switch'
     Tray = 'switch'; TrayAllUsers = 'switch'; TrayStartup = 'switch'; ResumeAfterRestart = 'switch'
     ExcludeSensor = 'list'; HideSensor = 'list'; HidePanel = 'list'
-    CaseDisplay = '^(Wide|Tall|Small|None)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
+    CaseDisplay = '^(Wide|Tall|Small|None)$'; FirstDashboard = '^(Canvas|Full)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
     GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; DashboardLink = 'url?'; OutputDir = 'folder'
 }
 $setupInstallSecrets = 'Password', 'Token', 'GrafanaToken', 'GrafanaPassword'
@@ -463,7 +463,7 @@ function Get-SetupState([hashtable]$Parameters) {
         $installed = [ordered]@{ version = "$($manifest.version)"; mode = "$($manifest.mode)"; installedAt = "$(if ($manifest.installedAt -is [datetime]) { $manifest.installedAt.ToString('yyyy-MM-dd') } else { "$($manifest.installedAt)" -replace 'T.*$', '' })" }
         # Named one by one: what is recorded for other uses (paths, accounts) is not the wizard's business.
         foreach ($k in 'influxUrl', 'influxVersion', 'database', 'username', 'organization', 'retentionDays', 'grafanaLan', 'grafanaAnonymous', 'grafanaUrl', 'grafanaDatasource', 'dashboardLink', 'sensorSource',
-            'presentMon', 'wireView', 'diskBuffer', 'tray', 'trayAllUsers', 'trayStartup', 'resumeAfterRestart', 'caseDisplay', 'pawnIODeclined', 'keepLocalStack') {
+            'presentMon', 'wireView', 'diskBuffer', 'tray', 'trayAllUsers', 'trayStartup', 'resumeAfterRestart', 'caseDisplay', 'firstDashboard', 'pawnIODeclined', 'keepLocalStack') {
             $v = Get-SetupProperty $s $k
             if ($null -ne $v -and "$v" -ne '') { $settings[$k] = $v }
         }

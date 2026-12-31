@@ -320,7 +320,7 @@ public class SetupModelTests
     {
         var r = Model().Build(false);
         Assert.Equal("install", r.Operation);
-        Assert.Equal("CaseDisplay=Wide DiskBuffer=False FrameCapture=False GrafanaAnonymous=True GrafanaLan=False Local=True PresentMon=False ResumeAfterRestart=False RetentionDays=30 Tray=True TrayAllUsers=False WireView=False",
+        Assert.Equal("CaseDisplay=Wide DiskBuffer=False FirstDashboard=Canvas FrameCapture=False GrafanaAnonymous=True GrafanaLan=False Local=True PresentMon=False ResumeAfterRestart=False RetentionDays=30 Tray=True TrayAllUsers=False WireView=False",
             string.Join(" ", r.Parameters.Select(p => $"{p.Key}={p.Value}")));
         Assert.Empty(r.Secrets);
         Assert.Equal("plan", Model().Build(true).Operation);

@@ -3,8 +3,8 @@
 # (-OutputDir) can be a user's: it gets copies, without credentials, and nothing is read back from it.
 # Needs Wtf.Common.psm1 (Write-AtomicBytes) and Uninstall.psm1 (Test-PathWithin).
 
-$script:GeneratedNames = @('hardware-profile.json', 'telegraf.conf', 'dashboard.json', 'overview.json', 'case-display.json', 'sensor-choices.json', 'dashboard-catalog.json')
-$script:OptionalNames = @('overview.json', 'case-display.json')      # not made for every install: an earlier run's is removed
+$script:GeneratedNames = @('hardware-profile.json', 'telegraf.conf', 'dashboard.json', 'overview.json', 'case-display.json', 'canvas.json', 'sensor-choices.json', 'dashboard-catalog.json')
+$script:OptionalNames = @('overview.json', 'case-display.json', 'canvas.json')      # not made for every install: an earlier run's is removed
 
 function Get-GeneratedFileName { <# The names of the generated files. #> $script:GeneratedNames }
 

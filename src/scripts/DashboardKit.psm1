@@ -436,6 +436,10 @@ function Get-PcCaseDisplayUid([Parameter(Mandatory)][string]$HostName) {
     $h = ($HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-'); $prefix = 'wintelefluxana-case2-'
     $prefix + $h.Substring(0, [Math]::Min(40 - $prefix.Length, $h.Length))
 }
+function Get-PcCanvasUid([Parameter(Mandatory)][string]$HostName) {
+    # A 2.0 PC's canvas overview, the same as New-CanvasDashboard.ps1 gave it when it was made by hand (2.1.0): that one is updated.
+    $h = $HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-'; 'wtf-canvas-' + $h.Substring(0, [Math]::Min(29, $h.Length))
+}
 function New-PcDashboardLink {
     [ordered]@{ title = 'All PCs'; type = 'dashboards'; tags = @($script:PcTag); asDropdown = $true; includeVars = $false; keepTime = $true
         targetBlank = $false; icon = 'external link'; tooltip = 'The All PCs overview and the dashboard of every PC'; url = '' }
@@ -446,5 +450,5 @@ function New-HistoryDashboardLink {
         targetBlank = $false; icon = 'external link'; tooltip = 'The dashboard from before the upgrade to 2.0: it shows what was collected until then'; url = '' }
 }
 
-Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Set-TimeFieldName, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
+Export-ModuleMember -Function ConvertTo-IntervalSecond, Get-GraphGapMs, New-ConstantVariable, New-CustomVariable, Get-PcDashboardTag, Get-PcDashboardUid, Get-PcCaseDisplayUid, Get-PcCanvasUid, New-PcDashboardLink, New-HistoryDashboardLink, Initialize-DashboardKit, Get-DashboardPanels, Get-PanelRecord, Test-PanelHidden, Set-TimeFieldName, Get-DsRef, New-Selector, Test-HasReading, Test-TransitionMap, Get-TransitionRow, Get-FirstReadingFilter, New-TransitionQuery, ConvertTo-InfluxText, Q, HQ, HV, Get-RefId, Th, Ov, TSCustom, Reduce,
     ValueMap, RangeMap, Add-Panel, TS, StatP, GaugeP, BarP, StateP, TableP, TextP, New-DashboardLayout, Get-PanelSection, New-DashboardModel, New-DatasourceVariable, New-QueryVariable

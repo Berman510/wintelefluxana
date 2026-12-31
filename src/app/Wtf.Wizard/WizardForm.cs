@@ -13,6 +13,7 @@ internal sealed partial class WizardForm : Form
     private readonly WizardShell _shell;
     private readonly string _setupFolder;
     private readonly SetupAction? _start;
+    private readonly bool _now;
 
     private readonly Panel _header = new() { Dock = DockStyle.Top };
     private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 0 };
@@ -31,11 +32,13 @@ internal sealed partial class WizardForm : Form
     private bool _asking;
     private readonly int _builtFor;
 
-    public WizardForm(ISetupEngine engine, string setupFolder, SetupAction? start = null, WizardShell? shell = null)
+    /// <param name="now">Upgrades at once when there is nothing to ask: what follows on an update that was confirmed in the tray.</param>
+    public WizardForm(ISetupEngine engine, string setupFolder, SetupAction? start = null, WizardShell? shell = null, bool now = false)
     {
         _engine = engine;
         _setupFolder = setupFolder;
         _start = start;
+        _now = now && start == SetupAction.Upgrade;
         _shell = shell ?? new WizardShell();
 
         Text = "wintelefluxana setup";
@@ -151,6 +154,8 @@ internal sealed partial class WizardForm : Form
         // Chosen already, before Windows asked for administrator rights: on to the next question.
         var pages = _model.Pages();
         ShowPage(_start is { } s && s != SetupAction.Manage && _model.Action == s && pages.Count > 1 ? pages[1] : WizardPage.Action);
+        // Whatever is still a question (which sensors, trust in a development build, a closed HWiNFO) is asked as always.
+        if (_now && _page == WizardPage.Summary && !_model.NeedsElevation && _model.Check(WizardPage.Summary) is null) await ApplyAsync(planOnly: false);
     }
 
     public void ShowPage(WizardPage page, string? focus = null)
@@ -333,10 +338,18 @@ internal sealed partial class WizardForm : Form
         if (IsDisposed) return;
 
         // The same answers once more; the passwords are still here. Not when the PC is in a state only a person can sort out.
-        run.Finish(result, _shell, !planOnly && !result.Ok && result.ExitCode is not (5 or 6 or 7) ? async () => await ApplyAsync(planOnly: false) : null);
+        run.Finish(_now && !planOnly && !result.Ok ? result with { Message = $"{result.Message}{AfterFailedUpdate(m, result.ExitCode)}" } : result, _shell, !planOnly && !result.Ok && result.ExitCode is not (5 or 6 or 7) ? async () => await ApplyAsync(planOnly: false) : null);
         var again = planOnly || !result.Ok;
         SetButtons(back: again, next: planOnly && result.Ok ? ApplyLabel : "&Close", cancel: planOnly && result.Ok ? "Cancel" : null);
         run.FocusTitle(_next);
+    }
+
+    /// <summary>What the PC runs after an update whose last part failed, and how to finish it. Exit codes 5 and 7 have instructions of their own, and 10 is done.</summary>
+    internal static string AfterFailedUpdate(SetupModel m, int exitCode)
+    {
+        if (exitCode is 5 or 7 or 10) return "";
+        var runs = exitCode is 2 or 3 or 4 or 6 && m.State.Installed is { } i ? $"This PC still runs version {i.Version}. " : "";
+        return $"\n\n{runs}The setup files of version {m.State.Version} stay on this PC. To finish the update later, choose 'Finish the update to {m.State.Version}...' in the tray's menu, or open 'wintelefluxana setup' in the Start menu and choose Upgrade.";
     }
 
     /// <summary>What the person may have to answer in the window of another program's installer.</summary>

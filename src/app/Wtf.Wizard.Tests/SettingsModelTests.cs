@@ -57,6 +57,7 @@ public sealed class SettingsModelTests
         { "FrameCapture", "remote", "FrameCapture=True" },
         { "PresentMon", "remote", "PresentMon=False" },
         { "CaseDisplay", "local", "CaseDisplay=None" },
+        { "FirstDashboard", "local", "FirstDashboard=Full" },
         { "Database", "remote", "Database=games" },
         { "Username", "remote", "InfluxUrl=https://influx.example.lan:8086 InfluxVersion=1 Username=reader (Password)" },
         { "Password", "remote", "InfluxUrl=https://influx.example.lan:8086 InfluxVersion=1 (Password)" },
@@ -83,6 +84,7 @@ public sealed class SettingsModelTests
                 case "FrameCapture": m.FrameCapture = true; break;
                 case "PresentMon": m.PresentMon = false; break;
                 case "CaseDisplay": m.CaseDisplay = "None"; break;
+                case "FirstDashboard": m.FirstDashboard = SetupModel.FullDashboard; break;
                 case "Database": m.Database = "games"; break;
                 case "Username": m.Username = "reader"; m.Password = Sentinel; break;
                 case "Password": m.Password = Sentinel; break;

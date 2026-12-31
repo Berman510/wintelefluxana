@@ -45,7 +45,9 @@ internal sealed class WindowsPlatform(HttpMessageHandler? web = null) : ITrayPla
 
     public bool PawnIoInstalled => PawnIoKeys.Any(k => ReadMachineKey(k, _ => true));
 
-    public PackageRecord? InstalledPackage => ReadMachineKey(PackageRecord.RegistryKey, k => new PackageRecord($"{k.GetValue("InstallFolder")}", $"{k.GetValue("Version")}"));
+    public PackageRecord? InstalledPackage => ReadPackageRecord();
+
+    internal static PackageRecord? ReadPackageRecord() => ReadMachineKey(PackageRecord.RegistryKey, k => new PackageRecord($"{k.GetValue("InstallFolder")}", $"{k.GetValue("Version")}"));
 
     public string? FindPathProblem(string folder) => PathTrust.FindProblem(folder);
 
@@ -131,6 +133,8 @@ internal sealed class WindowsPlatform(HttpMessageHandler? web = null) : ITrayPla
         return share;
     }
 
+    /// <summary>Through the shell, which can ask for administrator rights, but finds out how to start a program from what the account registered,
+    /// and any program of the account can change that. So only for a program that is not elevated.</summary>
     public IStartedProgram? Start(LaunchCommand command)
     {
         var start = new ProcessStartInfo(command.File, command.Arguments)
