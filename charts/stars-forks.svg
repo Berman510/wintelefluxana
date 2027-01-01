@@ -6,19 +6,19 @@
 <text x="58" y="210.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="141.8" text-anchor="end" fill="#6b7280">0.5</text>
 <text x="58" y="73.6" text-anchor="end" fill="#6b7280">1</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 107.2,206.0 150.3,206.0"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="236.6,206.0 279.8,206.0 322.9,206.0 366.1,206.0 409.3,206.0 452.4,206.0 495.6,206.0 538.7,206.0 581.9,206.0 625.1,206.0 668.2,206.0 711.4,206.0 754.5,206.0 797.7,206.0 840.8,206.0 884.0,206.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,206.0 105.0,206.0 146.0,206.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="228.0,206.0 269.0,206.0 310.0,206.0 351.0,206.0 392.0,206.0 433.0,206.0 474.0,206.0 515.0,206.0 556.0,206.0 597.0,206.0 638.0,206.0 679.0,206.0 720.0,206.0 761.0,206.0 802.0,206.0 843.0,206.0 884.0,206.0"/>
 <text x="68" y="220" fill="#2563eb">stars</text>
 <text x="64" y="234" fill="#6b7280">2026-12-12</text>
-<text x="884" y="234" fill="#6b7280" text-anchor="end">2026-12-31</text>
+<text x="884" y="234" fill="#6b7280" text-anchor="end">2027-01-01</text>
 <text x="64" y="246" font-weight="bold">Forks</text>
 <rect x="64" y="252" width="820" height="150" fill="none" stroke="#d1d5db"/>
 <text x="58" y="406.0" text-anchor="end" fill="#6b7280">0</text>
 <text x="58" y="337.8" text-anchor="end" fill="#6b7280">0.5</text>
 <text x="58" y="269.6" text-anchor="end" fill="#6b7280">1</text>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 107.2,402.0 150.3,402.0"/>
-<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="236.6,402.0 279.8,402.0 322.9,402.0 366.1,402.0 409.3,402.0 452.4,402.0 495.6,402.0 538.7,402.0 581.9,402.0 625.1,402.0 668.2,402.0 711.4,402.0 754.5,402.0 797.7,402.0 840.8,402.0 884.0,402.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="64.0,402.0 105.0,402.0 146.0,402.0"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="1.5" points="228.0,402.0 269.0,402.0 310.0,402.0 351.0,402.0 392.0,402.0 433.0,402.0 474.0,402.0 515.0,402.0 556.0,402.0 597.0,402.0 638.0,402.0 679.0,402.0 720.0,402.0 761.0,402.0 802.0,402.0 843.0,402.0 884.0,402.0"/>
 <text x="68" y="416" fill="#2563eb">forks</text>
 <text x="64" y="430" fill="#6b7280">2026-12-12</text>
-<text x="884" y="430" fill="#6b7280" text-anchor="end">2026-12-31</text>
+<text x="884" y="430" fill="#6b7280" text-anchor="end">2027-01-01</text>
 </svg>
