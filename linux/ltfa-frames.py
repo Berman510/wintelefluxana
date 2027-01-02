@@ -12,8 +12,9 @@ import collections, glob, json, math, os, re, signal, sys, time
 OUT = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames") + "/games.json"
 INSTANCE = "/sys/kernel/tracing/instances/ltfa_frames"
 WINDOW, EVERY = 10.0, 2.0
-# In order of preference. Mesa's presentation thread, for any Vulkan program in an X11 window; vkd3d-proton's, Direct3D 12 only.
-MARKERS = ("WSI swapchain q", "vkd3d-swapchain")
+# In order of preference. vkd3d-proton's presentation thread, Direct3D 12 only; Mesa's, for any Vulkan program in an X11 window,
+# which now and then is woken once more than there are frames, and then gives lows that are too low.
+MARKERS = ("vkd3d-swapchain", "WSI swapchain q")
 MIN_FPS = 3                    # as on Windows: a program that draws less is not a game being played
 # Woken, not switched to: a thread that was only interrupted for a moment is switched to again in the same frame.
 WAKE = re.compile(r"([\d.]+): sched_waking: comm=(.+) pid=(\d+) prio=")
