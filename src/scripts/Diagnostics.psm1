@@ -342,7 +342,7 @@ function Get-DiagnosticsIdentity {
     $genericAccount = '^(?i)(admin|administrator|root|user|users|guest|default|telegraf|influx|influxdb|grafana|kapacitor|homeassistant|hassio|pcmetrics|metrics|wintelefluxana|reader|writer|readonly|read|write|monitor|monitoring)$'
     $addAccount = { param([string]$kind, [string]$name) if ($name -notmatch $genericAccount) { & $add $known $kind $name } }
     $addServer = { param([string]$kind, [string]$url) try { $h = ([uri]$url).Host.Trim('[', ']'); if ($h -and $h -notmatch '^(?i)(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$') { & $add $known $kind $h } } catch { Write-Verbose "$_" } }
-    & $add $known 'the PC name' @($HostName, (Get-WtfHostName), $env:COMPUTERNAME, [Net.Dns]::GetHostName())
+    & $add $known 'the PC name' @($HostName; Get-WtfOwnName; $env:COMPUTERNAME; [Net.Dns]::GetHostName())
     # A DNS suffix only when it names something (a LAN's "home" or "lan" is in ordinary words too).
     $generic = '^(?i)(home|local|lan|localdomain|domain|internal|intranet|workgroup|corp|home\.arpa)$'
     try { $ip = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); if ($ip.DomainName) { & $add $known 'the PC name' "$($ip.HostName).$($ip.DomainName)"; if ($ip.DomainName -notmatch $generic) { & $add $known 'the domain' $ip.DomainName } } } catch { Write-Verbose "$_" }
@@ -354,6 +354,7 @@ function Get-DiagnosticsIdentity {
     & $add $known 'an account SID' $me
     if ($me -match '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { & $add $known 'an account SID' $Matches[1] }
     $mf = try { Read-WtfManifest -Path (Get-WtfManifestPath -DataRoot $DataRoot) } catch { $null }
+    if ($mf -and $mf.settings -and $mf.settings.PSObject.Properties['pcId']) { & $add $known 'the PC ID' "$($mf.settings.pcId)" }
     if ($mf -and $mf.settings -and $mf.settings.PSObject.Properties['trayUser'] -and $mf.settings.trayUser) {
         $sid = "$($mf.settings.trayUser)"; & $add $known 'an account SID' $sid
         try { $acct = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value; & $addAccount 'a user name' ($acct -split '\\')[-1] } catch { Write-Verbose "$_" }

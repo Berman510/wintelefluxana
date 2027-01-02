@@ -73,7 +73,8 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
                 off.UnionWith(Items(c.RootElement, "notCollected").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!));
             }
             var config = Path.Combine(folder, "telegraf.conf");
-            return Read(profile.RootElement, off, File.Exists(config) ? File.ReadLines(config) : []) with { Host = HostTag() };
+            string[] lines = File.Exists(config) ? File.ReadAllLines(config) : [];
+            return Read(profile.RootElement, off, lines) with { Host = ChosenName(lines) ?? HostTag() };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { throw new MetricsException($"The list of this PC's metrics could not be read: {e.Message}"); }
     }
@@ -130,8 +131,12 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
         return new(Text(profile, "ComputerName"), Text(profile, "GeneratedAt"), all);
     }
 
+    /// <summary>The name chosen in setup for this PC's data: Telegraf writes its "hostname" as the host tag, and Windows' own name when it is empty.</summary>
+    internal static string? ChosenName(IEnumerable<string> config) =>
+        config.Select(line => Regex.Match(line, @"^\s*hostname = ""([^""\\]+)""\s*$")).FirstOrDefault(m => m.Success)?.Groups[1].Value;
+
     /// <summary>
-    /// This PC's name as Telegraf writes it in the host tag, like Get-WtfHostName of the scripts. Not the profile's
+    /// Windows' own name of this PC as Telegraf writes it in the host tag, like Get-WtfSystemName of the scripts. Not the profile's
     /// ComputerName: that one is in capitals and cut at 15 characters, and the database tells upper and lower case apart.
     /// </summary>
     internal static string HostTag()

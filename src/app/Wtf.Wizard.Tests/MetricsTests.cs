@@ -68,6 +68,10 @@ public class MetricsTests
             File.WriteAllLines(Path.Combine(data, "telegraf.conf"), Config);
             var report = MetricsReport.Load(root);
             Assert.Equal(System.Net.Dns.GetHostName(), report.Host, ignoreCase: true);      // not the example PC's name of the profile
+            File.AppendAllText(Path.Combine(data, "telegraf.conf"), "[agent]\n  hostname = \"\"\n");
+            Assert.Equal(report.Host, MetricsReport.Load(root).Host);
+            File.AppendAllText(Path.Combine(data, "telegraf.conf"), "  hostname = \"Test-Chosen-PC\"\n");
+            Assert.Equal("Test-Chosen-PC", MetricsReport.Load(root).Host);
             Assert.True(report.Metrics.Count > 300);
             Assert.Equal(report.Metrics.Count, report.Metrics.Select(m => m.Query("PC") + m.ByGame + m.Measurement).Distinct().Count());
             foreach (var name in (string[])["list.csv", "list.txt"]) { report.Save(Path.Combine(root, name)); Assert.Contains("gpu_temperature", File.ReadAllText(Path.Combine(root, name))); }

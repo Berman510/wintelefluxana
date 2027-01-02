@@ -9,6 +9,10 @@ $script:TrustedInstallerSid = 'S-1-5-80-956008885-3418522649-1831038044-18532926
 # environment variables: what runs elevated must not be told by its caller where the package is.
 $script:PackageRegistryHive = 'LocalMachine'
 $script:PackageRegistryKey = 'SOFTWARE\wintelefluxana\Package'
+# The name chosen in setup for this PC's data, when it is not Windows' own: everybody may read it (benchmarks and reports
+# run without elevation, and the install's settings are for administrators), only administrators can change it.
+$script:PcRegistryHive = 'LocalMachine'
+$script:PcRegistryKey = 'SOFTWARE\wintelefluxana\Pc'
 $script:ReleasesUrl = 'https://github.com/Berman510/wintelefluxana/releases'
 # The top level of a release (tools/Build-Release.ps1; a test compares them): what the setup folder is made of.
 $script:PackageEntries = @('install.ps1', 'uninstall.ps1', 'setup-influxdb.ps1', 'import-dashboard.ps1', 'rescan-hardware.ps1', 'dependencies.json', 'VERSION',
@@ -1984,11 +1988,45 @@ namespace Wtf {
     [Wtf.HostName]::PhysicalDns()
 }
 
-function Get-WtfHostName {
+function Get-PcNameProblem {
+    <# Why this name cannot be given to a PC, as a sentence, or nothing. The rule for names people type, names proposed, and names taken from the database (docs/data-model.md). #>
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+    if (-not $Name) { return 'The name is empty.' }
+    if ($Name.Length -gt 64) { return "The name has $($Name.Length) characters; 64 is the most." }
+    if ($Name -notmatch '^[\p{L}\p{M}\p{N}_.-]+\z') { return 'A name has letters, digits, hyphens, dots and underscores only.' }
+    if ($Name -notmatch '^[\p{L}\p{N}].*(?<=[\p{L}\p{M}\p{N}])\z') { return 'A name starts and ends with a letter or a digit.' }
+}
+
+function Get-WtfChosenName {
+    <# The name chosen for this PC's data, or '' when it is Windows' own. A record that is not a name does not count. #>
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PcRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $key = $base.OpenSubKey($script:PcRegistryKey)
+            if (-not $key) { return '' }
+            try { $name = "$($key.GetValue('Name', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))" } finally { $key.Dispose() }
+        } finally { $base.Dispose() }
+    } catch { Write-Verbose "The chosen name could not be read: $_"; return '' }
+    if (Get-PcNameProblem $name) { '' } else { $name }
+}
+
+function Set-WtfChosenName {
+    <# Records the name chosen for this PC's data; '' removes the record. Needs an administrator. #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
+    if ($Name) { $why = Get-PcNameProblem $Name; if ($why) { throw $why } }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PcRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        if ($Name) {
+            $key = $base.CreateSubKey($script:PcRegistryKey)
+            try { $key.SetValue('Name', $Name, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() }
+        } else { $base.DeleteSubKeyTree($script:PcRegistryKey, $false) }
+    } finally { $base.Dispose() }
+}
+
+function Get-WtfSystemName {
     <#
-    This PC's name exactly as Telegraf writes it in the host tag. InfluxDB tags are case-sensitive, so everything that
-    writes or queries that tag uses this, never $env:COMPUTERNAME: the Windows machine name is usually in capitals, and
-    cut at 15 characters. Falls back to [Net.Dns]::GetHostName(), then to the machine name.
+    Windows' own name of this PC, as Telegraf would write it: the DNS host name. Falls back to [Net.Dns]::GetHostName(), then
+    to the machine name, which is usually in capitals and cut at 15 characters.
     -Source: the ways to ask, in order (for tests).
     #>
     param([scriptblock[]]$Source = @({ Get-PhysicalDnsHostName }, { [Net.Dns]::GetHostName() }, { [Environment]::MachineName }))
@@ -1998,14 +2036,36 @@ function Get-WtfHostName {
     }
 }
 
+function Get-WtfHostName {
+    <#
+    This PC's name exactly as Telegraf writes it in the host tag: the one chosen in setup, else Windows' own. InfluxDB tags
+    are case-sensitive, so everything that writes or queries that tag uses this, never $env:COMPUTERNAME.
+    -Source: the ways to ask, in order (for tests).
+    #>
+    param([scriptblock[]]$Source = @({ Get-WtfChosenName }, { Get-WtfSystemName }))
+    foreach ($s in $Source) {
+        try { $name = "$(& $s)" } catch { Write-Verbose "The host name could not be read: $_"; continue }
+        if ($name) { return $name }
+    }
+}
+
+function Get-WtfOwnName {
+    <# Every name this PC goes by, each once: the host tag, Windows' own name, and the machine name that releases up to 2.1.1 stored. #>
+    @(Get-WtfHostName; Get-WtfSystemName; [Environment]::MachineName) | Where-Object { $_ } | Select-Object -Unique
+}
+
 function Resolve-WtfHostName {
     <#
     The host tag for a name that was stored: this PC's (Get-WtfHostName) when -Name means this PC, else -Name as it is.
     Releases up to 2.1.1 stored the Windows machine name (usually capitals, at most 15 characters) in benchmark sessions.
+    With a name chosen in setup, Windows' own means what was recorded before that, and keeps its name: nothing is moved,
+    and another PC may have that name.
     #>
     param([Parameter(Mandatory)][string]$Name)
     $own = Get-WtfHostName
-    if ($Name -eq $own -or $Name -eq [Environment]::MachineName) { $own } else { $Name }
+    if ($Name -eq $own) { return $own }
+    if ($Name -ne [Environment]::MachineName) { return $Name }
+    if (Get-WtfChosenName) { Get-WtfSystemName } else { $own }
 }
 
 function Get-TelegrafInputName {
@@ -2335,7 +2395,7 @@ Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-Wt
     Get-ServerAddress, Test-SameServer, Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, Initialize-ProtectedDataDirectory, New-ProtectedInstallDirectory, Initialize-ProtectedDataDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Wait-FileFree, Wait-ServiceRunning, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
-    Get-WtfHostName, Resolve-WtfHostName, Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
+    Get-PcNameProblem, Get-WtfChosenName, Set-WtfChosenName, Get-WtfSystemName, Get-WtfHostName, Get-WtfOwnName, Resolve-WtfHostName, Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate
 # The local stack (LocalStack.psm1) uses these two as well.

@@ -688,7 +688,7 @@ function Import-BenchmarkSession {
     param([string]$Id, [Parameter(Mandatory)][string]$Root)
     $found = @(if ($Id) { Get-BenchmarkSession -Id $Id -Root $script:ProfileRoot } else { Get-BenchmarkSession -Active -Root $script:ProfileRoot })
     if ($found.Count -ne 1) { throw "There $(if ($found.Count) { "are $($found.Count) sessions like that" } else { 'is no such session' }) in $($script:ProfileRoot)$(if ($found.Count) { '; give more of the id' })." }
-    $why = Get-BenchmarkSessionProblem -Session $found[0] -HostName (Get-WtfHostName), ([Environment]::MachineName)
+    $why = Get-BenchmarkSessionProblem -Session $found[0] -HostName (Get-WtfOwnName)
     if ($why) { throw "Not importing the session $($found[0].id): $why." }
     if (Test-Path -LiteralPath (Join-Path $Root $found[0].id)) { throw "The store already has the session $($found[0].id): leave out -ImportFromProfile." }
     $new = [ordered]@{}

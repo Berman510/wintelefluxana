@@ -13,15 +13,6 @@ $script:PcHex = '^[0-9a-f]{64}$'
 $script:PcUuid = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 
 # ------------------------------------------------------------------ names
-function Get-PcNameProblem {
-    <# Why this name cannot be given to a PC, as a sentence, or nothing. The rule for names people type, names proposed, and names taken from the database. #>
-    param([AllowNull()][AllowEmptyString()][string]$Name)
-    if (-not $Name) { return 'The name is empty.' }
-    if ($Name.Length -gt $script:PcMaxName) { return "The name has $($Name.Length) characters; $script:PcMaxName is the most." }
-    if ($Name -notmatch '^[\p{L}\p{M}\p{N}_.-]+$' -or $Name -match '[\r\n]') { return 'A name has letters, digits, hyphens, dots and underscores only.' }
-    if ($Name -notmatch '^[\p{L}\p{N}].*(?<=[\p{L}\p{M}\p{N}])$') { return 'A name starts and ends with a letter or a digit.' }
-}
-
 function New-PcId {
     <# A random ID for a new install. #>
     [guid]::NewGuid().ToString('D').ToLowerInvariant()
@@ -493,5 +484,5 @@ function Get-PcStopMessage {
     }
 }
 
-Export-ModuleMember -Function Get-PcNameProblem, New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Get-KnownPc, Resolve-PcIdentity,
+Export-ModuleMember -Function New-PcId, Get-ProposedPcName, Get-PcHardwareText, Get-PcHardwareMark, Select-PcKey, ConvertTo-PcPart, Test-PcPartMatch, Get-KnownPc, Resolve-PcIdentity,
     Get-PcHardwareId, Get-PcPart, New-PcReader, New-PcGrafanaReader, Read-PcDatabase, Initialize-PcKey, ConvertTo-PcRegistrationLine, Get-PcAgeText, Get-PcQuestion, Get-PcStopMessage

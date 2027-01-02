@@ -10,7 +10,7 @@ BeforeDiscovery {
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
     $script:Scripts = Join-Path $script:Repo 'src\scripts'
-    Import-Module (Join-Path $script:Scripts 'PcIdentity.psm1') -Force
+    foreach ($m in 'Wtf.Common', 'PcIdentity') { Import-Module (Join-Path $script:Scripts "$m.psm1") -Force }
     Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $script:Fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\pc-identity.json')) | ConvertFrom-Json
     # Everything of an answer, as one line: a difference shows itself.
