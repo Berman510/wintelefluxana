@@ -16,7 +16,7 @@ internal sealed class SettingsModel
 
     /// <summary>What every request says, changed or not: how this install is treated and what a HWiNFO that is not ready needs.</summary>
     private static readonly HashSet<string> Always = new(StringComparer.Ordinal)
-        { "Upgrade", "KeepLegacy", "HWiNFOPath", "InstallHWiNFO", "ConfigureHWiNFO", "AllowUntrustedApp", "AllowUntrustedCollector" };
+        { "Upgrade", "KeepLegacy", "HWiNFOPath", "InstallHWiNFO", "ConfigureHWiNFO", "AllowUntrustedApp", "AllowUntrustedCollector", "ReadUsername" };
 
     public SettingsModel(SetupState state)
     {
@@ -76,7 +76,7 @@ internal sealed class SettingsModel
         get
         {
             var r = Request();
-            return r.Secrets.Count > 0 || r.Parameters.Keys.Any(k => !Always.Contains(k));
+            return r.Secrets.Keys.Any(k => k is not ("ReadPassword" or "ReadToken")) || r.Parameters.Keys.Any(k => !Always.Contains(k));
         }
     }
 
@@ -114,6 +114,13 @@ internal sealed class SettingsModel
         return r;
     }
 
+    /// <summary>The PCs the database knows, looked up with the account of this install or the one typed.</summary>
+    /// <param name="name">A name to look up, or null.</param>
+    public SetupRequest PcRequest(string? name = null) => SetupModel.ForPcs(Request(), name);
+
+    /// <summary>The PCs to choose from: the installer's question, or what the person looked for.</summary>
+    public PcQuestion? PcQuestion => Edited.Pcs?.Question ?? Edited.Pcs?.Choose;
+
     // ---- what is wrong
     /// <summary>The first thing that keeps the changes from being applied, and the tab it is on. Null without changes.</summary>
     public (SettingsTab Tab, AnswerProblem Problem)? Problem
@@ -123,6 +130,7 @@ internal sealed class SettingsModel
             if (!HasChanges) return null;
             if (HwinfoProblem is { } h) return (SettingsTab.Sensors, h);
             if (Choices?.CollectsNothing == true) return (SettingsTab.Sensors, new("No sensor is ticked, so nothing would be collected. Tick at least one.", nameof(Choices)));
+            if (Edited.Check(WizardPage.Pc) is { } pc) return (SettingsTab.Database, pc);
             if (Edited.ChangesRemote)
             {
                 if (New(WizardPage.Influx) is { } i) return (SettingsTab.Database, i);

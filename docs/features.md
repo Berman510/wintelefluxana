@@ -319,6 +319,7 @@ All deployments still require the Windows PC to be running to collect live telem
 - Manual download, checksum and provenance verification alternative; source checkout also supported.
 - [Setup window](installation.md#the-setup-window) with checks on the way, a summary, a dry run, progress and log; the same questions in a console for those who prefer it.
 - Signed Windows Installer package (MSI) that brings the setup files and opens setup.
+- [PC names and history](installation.md#pc-names-reinstalls-and-a-new-pc): setup recognises a PC after Windows was installed again and offers to continue its history, and suggests a name of its own when another PC in the database has the same name.
 - Noninteractive flags for automated deployments; missing required inputs produce actionable errors instead of prompting indefinitely.
 - Optional PawnIO driver install for LibreHardwareMonitor, through WinGet and only after agreeing.
 - Optional HWiNFO setup assistance:

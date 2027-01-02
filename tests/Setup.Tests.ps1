@@ -172,6 +172,22 @@ $ExcludeSensor.GetType().FullName | Set-Content (Join-Path $PSScriptRoot 'type.t
         (Invoke-Engine (New-Request 'plan' @{ Local = $true })).Last.message | Should -Match 'Nothing was changed'
         (Get-Seen).WhatIf | Should -BeTrue; (Get-Seen).NonInteractive | Should -BeTrue; (Get-Seen).Local | Should -BeTrue
     }
+    It 'pcs: which PC this is, as the installer answers it, without changing anything' {
+        $answer = @'
+$q = [pscustomobject][ordered]@{ title = 'The name is taken'; text = 'Another PC already stores its data as TEST-PC.'; selected = $null; proposed = 'TEST-PC-1f0e'; options = @('TEST-PC' | ForEach-Object { [pscustomobject]@{ name = $_; label = "Continue $_"; description = 'last seen 3 days ago' } }); new = [pscustomobject]@{ label = 'Use a name of its own'; description = 'x' } }
+Write-Information -MessageData ([pscustomobject][ordered]@{ checked = $true; present = 'TEST-PC'; action = 'ask'; reason = 'name-taken'; name = 'TEST-PC-1f0e'; message = ''; question = $q; choose = $null; lines = @('not for a window') }) -Tags 'wtf-pcs'
+'@
+        Set-Installer "$answer`r`nexit 0"
+        $r = Invoke-Engine (New-Request 'pcs' @{ InfluxUrl = 'https://influx.example.lan:8086'; PcName = 'TEST-PC'; ReadUsername = 'reader' } @{ ReadPassword = $Sentinel; Password = $Sentinel })
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        $s = Get-Seen; $s.ListPcs | Should -BeTrue; $s.NonInteractive | Should -BeTrue; $s.PcName | Should -BeExactly 'TEST-PC'; $s.ReadPassword | Should -Match '^securestring:'
+        $d = $r.Last.data; $d.checked | Should -BeTrue; $d.action | Should -Be 'ask'; $d.present | Should -BeExactly 'TEST-PC'; $d.question.proposed | Should -BeExactly 'TEST-PC-1f0e'; $d.choose | Should -BeNullOrEmpty
+        $r.Out | Should -Match '"options":\[\{"name":"TEST-PC","label":"Continue TEST-PC"'; $r.Out | Should -Not -Match 'not for a window'
+        # An install that stops at the question hands it on.
+        Set-Installer "$answer`r`nWrite-Host 'ERROR: pass -ContinuePc' -ForegroundColor Red; exit 2"
+        $r = Invoke-Engine (New-Request 'install' @{ Upgrade = $true })
+        $r.ExitCode | Should -Be 2; $r.Last.data.question.options[0].name | Should -BeExactly 'TEST-PC'; $r.Last.message | Should -Be 'The name is taken. Another PC already stores its data as TEST-PC. Nothing was changed.'
+    }
     It 'reports exit code <Code> with the installer''s own reason' -ForEach $exitCodes {
         $r = $Stopped[$Code]
         $r.Seen.Upgrade | Should -BeTrue

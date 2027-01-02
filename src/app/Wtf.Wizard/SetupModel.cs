@@ -5,7 +5,7 @@ namespace Wtf.Wizard;
 internal enum SetupAction { Change, Upgrade, Repair, Manage, Local, Remote, Generate }
 
 /// <summary>The questions, in the order they are asked. Which ones are asked depends on the answers (<see cref="SetupModel.Pages"/>).</summary>
-internal enum WizardPage { Action, Legacy, Influx, Account, Local, Source, Trust, Driver, Hwinfo, Options, Dashboards, Grafana, Summary }
+internal enum WizardPage { Action, Legacy, Influx, Account, Local, Source, Trust, Driver, Hwinfo, Options, Dashboards, Grafana, Pc, Summary }
 
 /// <summary>Programs in the setup folder that are neither a release nor signed.</summary>
 [Flags]
@@ -21,7 +21,7 @@ internal sealed record AnswerProblem(string Message, string Field);
 /// pages are asked, what is wrong with an answer, and the request that applies them. The same questions, defaults and
 /// safeguards as Install-Wizard.ps1.
 /// </summary>
-internal sealed class SetupModel
+internal sealed partial class SetupModel
 {
     public const string Hwinfo = "hwinfo";
     public const string Lhm = "lhm";
@@ -322,6 +322,7 @@ internal sealed class SetupModel
         Add(WizardPage.Options, !Settled);
         Add(WizardPage.Dashboards, !Settled);
         Add(WizardPage.Grafana, Action == SetupAction.Remote);
+        Add(WizardPage.Pc, AsksPc);
         pages.Add(WizardPage.Summary);
         return pages;
     }
@@ -386,6 +387,8 @@ internal sealed class SetupModel
                 }
                 if ((SendDashboard || ChangesRemote) && GrafanaDatasource.Trim().Length == 0) return new("Enter the name of the InfluxDB data source in Grafana.", nameof(GrafanaDatasource));
                 return DashboardLink.Trim().Length > 0 && AddressProblem(DashboardLink, "https://grafana.example.lan/d/...") is { } l ? new(l, nameof(DashboardLink)) : null;
+            case WizardPage.Pc:
+                return CheckPc();
             default:
                 return null;
         }
@@ -427,10 +430,12 @@ internal sealed class SetupModel
     }
 
     /// <summary>The request that applies the answers (<c>install</c>), or only shows what that would do (<c>plan</c>).</summary>
-    public SetupRequest Build(bool planOnly)
+    public SetupRequest Build(bool planOnly) => Build(planOnly ? "plan" : "install");
+
+    private SetupRequest Build(string operation)
     {
         if (Action == SetupAction.Manage) throw new InvalidOperationException("What to do with the install is not chosen yet.");
-        var r = new SetupRequest(planOnly ? "plan" : "install");
+        var r = new SetupRequest(operation);
         var p = r.Parameters;
         if (Action is SetupAction.Upgrade or SetupAction.Change) p["Upgrade"] = true;
         if (Action == SetupAction.Repair) p["Repair"] = true;
@@ -513,6 +518,7 @@ internal sealed class SetupModel
             var link = DashboardLink.Trim();
             if (link.Length > 0 || State.Setting("dashboardLink") is not null) p["DashboardLink"] = link;      // empty removes the recorded one
         }
+        AddPc(r);
         return r;
     }
 
@@ -531,7 +537,7 @@ internal sealed class SetupModel
     }
 
     /// <summary>Forgets every password and token, once they are no longer needed.</summary>
-    public void ForgetSecrets() => Password = Token = AdminPassword = AdminPasswordAgain = GrafanaToken = GrafanaPassword = "";
+    public void ForgetSecrets() => Password = Token = AdminPassword = AdminPasswordAgain = GrafanaToken = GrafanaPassword = ReadPassword = ReadToken = "";
 
     // ---- the summary
     /// <summary>What was chosen, in words. Never a secret: only whether one was given.</summary>
@@ -579,6 +585,7 @@ internal sealed class SetupModel
         }
         if (Action == SetupAction.Remote && (Dashboards.Any() || SendDashboard)) Add("Grafana", SendDashboard ? (GrafanaChecked.Length > 0 ? $"{GrafanaUrl.Trim()}. {GrafanaChecked}" : GrafanaUrl.Trim()) : "you import the dashboards yourself");
         if ((Action == SetupAction.Remote || ChangesRemote) && DashboardLink.Trim().Length > 0) Add("Tray opens", DashboardLink.Trim());
+        if (Installs && PcSummary is { } pc) Add("This PC", pc);
         return rows;
     }
 }

@@ -44,6 +44,8 @@ param(
     [ValidateRange(1, 100)][double]$PcieLoadThreshold = 50,
     [string[]]$Services = @('WinDefend', 'Winmgmt', 'Audiosrv', 'Dnscache', 'LanmanServer', 'Spooler'),
     [string]$CaCertificate,                           # PEM file of a private CA for https:// InfluxDB (TLS validation stays on)
+    [string]$HostName = '',                           # the name chosen for this PC's data, when it is not Windows' own
+    [string]$PcRegistration,                          # the file with this PC's registration (docs/data-model.md): sent again every day
     [string]$StatusFile,                              # tray: also write Telegraf's own health counters (allow-listed) to this file
     [switch]$SkipEventLog,
     [switch]$NoConfigWatch,                           # do not run Watch-ConfigChanges.ps1 (driver/BIOS/Windows change markers)
@@ -115,7 +117,8 @@ W '  precision = "0s"'
 W "  logfile = $(TomlStr $logFile)"
 W '  logfile_rotation_max_size = "10MB"'
 W '  logfile_rotation_max_archives = 3'
-W '  hostname = ""'
+if ($HostName) { W '  # The name chosen in setup for this PC''s data; Windows'' own name does not change.' }
+W "  hostname = $(TomlStr $HostName)"
 W '  omit_hostname = false'
 W '  skip_processors_after_aggregators = true'
 W
@@ -342,6 +345,19 @@ if ($StatusFile) {
     W '  interval = "1m"'
     W '  timeout = "30s"'
     W '  data_format = "influx"'
+}
+if ($PcRegistration) {
+    W ''
+    W '# Which PC this name belongs to (wtf_pc), so that setup finds it again after a reinstall. Read every 10 minutes, and sent'
+    W '# when Telegraf starts, when it changed, and once a day, so that it does not expire with the data.'
+    W '[[inputs.file]]'
+    W '  alias = "pc-registration"'
+    W "  files = [$(TomlStr $PcRegistration)]"
+    W '  interval = "10m"'
+    W '  data_format = "influx"'
+    W '[[processors.dedup]]'
+    W '  namepass = ["wtf_pc", "wtf_pc_key"]'
+    W '  dedup_interval = "24h"'
 }
 if (-not $NoConfigWatch) {
     # Array form (Telegraf 1.39+): each argument passed as is, no shell-style splitting.

@@ -14,6 +14,8 @@ Request (UTF-8): { "schema": 1, "operation": "...", "parameters": { ... }, "secr
                 token an earlier install saved, which is used only for the address it was given for
   plan          install.ps1 -WhatIf with these parameters. Not with GenerateOnly: that writes the files either way
   install       install.ps1 -NonInteractive with these parameters
+  pcs           install.ps1 -ListPcs with these parameters: which PC this is for the database, the question when there is
+                one, and the other PCs whose history it could continue. An install that stops at that question says the same
 
 Parameters are install.ps1 parameter names from the lists below; anything else is refused. Two are not passed as they are:
 GrafanaCredential is the Grafana user name (its password is the secret GrafanaPassword), and GrafanaPassword without it
@@ -233,14 +235,16 @@ $setupInstallParameters = @{
     ExcludeSensor = 'list'; HideSensor = 'list'; HidePanel = 'list'
     CaseDisplay = '^(Wide|Tall|Small|None)$'; FirstDashboard = '^(Canvas|Full|Phone)$'; Dashboards = '^(None|(Canvas|Full|Phone|AllPCs|Case)(,(Canvas|Full|Phone|AllPCs|Case))*)$'; DashboardUpdate = '^(Keep|Copy|Replace)$'; ForgetGrafanaToken = 'switch'
     GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; DashboardLink = 'url?'; OutputDir = 'folder'
+    PcName = 'text'; ContinuePc = 'text'; ReadUsername = 'text'
 }
-$setupInstallSecrets = 'Password', 'Token', 'GrafanaToken', 'GrafanaPassword'
+$setupInstallSecrets = 'Password', 'Token', 'GrafanaToken', 'GrafanaPassword', 'ReadPassword', 'ReadToken'
 $setupOperations = @{
     'state'        = @{ Parameters = @{ HWiNFOPath = 'folder' }; Secrets = @() }
     'test-influx'  = @{ Parameters = @{ InfluxUrl = 'url' }; Required = @('InfluxUrl'); Secrets = @() }
     'test-grafana' = @{ Parameters = @{ GrafanaUrl = 'url'; GrafanaDatasource = 'text'; GrafanaCredential = 'text'; SavedGrafanaToken = 'switch' }; Required = @('GrafanaUrl'); Secrets = @('GrafanaToken', 'GrafanaPassword') }
     'plan'         = @{ Parameters = $setupInstallParameters; Secrets = $setupInstallSecrets }
     'install'      = @{ Parameters = $setupInstallParameters; Secrets = $setupInstallSecrets }
+    'pcs'          = @{ Parameters = $setupInstallParameters; Secrets = $setupInstallSecrets }
 }
 
 function Stop-SetupRequest([string]$Why) { $e = New-Object Exception $Why; $e.Data['Refused'] = $true; throw $e }
@@ -505,6 +509,7 @@ function Get-SetupState([hashtable]$Parameters) {
     $grafanaData = Join-Path $dataRoot 'grafana\data\grafana.db'
     [ordered]@{
         version = Get-WtfVersion; elevated = $elevated; needsAdministrator = $locked
+        pcName = Get-WtfHostName      # the name this PC's data is stored under
         installed = $installed; settings = $settings; conflict = $conflict
         trayStartup = $startup; choices = $choices      # and catalog, added as it is to the answer (Read-SetupCatalog)
         frameCapture = Get-FrameCaptureChoice -Settings $s -Found $found
@@ -544,7 +549,8 @@ function Test-SetupGrafana([hashtable]$Parameters, [hashtable]$Secrets) {
 
 function Write-SetupRecord($Record) {
     # One thing install.ps1 wrote, with the level its colour stands for.
-    if ($Record -is [Management.Automation.InformationRecord]) {
+    if ($Record -is [Management.Automation.InformationRecord] -and @($Record.Tags) -contains 'wtf-pcs') { $script:setupPcs = $Record.MessageData }
+    elseif ($Record -is [Management.Automation.InformationRecord]) {
         $m = $Record.MessageData; $colour = "$(Get-SetupProperty $m 'ForegroundColor')"
         $level = switch ($colour) { 'Green' { 'ok' } 'Yellow' { 'warn' } 'Red' { 'error' } default { 'info' } }
         if ($level -eq 'error') { $script:setupError = "$m" -replace '^ERROR: ', '' }
@@ -559,14 +565,28 @@ function Test-SetupWindowRefusal([int]$ExitCode) {
     $ExitCode -eq 2 -and "$script:setupError" -match 'setup window is open'
 }
 
+function Get-SetupPcData {
+    # What install.ps1 found out about this PC (Get-PcOverview in PcIdentity.psm1), or nothing. Lists made anew, as in the state.
+    $p = $script:setupPcs
+    if (-not $p) { return $null }
+    $plain = { param($q)
+        if (-not $q) { return $null }
+        [ordered]@{ title = $q.title; text = $setupChannel.Scrub("$($q.text)"); selected = $q.selected; proposed = $q.proposed
+            options = @(foreach ($o in $q.options) { [ordered]@{ name = "$($o.name)"; label = "$($o.label)"; description = $setupChannel.Scrub("$($o.description)") } }); new = [ordered]@{ label = $q.new.label; description = $q.new.description } } }
+    [ordered]@{ checked = [bool]$p.checked; present = "$($p.present)"; action = "$($p.action)"; reason = "$($p.reason)"; name = "$($p.name)"; message = $setupChannel.Scrub("$($p.message)")
+        question = (& $plain $p.question); choose = (& $plain $p.choose) }
+}
+
 function Get-SetupResultMessage([int]$ExitCode, [string]$Operation, [hashtable]$Parameters) {
     if ($ExitCode -eq 0) {
+        if ($Operation -eq 'pcs') { return $(if ($script:setupPcs.checked) { 'The database was looked at.' } else { 'No login here can read the database.' }) }
         if ($Operation -eq 'plan') { return 'Nothing was changed. The log lists what setup would do, and names the generated files you can look at.' }
         if ($Parameters.GenerateOnly) { return 'The files are ready. Nothing was installed.' }
         return 'wintelefluxana is set up, and new readings arrive in InfluxDB.'
     }
     if ($ExitCode -eq 10) { return 'wintelefluxana is set up, but the readings could not be checked: the account may write to InfluxDB, not read. Look at the dashboard in Grafana.' }
     if (Test-SetupWindowRefusal $ExitCode) { return 'Another wintelefluxana settings or setup window is open, and it runs from a folder this install has to replace. Close that window, then press Try again. Nothing was changed.' }
+    if ($ExitCode -eq 2 -and $script:setupPcs -and $script:setupPcs.question) { return "$($script:setupPcs.question.title)$(if ($script:setupPcs.question.title -notmatch '\?$') { '.' }) $($setupChannel.Scrub("$($script:setupPcs.question.text)")) Nothing was changed." }
     if ($script:setupError) { return $script:setupError }
     "The installer stopped with exit code $ExitCode."
 }
@@ -587,6 +607,7 @@ function Invoke-SetupInstaller([string]$SetupOperation, [hashtable]$SetupParamet
     # the variables of its callers, hence the names.
     $setupArgs = @{ NonInteractive = $true } + $SetupParameters
     if ($SetupOperation -eq 'plan') { $setupArgs.WhatIf = $true }
+    if ($SetupOperation -eq 'pcs') { $setupArgs.ListPcs = $true }
     foreach ($setupName in $SetupSecrets.Keys) { $setupArgs[$(if ($setupName -eq 'GrafanaPassword') { 'GrafanaAdminPassword' } else { $setupName })] = $SetupSecrets[$setupName] }
     $global:LASTEXITCODE = $null
     # Only the host's and the warning streams are taken. Taking the error stream too would make Windows PowerShell
@@ -596,7 +617,7 @@ function Invoke-SetupInstaller([string]$SetupOperation, [hashtable]$SetupParamet
 }
 
 # ------------------------------------------------------------------ run
-$setupExit = 1; $setupData = [ordered]@{}; $setupMessage = ''; $script:setupError = ''; $script:setupCatalog = 'null'
+$setupExit = 1; $setupData = [ordered]@{}; $setupMessage = ''; $script:setupError = ''; $script:setupCatalog = 'null'; $script:setupPcs = $null
 [Console]::SetOut($setupChannel); [Console]::SetError($setupErrors)
 try {
     $setupRequest = Read-SetupRequest
@@ -620,7 +641,9 @@ try {
         default {
             $setupExit = Invoke-SetupInstaller $setupRequest.Operation $setupRequest.Parameters $setupRequest.Secrets
             $setupMessage = Get-SetupResultMessage $setupExit $setupRequest.Operation $setupRequest.Parameters
-            if ($setupExit -in 0, 10) { $setupData = Get-SetupResultData $setupRequest.Parameters }
+            if ($setupRequest.Operation -eq 'pcs') { $setupData = Get-SetupPcData; if (-not $setupData) { $setupData = [ordered]@{} } }
+            elseif ($setupExit -in 0, 10) { $setupData = Get-SetupResultData $setupRequest.Parameters }
+            elseif ($setupExit -eq 2 -and $script:setupPcs) { $setupData = Get-SetupPcData }
             elseif (Test-SetupWindowRefusal $setupExit) { $setupData = [ordered]@{ reason = 'setup-window' } }
         }
     }

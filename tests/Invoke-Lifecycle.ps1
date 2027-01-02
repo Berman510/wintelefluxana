@@ -270,6 +270,8 @@ try {
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service still registered'
         Assert (-not (Test-Path $installDir)) "$installDir still exists"
         Assert (-not (Test-Path $manifest)) 'manifest still exists'
+        Assert (-not (Test-Path $dataDir)) "$dataDir still exists ($(@(Get-ChildItem -LiteralPath $dataDir -Force -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ')): the next install would refuse it"
+        Assert (-not (Test-Path 'HKLM:\SOFTWARE\wintelefluxana\Pc')) 'the PC''s chosen name or kept ID is still in the registry'
         Assert (-not (Get-ScheduledTask -TaskName $trayTask -ErrorAction SilentlyContinue)) 'tray task still registered'
         Assert (-not @(Get-ScheduledTask -TaskName 'wintelefluxana-tray-start-*' -ErrorAction SilentlyContinue).Count) 'a task that started the tray is still registered'
         Assert (-not (Get-StartupState).Command -and @((Get-Item -LiteralPath $approvedKey -ErrorAction SilentlyContinue).Property) -notcontains 'wintelefluxana') 'the startup entry, or what Task Manager wrote about it, is still there'
@@ -315,7 +317,9 @@ try {
         Assert (-not (Get-Service $svc -ErrorAction SilentlyContinue)) 'service left behind'
         Assert (-not (Test-Path (Join-Path $installDir 'telegraf.exe'))) 'telegraf.exe left behind'
         Assert (-not (Test-Path $manifest)) 'manifest written for a failed install'
-        'exit 4, nothing left'
+        $script:pcKept = Get-WtfPendingPc
+        Assert ($pcKept -and $pcKept.Name -ceq (Get-WtfSystemName)) 'the ID it registered this PC with was not kept for the next try'
+        'exit 4, nothing left but the ID this PC is registered with'
     }
     Test-Step 'install with -SkipVerify' {
         $code = Invoke-Installer ($base + @('-SkipVerify')) -WithPassword
@@ -329,6 +333,7 @@ try {
         foreach ($sf in 'Watch-ConfigChanges.ps1', 'Sync-EventLog.ps1', 'EventLog.psm1') { Assert (Test-Path (Join-Path $installDir $sf)) "$sf not installed" }
         $m = Read-WtfManifest -Path $manifest
         Assert ($m -and @($m.services | ForEach-Object { $_.name }) -contains $svc) 'manifest missing or without the service'
+        Assert ("$($m.settings.pcId)" -ceq $pcKept.Id -and -not (Get-WtfPendingPc)) "it did not go on with the ID of the failed try: '$($m.settings.pcId)', kept '$($pcKept.Id)', still kept '$((Get-WtfPendingPc).Id)'"
         # A remote install: this PC's own dashboard (host fixed) and the All PCs overview, ready to import.
         $pcDash = Get-Content (Join-Path $work 'out\dashboard.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $pcUid = 'wintelefluxana-pc-' + ([Net.Dns]::GetHostName().ToLowerInvariant() -replace '[^a-z0-9-]', '-')

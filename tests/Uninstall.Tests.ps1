@@ -373,6 +373,27 @@ Describe 'What starts the 2.0 app, when it is uninstalled' {
     }
 }
 
+Describe 'The ID kept from an install that failed after it registered this PC' {
+    BeforeAll {
+        # That line of uninstall.ps1, with stand-ins for what it calls.
+        $code = [regex]::Match([IO.File]::ReadAllText($script:Uninstall), '(?m)^    if \(-not \$KeepFiles -and \(Get-WtfPendingPc\)[^\r\n]*').Value
+        $code | Should -Not -BeNullOrEmpty
+        $script:Part = [scriptblock]::Create("[CmdletBinding(SupportsShouldProcess)] param(`$KeepFiles, `$Kept)
+            function Get-WtfPendingPc { `$Kept }
+            function Set-WtfPendingPc { 'removed it' }
+            $code")
+    }
+    It 'goes with every uninstall, but not with -KeepFiles or -WhatIf, and only when it is there' {
+        $it = [pscustomobject]@{ Id = '1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e'; Name = 'PC' }
+        & $Part -Kept $it | Should -Be 'removed it'
+        & $Part -Kept $it -KeepFiles $true | Should -BeNullOrEmpty; & $Part -Kept $it -WhatIf | Should -BeNullOrEmpty; & $Part | Should -BeNullOrEmpty
+    }
+    It 'whatever is installed: after all the branches' {
+        $src = [IO.File]::ReadAllText($script:Uninstall)
+        $src.IndexOf('(Get-WtfPendingPc)') | Should -BeGreaterThan $src.IndexOf("'No wintelefluxana installation found on this PC.'")
+    }
+}
+
 Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
     # These start the real uninstaller (against a fake install under TestDrive). On a PC with wintelefluxana installed,
     # leave them to CI: Pester's ExcludeTag.
@@ -383,6 +404,14 @@ Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
         $r.Code | Should -Be 0 -Because $r.Text
         $r.Text | Should -Match 'Keep    Local history'
         $r.Text | Should -Match ([regex]::Escape("on target `"$($f.DataRoot)\output`""))
+    }
+    It 'removes the data folder with every file an install writes there, so that the next install finds it free' {
+        $f = New-FakeInstall -Without 'dataDir'; [void][IO.Directory]::CreateDirectory("$($f.DataRoot)\telegraf\backups")
+        foreach ($n in 'telegraf.conf', 'hardware-profile.json', 'collector-profile.json', 'pc-registration.lp') { Set-Content -LiteralPath "$($f.DataRoot)\telegraf\$n" -Value 'x' }
+        $r = Invoke-UninstallWhatIf $f.DataRoot @('-NonInteractive')
+        $r.Code | Should -Be 0 -Because $r.Text
+        $r.Text | Should -Match ([regex]::Escape("on target `"$($f.DataRoot)\telegraf`""))
+        ($r.Text -replace '\s+', ' ') | Should -Not -Match 'did not create \(pc-registration'
     }
     It '-NonInteractive with an option that asks: exit code 2, nothing changed' {
         $f = New-FakeInstall

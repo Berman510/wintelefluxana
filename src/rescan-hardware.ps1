@@ -49,6 +49,7 @@ Import-Module (Join-Path $Scripts 'Wtf.Tui.psm1') -Force
 Import-Module (Join-Path $Scripts 'SensorProfile.psm1') -Force
 Import-Module (Join-Path $Scripts 'CollectorInstall.psm1') -Force      # 2.0: the scan
 Import-Module (Join-Path $Scripts 'SensorChoices.psm1') -Force         # 2.0: what is turned off
+Import-Module (Join-Path $Scripts 'PcIdentity.psm1') -Force            # the CPU and graphics card this PC is registered with
 Import-Module (Join-Path $Scripts 'FrameCapture.psm1') -Force          # 2.0: whether the games' readings are wanted
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok([string]$m) { Write-Host "    $m" -ForegroundColor Green }
@@ -121,7 +122,11 @@ try {
     }
 
     # The install's copy (an upgrade or -Repair without a new scan uses it) follows the new scan.
-    if ($installed -and (Test-Path -LiteralPath $dataDir)) { Copy-Item -LiteralPath $profileFile $installed -Force }
+    if ($installed -and (Test-Path -LiteralPath $dataDir)) {
+        Copy-Item -LiteralPath $profileFile $installed -Force
+        # The collector reads it again within 10 minutes, and sends what changed.
+        try { $null = Update-PcRegistrationFile -Path (Join-Path $dataDir 'pc-registration.lp') } catch { Write-Warning "The CPU and graphics card this PC is registered with were not updated: $($_.Exception.Message)" }
+    }
     if ($sensorSource -and $manifest.paths -and $manifest.paths.PSObject.Properties['trayDir'] -and $manifest.paths.trayDir) {
         try { Update-TrayMissingReading -TrayDir "$($manifest.paths.trayDir)" -SensorProfile $new -NotCollected $choices.NotCollected } catch { Write-Warning "The tray's list of missing readings was not updated: $($_.Exception.Message)" }
     }

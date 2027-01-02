@@ -27,6 +27,10 @@ BeforeAll {
 }
 
 Describe 'The export schema and the queries' {
+    It 'leaves out which PC this is: the registration, its key and the hardware mark' {
+        @((Get-DiagnosticsSchema).Keys | Where-Object { $_ -match 'wtf_pc' }).Count | Should -Be 0
+        foreach ($t in (Get-DiagnosticsSchema).Values) { @(@($t.Tags) + @($t.Text) | Where-Object { $_ -in 'hardware', 'key', 'id', 'os_name', 'host' }).Count | Should -Be 0 }
+    }
     It 'keeps only allowed tags and text fields in a shareable export, all of them in a full one' {
         $f = @{ driver_version = 'string'; serial = 'string'; uuid_text = 'string'; temperature_gpu = 'integer'; power_draw = 'float' }
         $s = Get-DiagnosticsColumn -Measurement nvidia_smi -Tags host, name, uuid, index -Fields $f -Mode Shareable

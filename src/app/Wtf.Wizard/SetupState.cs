@@ -11,6 +11,7 @@ internal sealed class SetupState
     {
         _settings = Get(data, "settings");
         Version = Text(data, "version") ?? "";
+        PcName = Text(data, "pcName") ?? "";
         Elevated = Flag(data, "elevated");
         NeedsAdministrator = Flag(data, "needsAdministrator");
         if (Get(data, "installed") is { ValueKind: JsonValueKind.Object } i)
@@ -37,6 +38,9 @@ internal sealed class SetupState
     }
 
     public string Version { get; }
+
+    /// <summary>The name this PC's data is stored under.</summary>
+    public string PcName { get; }
     public bool Elevated { get; }
 
     /// <summary>There is an install here whose record this account may not read.</summary>

@@ -346,6 +346,7 @@ A check that fails stops the update before anything is installed, and the window
 | `C:\Program Files\wintelefluxana\setup` | the installer and its scripts, which the tray runs elevated (only files of a release, no secrets) | Users read; SYSTEM + Administrators change (checked). A file someone added to it stays unreadable to users when an upgrade repairs the folder's permissions |
 | `C:\Program Files\wintelefluxana\telegraf` | telegraf.exe, plugin, the PowerShell helpers the service runs | SYSTEM + Administrators only (checked before use) |
 | `C:\ProgramData\wintelefluxana\telegraf` | config with credentials, logs, backups, disk buffer; in 2.0 also which sensors and panels are off (`sensor-choices.json`) and the list to choose from (`dashboard-catalog.json`) | SYSTEM + Administrators only |
+| `C:\ProgramData\wintelefluxana\telegraf\pc-registration.lp` | which PC this is, for the collector to repeat: name, ID, hardware mark and its key ([details](#how-a-pc-is-recognised)) | SYSTEM + Administrators only |
 | `C:\ProgramData\wintelefluxana\install-manifest.json` | what was installed (no secrets) | SYSTEM + Administrators only |
 | `C:\Program Files\wintelefluxana\influxdb`, `grafana` (`-Local`) | the programs, and the list of their files (`wintelefluxana-files.txt`) | SYSTEM + Administrators only (checked before each start by the installer) |
 | `C:\ProgramData\wintelefluxana\influxdb`, `grafana` | local stack data | SYSTEM + Administrators only (checked before anything in it is used) |
@@ -447,12 +448,41 @@ wildcards, and the path must lie inside the recorded root).
 
 Telemetry stays in your InfluxDB. It includes:
 
-- the computer name (`host` tag);
+- the computer name, or the name chosen for the PC's data (`host` tag);
+- the [registration of each PC](#how-a-pc-is-recognised);
 - hardware model names;
 - drive serial numbers (in HWiNFO sensor names);
 - the GPU serial and UUID (nvidia-smi);
 - the names of games and programs that draw frames, when game readings are on;
 - Windows event messages, which can contain user and file names.
+
+### How a PC is recognised
+
+Setup stores one record per PC in your database, so that a reinstalled PC can go on with its history and two PCs with one name
+are noticed ([all fields](data-model.md#which-pc-is-this)): its name for the data, its name in Windows, a random ID, CPU and graphics
+card, the version, and a **hardware mark**.
+
+- **What the mark is:** an HMAC-SHA-256 of the system's UUID (or the mainboard's serial number) with a random key that exists only
+  in your database. The UUID and the serial number themselves are not stored, shown or logged for this.
+- **What it is for:** telling whether a PC is one that this database has seen before. With another database's key the same PC has
+  another mark, so marks from two databases cannot be compared.
+- **What it is not:** it proves nothing. It is no sign-in and no protection: who may write to the database can write any
+  registration. The worst that does is a wrong suggestion in setup, which a person confirms or not; without a console, `-PcName` and
+  `-ContinuePc` say which PC it is instead.
+- **What stays on the PC:** the ID, the mark and the key, in the install's own files, for administrators only. The chosen name, and the
+  ID of an install that failed, are in `HKLM\SOFTWARE\wintelefluxana\Pc`: everybody can read them, only administrators can change them.
+  An uninstall removes all of it.
+- **What setup shows:** texts from the database are cleaned first (no control characters, one line, 120 characters), so that nobody
+  who may write there can draw a question of their own in the console of a setup.
+- **Who can use it:** the key is next to the marks. Who can read the database, which includes everyone who may query it through
+  Grafana, and already knows a PC's UUID can check whether that PC is in it. Somebody who can read it could
+  also try out guesses: hopeless for a random UUID, easier when a maker builds the UUID from the serial number, or when the PC has
+  only a mainboard's serial number.
+- **Where it goes:** to your InfluxDB only. Diagnostics exports, incident reports and hardware profiles do not contain the
+  registration, the key or the mark.
+- **On the PC:** the ID and a chosen name are in the install manifest, and the lines that the collector repeats every day are in
+  `pc-registration.lp` in the data folder (both for administrators only). A chosen name is also in the registry
+  (`HKLM\SOFTWARE\wintelefluxana\Pc`), readable by every user, because the tray and the scripts need it; only administrators can change it.
 
 Before you share something, use `-Redact` on the profile scripts and incident reports, or make a **Shareable**
 [diagnostics export](tray.md#exporting-diagnostics).

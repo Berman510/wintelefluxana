@@ -28,6 +28,47 @@ Describe 'The name of this PC (Get-WtfHostName)' {
         $m = @(Invoke-TelegrafOnce -Telegraf (Get-TestTelegraf) -ConfigBody "[agent]`n  hostname = `"`"`n  omit_hostname = false`n[[inputs.internal]]`n" -Dir (New-TestDirectory 'hostname-tg'))
         @($m | ForEach-Object { $_.tags.host } | Select-Object -Unique) | Should -BeExactly (Get-WtfHostName)
     }
+    It 'is the name chosen in setup when there is one, from a record that everybody can read and only administrators change' {
+        $src = [IO.File]::ReadAllText((Join-Path $Repo 'src\scripts\Wtf.Common.psm1'))
+        $src | Should -Match "(?m)^\`$script:PcRegistryHive = 'LocalMachine'"
+        $src | Should -Match "(?m)^\`$script:PcRegistryKey = 'SOFTWARE\\wintelefluxana\\Pc'"
+        $test = "Software\wintelefluxana-test-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $m = Get-Module Wtf.Common
+        $system = Get-WtfSystemName
+        try {
+            & $m { param($k) $script:PcRegistryHive = 'CurrentUser'; $script:PcRegistryKey = $k } $test
+            Get-WtfChosenName | Should -BeExactly ''
+            Get-WtfHostName | Should -BeExactly $system
+            Get-WtfOwnName | Should -Not -Contain 'deck-7f3a'
+            Set-WtfChosenName 'deck-7f3a'
+            Get-WtfHostName | Should -BeExactly 'deck-7f3a'
+            Get-WtfSystemName | Should -BeExactly $system
+            Get-WtfOwnName | Should -Contain 'deck-7f3a'; Get-WtfOwnName | Should -Contain $system
+            # What was recorded before the name was chosen keeps its name: nothing is moved.
+            Resolve-WtfHostName 'DECK-7F3A' | Should -BeExactly 'deck-7f3a'
+            Resolve-WtfHostName $Machine | Should -BeExactly $system
+            Resolve-WtfHostName 'Other-PC' | Should -BeExactly 'Other-PC'
+            { Set-WtfChosenName 'a,b' } | Should -Throw '*letters, digits*'
+            $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($test); $k.SetValue('Name', "a`nb"); $k.Dispose()
+            Get-WtfHostName | Should -BeExactly $system
+            Set-WtfChosenName ''; Set-WtfChosenName ''
+            [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($test) | Should -BeNullOrEmpty
+            # Next to it: the ID of an install that failed after it registered this PC. Each goes without the other.
+            $id = '1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e'
+            Get-WtfPendingPc | Should -BeNullOrEmpty
+            Set-WtfPendingPc -Id $id -Name 'PC_'; Set-WtfChosenName 'deck-7f3a'; Set-WtfChosenName ''
+            (Get-WtfPendingPc).Id | Should -BeExactly $id; (Get-WtfPendingPc).Name | Should -BeExactly 'PC_'; Get-WtfHostName | Should -BeExactly $system
+            Set-WtfChosenName 'deck-7f3a'; Set-WtfPendingPc; Get-WtfPendingPc | Should -BeNullOrEmpty; Get-WtfChosenName | Should -BeExactly 'deck-7f3a'
+            Set-WtfChosenName ''; Set-WtfPendingPc
+            [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($test) | Should -BeNullOrEmpty
+            { Set-WtfPendingPc -Id 'x' -Name 'PC' } | Should -Throw '*ID*'
+            $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($test); $k.SetValue('PendingId', "$id`n"); $k.SetValue('PendingName', 'PC'); $k.Dispose()
+            Get-WtfPendingPc | Should -BeNullOrEmpty -Because 'that is no ID'
+        } finally {
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($test, $false)
+            & $m { $script:PcRegistryHive = 'LocalMachine'; $script:PcRegistryKey = 'SOFTWARE\wintelefluxana\Pc' }
+        }
+    }
     It 'takes a stored name of this PC, in any spelling, for this PC; another PC keeps its own' {
         & $Pretend 'Gaming-Pc'
         foreach ($n in 'GAMING-PC', 'gaming-pc', 'Gaming-Pc', $Machine) { Resolve-WtfHostName $n | Should -BeExactly 'Gaming-Pc' -Because $n }

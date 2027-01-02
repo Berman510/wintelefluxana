@@ -7,6 +7,21 @@ namespace Wtf.Wizard.Tests;
 
 public class SetupModelTests
 {
+    [Theory]
+    [InlineData("GAMING-PC", true)]
+    [InlineData("a", true)]
+    [InlineData("deck_2.local", true)]
+    [InlineData("", false)]
+    [InlineData("-pc", false)]
+    [InlineData("pc-", false)]
+    [InlineData("two words", false)]
+    [InlineData("pc\n", false)]
+    [InlineData("a,b", false)]
+    public void A_pcs_name_follows_the_installers_rule(string name, bool allowed) => Assert.Equal(allowed, PcLookup.IsName(name));
+
+    [Fact]
+    public void A_pcs_name_has_at_most_64_characters() => Assert.Equal((true, false), (PcLookup.IsName(new string('a', 64)), PcLookup.IsName(new string('a', 65))));
+
     private const string Sentinel = "S3ntinel-Secret-42";
 
     private static SetupModel Model(SetupAction? start = null, Action<SetupModel>? answers = null, SetupState? state = null)

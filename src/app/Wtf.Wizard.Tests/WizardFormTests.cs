@@ -159,6 +159,134 @@ public sealed class WizardFormTests
         Assert.Equal(WizardPage.Influx, f.CurrentPage);
     });
 
+    private static void Server(SetupModel m) { m.InfluxUrl = "https://influx.example.lan:8086"; m.InfluxMajor = 1; m.Password = "made-up"; }
+
+    private void Knows(System.Text.Json.JsonElement pcs) => _engine.Answers["pcs"] = () => new(true, 0, "", pcs);
+
+    [Fact]
+    public void A_pc_the_database_knows_is_offered_its_history()
+    {
+        Knows(Snapshots.SamplePcs());
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Pc, "This PC is known"), (f.CurrentPage, f.CurrentLayout!.Title));
+            Assert.Equal("TEST-OLD-PC", f.Model!.PcAnswer);
+            await f.NextAsync();
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+            Assert.Contains(("This PC", "continues the history of TEST-OLD-PC"), f.Model.Summary());
+            await f.NextAsync();
+            Assert.Equal(["pcs", "install"], _engine.Requests.Select(r => r.Operation));
+            Assert.Equal("TEST-OLD-PC", _engine.Requests[1].Parameters["ContinuePc"]);
+            Assert.False(_engine.Requests[0].Parameters.ContainsKey("ContinuePc"));
+        });
+    }
+
+    [Fact]
+    public void A_pc_the_database_does_not_know_is_not_asked_about()
+    {
+        Knows(Snapshots.SamplePcs(ask: false));
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+            Assert.DoesNotContain(f.Model!.Summary(), r => r.Name == "This PC");
+            await f.NextAsync();
+            Assert.DoesNotContain(_engine.Requests[^1].Parameters.Keys, k => k is "ContinuePc" or "PcName");
+        });
+    }
+
+    [Fact]
+    public void A_name_that_is_taken_asks_for_another_one()
+    {
+        Knows(Snapshots.SamplePcs(taken: true));
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Pc, SetupModel.PcNew, "GAMING-PC-7f3a"), (f.CurrentPage, f.Model!.PcAnswer, f.Model.PcName));
+            f.Model.PcName = "a name";
+            await f.NextAsync();
+            Assert.Equal(PcLookup.NameProblem, f.CurrentLayout!.ProblemText);
+            f.Model.PcName = "TEST-DECK";
+            Knows(System.Text.Json.JsonSerializer.SerializeToElement(new { @checked = true, action = "stop" }));
+            await f.NextAsync();
+            Assert.Contains("already has data of a PC named TEST-DECK", f.CurrentLayout!.ProblemText);
+            f.Model.PcName = "GAMING-PC-7f3a";
+            Knows(System.Text.Json.JsonSerializer.SerializeToElement(new { @checked = true, action = "register" }));
+            await f.NextAsync();
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+            await f.NextAsync();
+            Assert.Equal("GAMING-PC-7f3a", _engine.Requests[^1].Parameters["PcName"]);
+        });
+    }
+
+    [Fact]
+    public void An_account_that_can_only_write_can_be_given_one_that_reads()
+    {
+        Knows(Snapshots.SamplePcs(readable: false));
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Pc, Wording.ReadLoginTitle), (f.CurrentPage, f.CurrentLayout!.Title));
+            f.Model!.ReadUsername = "reader";
+            await f.NextAsync();
+            Assert.Contains("cannot read the database either", f.CurrentLayout!.ProblemText);
+            Knows(Snapshots.SamplePcs());
+            await f.NextAsync();
+            Assert.Equal("This PC is known", f.CurrentLayout!.Title);
+            Assert.Equal("reader", _engine.Requests[^1].Parameters["ReadUsername"]);
+            Knows(Snapshots.SamplePcs(readable: false));
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            f.Model.ReadUsername = "";
+            await f.NextAsync();      // without one: on
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+        });
+    }
+
+    [Fact]
+    public void A_look_up_that_failed_asks_for_a_name_not_for_another_login()
+    {
+        Knows(Snapshots.SamplePcs(failed: true));
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Pc, "The database could not be searched"), (f.CurrentPage, f.CurrentLayout!.Title));
+            Assert.Equal((SetupModel.PcNew, "GAMING-PC"), (f.Model!.PcAnswer, f.Model.PcName));
+            await f.NextAsync();
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+            await f.NextAsync();
+            Assert.Equal("GAMING-PC", _engine.Requests[^1].Parameters["PcName"]);      // without it, an install that nobody watches stops
+        });
+    }
+
+    [Fact]
+    public void An_upgrade_that_stops_to_ask_which_pc_this_is_asks_it()
+    {
+        Finds();
+        _engine.Answers["install"] = () => new(false, 2, "The name is taken.", Snapshots.SamplePcs(taken: true));
+        Run(Snapshots.Sample(), SetupAction.Upgrade, async f =>
+        {
+            await f.LoadAsync();
+            Assert.Equal((WizardPage.Pc, "The name is taken"), (f.CurrentPage, f.CurrentLayout!.Title));
+            _engine.Answers.Remove("install");
+            await f.NextAsync();
+            await f.NextAsync();
+            Assert.Equal(("install", "GAMING-PC-7f3a"), (_engine.Requests[^1].Operation, _engine.Requests[^1].Parameters["PcName"]));
+            Assert.True(f.LastResult!.Ok);
+        }, now: true);
+    }
+
     [Fact]
     public void Changing_the_settings_opens_their_own_window_and_closes_setup() => Run(Snapshots.Sample(installed: "remote"), null, async f =>
     {
@@ -433,7 +561,7 @@ public sealed class WizardFormTests
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
             var names = Directory.GetFiles(folder, "*.png").Select(Path.GetFileNameWithoutExtension).ToArray();
-            Assert.Equal(55, names.Length);
+            Assert.Equal(58, names.Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

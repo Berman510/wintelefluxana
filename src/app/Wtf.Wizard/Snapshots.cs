@@ -74,6 +74,9 @@ internal static class Snapshots
         Shot("grafana-token", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; }, WizardPage.Grafana);
         Shot("grafana-password", fresh, SetupAction.Remote, m => { Server(m); m.SendDashboard = true; m.GrafanaUsesToken = false; }, WizardPage.Grafana);
         Shot("grafana-saved-token", remote, SetupAction.Remote, m => m.SendDashboard = true, WizardPage.Grafana);
+        Shot("pc-known", fresh, SetupAction.Remote, m => { Server(m); m.UsePcs(SamplePcs()); }, WizardPage.Pc);
+        Shot("pc-name-taken", fresh, SetupAction.Remote, m => { Server(m); m.UsePcs(SamplePcs(taken: true)); }, WizardPage.Pc);
+        Shot("pc-read-login", fresh, SetupAction.Remote, m => { Server(m); m.UsePcs(SamplePcs(readable: false)); }, WizardPage.Pc);
         Shot("summary-local", fresh, SetupAction.Local, null, WizardPage.Summary);
         Shot("summary-remote", fresh, SetupAction.Remote, m => { Server(m); m.Password = "x"; m.SendDashboard = true; m.GrafanaUrl = "https://grafana.example.lan"; m.GrafanaChecked = "Grafana 13.4.1: 'sa-wintelefluxana' may create dashboards."; }, WizardPage.Summary);
         Shot("summary-upgrade", remote, SetupAction.Upgrade, null, WizardPage.Summary);
@@ -113,6 +116,7 @@ internal static class Snapshots
         var data = new JsonObject
         {
             ["version"] = "2.0.0",
+            ["pcName"] = "GAMING-PC",
             ["elevated"] = elevated,
             ["needsAdministrator"] = locked,
             ["conflict"] = conflict is null ? null : new JsonObject { ["code"] = 7, ["message"] = conflict },
@@ -160,6 +164,26 @@ internal static class Snapshots
             ["problem"] = trust == "damaged" ? $@"The {name} package in 'C:\wintelefluxana\{name}' was not accepted: {(name == "app" ? "wintelefluxana" : "Wtf.Collector")}.exe is not the file its manifest lists (SHA-256 differs)." : null,
             ["consent"] = trust == "untrusted",
         };
+    }
+
+    /// <summary>What the script would say about which PC this is: known after a reinstall, a name another PC has, or no login that can read.</summary>
+    internal static JsonElement SamplePcs(bool taken = false, bool readable = true, bool ask = true, bool others = true, bool failed = false)
+    {
+        if (failed) readable = false;
+        object Question(string title, string text, string? selected, string proposed, params (string Name, string About)[] pcs) => new
+        {
+            title, text, selected, proposed,
+            options = pcs.Select(p => new { name = p.Name, label = $"Continue {p.Name}", description = p.About }).ToArray(),
+            @new = new { label = "Use a name of its own", description = $"suggested: {proposed}. Windows' own PC name does not change" },
+        };
+        const string old = "last seen 3 days ago, AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090, Windows";
+        var question = failed ? Question("The database could not be searched", "The look-up of the PCs it knows failed (timeout reached). So nobody can tell whether it knows this PC from before, or whether another PC has this name: then the data of both would mix.", null, "GAMING-PC")
+            : !readable || !ask ? null : taken
+            ? Question("The name is taken", "Another PC already stores its data as GAMING-PC. Two PCs with one name would mix their data.", null, "GAMING-PC-7f3a", ("GAMING-PC", "last seen now, AMD Ryzen 7 5800X; Radeon RX 6800, Windows"))
+            : Question("This PC is known", "This PC's hardware is in the database as TEST-OLD-PC. Continuing adds to its history.", "TEST-OLD-PC", "GAMING-PC-7f3a", ("TEST-OLD-PC", old));
+        var choose = !readable || !others ? null : Question("Continue which PC?", "From now on this PC's data goes on under that name. What it recorded until now stays under its present name; nothing is moved.", null, "GAMING-PC-7f3a",
+            ("TEST-OLD-PC", old), ("TEST-DECK", "last seen 2 hours ago, AMD Custom APU 0405, Linux"));
+        return JsonSerializer.SerializeToElement(new { @checked = readable, present = "GAMING-PC", action = question is null ? "keep" : "ask", reason = "", name = "GAMING-PC", message = "", question, choose });
     }
 
     internal sealed class SampleShell : WizardShell

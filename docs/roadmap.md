@@ -103,7 +103,8 @@ release instead of a hand-kept copy (first published with 1.13.0).
    rights, fail-closed impersonation, and authorization of each request against the configured
    tray user. Its scope does not grow (no database action, no settings change) until those are
    proven by tests and a review. It would also remove the UAC prompt for pausing.
-10. **Linux in 2.x**, on the 2.0 collector and data model.
+10. **Linux in 2.x**, on the 2.0 collector and data model. Its setup follows the contract for [PC names and IDs](data-model.md#which-pc-is-this),
+    so a PC and a Steam Deck can share a database without mixing their data. The Windows setup does already.
 11. **What 2.0.0 leaves open** ([2.0 plan](#20-plan)):
     - evidence from real PCs: an install on a PC that never had HWiNFO, changes applied in the settings window, the overhead of 2.0;
     - the classification of PCIe link recoveries on the 2.0 collector, for the HWiNFO source;

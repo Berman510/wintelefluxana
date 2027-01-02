@@ -187,7 +187,8 @@ Describe 'Shipped examples and fixtures are safe to publish' {
     BeforeAll {
         $repo = Split-Path -Parent $PSScriptRoot
         $script:Files = @(Get-ChildItem (Join-Path $repo 'examples') -File) + @(Get-ChildItem (Join-Path $repo 'tests\fixtures') -Recurse -File)
-        $script:Placeholders = @('MY-GAMING-PC', 'EXAMPLE-PC', 'IT-TEST-PC', 'LC-TEST-PC', 'GAMING-PC', 'REDACTED')
+        $script:Placeholders = @('MY-GAMING-PC', 'EXAMPLE-PC', 'IT-TEST-PC', 'LC-TEST-PC', 'GAMING-PC', 'REDACTED',
+            'stra\u00dfe-\u00e4', 'PC-\u00e9')      # as the JSON of pc-identity.json writes them: made up to compare letters outside ASCII
     }
     It 'uses only documentation, loopback or generic home-LAN IPv4 addresses' {
         $bad = foreach ($f in $Files) {
@@ -237,7 +238,7 @@ Describe 'Install options survive upgrade and repair' {
         $oneOff = @{
             Force = 'action'; GenerateOnly = 'mode'; Validate = 'mode'; Upgrade = 'mode'; Repair = 'mode'; Interactive = 'UI'; ChangeSettings = 'UI'; NonInteractive = 'UI'
             OutputDir = 'where generated files go this run'; SkipVerify = 'this run'; VerifyTimeoutSec = 'this run'; MigrateLegacy = 'one-time migration'; KeepLegacy = 'one-time migration'
-            Password = 'secret: kept in the service environment, never in the manifest'; Token = 'secret'; ReadUsername = 'verification only'; ReadPassword = 'secret'; ReadToken = 'secret'; ReuseInfluxCredential = 'consent for this run only'
+            Password = 'secret: kept in the service environment, never in the manifest'; Token = 'secret'; ReadUsername = 'verification only'; ListPcs = 'mode'; PcName = 'restored from the recorded name (settings.pcName, Get-PcHere)'; ContinuePc = 'an action for this run: the name and ID it takes over are recorded'; ReadPassword = 'secret'; ReadToken = 'secret'; ReuseInfluxCredential = 'consent for this run only'
             GrafanaToken = 'secret'; GrafanaCredential = 'secret'; ForgetGrafanaToken = 'an action for this run (deletes the saved token)'; DashboardUpdate = 'a choice for this run''s dashboard import'; GrafanaAdminPassword = 'secret'; GrafanaUrl = 'dashboard import target this run'
             ProfilePath = 'repair reuses the installed profile; upgrade re-detects hardware'; ExtraProfiles = 'dashboard merge input this run'
             TelegrafVersion = 'recorded, not restored: upgrade moves to the pinned version'; AllowUnpinnedTelegraf = 'goes with -TelegrafVersion'

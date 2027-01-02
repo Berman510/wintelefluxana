@@ -67,6 +67,8 @@ internal static class SettingsSnapshots
         Shot("database-2", Remote(localStack: true), SettingsTab.Database, m => m.Edited.InfluxMajor = 2);
         Shot("database-tested", Remote(), SettingsTab.Database, null, f => { ((Snapshots.SampleEngine)f.Engine).Result = new(true, 0, "InfluxDB 1.8.10 answers at https://influx.example.lan:8086", default); f.Press("TestInflux"); });
         Shot("database-local", Local(), SettingsTab.Database);
+        Shot("database-continue-pc", Remote(), SettingsTab.Database, m => { m.Edited.UsePcs(Snapshots.SamplePcs(ask: false), choose: true); m.Edited.PcAnswer = SetupModel.PcNew; }, f => f.FocusField(nameof(SetupModel.PcName)));
+        Shot("database-read-login", Remote(), SettingsTab.Database, m => m.Edited.UsePcs(Snapshots.SamplePcs(readable: false), choose: true), f => f.FocusField("ContinuePc"));
         Shot("grafana", Remote(), SettingsTab.Grafana);
         Shot("grafana-off", Remote(token: false), SettingsTab.Grafana);
         Shot("grafana-password", Remote(token: false), SettingsTab.Grafana, m => { m.Edited.SendDashboard = true; m.Edited.GrafanaUrl = "https://grafana.example.lan"; m.Edited.GrafanaUsesToken = false; });

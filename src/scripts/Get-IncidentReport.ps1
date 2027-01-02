@@ -216,9 +216,10 @@ $fpsNote = if (-not $apps.Count -and -not ($legacy -and $legacy.Times.Count) -an
     'No sampled game FPS: the PC''s sensors gave no game readings in this window.' }
 
 # ---- changes in the 7 days before
-# Up to 2.1.1, notes and configuration changes of this PC were stored under the Windows machine name: still this PC's.
+# Up to 2.1.1, notes and configuration changes of this PC were stored under the Windows machine name: still this PC's,
+# unless it has a name chosen in setup: then another PC may have that one.
 $chHost = """host"" = $h"
-if ($HostName -ceq (Get-WtfHostName) -and $HostName -cne [Environment]::MachineName) {
+if ($HostName -ceq (Get-WtfHostName) -and $HostName -cne [Environment]::MachineName -and -not (Get-WtfChosenName)) {
     $chHost = "($chHost OR ""host"" = $(ConvertTo-InfluxQLString ([Environment]::MachineName)))"
 }
 $chWin = "$chHost AND time >= $(& $iso $Start.AddDays(-7)) AND time <= $(& $iso $End)"
@@ -238,7 +239,7 @@ $findings = Get-IncidentFindings -Events $events -Metrics $metrics -CoveragePct 
 $redactWords = @()
 if ($Redact) {
     $serials = @(try { Get-CimInstance Win32_DiskDrive -ErrorAction Stop | ForEach-Object { "$($_.SerialNumber)".Trim(' ', '.', '_') } } catch { @() }) | Where-Object { $_.Length -ge 4 }
-    $redactWords = @(@($HostName, (Get-WtfHostName), $env:COMPUTERNAME, $env:USERNAME) + $serials + @($RedactWords)) | Where-Object { $_ } | Select-Object -Unique
+    $redactWords = @(@($HostName; Get-WtfOwnName; $env:COMPUTERNAME; $env:USERNAME) + $serials + @($RedactWords)) | Where-Object { $_ } | Select-Object -Unique
     $events = @($events | ForEach-Object { $_.Message = Protect-IncidentText $_.Message -Words $redactWords; $_ })
     $changes = @($changes | ForEach-Object { $_.Title = Protect-IncidentText $_.Title -Words $redactWords; $_.Text = Protect-IncidentText $_.Text -Words $redactWords; $_ })
     $findings = @($findings | ForEach-Object {
