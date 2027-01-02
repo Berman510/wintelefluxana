@@ -143,9 +143,11 @@ function Test-GrafanaConnection {
     $p = Invoke-GrafanaApi $Connection 'api/access-control/user/permissions'
     if ($p.Status -eq 200 -and $p.Data) {
         $names = @($p.Data.PSObject.Properties.Name)
-        $res.CanWrite = ($names -contains 'dashboards:create') -and ($names -contains 'dashboards:write')
+        # An Editor of a Grafana without folders has no dashboards:write yet: it comes with each folder, and whoever makes
+        # one may write in it (13.4.1). wintelefluxana makes its own.
+        $res.CanWrite = ($names -contains 'dashboards:create') -and ($names -contains 'dashboards:write' -or $names -contains 'folders:create')
         $res.CanShare = $names -contains 'dashboards.public:write'
-        if (-not $res.CanWrite) { $res.Problems.Add("'$($res.Identity)' may not create and change dashboards (needs the Editor role, or dashboards:create and dashboards:write).") }
+        if (-not $res.CanWrite) { $res.Problems.Add("'$($res.Identity)' may not create and change dashboards (needs the Editor role, or dashboards:create with dashboards:write or folders:create).") }
     } else {
         $o = Invoke-GrafanaApi $Connection 'api/user/orgs'
         $org = if ($o.Status -eq 200) { @($o.Data) | Select-Object -First 1 } else { $null }
