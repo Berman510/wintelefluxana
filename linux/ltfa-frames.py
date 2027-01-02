@@ -13,7 +13,9 @@ OUT = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames") + "/games.json"
 INSTANCE = "/sys/kernel/tracing/instances/ltfa_frames"
 WINDOW, EVERY = 10.0, 2.0
 # In order of preference. Mesa's presentation thread, for any Vulkan program in an X11 window; vkd3d-proton's, Direct3D 12 only.
-MARKERS = ("WSI swapchain q", "vkd3d-swapchain")
+# In Game Mode, for any game: gamescope's own thread, which the game's presenting thread wakes; there the waker is the game.
+COMPOSITOR = "gamescope-wl"
+MARKERS = ("WSI swapchain q", "vkd3d-swapchain", COMPOSITOR)
 MIN_FPS = 3                    # as on Windows: a program that draws less is not a game being played
 # Woken, not switched to: a thread that was only interrupted for a moment is switched to again in the same frame.
 # Who wakes it matters: the thread that presents does so once per frame, the GPU's interrupt (task 0 or any other) when work is done.
@@ -107,11 +109,13 @@ class Frames:
             while times and times[0] < now - WINDOW:
                 times.popleft()
         self.presents = {k: v for k, v in self.presents.items() if v[1]}
-        self.owner = {t: v for t, v in self.owner.items() if any(t == k[0] for k in self.presents)}
+        self.owner = {t: v for t, v in self.owner.items() if any(t in k for k in self.presents)}
         best = {}                                          # one pair per program: the preferred marker, then the busiest waker
-        for (tid, _), (marker, times) in self.presents.items():
-            who = self.program(tid)
-            if who and marker in MARKERS and max(times) > now - 3:
+        for (tid, waker), (marker, times) in self.presents.items():
+            if marker not in MARKERS or max(times) <= now - 3:
+                continue
+            who = self.program(waker if marker == COMPOSITOR else tid)
+            if who:
                 rank = (-MARKERS.index(marker), len(times))
                 if who[0] not in best or rank > best[who[0]][0]:
                     best[who[0]] = (rank, who[1], times)

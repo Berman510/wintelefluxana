@@ -36,9 +36,12 @@ display commits per second, where the service gave 301.9 and 302.1. In Game Mode
 (gamescope), with frame generation: 286.3 frames per second in the recording, 286.7 from the service, and Steam's performance overlay
 appeared to match; displayed is 174.9, because gamescope shows at most one frame per refresh of the screen.
 
-**Known gap:** in Game Mode a game has no `WSI swapchain q` thread, so only Direct3D 12 games are counted there (by vkd3d's
-thread). The presenting thread also wakes `gamescope-wl` once per frame (285.9 per second in the same recording), which should
-cover the others. **Not checked:** large stutters, Direct3D 11, OpenGL and native Vulkan games, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
+In Game Mode a game has no `WSI swapchain q` thread. There its presenting thread wakes `gamescope-wl` once per frame, which is
+counted for games without vkd3d's thread. Checked with a Direct3D 11 game (DXVK): 313 wake-ups and 313 display commits in 10 s, and
+31.3 FPS from the service.
+
+**Known gap:** native Linux games are not counted, in either mode: only programs named `.exe` are taken for games, which keeps
+browsers and launchers out. **Not checked:** large stutters, OpenGL and Vulkan games, Direct3D 11 in the desktop session, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
 
 ## What needs root
 

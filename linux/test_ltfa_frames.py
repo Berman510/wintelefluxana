@@ -13,10 +13,10 @@ def wake(t, waker, waker_id, name, tid):
 
 
 class FrameCounting(unittest.TestCase):
-    def measure(self, lines, now):
+    def measure(self, lines, now, owners=None):
         with tempfile.TemporaryDirectory() as d:
             f = lf.Frames()
-            f.program = lambda tid: (GAME, "game.exe")
+            f.program = owners.get if owners else lambda tid: (GAME, "game.exe")
             f.gpu_busy = lambda pid, now: None
             for text in lines:
                 f.line(text)
@@ -43,6 +43,16 @@ class FrameCounting(unittest.TestCase):
             if i % 50 == 0:
                 lines.append(wake(t + 0.005, "my-thread [x]", 555, "WSI swapchain q", MESA))
         self.assertAlmostEqual(self.measure(lines, 60)[0]["fps"]["framerate_presented_1_low"], 100, 1)
+
+    def test_in_game_mode_a_game_is_known_by_its_wake_ups_of_gamescope(self):
+        lines = []
+        for i in range(1000):                              # Direct3D 11: no presentation thread; Xwayland wakes gamescope more often
+            t = 50 + i * 0.01
+            lines += [wake(t, "dxvk-submit", PRESENTER, "gamescope-wl", 900)]
+            lines += [wake(t + d, "Xwayland", 901, "gamescope-wl", 900) for d in (0.001, 0.003, 0.005)]
+        games = self.measure(lines, 60, {PRESENTER: (GAME, "game.exe")})
+        self.assertEqual([g["process"] for g in games], ["game.exe"])
+        self.assertAlmostEqual(games[0]["fps"]["framerate_presented_avg"], 100, 1)
 
     def test_a_long_frame_shows_in_the_lows(self):
         times = [50 + i * 0.01 for i in range(500)] + [55.09 + i * 0.01 for i in range(491)]
