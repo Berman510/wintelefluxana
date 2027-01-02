@@ -1,0 +1,13 @@
+[Unit]
+Description=LTFA metrics collector (Telegraf)
+
+[Service]
+EnvironmentFile=%h/.config/ltfa/telegraf.env
+ExecStart=%h/.local/share/ltfa/telegraf --config %h/.config/ltfa/telegraf.conf
+Restart=always
+RestartSec=10
+Nice=10
+MemoryMax=300M
+
+[Install]
+WantedBy=default.target

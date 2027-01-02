@@ -8,7 +8,7 @@ Import-Module (Join-Path $PSScriptRoot 'HardwareProfile.psm1')    # GPU vendor a
 
 $script:SchemaVersion = 2
 $script:ScanSchemaVersion = 1
-$script:Sources = @('lhm', 'hwinfo')
+$script:Sources = @('lhm', 'hwinfo', 'kernel')
 $script:GpuVendors = @('NVIDIA', 'AMD', 'Intel', 'Unknown')
 $script:CpuVendors = @('AMD', 'Intel', 'Unknown')
 $script:ReservedTags = @('component', 'sensor', 'reading', 'unit', 'source', 'host', 'time')
