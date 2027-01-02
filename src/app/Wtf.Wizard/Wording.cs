@@ -68,6 +68,17 @@ internal static class Wording
     public const string AdminPassword = @"The password is the one you chose. If you never chose one, it is in C:\ProgramData\wintelefluxana\grafana\admin-password.txt (administrators only).";
     public const string DashboardLink = "Copy it from your browser while the dashboard is open. For Grafana in Home Assistant it is the panel address, such as https://<host>/a0d7b954_grafana. Leave it empty for none.";
 
+    public const string ReadLoginTitle = "Does the database know this PC?";
+    public const string ReadLogin = "The account you gave can only write, so setup cannot see whether the database has data of this PC from before, or of another PC with the same name. " +
+        "An account that can read tells. Without one, this PC's data goes on under the name Windows has for it, and nothing warns you when another PC uses that name too.";
+    public const string ReadLoginOnce = "Used once and not kept. Leave it empty to go on without.";
+    public const string PcName = "Name for this PC's data";
+    public const string PcNameHint = "In dashboards and in the database. Windows' own name of the PC does not change.";
+    public const string ContinuePc = "Continue another PC's history...";
+
+    /// <summary>A name somebody typed that a PC in the database has.</summary>
+    public static string NameTaken(string name) => $"The database already has data of a PC named {name}. Choose another name, or continue that PC.";
+
     public static (string Title, string Description) Source(string source) => source switch
     {
         SetupModel.Lhm => ("LibreHardwareMonitor", "works without HWiNFO, but can show fewer sensors"),

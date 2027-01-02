@@ -2,7 +2,7 @@ namespace Wtf.Wizard;
 
 internal sealed partial class WizardForm
 {
-    private static string PageTitle(WizardPage page) => page switch
+    private string PageTitle(WizardPage page) => page switch
     {
         WizardPage.Action => "What do you want to do?",
         WizardPage.Legacy => "An older wintelefluxana is on this PC",
@@ -16,6 +16,7 @@ internal sealed partial class WizardForm
         WizardPage.Options => "Options",
         WizardPage.Dashboards => "Which dashboards do you want?",
         WizardPage.Grafana => "Grafana dashboard",
+        WizardPage.Pc => _model!.AsksReadLogin ? Wording.ReadLoginTitle : _model.Pcs!.Question!.Title,
         _ => "Summary",
     };
 
@@ -36,6 +37,7 @@ internal sealed partial class WizardForm
             case WizardPage.Options: OptionsPage(p, m); break;
             case WizardPage.Dashboards: DashboardsPage(p, m); break;
             case WizardPage.Grafana: GrafanaPage(p, m); break;
+            case WizardPage.Pc: PcPage(p, m); break;
             default: SummaryPage(p, m); break;
         }
     }
@@ -212,6 +214,25 @@ internal sealed partial class WizardForm
             }
         }
         p.Field(nameof(m.DashboardLink), "Address you open the dashboard at, for the tray (optional)", m.DashboardLink, v => m.DashboardLink = v, Wording.DashboardLink);
+    }
+
+    private void PcPage(PageLayout p, SetupModel m)
+    {
+        if (m.AsksReadLogin)
+        {
+            p.Say(Wording.ReadLogin);
+            if (m.InfluxMajor >= 2) p.Field(nameof(m.ReadToken), "API token with read access (optional)", m.ReadToken, v => m.ReadToken = v, Wording.ReadLoginOnce, secret: true);
+            else
+            {
+                p.Field(nameof(m.ReadUsername), "User name that can read (optional)", m.ReadUsername, v => m.ReadUsername = v);
+                p.Field(nameof(m.ReadPassword), "Its password", m.ReadPassword, v => m.ReadPassword = v, Wording.ReadLoginOnce, secret: true);
+            }
+            return;
+        }
+        var q = m.Pcs!.Question!;
+        p.Say(q.Text);
+        p.Choices(nameof(m.PcAnswer), p.Title, q.Pcs.Select(x => (x.Name, x.Label, x.Description)).Append((SetupModel.PcNew, q.NewLabel, q.NewDescription)), m.PcAnswer, v => { m.PcAnswer = v; Refresh(nameof(m.PcAnswer)); });
+        if (m.PcAnswer == SetupModel.PcNew) p.Field(nameof(m.PcName), Wording.PcName, m.PcName, v => m.PcName = v, Wording.PcNameHint);
     }
 
     private void SummaryPage(PageLayout p, SetupModel m)

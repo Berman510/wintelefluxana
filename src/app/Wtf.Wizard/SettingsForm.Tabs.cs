@@ -14,6 +14,7 @@ internal sealed partial class SettingsForm
     // How the last test of a server went; empty again when what it was about is changed.
     private (string Text, bool Ok) _influxTest = ("", true);
     private (string Text, bool Ok) _grafanaTest = ("", true);
+    private (string Text, bool Ok) _pcs = ("", true);
 
     private int Px(int logical) => logical.Px(DeviceDpi);
 
@@ -261,6 +262,7 @@ internal sealed partial class SettingsForm
             Days(here, nameof(m.RetentionDays), "&Days to keep", () => m.RetentionDays, v => m.RetentionDays = v);
             here.AddNoteUnder("The history of this PC; 0 keeps everything. With fewer days than now, older readings are deleted.");
             here.AddLink("Send to an InfluxDB server you already have instead (opens setup)...", () => OpenSetup(SetupAction.Remote));
+            ThisPc(t, m);
             return;
         }
 
@@ -287,11 +289,49 @@ internal sealed partial class SettingsForm
             plain.Text = SetupModel.IsUnencrypted(m.InfluxUrl) ? "This address is plain http: the password or token crosses your network unencrypted. https is recommended." : "Use an account just for wintelefluxana, with access to this database only.";
         });
 
+        ThisPc(t, m);
+
         if (m.State.LocalStack)
         {
             var unused = Group(t, "InfluxDB and Grafana on this PC");
             Option(unused, nameof(m.RemoveLocalStack));
         }
+    }
+
+    private const string LookingForPcs = "Looking for the PCs in the database...";
+
+    /// <summary>The name this PC's data has, and the history of another PC to go on with: after a reinstall, or on a PC that replaces it.</summary>
+    private void ThisPc(TableLayoutPanel t, SetupModel m)
+    {
+        var g = Group(t, "This PC");
+        if (m.State.PcName.Length > 0) g.AddRow("Stored as", Value(m.State.PcName));
+        if (_model!.PcQuestion is { } q)
+        {
+            g.AddNote(q.Text);
+            Combo(g, nameof(m.PcAnswer), "From &now on", q.Pcs.Select(x => (x.Name, $"{x.Label} ({x.Description})")).Prepend((SetupModel.PcAsIs, "as it is")).Append((SetupModel.PcNew, q.NewLabel)), () => m.PcAnswer, v => m.PcAnswer = v);
+            TextRow(g, nameof(m.PcName), "&Its name", () => m.PcName, v => m.PcName = v, when: () => m.PcAnswer == SetupModel.PcNew);
+            g.AddNoteUnder(Wording.PcNameHint);
+            return;
+        }
+        if (m.Pcs is { Checked: false })
+        {
+            g.AddNote("The account of this install can only write, so it cannot look for other PCs. Enter one that can read; it is used for this and not kept.");
+            TextRow(g, nameof(m.ReadUsername), "Us&er name", () => m.ReadUsername, v => m.ReadUsername = v, when: () => m.InfluxMajor <= 1);
+            TextRow(g, nameof(m.ReadPassword), "Pass&word", () => m.ReadPassword, v => m.ReadPassword = v, secret: true, when: () => m.InfluxMajor <= 1);
+            TextRow(g, nameof(m.ReadToken), "&Read token", () => m.ReadToken, v => m.ReadToken = v, secret: true, when: () => m.InfluxMajor >= 2);
+        }
+        g.AddUnder(Button(Wording.ContinuePc, LookUpPcsAsync, "ContinuePc"));
+        Outcome(g, () => _pcs);
+    }
+
+    private async Task LookUpPcsAsync()
+    {
+        var m = _model!;
+        var r = await RunQuietlyAsync(m.PcRequest(), LookingForPcs);
+        if (r is null) return;
+        var found = m.Edited.UsePcs(r.Data, choose: true);
+        _pcs = !found ? (r.Message, false) : m.Edited.Pcs!.Checked ? ("The database knows no other PC.", true) : ("", true);
+        ShowSettings(m.PcQuestion is not null ? nameof(SetupModel.PcAnswer) : found && !m.Edited.Pcs!.Checked ? m.Edited.InfluxMajor >= 2 ? nameof(SetupModel.ReadToken) : nameof(SetupModel.ReadUsername) : "ContinuePc");
     }
 
     private const string KeepSaved = "Empty: keep the saved one";

@@ -260,16 +260,45 @@ internal sealed partial class WizardForm : Form
                 _layout!.ShowProblem(new(m.State.Hwinfo.Missing && m.HwinfoPath.Length > 0 ? "No HWiNFO64.exe was found there." : "HWiNFO does not publish readings yet, and setup would stop without them.", nameof(m.HwinfoPath)));
                 return false;
 
-            case WizardPage.Grafana when m.SendDashboard:
+            case WizardPage.Grafana:
+                if (!m.SendDashboard) return await LookUpPcAsync();
                 var g = await RunQuietlyAsync(m.GrafanaTest(), "Checking Grafana...");
                 if (g is null) return false;
                 if (!g.Ok) { _layout!.ShowProblem(new($"{g.Message} You can change the answers and try again, or choose to import dashboard.json yourself.", nameof(m.GrafanaUrl))); return false; }
                 m.GrafanaChecked = $"{g.Message}. {g.Text("advice")}".Trim();
-                return true;
+                return await LookUpPcAsync();
+
+            case WizardPage.Pc when m.AsksReadLogin:
+                if (m.ReadUsername.Trim().Length == 0 && m.ReadToken.Length == 0) return true;
+                if (!await LookUpPcAsync()) return false;
+                if (m.AsksReadLogin) { _layout!.ShowProblem(new("This account cannot read the database either. Try another one, or leave it empty.", m.InfluxMajor >= 2 ? nameof(m.ReadToken) : nameof(m.ReadUsername))); return false; }
+                if (m.Pcs?.Question is null) return true;
+                ShowPage(page);      // the database could be read, and that is the question now
+                return false;
+
+            case WizardPage.Pc when m.PcAnswer == SetupModel.PcNew:
+                var name = m.PcName.Trim();
+                var there = await RunQuietlyAsync(m.PcRequest(name), LookingForPc);
+                if (there is null) return false;
+                if (PcLookup.From(there.Data) is not { Action: "stop" }) return true;
+                _layout!.ShowProblem(new(Wording.NameTaken(name), nameof(m.PcName)));
+                return false;
 
             default:
                 return true;
         }
+    }
+
+    private const string LookingForPc = "Looking whether the database knows this PC...";
+
+    /// <summary>Whether the database knows this PC. What cannot be found out is no reason to stop here: the installer looks again. False when the window was closed.</summary>
+    private async Task<bool> LookUpPcAsync()
+    {
+        var m = _model!;
+        var r = await RunQuietlyAsync(m.PcRequest(), LookingForPc);
+        if (r is null) return false;
+        if (!m.UsePcs(r.Data)) m.ForgetPcs();
+        return true;
     }
 
     private async Task<bool> RefreshHwinfoAsync()
@@ -336,6 +365,8 @@ internal sealed partial class WizardForm : Form
         if (!planOnly) LastResult = result;
         if (!planOnly && result.Ok) m.ForgetSecrets();
         if (IsDisposed) return;
+        // The installer stopped before it changed anything, because only a person can say which PC this is.
+        if (!planOnly && result.ExitCode == 2 && m.UsePcs(result.Data) && m.Pcs!.Question is not null) { ShowPage(WizardPage.Pc); return; }
 
         // The same answers once more; the passwords are still here. Not when the PC is in a state only a person can sort out.
         run.Finish(_now && !planOnly && !result.Ok ? result with { Message = $"{result.Message}{AfterFailedUpdate(m, result.ExitCode)}" } : result, _shell, !planOnly && !result.Ok && result.ExitCode is not (5 or 6 or 7) ? async () => await ApplyAsync(planOnly: false) : null);

@@ -586,6 +586,87 @@ public sealed class SettingsFormTests
         Assert.False(_shell.Blocked);
     });
 
+    private void Knows(JsonElement pcs) => _engine.Answers["pcs"] = () => new(true, 0, "The database was looked at.", pcs);
+
+    [Fact]
+    public void Another_pcs_history_goes_on_here()
+    {
+        Knows(Snapshots.SamplePcs(ask: false));
+        Run(Remote(), async f =>
+        {
+            Assert.Contains("GAMING-PC", All(f.Tabs!.TabPages[(int)SettingsTab.Database]).OfType<Label>().Select(l => l.Text));
+            f.Press("ContinuePc");
+            while (f.Model!.Edited.Pcs is null) await Task.Delay(10);
+            Assert.Equal(("pcs", "Upgrade"), (_engine.Requests[^1].Operation, string.Join(" ", _engine.Requests[^1].Parameters.Keys)));
+            var box = On<ComboBox>(f, SettingsTab.Database, "From now on");
+            Assert.Equal(4, box.Items.Count);
+            Assert.Equal("as it is", box.Text);
+            Assert.False(f.CanApply);      // looking changes nothing
+            box.SelectedIndex = 1;
+            Assert.True(f.CanApply);
+            await f.ApplyAsync(close: false);
+            Assert.Equal(("install", "ContinuePc Upgrade"), (_engine.Requests[^1].Operation, string.Join(" ", _engine.Requests[^1].Parameters.Keys)));
+            Assert.Equal("TEST-OLD-PC", _engine.Requests[^1].Parameters["ContinuePc"]);
+        });
+    }
+
+    [Fact]
+    public void A_name_of_its_own_is_checked_before_it_is_applied() => Run(Remote(), async f =>
+    {
+        f.Model!.Edited.UsePcs(Snapshots.SamplePcs(ask: false), choose: true);
+        f.ShowSettings();
+        On<ComboBox>(f, SettingsTab.Database, "From now on").SelectedIndex = 3;
+        var name = On<TextBox>(f, SettingsTab.Database, "Its name");
+        Assert.Equal("GAMING-PC-7f3a", name.Text);
+        name.Text = "two words";
+        Assert.False(f.CanApply);
+        Assert.StartsWith("Database: Use letters", f.MessageText);
+        name.Text = "TEST-DECK";
+        _engine.Answers["pcs"] = () => new(true, 0, "", JsonSerializer.SerializeToElement(new { @checked = true, action = "stop" }));
+        await f.ApplyAsync(close: false);
+        Assert.Equal("TEST-DECK", Assert.Single(_engine.Requests).Parameters["PcName"]);
+        Assert.Contains("already has data of a PC named TEST-DECK", f.MessageText);
+        _engine.Answers["pcs"] = () => new(true, 0, "", JsonSerializer.SerializeToElement(new { @checked = true, action = "register" }));
+        name.Text = "TEST-NEW-PC";
+        await f.ApplyAsync(close: false);
+        Assert.Equal(("install", "TEST-NEW-PC"), (_engine.Requests[^1].Operation, _engine.Requests[^1].Parameters["PcName"]));
+    });
+
+    [Fact]
+    public void An_account_that_can_only_write_is_asked_for_one_that_can_read()
+    {
+        Knows(Snapshots.SamplePcs(readable: false));
+        Run(Remote(), async f =>
+        {
+            f.Press("ContinuePc");
+            while (f.Model!.Edited.Pcs is null) await Task.Delay(10);
+            f.Model.Edited.ReadUsername = "reader";
+            f.Model.Edited.ReadPassword = "S3ntinel";
+            Assert.False(f.CanApply);      // a login to look with is no change
+            Knows(Snapshots.SamplePcs(ask: false, others: false));
+            f.Press("ContinuePc");
+            while (!f.Model.Edited.Pcs.Checked) await Task.Delay(10);
+            Assert.Equal(("reader", "S3ntinel"), (_engine.Requests[^1].Parameters["ReadUsername"], _engine.Requests[^1].Secrets["ReadPassword"]));
+            Assert.Contains("The database knows no other PC.", All(f.Tabs!).OfType<Label>().Select(l => l.Text));
+        });
+    }
+
+    [Fact]
+    public void An_install_that_stopped_to_ask_which_pc_this_is_goes_to_that_question()
+    {
+        _engine.Answers["install"] = () => new(false, 2, "The name is taken.", Snapshots.SamplePcs(taken: true));
+        Run(Remote(), async f =>
+        {
+            On<CheckBox>(f, SettingsTab.General, "Keep unsent data on disk").Checked = true;
+            await f.ApplyAsync(close: false);
+            Assert.Null(f.CurrentRun);
+            Assert.Equal((int)SettingsTab.Database, f.Tabs!.SelectedIndex);
+            Assert.StartsWith("Database: The name is taken. Choose which PC this is", f.MessageText);
+            Assert.Equal(["as it is", "Continue GAMING-PC (last seen now, AMD Ryzen 7 5800X; Radeon RX 6800, Windows)", "Use a name of its own"], On<ComboBox>(f, SettingsTab.Database, "From now on").Items.Cast<string>());
+            Assert.True(f.CanApply);      // what was changed is still there
+        });
+    }
+
     [Fact]
     public void Everything_that_takes_an_answer_has_a_name()
     {
@@ -638,7 +719,7 @@ public sealed class SettingsFormTests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
-            Assert.Equal(56, Directory.GetFiles(folder, "*.png").Length);
+            Assert.Equal(58, Directory.GetFiles(folder, "*.png").Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

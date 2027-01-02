@@ -255,6 +255,13 @@ internal sealed partial class SettingsForm : Form
             ShowGrafanaTest(g);
             if (!g.Ok) { FocusField(nameof(SetupModel.GrafanaUrl)); Say($"Grafana: {g.Message} Nothing was changed.", problem: true); return; }
         }
+        if (m.Edited.PcAnswer == SetupModel.PcNew)
+        {
+            var name = m.Edited.PcName.Trim();
+            var there = await RunQuietlyAsync(m.PcRequest(name), LookingForPcs);
+            if (there is null) return;
+            if (PcLookup.From(there.Data) is { Action: "stop" }) { FocusField(nameof(SetupModel.PcName)); Say($"{TabTitle(SettingsTab.Database)}: {Wording.NameTaken(name)}", problem: true); return; }
+        }
         if (m.NewlyOpensGrafana && !_shell.ConfirmOpenGrafana(this))
         {
             m.Edited.GrafanaAnonymous = false;
@@ -293,6 +300,15 @@ internal sealed partial class SettingsForm : Form
         if (result.Ok) m.Edited.ForgetSecrets();
         if (IsDisposed) return;
         _shell.BlockShutdown(Handle, false);
+
+        // The installer stopped before it changed anything, because only a person can say which PC this is.
+        if (result.ExitCode == 2 && m.Edited.UsePcs(result.Data) && m.Edited.Pcs!.Question is { } q)
+        {
+            m.Edited.PcAnswer = SetupModel.PcAsIs;
+            ShowSettings(nameof(SetupModel.PcAnswer));
+            Say($"{TabTitle(SettingsTab.Database)}: {q.Title.TrimEnd('.')}. Choose which PC this is, then apply again. Nothing was changed.", problem: true);
+            return;
+        }
 
         // The same settings once more; the passwords are still here. Not when the PC is in a state only a person can sort out.
         run.Finish(result, _shell, !result.Ok && result.ExitCode is not (5 or 6 or 7) ? async () => await RunAsync(m, request) : null);
