@@ -1014,7 +1014,10 @@ try {
         $decision = $answer.Decision
         if ($answer.Cancelled) { Fail 2 'Cancelled: nothing was changed on this PC.' }
         if ($answer.Stop -and $Plan) { Write-Warning "An install would $(if (-not $NonInteractive -and (Test-TuiAvailable)) { 'ask here, and without a console stop' } else { 'stop here' }) (exit code 2): $($answer.Stop)" }
-        elseif ($answer.Stop) { Fail 2 "$($answer.Stop) Nothing was changed." }
+        elseif ($answer.Stop) {
+            Write-Information -MessageData (Get-PcOverview -Here $pcHere -Database $pcDb) -Tags 'wtf-pcs'      # so that a window can ask it
+            Fail 2 "$($answer.Stop) Nothing was changed."
+        }
         if ($decision.action -ne 'stop') { $pcHost = $decision.name; $pc.Id = $decision.id }
         if (Test-PcNameChosen -Name $pcHost -Here $pcHere -PcName $answer.PcName) { $pc.Chosen = $pcHost } else { $pc.Chosen = '' }
         if ($pcHost -cne $pcFormer) { . $nameDashboards; $prevKioskUrl = $null }      # the kiosk link shows the former name: ended below
