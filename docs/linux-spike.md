@@ -29,11 +29,16 @@ a game and nobody changes a launch option. It reads two kernel events in a trace
 It gives 17 of the 23 [game readings](data-model.md#game-readings) under the same names, with the formulas of `GameStatistics.cs`.
 Missing: CPU busy, CPU wait, GPU wait, animation error, and the two displayed frame-time highs.
 
-Checked with one Direct3D 12 game (Proton, KDE desktop session, RX 9070 XT) at the screen's 175 Hz: the thread ran once per
+Checked with one Direct3D 12 game (Proton, RX 9070 XT), first in the KDE desktop session at the screen's 175 Hz: the thread ran once per
 display commit in 1049 of 1049 intervals, and presented and displayed agree at 174.96 FPS. Separate raw recordings of 10 s
 agree: 929 frames and 929 display commits at 93 FPS (GPU-bound); with FSR upscaling and frame generation, 304.9 frames and 302.3
-display commits per second, where the service gave 301.9 and 302.1. **Not checked:** large stutters, a comparison with an overlay,
-Game Mode (gamescope), Direct3D 11 and OpenGL games, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
+display commits per second, where the service gave 301.9 and 302.1. In Game Mode
+(gamescope), with frame generation: 286.3 frames per second in the recording, 286.7 from the service, and Steam's performance overlay
+appeared to match; displayed is 174.9, because gamescope shows at most one frame per refresh of the screen.
+
+**Known gap:** in Game Mode a game has no `WSI swapchain q` thread, so only Direct3D 12 games are counted there (by vkd3d's
+thread). The presenting thread also wakes `gamescope-wl` once per frame (285.9 per second in the same recording), which should
+cover the others. **Not checked:** large stutters, Direct3D 11, OpenGL and native Vulkan games, NVIDIA. `linux/test_ltfa_frames.py` tests the counting.
 
 ## What needs root
 
