@@ -167,8 +167,9 @@ internal static class Snapshots
     }
 
     /// <summary>What the script would say about which PC this is: known after a reinstall, a name another PC has, or no login that can read.</summary>
-    internal static JsonElement SamplePcs(bool taken = false, bool readable = true, bool ask = true, bool others = true)
+    internal static JsonElement SamplePcs(bool taken = false, bool readable = true, bool ask = true, bool others = true, bool failed = false)
     {
+        if (failed) readable = false;
         object Question(string title, string text, string? selected, string proposed, params (string Name, string About)[] pcs) => new
         {
             title, text, selected, proposed,
@@ -176,7 +177,8 @@ internal static class Snapshots
             @new = new { label = "Use a name of its own", description = $"suggested: {proposed}. Windows' own PC name does not change" },
         };
         const string old = "last seen 3 days ago, AMD Ryzen 7 9800X3D; NVIDIA GeForce RTX 5090, Windows";
-        var question = !readable || !ask ? null : taken
+        var question = failed ? Question("The database could not be searched", "The look-up of the PCs it knows failed (timeout reached). So nobody can tell whether it knows this PC from before, or whether another PC has this name: then the data of both would mix.", null, "GAMING-PC")
+            : !readable || !ask ? null : taken
             ? Question("The name is taken", "Another PC already stores its data as GAMING-PC. Two PCs with one name would mix their data.", null, "GAMING-PC-7f3a", ("GAMING-PC", "last seen now, AMD Ryzen 7 5800X; Radeon RX 6800, Windows"))
             : Question("This PC is known", "This PC's hardware is in the database as TEST-OLD-PC. Continuing adds to its history.", "TEST-OLD-PC", "GAMING-PC-7f3a", ("TEST-OLD-PC", old));
         var choose = !readable || !others ? null : Question("Continue which PC?", "From now on this PC's data goes on under that name. What it recorded until now stays under its present name; nothing is moved.", null, "GAMING-PC-7f3a",

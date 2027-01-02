@@ -253,6 +253,24 @@ public sealed class WizardFormTests
     }
 
     [Fact]
+    public void A_look_up_that_failed_asks_for_a_name_not_for_another_login()
+    {
+        Knows(Snapshots.SamplePcs(failed: true));
+        Run(Snapshots.Sample(), SetupAction.Remote, async f =>
+        {
+            Server(f.Model!);
+            f.ShowPage(WizardPage.Grafana);
+            await f.NextAsync();
+            Assert.Equal((WizardPage.Pc, "The database could not be searched"), (f.CurrentPage, f.CurrentLayout!.Title));
+            Assert.Equal((SetupModel.PcNew, "GAMING-PC"), (f.Model!.PcAnswer, f.Model.PcName));
+            await f.NextAsync();
+            Assert.Equal(WizardPage.Summary, f.CurrentPage);
+            await f.NextAsync();
+            Assert.Equal("GAMING-PC", _engine.Requests[^1].Parameters["PcName"]);      // without it, an install that nobody watches stops
+        });
+    }
+
+    [Fact]
     public void An_upgrade_that_stops_to_ask_which_pc_this_is_asks_it()
     {
         Finds();

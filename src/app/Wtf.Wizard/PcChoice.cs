@@ -26,7 +26,7 @@ internal sealed partial class PcLookup
     public static PcLookup? From(JsonElement data) =>
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty("checked", out _) && data.TryGetProperty("action", out _) ? new(data) : null;
 
-    /// <summary>False: no login could read the database, so nobody knows whether it knows this PC.</summary>
+    /// <summary>False: no login could read the database, or the look-up failed, so nobody knows whether it knows this PC.</summary>
     public bool Checked { get; }
 
     /// <summary>What an install would do: keep, register, continue, ask or stop.</summary>
@@ -81,8 +81,8 @@ internal sealed partial class SetupModel
 
     private bool HasReadLogin => InfluxMajor >= 2 ? ReadToken.Length > 0 : ReadUsername.Trim().Length > 0;
 
-    /// <summary>A new install with a login that can only write: another login can tell whether the database knows this PC.</summary>
-    public bool AsksReadLogin => Action == SetupAction.Remote && Pcs is { Checked: false };
+    /// <summary>A new install with a login that can only write: another login can tell whether the database knows this PC. With a question there is no need: this login can read, and the look-up failed.</summary>
+    public bool AsksReadLogin => Action == SetupAction.Remote && Pcs is { Checked: false, Question: null };
 
     private bool AsksPc => Installs && (AsksReadLogin || Pcs?.Question is not null);
 
