@@ -10,6 +10,8 @@ The parts come from the readings the profile lists (CanvasModel.psm1). What the 
 is used by the rest. The values are the ones at the end of the selected time range; what is older than a few collection
 intervals is not shown as current. Colours and states follow the full dashboard's limits.
 
+-Phone makes the phone overview instead: the same values in one column (CanvasPhone.psm1), a dashboard with a uid of its own.
+
 -SettingsPath (canvas-settings.json) holds the owner's choices: fan names and places, the GPU, drives, hidden parts.
 -Preview makes the same dashboard with made-up example values and says so; -PreviewState picks what they show.
 
@@ -21,9 +23,12 @@ param(
     [Parameter(Mandatory)][string]$ProfilePath,
     [Parameter(Mandatory)][string]$OutFile,
     [Parameter(Mandatory)][string]$HostName,       # the PC's Telegraf host tag
-    [string]$Title = 'Canvas Overview',
+    [string]$Title,                                # default: 'Canvas Overview' or 'Phone Overview'
     [string]$Uid,                                  # default: from the host name
     [string]$MainUid,                              # the full dashboard the parts link to; default: this PC's own 2.0 one
+    [switch]$NoFullDashboard,                      # there is no full dashboard: no links to it
+    [switch]$Phone,
+    [string]$OtherUid,                             # the phone overview to link to; with -Phone the canvas overview. Default: no link
     [string]$Datasource = 'PC Metrics',
     [ValidateRange(0.001, 3600)][double]$CollectionIntervalSeconds = 10,
     [string]$ChoicesPath,                          # sensor-choices.json: sensors not collected or hidden are left out here too
@@ -40,13 +45,15 @@ Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'SensorChoices.psm1')
 Import-Module (Join-Path $PSScriptRoot 'CanvasKit.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CanvasModel.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CanvasPhone.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CanvasPreview.psm1') -Force
 
 $pc = Read-SensorProfile -Path $ProfilePath
 $setting = if ($SettingsPath) { Read-CanvasSetting -Path $SettingsPath } else { New-CanvasSetting }
 $choices = if ($ChoicesPath) { Read-SensorChoice -Path $ChoicesPath } else { New-SensorChoice }
 $hide = @($choices.NotCollected) + @($choices.HiddenSensors)
-if (-not $Uid) { $Uid = Get-PcCanvasUid $HostName }
+if (-not $Title) { $Title = if ($Phone) { 'Phone Overview' } else { 'Canvas Overview' } }
+if (-not $Uid) { $Uid = if ($Phone) { Get-PcPhoneUid $HostName } else { Get-PcCanvasUid $HostName } }
 if (-not $MainUid) { $MainUid = Get-PcDashboardUid $HostName -Sensor }
 $HOSTF = '"host" =~ /^$host$/'
 $RANGE = '$timeFilter AND ' + $HOSTF
@@ -65,6 +72,7 @@ $cpu = $view.Cpu; $gpu = $view.Gpu
 # A design pixel is a pixel of a 1500 wide canvas; the canvas fills the panel's width, text keeps its size. textSize is for
 # small windows, and for large or far-away screens: the canvas gets lower or higher with the text.
 $scale = switch ($setting.TextSize) { 'small' { 0.8 } 'large' { 1.25 } 'larger' { 1.6 } default { 1.0 } }
+if ($Phone) { $scale = 1.0 }      # textSize is for the screen of the canvas overview
 $FONT = @{ hero = 36; state = 26; big = 20; title = 15; value = 15; label = 13; note = 12; small = 11 }      # text sizes, all of them
 $LINE = 22; $PAD = 14; $GAP = 12
 $W = 1500; $caseW = 1152
@@ -160,6 +168,7 @@ function Link([int]$Panel, [string]$Text, [string]$OfGpu = '${gpu}') {
 $hits = New-Object 'Collections.Generic.List[object]'
 function Hit([string]$Name, [double]$X, [double]$Y, [double]$Width, [double]$Height, [int]$Panel, [string]$Text, [string]$OfGpu = '${gpu}') {
     <# A part's click area: laid over everything at the end, larger ones first. #>
+    if ($NoFullDashboard) { return }
     $hits.Add(@{ Name = "$Name.link"; X = $X; Y = $Y; W = $Width; H = $Height; Links = Link $Panel $Text $OfGpu })
 }
 
@@ -644,10 +653,22 @@ if ($psuH) {
 $n = 0
 foreach ($a in $hits | Sort-Object { - $_.W * $_.H }, { $_.Name }) { Add-CanvasElement $a.Name $a.X $a.Y $a.W $a.H -Links $a.Links -Radius 6; $n++ }
 
+if ($Phone) {      # the same values, placed anew
+    $button = [ordered]@{}; $range = '?${__url_time_range}&var-ds=${ds}'
+    if (-not $NoFullDashboard) { $button['Full dashboard'] = "/d/$MainUid$range" }
+    if ($OtherUid) { $button['Canvas overview'] = "/d/$OtherUid$range" }
+    $column = Get-CanvasPhoneLayout -Element @(Get-CanvasElement) -Button $button
+    Reset-CanvasElement -Width $column.Width -Height $column.Height
+    foreach ($e in $column.Element) { Add-CanvasElement @e }
+}
+
 # ======================================================================== queries
+# The phone overview does not ask for what it does not show.
+$skip = if ($Phone) { '^(EVENT_|EVENTS_READ$|COVERAGE$|BENCHMARK|RECORDED$|LINK|LIMIT_|RANGE_|NO_GAMES$|GAMES$|NET_|PIN_VOLT$)' } else { '^$' }
 $targets = New-Object 'Collections.Generic.List[object]'
 $ds = [ordered]@{ type = 'influxdb'; uid = '${ds}' }
 function Ask([string]$RefId, [string]$Query, [string]$Alias, [string]$Format = 'time_series') {
+    if ($RefId -match $skip) { return }
     $t = [ordered]@{ refId = $RefId; datasource = $ds; rawQuery = $true; resultFormat = $Format; query = $Query }
     if ($Alias) { $t.alias = $Alias }
     $targets.Add($t)
@@ -793,28 +814,33 @@ if ($hasFps) {
 & $series 15 'Memory in use' 'percent' @(SQ 'max' (SR system percent 'system_memory_load') 'RAM'; SQ 'max' (SR system percent 'system_virtual_memory_load') 'Commit charge'; SQ 'max' (SR gpu percent 'gpu_memory_usage') 'VRAM') 100
 & $series 16 'Fans and pumps' 'rotrpm' @(SQ 'mean' (SR board rpm 'board_fan_speed') '$tag_header'; SQ 'mean' (SR gpu rpm 'gpu_fan_speed') 'GPU fan $tag_fan')
 $graphs = @((Get-DashboardPanels).Values)
+if ($Phone) { $graphs = @($graphs | Where-Object { $_.id -eq 11 }) }      # the temperatures
 
 # ======================================================================== dashboard
 $panels = @(); $y = 0
 $banner = 'Preview only ' + [char]0x2014 + ' example data is shown. These readings are not live measurements from your PC.'
 if ($Preview) { $panels += [ordered]@{ id = 2; type = 'text'; title = ''; gridPos = [ordered]@{ h = 2; w = 24; x = 0; y = 0 }; options = [ordered]@{ mode = 'markdown'; content = "**$banner**" } }; $y = 2; $graphs = @() }
-$rows = [int][math]::Round($scale * ($H + 8) / 38)      # a row of Grafana's grid is 30 pixels and a gap of 8
-$canvas.gridPos = [ordered]@{ h = $rows; w = 24; x = 0; y = $y }; $y += $rows
+$rows = if ($Phone) { $column.Rows } else { [int][math]::Round($scale * ($H + 8) / 38) }      # a row of Grafana's grid is 30 pixels and a gap of 8
+$wide = if ($Phone) { 6 } else { 24 }      # on a phone Grafana gives every panel the whole width
+$canvas.gridPos = [ordered]@{ h = $rows; w = $wide; x = 0; y = $y }; $y += $rows
 $panels += $canvas
-$perLine = if ($graphs.Count -eq 4) { 2 } else { 3 }
+$perLine = if ($Phone) { 1 } elseif ($graphs.Count -eq 4) { 2 } else { 3 }
 for ($i = 0; $i -lt $graphs.Count; $i++) {
-    $gw = 24 / $perLine
+    $gw = $wide / $perLine
     $graphs[$i].gridPos = [ordered]@{ h = 7; w = $gw; x = $gw * ($i % $perLine); y = $y + 7 * [math]::Floor($i / $perLine) }; $panels += $graphs[$i]
 }
 $variables = @((New-DatasourceVariable $Datasource), (New-ConstantVariable 'host' $HostName))
 if ($gpu) { $variables += New-ConstantVariable 'gpu' "$($gpu.Index)" }
 $variables[0].hide = 2
 $full = [ordered]@{ title = 'Full dashboard'; type = 'link'; url = "/d/$MainUid"; icon = 'dashboard'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'Every reading and its history' }
-$dash = New-DashboardModel -Title "${Title}: $HostName" -Uid $Uid -Panels $panels -Variables $variables -From 'now-1h' -Links @($full) -Tags @('wintelefluxana', 'canvas') `
-    -Annotations $(if ($Preview) { @() } else { @(Get-DashboardAnnotation -TimeFilter $RANGE) }) -Description "$(if ($Preview) { "$banner " })A schematic of this PC with live values, next to the full dashboard. Generated by wintelefluxana."
+$phoneLink = [ordered]@{ title = 'Phone view'; type = 'link'; url = "/d/$OtherUid"; icon = 'external link'; keepTime = $true; includeVars = $false; asDropdown = $false; targetBlank = $false; tags = @(); tooltip = 'The same values in one column, for a small screen' }
+$top = @(if (-not $Phone) { if (-not $NoFullDashboard) { $full }; if ($OtherUid) { $phoneLink } })      # the phone overview has buttons at its end
+$dash = New-DashboardModel -Title "${Title}: $HostName" -Uid $Uid -Panels $panels -Variables $variables -From 'now-1h' -Links $top -Tags @('wintelefluxana', $(if ($Phone) { 'phone' } else { 'canvas' })) `
+    -Annotations $(if ($Preview) { @() } else { @(Get-DashboardAnnotation -TimeFilter $RANGE) }) -Description "$(if ($Preview) { "$banner " })$(if ($Phone) { 'This PC at a glance, in one column for a phone.' } else { 'A schematic of this PC with live values, next to the full dashboard.' }) Generated by wintelefluxana."
 if (-not $Preview) { $dash.tags += Get-PcDashboardTag }      # listed in the full dashboard's "All PCs" menu: the way back
 else { $dash.refresh = ''; $dash.time = [ordered]@{ from = '2025-12-31T23:30:00.000Z'; to = '2026-01-01T00:30:00.000Z' } }
+if ($Phone) { foreach ($a in $dash.annotations.list | Where-Object { $_ }) { $a['hide'] = $true } }      # the markers stay, their switches would fill a phone's first screen
 Set-StableOrder $dash
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutFile))) | Out-Null
 [IO.File]::WriteAllText($OutFile, ($dash | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
-Write-Host "Canvas overview written to $OutFile ($(@(Get-CanvasElement).Count) elements, $($targets.Count) queries$(if ($Preview) { ', example data' }))"
+Write-Host "$(if ($Phone) { 'Phone' } else { 'Canvas' }) overview written to $OutFile ($(@(Get-CanvasElement).Count) elements, $($targets.Count) queries$(if ($Preview) { ', example data' }))"

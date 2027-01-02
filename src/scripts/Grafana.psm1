@@ -379,6 +379,36 @@ function Update-ProvisionedDashboard {
     }
 }
 
+function Remove-UnchosenDashboard {
+    <#
+    .SYNOPSIS
+    Takes a dashboard that the install no longer makes out of Grafana, unless someone edited it there.
+    With -TargetFile, the one a local Grafana provisions from that file: without the file, Grafana removes it. Without a
+    -Connection nobody can tell whether it was edited, so it stays. Else the one with this -Uid.
+    Returns Removed, Edited (it stays), NotOurs (without the tag wintelefluxana: it stays), Unknown (it stays) or Absent.
+    #>
+    param($Connection, [string]$Uid, [string]$TargetFile)
+    if ($TargetFile) {
+        if (-not (Test-Path -LiteralPath $TargetFile)) { return 'Absent' }
+        if (-not $Connection) { return 'Unknown' }
+        $was = Get-Content -LiteralPath $TargetFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $live = Invoke-GrafanaApi $Connection "api/dashboards/uid/$($was.uid)"
+        if ($live.Status -notin 200, 404) { return 'Unknown' }
+        if ($live.Status -eq 200 -and (ConvertTo-ComparableDashboard $live.Data.dashboard) -ne (ConvertTo-ComparableDashboard $was)) { return 'Edited' }
+        Remove-Item -LiteralPath $TargetFile -Force
+        return 'Removed'
+    }
+    $state = Get-GrafanaDashboardState $Connection -Uid $Uid
+    if (-not $state.Exists) { return 'Absent' }
+    if ($state.Edited) { return 'Edited' }
+    $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid"
+    if ($d.Status -ne 200) { throw "Reading dashboard '$Uid' failed: $(Get-GrafanaErrorText $d)" }
+    if (@($d.Data.dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -notcontains 'wintelefluxana') { return 'NotOurs' }
+    $r = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid" -Method DELETE
+    if ($r.Status -notin 200, 404) { throw "Grafana did not remove the dashboard '$($state.Title)': $(Get-GrafanaErrorText $r)" }
+    'Removed'
+}
+
 function New-GrafanaServiceAccountToken {
     <#
     .SYNOPSIS
@@ -603,4 +633,4 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Test-CanvasGrafana, Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+Export-ModuleMember -Function Test-CanvasGrafana, Remove-UnchosenDashboard, Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

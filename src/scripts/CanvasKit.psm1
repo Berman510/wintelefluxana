@@ -33,6 +33,10 @@ function Initialize-Canvas([Parameter(Mandatory)][int]$Width, [Parameter(Mandato
     $script:Size = @($Width, $Height); $script:TextScale = $TextScale
     $script:Names.Clear(); $script:Elements.Clear(); $script:Boxes = @{}; $script:Formats = [ordered]@{}
 }
+function Reset-CanvasElement([Parameter(Mandatory)][int]$Width, [Parameter(Mandatory)][int]$Height) {
+    <# An empty canvas of another size, with the fields and their formats kept: for another layout of the same values. #>
+    $script:Size = @($Width, $Height); $script:Names.Clear(); $script:Elements.Clear(); $script:Boxes = @{}
+}
 
 # ------------------------------------------------------------------ artwork
 function Get-CanvasArt([Parameter(Mandatory)][string]$Name) {
@@ -165,4 +169,4 @@ function New-CanvasPanel {
     }
 }
 
-Export-ModuleMember -Function Get-CanvasColor, Initialize-Canvas, Set-CanvasHeight, Get-CanvasArt, Add-CanvasElement, Add-CanvasWire, Get-CanvasElement, Get-CanvasStateMap, Add-CanvasFormat, Set-CanvasField, Get-CanvasFieldFormat, New-CanvasFrameTarget, New-CanvasPanel
+Export-ModuleMember -Function Get-CanvasColor, Initialize-Canvas, Set-CanvasHeight, Reset-CanvasElement, Get-CanvasArt, Add-CanvasElement, Add-CanvasWire, Get-CanvasElement, Get-CanvasStateMap, Add-CanvasFormat, Set-CanvasField, Get-CanvasFieldFormat, New-CanvasFrameTarget, New-CanvasPanel

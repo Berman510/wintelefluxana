@@ -118,10 +118,11 @@ param(
     [string]$DashboardTitle = 'Gaming PC Health & Performance',
     [string]$GrafanaDatasource = 'PC Metrics',      # name of your Grafana InfluxDB datasource (preselected in the dashboard)
     [string]$DashboardUid = 'wintelefluxana-gaming',
-    [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): layout, or None
+    [string[]]$Dashboards,                          # which to make: Canvas, Full, Phone, AllPCs (your own Grafana only), Case; or None. Default: Canvas and Full; an install keeps its own
+    [ValidateSet('Wide', 'Tall', 'Small', 'None')][string]$CaseDisplay = 'Wide',   # small-screen dashboard (uid wintelefluxana-case): its layout, which also chooses it; None: without
     [switch]$NoKioskLink,                           # no public link for the case display (a kiosk screen then has to sign in: docs/dashboard.md#kiosk-mode-setup)
     [string]$GrafanaUrl,
-    [ValidateSet('Canvas', 'Full')][string]$FirstDashboard = 'Canvas',   # 2.0: what opens first (the tray, a local Grafana's home): the canvas overview or the full dashboard
+    [ValidateSet('Canvas', 'Full', 'Phone')][string]$FirstDashboard = 'Canvas',   # what opens first (the tray, a local Grafana's home); when it is not made, another one that is
     [string]$DashboardLink,                         # remote: what the tray's "Open dashboard" opens, used as given ('' removes it)
     [securestring]$GrafanaToken,                    # remote: send the dashboards with a service-account token (Editor); kept admin-only for later upgrades and the tray's refresh, or
     [pscredential]$GrafanaCredential,               # with a Grafana user (Editor; https only), never stored
@@ -259,6 +260,7 @@ try {
             $cur.FrameCapture = [switch](Get-FrameCaptureChoice -Settings $(if ($manifest) { $manifest.settings }) -Found (Find-PresentMonConsole -InstallRoot (Split-Path -Parent $InstallDir)))
         }
         if (-not $PSBoundParameters.ContainsKey('PresentMon')) { $cur.GameReadings = Get-GameReadingChoice -Settings $(if ($manifest) { $manifest.settings }) }      # the same option with LibreHardwareMonitor
+        $cur.CaseGiven = $PSBoundParameters.ContainsKey('CaseDisplay')      # only then is its default layout a choice
         # The tray: preselected for a new install (an existing one shows what it has).
         if (-not $manifest -and -not $PSBoundParameters.ContainsKey('Tray')) { $cur.Tray = [switch]$true }
         $answers = Invoke-InstallWizard -Current $cur -Manifest $manifest
@@ -372,8 +374,19 @@ try {
     }
     # What opens first. A link to one of this PC's two dashboards follows it; to the canvas overview only once that is in
     # Grafana (a local install puts it there itself, a remote one has to send it: below, after the commit).
-    $canvasUid = Get-PcCanvasUid $pcHost; $canvasFirst = $SensorSource -and $FirstDashboard -eq 'Canvas'
-    if ($perPc -and -not $canvasFirst) { $DashboardLink = Resolve-DashboardLink -Link $DashboardLink -MainUid $DashboardUid -CanvasUid $canvasUid -OpenUid $DashboardUid }
+    $canvasUid = Get-PcCanvasUid $pcHost; $phoneUid = Get-PcPhoneUid $pcHost
+    $caseGiven = $PSBoundParameters.ContainsKey('CaseDisplay')
+    $choiceArgs = @{ Settings = $(if ($manifest) { $manifest.settings }); FirstDashboard = $FirstDashboard; Local = $Local; Collector2 = [bool]$SensorSource }
+    $dashWas = if ($manifest) { Get-DashboardChoice @choiceArgs }      # what the install has until now
+    $dashChoice = Get-DashboardChoice @choiceArgs -Given $Dashboards -CaseDisplay $CaseDisplay -CaseGiven:$caseGiven
+    if ($dashChoice.Problem) { Fail 2 "$($dashChoice.Problem) Nothing was changed." }
+    $CaseDisplay = $dashChoice.Case; $firstKind = $dashChoice.First
+    $madeNow = { param([string]$Kind) $dashChoice.Made -contains $Kind }
+    $dashUids = @{ Canvas = $canvasUid; Full = $DashboardUid; Phone = $phoneUid; Case = $dashPlan.CaseUid }
+    $dashFiles = @{ Canvas = 'wintelefluxana-canvas.json'; Full = $dashPlan.File; Phone = 'wintelefluxana-phone.json'; Case = 'wintelefluxana-case.json' }      # in a local Grafana's provisioning folder
+    $dashNames = @{ Canvas = 'the Canvas overview'; Full = 'the full dashboard'; Phone = 'the phone overview'; Case = 'the case display'; AllPCs = 'All PCs' }
+    $linkArgs = @{ MainUid = $DashboardUid; CanvasUid = $canvasUid; PhoneUid = $phoneUid }
+    if ($perPc -and $firstKind -eq 'Full') { $DashboardLink = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $DashboardUid }
     $grafanaTokenFile = Join-Path $DataRoot 'grafana-token.json'
     $savedGrafanaToken = $false
     $StatusDir = Join-Path $DataRoot 'status'; $TrayDir = Join-Path $InstallRoot 'tray'; $TrayTask = 'wintelefluxana-tray'
@@ -732,7 +745,7 @@ try {
         } else {
             $stackArgs = @{ Database = $Database; RetentionDays = $RetentionDays; GrafanaLan = $GrafanaLan; GrafanaAnonymous = $GrafanaAnonymous; Force = ($Force -or $Repair)
                 InstallRoot = $InstallRoot; DataRoot = $DataRoot; Transaction = $stackTx }
-            if ($SensorSource) { $stackArgs.HomeDashboard = $(if ($canvasFirst) { 'wintelefluxana-canvas.json' } else { $dashPlan.File }) }
+            $stackArgs.HomeDashboard = $(if ($firstKind) { $dashFiles[$firstKind] } else { '' })
             if ($GrafanaAdminPassword) { $stackArgs.GrafanaAdminPassword = $GrafanaAdminPassword }
             $stack = @(& (Join-Path $Scripts 'Install-LocalStack.ps1') @stackArgs) | Select-Object -Last 1
             $InfluxUrl = $stack.InfluxUrl
@@ -994,11 +1007,12 @@ try {
     $wasCapture = [bool]($manifest -and $manifest.settings -and $manifest.settings.PSObject.Properties['exactColumns'] -and $manifest.settings.exactColumns)
     $dashProfiles = @($profileFile) + @($ExtraProfiles | Where-Object { $_ })
     $dashArgs = @{ ProfilePath = $dashProfiles; OutputDir = $genDir; Title = $DashboardTitle; Uid = $DashboardUid; WireView = $WireView; PresentMon = $(if ($SensorSource -eq 'lhm') { $profileGames } else { [bool]$PresentMon })
-        Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay }
+        Datasource = $GrafanaDatasource; Interval = $Interval; HwinfoInterval = $HwinfoInterval; CaseDisplay = $CaseDisplay; NoFull = -not (& $madeNow 'Full'); NoOverview = -not (& $madeNow 'AllPCs') }
     if ($perPc) { $dashArgs.HostName = $pcHost }
     if ($SensorSource) {
         $dashArgs.CaseUid = $dashPlan.CaseUid; $dashArgs.CaseHostName = $dashPlan.CaseHostName; $dashArgs.LinkHistory = $dashPlan.Has1x
-        $dashArgs.CanvasHostName = $pcHost; $dashArgs.CanvasSettingsPath = Join-Path $DataDir 'canvas-settings.json'
+        if (& $madeNow 'Canvas') { $dashArgs.CanvasHostName = $pcHost }; if (& $madeNow 'Phone') { $dashArgs.PhoneHostName = $pcHost }
+        $dashArgs.CanvasSettingsPath = Join-Path $DataDir 'canvas-settings.json'
         # Written here first, from the same lists: the dashboards are made with it, and the install puts it in the data folder.
         $dashArgs.ChoicesPath = Join-Path $genDir 'sensor-choices.json'; $dashArgs.CatalogPath = Join-Path $genDir 'dashboard-catalog.json'
         if (-not $noProfile) {
@@ -1020,6 +1034,7 @@ try {
     $overviewFile = Join-Path $genDir 'overview.json'
     $caseFile = Join-Path $genDir 'case-display.json'
     $canvasFile = Join-Path $genDir 'canvas.json'
+    $phoneFile = Join-Path $genDir 'phone.json'
 
     if (-not $installing -and -not $noProfile) {
         # -OutputDir can name the folder where an install keeps its generated files: the ones just written get its permissions.
@@ -1283,7 +1298,8 @@ try {
             $grafanaBase = if ($stack) { "$($stack.GrafanaUrl)".TrimEnd('/') } else { $null }
             $dashLink = $null; $caseLink = $null
             if ($grafanaBase) {
-                $dashLink = "$grafanaBase/d/$(if ($canvasFirst -and (Test-Path -LiteralPath $canvasFile)) { $canvasUid } else { $DashboardUid })"
+                $opens = if ($firstKind -eq 'Canvas' -and -not (Test-Path -LiteralPath $canvasFile) -and (& $madeNow 'Full')) { 'Full' } else { $firstKind }
+                $dashLink = if ($opens) { "$grafanaBase/d/$($dashUids[$opens])" } else { "$grafanaBase/" }
                 if ($CaseDisplay -ne 'None') { $caseLink = "$grafanaBase/d/wintelefluxana-case?kiosk&autofitpanels" }
             } elseif ($DashboardLink) { $dashLink = Protect-Url $DashboardLink }
             if ($prevKioskUrl) { $caseLink = $prevKioskUrl }
@@ -1454,7 +1470,7 @@ try {
             frameCapture = $captureRecord   # the same when benchmarks capture with it; $null: they do not
             frameCaptureChoice = $(if ($useCapture) { 'on' } else { 'off' })      # what was chosen: kept by upgrades, so off stays off
             exactColumns = $exactColumns                                          # the dashboard keeps the exact benchmark columns once capture was set up
-            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; firstDashboard = $FirstDashboard; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
+            retentionDays = $RetentionDays; caseDisplay = $CaseDisplay; dashboards = @(if ($dashChoice.Names.Count) { $dashChoice.Names } else { 'None' }); firstDashboard = $FirstDashboard; grafanaLan = [bool]($GrafanaLan -and $Local); grafanaAnonymous = [bool]($GrafanaAnonymous -and $Local); outageMinutes = $OutageMinutes; noConfigWatch = [bool]$NoConfigWatch
             hwinfoChanges = @(if ($hwinfoSetup) { $hwinfoSetup.Changes }); hwinfoInstalled = $hwInstalled; hwinfoSettingsBackup = $(if ($hwinfoSetup) { $hwinfoSetup.Backup })
             pawnIOInstalled = $pawnInstalled; pawnIODeclined = [bool]($pawnOffer -and $pawnOffer.Declined)      # a no is not asked about again
             # Recorded for reference only: -Upgrade moves to the pinned Telegraf unless -TelegrafVersion is given again.
@@ -1665,17 +1681,29 @@ try {
         # Grafana reloads a provisioned file when it changes, replacing edits saved in Grafana. So first compare the
         # dashboard in Grafana with the file it was loaded from (needs the install's token; without it, replaced as before).
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
-        $caseTarget = Join-Path $stack.DashboardDir 'wintelefluxana-case.json'
-        $canvasTarget = Join-Path $stack.DashboardDir 'wintelefluxana-canvas.json'
-        if ($canvasFirst -and -not (Test-Path -LiteralPath $canvasFile) -and -not (Test-Path -LiteralPath $canvasTarget)) {
+        $newFiles = @{ Full = $dashFile; Case = $caseFile; Canvas = $canvasFile; Phone = $phoneFile }
+        if ($firstKind -in 'Canvas', 'Phone' -and -not (Test-Path -LiteralPath $newFiles[$firstKind]) -and -not (Test-Path -LiteralPath (Join-Path $stack.DashboardDir $dashFiles[$firstKind]))) {
             # Grafana's home names this file, and shows an error without it: until the overview can be made, the full dashboard stands there.
-            $stand = Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json; $stand.uid = $canvasUid; $stand.title = "$($stand.title) (home)"
-            [IO.File]::WriteAllText($canvasFile, ($stand | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
+            $stand = if (Test-Path -LiteralPath $dashFile) { Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json } else {
+                [pscustomobject]@{ uid = ''; title = 'WTFA'; tags = @('wintelefluxana'); schemaVersion = 39; panels = @([pscustomobject]@{ id = 1; type = 'text'; title = ''; gridPos = [pscustomobject]@{ h = 6; w = 24; x = 0; y = 0 }
+                    options = [pscustomobject]@{ mode = 'markdown'; content = 'This dashboard could not be made. In the tray, choose "Rescan hardware and refresh the dashboard", or upgrade WTFA.' } }) } }
+            $stand.uid = $dashUids[$firstKind]; $stand.title = "$($stand.title) (home)"
+            [IO.File]::WriteAllText($newFiles[$firstKind], ($stand | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding $false))
         }
-        foreach ($pair in @(@($dashFile, (Join-Path $stack.DashboardDir $dashPlan.File)), @($caseFile, $caseTarget), @($canvasFile, $canvasTarget))) {
-            $new = $pair[0]; $target = $pair[1]
-            if ($SensorSource -and $target -eq $canvasTarget -and -not (Test-Path -LiteralPath $new)) { continue }      # not made this time (said above): the last one stays
-            if (-not (Test-Path -LiteralPath $new)) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }; continue }
+        foreach ($kind in 'Full', 'Case', 'Canvas', 'Phone') {
+            $new = $newFiles[$kind]; $target = Join-Path $stack.DashboardDir $dashFiles[$kind]
+            if (-not (Test-Path -LiteralPath $new)) {
+                # Not made this time though chosen (said above): the last one stays. No longer chosen: it goes, unless it was edited.
+                $dropped = -not (& $madeNow $kind) -and ($kind -eq 'Case' -or -not $SensorSource -or ($dashWas -and $dashWas.Names -contains $kind))
+                if ($dropped) {
+                    switch (Remove-UnchosenDashboard -Connection $installGrafana -TargetFile $target) {
+                        'Removed' { Info "Removed $($dashNames[$kind]) from Grafana: it is no longer chosen" }
+                        'Edited' { Info "Kept $($dashNames[$kind]): it was edited in Grafana. It is no longer updated; to remove it, delete $target" }
+                        'Unknown' { Info "Kept $($dashNames[$kind]): whether it was edited in Grafana could not be checked. To remove it, delete $target" }
+                    }
+                }
+                continue
+            }
             $title = (Get-Content -LiteralPath $new -Raw -Encoding UTF8 | ConvertFrom-Json).title
             switch (Update-ProvisionedDashboard -Connection $installGrafana -NewFile $new -TargetFile $target -Choice $update) {
                 'Kept' { Info "Kept '$title' as edited in Grafana (the new one is in $(Join-Path $OutputDir (Split-Path -Leaf $new)))" }
@@ -1683,18 +1711,32 @@ try {
             }
         }
         if (-not $installGrafana) { Info 'Dashboards replaced without checking for edits made in Grafana (no Grafana token for wintelefluxana; edits stay in Grafana''s version history).' }
-        Ok "Dashboard provisioned into the local Grafana (it appears within 30 seconds)$(if (Test-Path -LiteralPath $caseFile) { ", with the case display ($CaseDisplay)" })"
+        if ($dashChoice.Made.Count) { Ok "In the local Grafana (within 30 seconds): $(@($dashChoice.Made | ForEach-Object { $dashNames[$_] }) -join ', ')$(if ($CaseDisplay -ne 'None') { " ($CaseDisplay)" })" }
+        else { Info 'No dashboard was chosen: the readings are in InfluxDB, and dashboards can be added in the settings window or with -Dashboards.' }
     } elseif ($grafanaConn) {
-        Step "Sending the dashboards to Grafana at $(Protect-Url $GrafanaUrl)"
+        if ($dashChoice.Made.Count) { Step "Sending the dashboards to Grafana at $(Protect-Url $GrafanaUrl)" } else { Info 'No dashboard was chosen, so none is sent: dashboards can be added in the settings window or with -Dashboards.' }
         $update = if ($DashboardUpdate -eq 'Ask' -and $NonInteractive) { 'Copy' } else { $DashboardUpdate }
         $folder = Initialize-GrafanaFolder $grafanaConn
-        $sendCanvas = (Test-Path -LiteralPath $canvasFile) -and (Test-CanvasGrafana $gCheck.Version)
-        if ((Test-Path -LiteralPath $canvasFile) -and -not $sendCanvas) { Info "The Canvas overview needs Grafana 11.6 or newer and this is $($gCheck.Version): it is not sent, and the full dashboard opens first." }
-        $sent = @(& (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardUpdate $update -ShownFolder $OutputDir `
-            -DashboardPath (@($dashFile, $(if ($sendCanvas) { $canvasFile }), $(if ($perPc) { $overviewFile }), $caseFile) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }))
-        # The canvas overview is in Grafana now, so the tray can open it.
-        if ($canvasFirst -and $DashboardLink -and $sendCanvas -and $sent.Count) {
-            $opens = Resolve-DashboardLink -Link $DashboardLink -MainUid $DashboardUid -CanvasUid $canvasUid -OpenUid $canvasUid
+        $drawn = @($canvasFile, $phoneFile | Where-Object { Test-Path -LiteralPath $_ })
+        $sendCanvas = $drawn.Count -and (Test-CanvasGrafana $gCheck.Version)
+        if ($drawn.Count -and -not $sendCanvas) { Info "The Canvas and phone overviews need Grafana 11.6 or newer and this is $($gCheck.Version): they are not sent$(if (& $madeNow 'Full') { ', and the full dashboard opens first' })." }
+        $toSend = @(@($dashFile, $(if ($sendCanvas) { $drawn }), $(if ($perPc) { $overviewFile }), $caseFile) | ForEach-Object { $_ } | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+        $sent = @(if ($toSend.Count) { & (Join-Path $PSScriptRoot 'import-dashboard.ps1') -Connection $grafanaConn -DashboardUpdate $update -ShownFolder $OutputDir -DashboardPath $toSend })
+        # No longer chosen: out of Grafana, unless it was edited there. All PCs belongs to every PC that uses it.
+        foreach ($kind in @(if ($dashWas) { $dashWas.Names | Where-Object { $dashChoice.Names -notcontains $_ } })) {
+            if ($kind -eq 'AllPCs') { Info 'All PCs stays in Grafana, since other PCs may use it; this PC no longer updates it. Delete it there if nobody does.'; continue }
+            if ($dashUids[$kind] -eq 'wintelefluxana-case') { continue }      # one that all 1.x PCs share
+            try {
+                switch (Remove-UnchosenDashboard -Connection $grafanaConn -Uid $dashUids[$kind]) {
+                    'Removed' { Info "Removed $($dashNames[$kind]) of this PC from Grafana: it is no longer chosen" }
+                    { $_ -in 'Edited', 'NotOurs' } { Info "Kept $($dashNames[$kind]): it was edited in Grafana. It is no longer updated; delete it there if you do not want it." }
+                }
+            } catch { Write-Warning "$($dashNames[$kind]) is no longer chosen, but stays in Grafana: $($_.Exception.Message)" }
+        }
+        # The overview is in Grafana now, so the tray can open it.
+        $firstUid = if ($firstKind -in 'Canvas', 'Phone') { $dashUids[$firstKind] }
+        if ($firstUid -and $DashboardLink -and $sendCanvas -and @($sent | Where-Object { $_.Uid -ceq $firstUid }).Count) {
+            $opens = Resolve-DashboardLink -Link $DashboardLink @linkArgs -OpenUid $firstUid
             if ($opens -cne $DashboardLink) {
                 $DashboardLink = $opens
                 if ($m.settings.dashboardLink) { $m.settings.dashboardLink = $DashboardLink; Write-WtfManifest -Manifest $m -Path $ManifestPath }
@@ -1703,9 +1745,9 @@ try {
                     $j = Get-Content -LiteralPath $tj -Raw | ConvertFrom-Json; $j.dashboardUrl = Protect-Url $DashboardLink
                     Write-PublicReadFile -Path $tj -Content ($j | ConvertTo-Json)
                 }
-                Info "The tray's Open dashboard now opens the Canvas overview: $(Protect-Url $DashboardLink) (-FirstDashboard Full goes back to the full dashboard)"
-            } elseif ($DashboardLink -notmatch "/d/$([regex]::Escape($canvasUid))(?=[/?#]|$)") {
-                Info "The tray's Open dashboard keeps the address you gave it. The Canvas overview is in Grafana: '$((Get-Content -LiteralPath $canvasFile -Raw -Encoding UTF8 | ConvertFrom-Json).title)', in the All PCs menu of every dashboard."
+                Info "The tray's Open dashboard now opens $($dashNames[$firstKind]): $(Protect-Url $DashboardLink)$(if (& $madeNow 'Full') { ' (-FirstDashboard Full goes back to the full dashboard)' })"
+            } elseif ($DashboardLink -notmatch "/d/$([regex]::Escape($firstUid))(?=[/?#]|$)") {
+                Info "The tray's Open dashboard keeps the address you gave it. In Grafana, $($dashNames[$firstKind]) is '$((Get-Content -LiteralPath $(if ($firstKind -eq 'Phone') { $phoneFile } else { $canvasFile }) -Raw -Encoding UTF8 | ConvertFrom-Json).title)', in the All PCs menu of every dashboard."
             }
         }
         if ($perPc -and -not $SensorSource -and $DashboardUid -ne 'wintelefluxana-gaming' -and (Set-GrafanaDashboardReplaced $grafanaConn -FolderUid $folder)) {
@@ -1772,21 +1814,22 @@ try {
     Step 'Done'
     Info "Telegraf:   $InstallDir (service '$ServiceName')"
     Info "Config/log: $installedConf, $(Join-Path $DataDir 'logs\telegraf.log')"
-    Info "Generated:  $OutputDir (hardware-profile.json, telegraf.conf, dashboard.json$(if ($perPc) { ', overview.json' })$(if ($CaseDisplay -ne 'None') { ', case-display.json' })$(if (Test-Path -LiteralPath $canvasFile) { ', canvas.json' }))"
+    Info "Generated:  $OutputDir ($(@(@('hardware-profile.json', 'telegraf.conf') + @(@($dashFile, $canvasFile, $phoneFile, $overviewFile, $caseFile) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Split-Path -Leaf $_ })) -join ', '))"
     if ($stack) {
         Info "InfluxDB:   $($stack.InfluxUrl) (task '$($stack.InfluxTask)', keeps $(if ($RetentionDays -gt 0) { "$RetentionDays days" } else { 'data forever' }))"
         $signIn = if ($stack.Anonymous) { 'no sign-in needed; to change settings sign in as admin' + $(if ($stack.AdminPasswordFile) { ", password in $($stack.AdminPasswordFile)" } else { '' }) } else { "sign in with user name 'admin' and your password" }
-        Info "Grafana:    $($stack.GrafanaUrl)/d/$(if ($canvasFirst) { $canvasUid } else { $DashboardUid })  ($signIn; task '$($stack.GrafanaTask)')"
+        Info "Grafana:    $($stack.GrafanaUrl)/$(if ($firstKind) { "d/$($dashUids[$firstKind])" })  ($signIn; task '$($stack.GrafanaTask)')"
         if ($CaseDisplay -ne 'None') { Info "            case display: $($stack.GrafanaUrl)/d/wintelefluxana-case?kiosk&autofitpanels  (docs/dashboard.md#case-display)" }
-        if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/d/$(if ($canvasFirst) { $canvasUid } else { $DashboardUid })" }
+        if ($GrafanaLan) { Info "            from other devices: http://$($env:COMPUTERNAME):$(([uri]$stack.GrafanaUrl).Port)/$(if ($firstKind) { "d/$($dashUids[$firstKind])" })" }
     } elseif (-not $grafanaConn) {
-        if ($dashBefore -and (ConvertTo-ComparableDashboard $dashBefore) -ne (ConvertTo-ComparableDashboard (Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json))) {
+        if ($dashBefore -and (Test-Path -LiteralPath $dashFile) -and (ConvertTo-ComparableDashboard $dashBefore) -ne (ConvertTo-ComparableDashboard (Get-Content -LiteralPath $dashFile -Raw -Encoding UTF8 | ConvertFrom-Json))) {
             Info 'Dashboard:  this version changed it: import it again (an edited copy in Grafana is not replaced without asking by import-dashboard.ps1)'
         }
-        $toImport = @(@('dashboard.json') + @(if (Test-Path -LiteralPath $canvasFile) { 'canvas.json' }) + @(if ($perPc) { 'overview.json' }) | ForEach-Object { Join-Path $OutputDir $_ }) -join ' and '
-        Info "Dashboard:  import $toImport in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>"
-        if ($perPc) { Info "            this PC's own dashboard ($DashboardUid) and the All PCs overview; or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
-        if (-not $DashboardLink) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
+        $toImport = @(@($dashFile, $canvasFile, $phoneFile, $overviewFile) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Join-Path $OutputDir (Split-Path -Leaf $_) }) -join ' and '
+        if (-not $dashChoice.Made.Count) { Info 'Dashboard:  none was chosen. The readings are in InfluxDB; the settings window or -Dashboards adds dashboards later.' }
+        elseif ($toImport) { Info "Dashboard:  import $toImport in Grafana (Dashboards > New > Import), or run import-dashboard.ps1 -GrafanaUrl <address> -Token <token>" }
+        if ($perPc -and $toImport) { Info "            or once with -GrafanaUrl and -GrafanaToken, kept for later upgrades" }
+        if (-not $DashboardLink -and $toImport) { Info "            the tray's Open dashboard needs the address you open it at: tray > Settings..., or -DashboardLink" }
     }
     if ($SensorSource) {
         $label = 'Sensors:    '

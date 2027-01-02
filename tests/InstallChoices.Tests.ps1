@@ -7,6 +7,7 @@ BeforeDiscovery {
         @{ Name = 'every sensor off'; Call = '-ExcludeSensor $ids'; Why = 'nothing would be collected' }
         @{ Name = 'a text with a control character'; Call = '-HideSensor "a`tb"'; Why = 'control character' }
         @{ Name = 'an entry that is too long'; Call = "-HidePanel ('p' * 513)"; Why = 'longer than 512' }
+        @{ Name = 'a dashboard there is not'; Call = '-Dashboards Tablet'; Why = "does not know 'Tablet'" }
     )
 }
 BeforeAll {

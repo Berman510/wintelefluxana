@@ -6,6 +6,7 @@ BeforeAll {
     Import-Module (Join-Path $script:Repo 'src\scripts\Wtf.Tui.psm1') -Force
     Import-Module (Join-Path $script:Repo 'src\scripts\FrameCapture.psm1') -Force      # Get-FrameCaptureChoice (the wizard's options); the file must not depend on others loading it
     Import-Module (Join-Path $script:Repo 'src\scripts\CollectorInstall.psm1') -Force  # Get-SensorSourceNote
+    Import-Module (Join-Path $script:Repo 'src\scripts\Dashboards.psm1') -Force        # Get-DashboardChoice
     . (Join-Path $script:Repo 'src\scripts\Install-Wizard.ps1')
 
     function New-MenuState([int]$Count = 3, [switch]$Multi) {
@@ -60,8 +61,8 @@ Describe 'Install wizard (numbered fallback)' {
     }
     It 'remote InfluxDB 1.x: keeps defaults on Enter and returns typed values' {
         $pw = ConvertTo-SecureString 'pw$1' -AsPlainText -Force
-        #          action URL                       db   user  password option case  grafana  link for the tray  ready
-        Set-Answers @('2', 'http://influx.lan:8086', '', '', $pw, '1,3', '3', '2', 'https://grafana.lan:3000/d/wintelefluxana-gaming', '1')
+        #          action URL                       db   user  password option dashboards layout grafana  link for the tray  ready
+        Set-Answers @('2', 'http://influx.lan:8086', '', '', $pw, '1,3', '1,3', '3', '2', 'https://grafana.lan:3000/d/wintelefluxana-gaming', '1')
         $r = Invoke-InstallWizard -Current (Get-BaseParams) -Manifest $null
         $r.InfluxUrl | Should -Be 'http://influx.lan:8086'
         $r.InfluxVersion | Should -Be '1'
@@ -71,15 +72,15 @@ Describe 'Install wizard (numbered fallback)' {
         [bool]$r.PresentMon | Should -BeTrue
         [bool]$r.WireView | Should -BeFalse
         [bool]$r.DiskBuffer | Should -BeTrue
-        $r.CaseDisplay | Should -Be 'Small'
+        $r.Dashboards | Should -Be @('Full', 'Case'); $r.CaseDisplay | Should -Be 'Small'
         $r.DashboardLink | Should -Be 'https://grafana.lan:3000/d/wintelefluxana-gaming' -Because 'the tray opens the address the user gave, as given'
         $r.ContainsKey('GrafanaUrl') | Should -BeFalse; $r.ContainsKey('GrafanaToken') | Should -BeFalse
         [bool]$r.Local | Should -BeFalse
         $r.ContainsKey('WhatIfPlan') | Should -BeFalse
     }
     It 'pre-fills from flags: Enter everywhere keeps them' {
-        $p = Get-BaseParams; $p.InfluxUrl = 'https://influx.lan:8086'; $p.WireView = $true
-        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '', '', '')
+        $p = Get-BaseParams; $p.InfluxUrl = 'https://influx.lan:8086'; $p.WireView = $true; $p.CaseGiven = $true      # -CaseDisplay Wide was given
+        Set-Answers @('', '', '', '', $(New-Object Security.SecureString), '', '', '', '', '', '')
         $r = Invoke-InstallWizard -Current $p -Manifest $null
         $r.InfluxUrl | Should -Be 'https://influx.lan:8086'
         [bool]$r.WireView | Should -BeTrue
@@ -135,13 +136,14 @@ Describe 'Install wizard (numbered fallback)' {
             $script:p = Get-BaseParams; $p.CollectorDir = 'C:\collector'
         }
         It 'a new install: HWiNFO is first and preselected, so Enter chooses it, without a warning' {
-            #          action days lan  sign-in source options case ready
+            #          action days lan  sign-in source options dashboards ready
             Set-Answers @('1', '', '', '', '', '', '', '1')
             $r = Invoke-InstallWizard -Current $p -Manifest $null
             $r.SensorSource | Should -Be 'hwinfo'
             $script:Answers.Count | Should -Be 0
             ($script:Said -join ' ') | Should -Not -Match 'fewer sensors'
             $script:Rows['Sensors from'] | Should -Be 'HWiNFO'
+            $r.Dashboards | Should -Be @('Canvas', 'Full'); $r.CaseDisplay | Should -Be 'None'; $script:Rows['Dashboards'] | Should -Be 'Canvas overview, Full dashboard'
         }
         It 'LibreHardwareMonitor: says it can show fewer sensors before anything is installed, and again in the summary; the gaming option is on' {
             $p.GameReadings = $true      # as install.ps1 gives it: on until it is turned off
@@ -162,6 +164,14 @@ Describe 'Install wizard (numbered fallback)' {
             Set-Answers @('1', '', '', '', '2', '', '', '', '1')
             [bool](Invoke-InstallWizard -Current $q -Manifest $null).PresentMon | Should -BeFalse
         }
+        It 'dashboards: <Name>' -ForEach @(
+            @{ Name = 'none at all is allowed, and said in the summary'; Answer = '-'; Expected = @('None'); Row = 'none: readings go to InfluxDB only' }
+            @{ Name = 'the phone overview alone'; Answer = '3'; Expected = @('Phone'); Row = 'Phone overview' }
+        ) {
+            Set-Answers @('1', '', '', '', '', '', $Answer, '1')
+            $r = Invoke-InstallWizard -Current $p -Manifest $null
+            $r.Dashboards | Should -Be $Expected; $r.CaseDisplay | Should -Be 'None'; $script:Rows['Dashboards'] | Should -Be $Row
+        }
         It 'answering no to the notice goes back to the question, with HWiNFO preselected' {
             Set-Answers @('1', '', '', '', '2', '2', '', '', '', '1')
             (Invoke-InstallWizard -Current $p -Manifest $null).SensorSource | Should -Be 'hwinfo'
@@ -169,7 +179,7 @@ Describe 'Install wizard (numbered fallback)' {
         }
         It 'change settings on a PC with <Source>: Enter keeps it, without asking twice' -ForEach @(@{ Source = 'lhm' }, @{ Source = 'hwinfo' }) {
             $c = Get-BaseParams; $c.ChangeSettings = $true
-            Set-Answers @('', '', '', '', '', '', '', '1')
+            Set-Answers @('', '', '', '', '', '', '', '', '1')
             (Invoke-InstallWizard -Current $c -Manifest (New-SourceManifest $Source)).SensorSource | Should -Be $Source
             $script:Answers.Count | Should -Be 0
         }
@@ -191,8 +201,8 @@ Describe 'Install wizard (numbered fallback)' {
                 presentMon = $true; wireView = $false; diskBuffer = $false; tray = $true; resumeAfterRestart = $false
                 retentionDays = 30; grafanaLan = $false; grafanaAnonymous = $true; caseDisplay = 'Tall'; frameCapture = 'C:\Program Files\wintelefluxana\presentmon\PresentMon.exe' } }
         $p = Get-BaseParams; $p.ChangeSettings = $true
-        #          action  days lan  sign-in options case  ready
-        Set-Answers @('', '', '', '', '', '', '1')
+        #          action  days lan  sign-in options dashboards layout ready
+        Set-Answers @('', '', '', '', '', '', '', '1')
         $r = Invoke-InstallWizard -Current $p -Manifest $m
         [bool]$r.Upgrade | Should -BeTrue
         [bool]$r.Local | Should -BeFalse          # the upgrade takes local mode from the install itself

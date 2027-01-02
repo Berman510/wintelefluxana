@@ -4,12 +4,45 @@
 # dashboards, a 2.0 one (SensorProfile.psm1) the 2.0 ones.
 
 Import-Module (Join-Path $PSScriptRoot 'SensorProfile.psm1')      # Get-ProfileSchemaVersion
+Import-Module (Join-Path $PSScriptRoot 'DashboardKit.psm1')       # Get-PcCanvasUid, Get-PcPhoneUid
 
 function ConvertFrom-IntervalText([string]$Interval) {
     # Same as DashboardKit's ConvertTo-IntervalSecond (not imported here: the generators import it globally themselves).
     if ($Interval -match '^(\d+)ms$') { [double]$Matches[1] / 1000 } elseif ($Interval -match '^(\d+)s$') { [double]$Matches[1] }
     elseif ($Interval -match '^(\d+)m$') { 60 * [double]$Matches[1] } else { throw "Not an interval: '$Interval'" }
 }
+# ------------------------------------------------------------------ which dashboards an install makes
+# Canvas and Phone need the 2.0 collector, AllPCs a Grafana that several PCs share.
+$script:DashboardKinds = 'Canvas', 'Full', 'Phone', 'AllPCs', 'Case'
+
+function Get-DashboardChoice {
+    <#
+    Which dashboards an install makes. Given: install.ps1 -Dashboards (names, also as one text with commas; None for none);
+    else what the install recorded (Settings, of its manifest); else, for one from before there was a choice, what it has; else,
+    for a new install, the Canvas overview and the full dashboard. CaseDisplay is the case display's layout; CaseGiven: it was
+    given now, and then it alone decides about the case display (None: without).
+    Returns Names (the choice, which an install keeps), Made (those of them this install can have: Local, Collector2), Case (the
+    layout, None without), First (what opens first: FirstDashboard when it is made, else the next best, '' for none), Problem.
+    #>
+    param([string[]]$Given, $Settings, [string]$CaseDisplay = 'Wide', [switch]$CaseGiven, [string]$FirstDashboard = 'Canvas', [switch]$Local, [switch]$Collector2)
+    $recorded = if ($Settings -and $Settings.PSObject.Properties['dashboards']) { @($Settings.dashboards | Where-Object { $_ }) } else { @() }
+    $wanted = @(@($Given) -split ',' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $problem = $null
+    if ($wanted.Count) {
+        $unknown = @($wanted | Where-Object { $_ -notin $script:DashboardKinds + 'None' })
+        if ($unknown.Count) { $problem = "-Dashboards does not know '$($unknown -join "', '")': choose from $($script:DashboardKinds -join ', '), or None." }
+        elseif ($wanted -contains 'None' -and @($wanted | Where-Object { $_ -ne 'None' }).Count) { $problem = '-Dashboards None is for no dashboard at all: leave None out, or the others.' }
+    } elseif ($recorded.Count) { $wanted = $recorded }
+    elseif ($Settings) { $wanted = @('Canvas', 'Full') + @(if (-not $Local) { 'AllPCs' }) + @(if ("$($Settings.PSObject.Properties['caseDisplay'] | ForEach-Object { $_.Value })" -ne 'None') { 'Case' }) }
+    else { $wanted = 'Canvas', 'Full' }
+    if ($CaseGiven) { $wanted = @($wanted | Where-Object { $_ -ne 'Case' }) + @(if ($CaseDisplay -ne 'None') { 'Case' }) }
+    $names = @($script:DashboardKinds | Where-Object { $wanted -contains $_ })
+    $made = @($names | Where-Object { -not ($_ -eq 'AllPCs' -and $Local) -and ($Collector2 -or $_ -notin 'Canvas', 'Phone') })
+    $first = @(@($FirstDashboard) + 'Canvas', 'Full', 'Phone', 'Case', 'AllPCs' | Where-Object { $made -contains $_ })[0]
+    [pscustomobject]@{ Names = $names; Made = $made; First = "$first"; Problem = $problem
+        Case = $(if ($made -notcontains 'Case') { 'None' } elseif ($CaseDisplay -in 'Wide', 'Tall', 'Small') { $CaseDisplay } else { 'Wide' }) }
+}
+
 function New-WtfDashboardSet {
     <#
     Writes dashboard.json, overview.json (with -HostName) and case-display.json (unless -CaseDisplay None) to
@@ -21,16 +54,19 @@ function New-WtfDashboardSet {
     returned as Catalog) are for a 2.0 profile only (docs/sensor-choices.md): from a 1.x one, a catalog that is there is removed.
     -CanvasHostName: also canvas.json, the canvas overview of the PC with this host tag (2.0 only, returned as Canvas), with
     -CanvasSettingsPath when that file is there. One that cannot be made is a warning: the other dashboards do not depend on it.
+    -PhoneHostName: also phone.json, the phone overview of that PC (2.0 only, returned as Phone), in the same way.
+    -NoFull: no dashboard.json. Its generator runs all the same, since the list of what there is to choose from comes from it.
+    -NoOverview: no overview.json with -HostName, which also names the PC's own dashboard.
     #>
     param([Parameter(Mandatory)][string[]]$ProfilePath, [Parameter(Mandatory)][string]$OutputDir, [string]$Title = 'Gaming PC Health & Performance',
         [string]$Uid = 'wintelefluxana-gaming', [string]$HostName, [switch]$WireView, [switch]$PresentMon, [switch]$FrameCapture,
         [string]$Datasource = 'PC Metrics', [string]$Interval = '10s', [string]$HwinfoInterval = '1s', [string]$CaseDisplay = 'Wide', [switch]$DashboardOnly,
         [string]$CaseUid, [string]$CaseHostName, [switch]$LinkHistory, [string]$ChoicesPath, [string]$CatalogPath,
-        [string]$CanvasHostName, [string]$CanvasSettingsPath)
+        [string]$CanvasHostName, [string]$CanvasSettingsPath, [string]$PhoneHostName, [switch]$NoFull, [switch]$NoOverview)
     $scripts = $PSScriptRoot
     # Telegraf's interval: telemetry coverage, and where graph lines break (off, asleep, paused, outages).
     $collect = ConvertFrom-IntervalText $Interval
-    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Canvas = $null; Catalog = $null }
+    $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Canvas = $null; Phone = $null; Catalog = $null }
     $pcArg = if ($HostName) { @{ HostName = $HostName } } else { @{} }
     $caseArg = @{}
     if ((Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
@@ -43,28 +79,33 @@ function New-WtfDashboardSet {
         if ($CatalogPath -and (Test-Path -LiteralPath $CatalogPath)) { Remove-Item -LiteralPath $CatalogPath -Force }
         & (Join-Path $scripts 'New-Dashboard.ps1') -ProfilePath $ProfilePath -OutFile $out.Dashboard -Title $Title -Uid $Uid `
         -WireView:$WireView -PresentMon:$PresentMon -FrameCapture:$FrameCapture -Datasource $Datasource -CollectionIntervalSeconds $collect -HwinfoInterval $HwinfoInterval @pcArg }
+    if ($NoFull) { Remove-Item -LiteralPath $out.Dashboard -Force; $out.Dashboard = $null }
     if ($DashboardOnly) { return [pscustomobject]$out }
     $overview = Join-Path $OutputDir 'overview.json'
-    if ($HostName) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval); $out.Overview = $overview }
+    if ($HostName -and -not $NoOverview) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval); $out.Overview = $overview }
     elseif (Test-Path -LiteralPath $overview) { Remove-Item -LiteralPath $overview -Force }
     $case = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -and $CaseDisplay -ne 'None') {
         & (Join-Path $scripts 'New-CaseDisplayDashboard.ps1') -ProfilePath $ProfilePath -OutFile $case -Shape $CaseDisplay -PresentMon:$PresentMon -Datasource $Datasource @caseArg
         $out.Case = $case
     } elseif (Test-Path -LiteralPath $case) { Remove-Item -LiteralPath $case -Force }
-    $canvas = Join-Path $OutputDir 'canvas.json'
-    if (Test-Path -LiteralPath $canvas) { Remove-Item -LiteralPath $canvas -Force }
-    if ($CanvasHostName -and (Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
-        $canvasArg = @{}
+    # The phone overview first: the canvas overview links to it only when it was made.
+    foreach ($kind in 'Phone', 'Canvas') {
+        $file = Join-Path $OutputDir "$($kind.ToLowerInvariant()).json"
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+        $pc = if ($kind -eq 'Phone') { $PhoneHostName } else { $CanvasHostName }
+        if (-not $pc -or (Get-ProfileSchemaVersion -Path $ProfilePath[0]) -lt 2) { continue }
+        $canvasArg = @{ Phone = $kind -eq 'Phone'; NoFullDashboard = $NoFull }
+        if ($kind -eq 'Phone') { if ($CanvasHostName) { $canvasArg.OtherUid = Get-PcCanvasUid $CanvasHostName } } elseif ($out.Phone) { $canvasArg.OtherUid = Get-PcPhoneUid $PhoneHostName }
         if ($ChoicesPath) { $canvasArg.ChoicesPath = $ChoicesPath }
         if ($CanvasSettingsPath -and (Test-Path -LiteralPath $CanvasSettingsPath)) { $canvasArg.SettingsPath = $CanvasSettingsPath }
         try {
-            & (Join-Path $scripts 'New-CanvasDashboard.ps1') -ProfilePath $ProfilePath[0] -OutFile $canvas -HostName $CanvasHostName -MainUid $Uid `
+            & (Join-Path $scripts 'New-CanvasDashboard.ps1') -ProfilePath $ProfilePath[0] -OutFile $file -HostName $pc -MainUid $Uid `
                 -Datasource $Datasource -CollectionIntervalSeconds $collect @canvasArg
-            $out.Canvas = $canvas
+            $out.$kind = $file
         } catch {
-            if (Test-Path -LiteralPath $canvas) { Remove-Item -LiteralPath $canvas -Force }
-            Write-Warning "The Canvas overview was not made: $($_.Exception.Message) The other dashboards are not affected."
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+            Write-Warning "The $kind overview was not made: $($_.Exception.Message) The other dashboards are not affected."
         }
     }
     [pscustomobject]$out
@@ -82,4 +123,4 @@ function Compare-HardwareProfileDevice {
     [pscustomobject]@{ Added = @($n | Where-Object { $o -notcontains $_ } | Sort-Object); Removed = @($o | Where-Object { $n -notcontains $_ } | Sort-Object) }
 }
 
-Export-ModuleMember -Function New-WtfDashboardSet, Compare-HardwareProfileDevice
+Export-ModuleMember -Function Get-DashboardChoice, New-WtfDashboardSet, Compare-HardwareProfileDevice
