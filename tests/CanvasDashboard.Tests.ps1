@@ -369,10 +369,11 @@ Describe 'Canvas overview: the file' {
         @{ What = 'a drive that only tells how fast it reads'; Without = { $_.reading -eq 'drive_rate' -and $_.tags.op -eq 'write' }; Shows = '^drive\[C:\]\|drive_rate\|bytes_per_second\|.*read' }
         @{ What = 'a drive that only tells how fast it writes'; Without = { $_.reading -eq 'drive_rate' -and $_.tags.op -eq 'read' }; Shows = '^drive\[C:\]\|drive_rate\|bytes_per_second\|.*write' }
         @{ What = 'a GPU that tells its power, and neither temperature nor load'; Without = { $_.reading -in 'gpu_temperature', 'gpu_vr_soc_temperature', 'gpu_core_usage' }; Shows = '^gpu\[0\]\|gpu_power\|watt\|' }
+        @{ What = 'limit flags on the second GPU only'; Without = { $_.reading -match '^(performance_limit|throttle_reason)_' -and $_.tags.gpuIndex -eq '0' }; Shows = '^gpu\[0\]\|gpu_temperature\|celsius\|' }
     ) {
         $path = Join-Path $TestDrive 'few-readings.json'
         New-SensorFixtureProfile -Path $path -Readings @(Get-HwinfoSensorReading | Where-Object { -not (& $Without) }) | Out-Null
-        foreach ($options in @{}, @{ Phone = $true }) {
+        foreach ($options in @{}, @{ Phone = $true }, @{ Preview = $true }, @{ Preview = $true; Phone = $true }) {
             $made = New-Canvas $path $options | ConvertFrom-Json
             $fields = @((Get-Canvas $made).options.root.elements | ForEach-Object { $_.config.text.field } | Where-Object { $_ })
             if ($options.Phone) { $fields.Count | Should -BeGreaterThan 5 } else { @($fields -cmatch $Shows).Count | Should -BeGreaterThan 0 -Because $Shows }
