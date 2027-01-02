@@ -1,0 +1,309 @@
+"""The command ltfa. Passwords and tokens come from a prompt or a file, never from an argument, which every program can see."""
+import argparse
+import contextlib
+import getpass
+import json
+import signal
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from . import dashboards, paths, pcidentity, program, setup
+from . import settings as store
+from .settings import EXISTING, LOCAL, Login
+
+__all__ = ["main"]
+
+DONE, FAILED, USAGE, INCOMPLETE, NOT_INSTALLED, CANCELLED = 0, 1, 2, 3, 4, 130
+EXIT_CODES = {
+    "setup": "exit codes: 0 done, 1 failed and taken back, 2 wrong arguments, 3 done but something is not measured, 130 cancelled",
+    "status": "exit codes: 0 working, 1 a problem, 2 wrong arguments, 3 paused, 4 not installed",
+    "uninstall": "exit codes: 0 done, 1 something could not be removed (run it again), 2 wrong arguments, 130 cancelled",
+    "": "exit codes: 0 done, 1 failed, 2 wrong arguments, 4 not installed",
+}
+LOGINS = {
+    "influx": ("influx_write", "InfluxDB, for the collector (needs only the right to write)"),
+    "influx-read": ("influx_read", "InfluxDB, for Grafana (needs only the right to read)"),
+    "influx-admin": ("influx_admin", "InfluxDB's administrator: used once to make the database and the two sign-ins above, not stored"),
+    "grafana": ("grafana", "Grafana, to send the dashboards"),
+}
+
+
+class _Usage(Exception):
+    pass
+
+
+def _parser() -> argparse.ArgumentParser:
+    main_ = argparse.ArgumentParser(prog="ltfa", description="LTFA records this PC's sensors and the frame rates of its games.", allow_abbrev=False)
+    main_.add_argument("--version", action="store_true", help="show the version")
+    commands = main_.add_subparsers(dest="command", metavar="COMMAND")
+
+    def command(name: str, help_: str, codes: str = "") -> argparse.ArgumentParser:
+        return commands.add_parser(name, help=help_, description=help_, epilog=EXIT_CODES[codes], allow_abbrev=False)
+
+    s = command("setup", "Install, repair, upgrade or change LTFA. Run again without options, it keeps its settings.", "setup")
+    where = s.add_argument_group("servers")
+    where.add_argument("--local", action="store_true", help="InfluxDB and Grafana on this PC (about 550 MB to download)")
+    where.add_argument("--share-grafana", action=argparse.BooleanOptionalAction, default=None, help="open the local Grafana to your home network")
+    where.add_argument("--data-folder", type=Path, metavar="FOLDER", help="keep the local database in this folder, for instance on another drive")
+    where.add_argument("--influx-url", default="", metavar="URL", help="an InfluxDB that is there, 1.x, 2.x or 3.x")
+    where.add_argument("--grafana-url", metavar="URL", help="a Grafana that is there; '' for none")
+    where.add_argument("--database", default="", metavar="NAME", help="the database or bucket (pcmetrics)")
+    where.add_argument("--org", default="", metavar="NAME", help="the organization, for InfluxDB 2.x")
+    where.add_argument("--days", type=int, metavar="N", help="days of history in a local or new database; 0 for all")
+    signs = s.add_argument_group("sign-ins for servers that are there", "With a user name and no file, the password is asked for.")
+    for name, (_, about) in LOGINS.items():
+        signs.add_argument(f"--{name}-user", default="", metavar="NAME", help=about)
+        signs.add_argument(f"--{name}-password-file", type=Path, metavar="FILE", help="a file with the password")
+        signs.add_argument(f"--{name}-token-file", type=Path, metavar="FILE", help="a file with a token, instead of a name and password")
+    this = s.add_argument_group("this PC")
+    names = this.add_mutually_exclusive_group()
+    names.add_argument("--pc-name", default="", metavar="NAME", help="store this PC's data under this name")
+    names.add_argument("--continue-pc", nargs="?", const="?", default="", metavar="NAME",
+                       help="go on with the history of the PC of this name; without a name, choose one")
+    this.add_argument("--dashboards", metavar="LIST", help=f"which to make, with commas: {','.join(dashboards.KINDS)}")
+    this.add_argument("--system-services", action=argparse.BooleanOptionalAction, default=None,
+                      help="the services for frame rates, CPU power, motherboard sensors and drive health, which need your password")
+    this.add_argument("--package", type=Path, metavar="FILE", help="the downloaded package, with its .sha256 beside it")
+    s.add_argument("--yes", action="store_true", help="ask nothing: stop where an answer is needed")
+    st = command("status", "Show whether everything works, and what is not measured.", "status")
+    st.add_argument("--json", action="store_true", help="for programs")
+    command("rescan", "Read the sensors again after a change of hardware, and make the dashboards new.")
+    u = command("uninstall", "Remove LTFA. What was recorded stays.", "uninstall")
+    u.add_argument("--remove-data", action="store_true", help="delete what was recorded on this PC too; other servers are not touched")
+    u.add_argument("--yes", action="store_true", help="do not ask before recorded data is deleted")
+    command("pause", "Stop recording until ltfa resume, also after a restart.")
+    command("resume", "Record again.")
+    return main_
+
+
+# ---------------------------------------------------------------------- what is shown
+
+class _Progress:
+    """Setup's steps as lines: one when a step is done, and on a terminal a changing one while it runs."""
+
+    def __init__(self) -> None:
+        self.live, self.width, self.last = sys.stdout.isatty(), 0, ""
+
+    def _show(self, text: str, keep: bool) -> None:
+        if self.live:
+            print("\r" + text[:110].ljust(self.width), end="\n" if keep else "", flush=True)
+            self.width = 0 if keep else min(len(text), 110)
+        else:
+            print(text, flush=True)
+
+    def __call__(self, step: setup.Step) -> None:
+        if step.state == "running":
+            amount = f" {100 * step.done // step.size}%" if step.size else ""
+            text = f"  ...     {step.title}{': ' + step.detail if step.detail else ''}"
+            # Into a file or a pipe each text goes once, without the percentages.
+            if self.live or (step.detail and text != self.last):
+                self._show(text + amount, False)
+            self.last = text
+            return
+        label = {"done": "ok", "skipped": "skipped", "failed": "FAILED", "undone": "undone"}[step.state]
+        title = "" if step.state == "undone" else step.title
+        self._line(f"  {label:<8}{title}{': ' if title and step.detail else ''}{step.detail}")
+
+    def _line(self, text: str) -> None:
+        if self.live and self.width:
+            print("\r" + " " * self.width + "\r", end="")
+        self.width = 0
+        print(text, flush=True)
+
+
+def _result(result: setup.Result) -> int:
+    print(f"\nThis PC records as {result.pc}.")
+    if result.link:
+        print(f"Open the dashboard: {result.link}")
+    if result.missing:
+        print("\nNot measured:")
+        for m in result.missing:
+            print(f"  - {m.what}: {m.why}")
+    if result.notes:
+        print("\nGood to know:")
+        for note in result.notes:
+            print(f"  - {note}")
+    return INCOMPLETE if result.missing else DONE
+
+
+# ---------------------------------------------------------------------- what is asked
+
+def _ask(text: str, default: str = "") -> str:
+    return input(f"{text}{f' [{default}]' if default else ''}: ").strip() or default
+
+
+def _yes(text: str, default: bool) -> bool:
+    return _ask(f"{text} ({'Y/n' if default else 'y/N'})").lower()[:1] in (("y", "") if default else ("y",))
+
+
+def _which_pc(q: pcidentity.Question) -> pcidentity.Answer | None:
+    print(f"\n{q.title}\n{q.text}")
+    for number, option in enumerate(q.options, 1):
+        print(f"  {number}. {option.label}{' - ' + option.text if option.text else ''}")
+    own = len(q.options) + 1
+    print(f"  {own}. A name of its own")
+    first = next((n for n, o in enumerate(q.options, 1) if o.name == q.selected), None)
+    while True:
+        said = _ask("Number", str(first or own if q.reason != "choose" else ""))
+        if said.isdecimal() and 1 <= int(said) < own:
+            return pcidentity.Answer(continue_pc=q.options[int(said) - 1].name)
+        if said == str(own):
+            return pcidentity.Answer(pc_name=_ask("Name", q.proposed))
+
+
+def _secret_file(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8").strip("\r\n")
+    except (OSError, UnicodeDecodeError) as error:
+        raise _Usage(f"{path} could not be read: {getattr(error, 'strerror', None) or 'it is not text'}") from None
+    if not text or "\n" in text:
+        raise _Usage(f"{path} has to hold the password or token as its only line.")
+    return text
+
+
+def _login(options: argparse.Namespace, name: str, asks: bool) -> Login:
+    key = name.replace("-", "_")
+    user, password, token = (getattr(options, f"{key}_{part}") for part in ("user", "password_file", "token_file"))
+    if token and (user or password):
+        raise _Usage(f"Give --{name}-token-file or --{name}-user, not both.")
+    if password and not user:
+        raise _Usage(f"--{name}-password-file needs --{name}-user.")
+    if token:
+        return Login(token=_secret_file(token))
+    if not user:
+        return Login()
+    if not password and not asks:
+        raise _Usage(f"--{name}-user needs --{name}-password-file when nothing can be asked.")
+    return Login(user, _secret_file(password) if password else getpass.getpass(f"Password of {user}: "))
+
+
+def _sign_in(what: str) -> Login:
+    user = _ask(f"User name for {what} (empty to use a token)")
+    if user:
+        return Login(user, getpass.getpass("Password: "))
+    return Login(token=getpass.getpass("Token: ").strip())
+
+
+def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
+    if o.local and (o.influx_url or o.grafana_url):
+        raise _Usage("Give --local or the addresses of servers that are there, not both.")
+    got = {field: _login(o, name, asks) for name, (field, _) in LOGINS.items()}
+    mode, url, grafana_url, share = LOCAL if o.local else "", o.influx_url, o.grafana_url, o.share_grafana
+    untouched = not (o.local or url or grafana_url is not None or any(got.values()) or share is not None or o.data_folder)
+    if asks and untouched and not setup.installed() and not paths.telegraf_env().exists():
+        print("Where should the data go?\n  1. InfluxDB and Grafana on this PC (about 550 MB to download)\n  2. Servers that are there already")
+        if _ask("Number", "1") == "2":
+            mode, url = EXISTING, _ask("Address of InfluxDB, for instance http://server:8086")
+            print("An administrator's sign-in is used once, to make the database and sign-ins with few rights. It is not stored.")
+            admin = _yes("Do you have an administrator's sign-in for InfluxDB", True)
+            got["influx_admin" if admin else "influx_write"] = _sign_in("InfluxDB")
+            grafana_url = _ask("Address of Grafana, empty for none")
+            if grafana_url:
+                got["grafana"] = _sign_in("Grafana")
+        else:
+            mode, share = LOCAL, _yes("Share Grafana with your home network, to open the dashboards on other devices", False)
+    return setup.Choices(
+        mode=mode, lan=share, days=o.days, data_folder=o.data_folder, influx_url=url, database=o.database, org=o.org, grafana_url=grafana_url,
+        dashboards=None if o.dashboards is None else tuple(k for k in o.dashboards.split(",") if k), pc_name=o.pc_name,
+        continue_pc="" if o.continue_pc == "?" else o.continue_pc, another_pc=o.continue_pc == "?", system_services=o.system_services,
+        package=o.package, **got)
+
+
+# ---------------------------------------------------------------------- the commands
+
+def _setup(o: argparse.Namespace) -> int:
+    asks = not o.yes and sys.stdin.isatty()
+    choices = _choices(o, asks)
+    print(f"LTFA {program.version()} (beta)", flush=True)
+    return _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None))
+
+
+def _status(o: argparse.Namespace) -> int:
+    got = setup.status()
+    if o.json:
+        print(json.dumps(got, indent=2))
+    elif got["state"] == "not installed":
+        print(got["problems"][0])
+    else:
+        newest, services = got["influxdb"]["newest_value_seconds"], got["system_services"]
+        where = "on this PC" if got["mode"] == LOCAL else "existing server"
+        states = ", ".join(f"{name} {state}" for name, state in services["states"].items())
+        print(f"LTFA {got['version']} (beta): {got['state']}\n"
+              f"  This PC          {got['pc']}\n"
+              f"  Collector        {got['collector'] or 'unknown'}\n"
+              f"  System services  {states or 'not installed'}\n"
+              f"  InfluxDB         {got['influxdb']['url']} ({where}), "
+              f"{got['influxdb']['error'] or ('newest value ' + str(newest) + ' seconds old' if newest is not None else 'no values')}\n"
+              f"  Grafana          {got['grafana']['error'] or got['link'] or got['grafana']['url'] or 'none'}")
+        for title, lines in (("Problems", got["problems"]), ("Not measured", [f"{m['what']}: {m['why']}" for m in got["missing"]])):
+            if lines:
+                print(f"\n{title}:\n" + "\n".join(f"  - {line}" for line in lines))
+    return {"working": DONE, "paused": INCOMPLETE, "not installed": NOT_INSTALLED}.get(got["state"], FAILED)
+
+
+def _uninstall(o: argparse.Namespace) -> int:
+    if o.remove_data and not o.yes:
+        if not sys.stdin.isatty():
+            raise _Usage("--remove-data needs --yes when nothing can be asked.")
+        if not _yes("Delete everything that was recorded on this PC? It cannot be brought back", False):
+            return CANCELLED
+    for note in setup.uninstall(o.remove_data, _Progress()):
+        print(note)
+    print("LTFA is removed.")
+    return DONE
+
+
+def _simple(action: Callable[[], None], said: str) -> Callable[[argparse.Namespace], int]:
+    def run(o: argparse.Namespace) -> int:
+        if not setup.installed():
+            return _not_installed()
+        action()
+        print(said)
+        return DONE
+    return run
+
+
+def _rescan(o: argparse.Namespace) -> int:
+    if not setup.installed():
+        return _not_installed()
+    _result(setup.rescan(_Progress()))
+    return DONE
+
+
+def _not_installed() -> int:
+    print("LTFA is not installed. Run ltfa setup.", file=sys.stderr)
+    return NOT_INSTALLED
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    options = parser.parse_args(arguments)
+    if options.version:
+        print(f"LTFA {program.version()}")
+        return DONE
+    if not options.command:
+        parser.print_help()
+        return USAGE
+
+    def interrupted(number: int, frame: object) -> None:
+        raise KeyboardInterrupt
+    for name in ("SIGTERM", "SIGHUP"):                  # a closed terminal: go back to what was there, as after Ctrl+C
+        with contextlib.suppress(AttributeError, ValueError):
+            signal.signal(getattr(signal, name), interrupted)
+    command = {"setup": _setup, "status": _status, "rescan": _rescan, "uninstall": _uninstall, "pause": _simple(setup.pause, "Recording is paused."),
+               "resume": _simple(setup.resume, "Recording again.")}[options.command]
+    try:
+        return command(options)
+    except _Usage as error:
+        print(f"ltfa {options.command}: {error}", file=sys.stderr)
+        return USAGE
+    except (KeyboardInterrupt, EOFError, pcidentity.Cancelled):
+        print("\nCancelled.", file=sys.stderr)
+        return CANCELLED
+    except setup.SetupError as error:
+        print(f"\n{error}", file=sys.stderr)
+        return FAILED
+    except (store.SettingsError, OSError, *setup.ERRORS) as error:
+        print(f"\n{error}", file=sys.stderr)
+        return FAILED

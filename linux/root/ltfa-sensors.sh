@@ -25,6 +25,9 @@ load_driver() {
 
 # CPU power: the average over about 10 seconds, in watts. The energy counters themselves stay readable by root only:
 # fine-grained readings can leak what other programs compute (PLATYPUS, CVE-2020-8694).
+# The time is the kernel's uptime, in hundredths of a second: setting the clock does not change it, and it goes on while the PC sleeps.
+# So a sleep shows as a much longer time than the 10 seconds, and that average, mostly of the sleep, is left out.
+longest=1500
 package=''
 for d in /sys/class/powercap/intel-rapl:*; do
     [ "$(cat "$d/name" 2>/dev/null)" = package-0 ] && package=$d
@@ -34,7 +37,7 @@ publish() { cat > "$RUNTIME_DIRECTORY/$1.tmp" && mv "$RUNTIME_DIRECTORY/$1.tmp" 
 
 # One loop, not timers: SteamOS updates keep *.service in /etc but not *.timer.
 umask 022
-last_uj='' last_us='' round=0 driver=''
+last_uj='' last_cs='' round=0 driver=''
 while :; do
     if ! collecting; then
         last_uj='' round=0                # no average over the time it stood still; drive health at once afterwards
@@ -44,13 +47,14 @@ while :; do
     [ -n "$driver" ] || load_driver
     driver=looked
     if [ -n "$package" ] && uj=$(cat "$package/energy_uj"); then
-        us=${EPOCHREALTIME/./}
-        # No value the first time, or after the counter started again.
-        if [ -n "$last_uj" ] && (( uj >= last_uj && us > last_us )); then
-            mw=$(( (uj - last_uj) * 1000 / (us - last_us) ))
+        read -r cs _ < /proc/uptime
+        cs=${cs/./}
+        # No value the first time, after a sleep, or after the counter started again.
+        if [ -n "$last_uj" ] && (( uj >= last_uj && cs > last_cs && cs - last_cs <= longest )); then
+            mw=$(( (uj - last_uj) / (10 * (cs - last_cs)) ))
             printf '%d.%03d\n' $((mw / 1000)) $((mw % 1000)) | publish cpu_package_watts
         fi
-        last_uj=$uj last_us=$us
+        last_uj=$uj last_cs=$cs
     fi
     # Drive health, every 5 minutes. Health data only (-A, not -i): every user can read the file, so no serial number.
     if (( round++ % 30 == 0 )); then

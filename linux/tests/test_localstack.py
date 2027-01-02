@@ -4,9 +4,12 @@ import contextlib
 import json
 import os
 import re
+import socket
 import tempfile
+import threading
 import tomllib
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -89,7 +92,7 @@ class Texts(Home):
         self.assertIn("After=ltfa-influxdb.service", localstack._grafana_unit(Path("/x/y/z")).splitlines())
 
     def test_folder_names_that_settings_files_cannot_hold_are_refused(self):
-        for name in ('a"b', "a$b", "a%b", "a{b", "a\nb"):
+        for name in ('a"b', "a$b", "a%b", "a{b", "a\nb", "a=b"):
             with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/" + name}), self.assertRaises(StackError):
                 localstack._check_folders()
 
@@ -119,6 +122,26 @@ class Ports(unittest.TestCase):
             self.assertIn(port, localstack._listening(os.getpid()))
             self.assertEqual(localstack.free_port(port), port + 1 if port + 1 not in localstack._listeners().values() else localstack.free_port(port))
 
+    @unittest.skipUnless(POSIX, "reads /proc")
+    def test_what_keeps_others_from_an_ipv4_address(self):
+        """IPv4 sockets, and those of IPv6 that stand for an IPv4 address, as Java makes them. No other socket of IPv6."""
+        for address, counts in (("::1", False), ("::ffff:127.0.0.1", True)):
+            with self.subTest(address), socket.socket(socket.AF_INET6) as one:
+                one.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                one.bind((address, 0))
+                one.listen()
+                port = one.getsockname()[1]
+                self.assertIn(port, localstack._listeners().values())
+                self.assertEqual(port in localstack._listeners(ipv4=True).values(), counts)
+        with socket.socket() as one:
+            one.bind(("127.0.0.2", 0))
+            one.listen()
+            self.assertIn(one.getsockname()[1], localstack._listeners(ipv4=True).values())
+            number = str(os.fstat(one.fileno()).st_ino)
+            self.assertIn(number, localstack._sockets(os.getpid()))
+            self.assertIn(number, localstack._listeners(ipv4=True))
+        self.assertEqual(localstack._sockets(0), set())
+
 
 class World:
     """systemd, the programs and both servers. calls holds what happened; step number fail_at raises failure."""
@@ -137,11 +160,12 @@ class World:
         self.broken: set[str] = set()            # versions that do not start
         self.apart = True                        # InfluxDB has a network of its own
         self.fail_at, self.failure = 0, StackError("made to fail")
+        self.fail_on = ""                        # a step by its name
 
     def happened(self, what: str) -> None:
         self.calls.append(what)
         self.step += 1
-        if self.step == self.fail_at:
+        if self.step == self.fail_at or what == self.fail_on:
             raise self.failure
 
     def systemctl(self, verb: str, *units: str, check: bool = True) -> str:
@@ -178,6 +202,11 @@ class World:
         elif verb == "disable":
             self.enabled -= set(units)
         return ""
+
+    def grafana_up(self) -> str | None:
+        if GRAFANA not in self.active:
+            return None
+        return re.search(r"grafana-(\d+\.\d+\.\d+)", (paths.user_units_dir() / GRAFANA).read_text())[1]
 
     def fetch(self, name: str, into: Path, progress=None) -> Path:
         self.happened(f"fetch {name}")
@@ -245,9 +274,12 @@ class Install(Home):
     def setUp(self):
         super().setUp()
         self.world = world = World()
+        self.real_systemctl = localstack._systemctl
         for name, value in (("_systemctl", world.systemctl), ("_ask_influxdb", world.ask), ("Influx", world.influx), ("_new_token", world.new_token),
-                            ("_check_system", lambda: None), ("_apart", lambda pid: world.apart), ("_listeners", lambda: {u: p for u, p in world.ports.items()}), ("_healthy", lambda url: True),
+                            ("_check_system", lambda: None), ("_apart", lambda pid: world.apart), ("_listeners", lambda ipv4=False: dict(world.ports)), ("_healthy", lambda url: True),
                             ("_listening", lambda pid: set(range(3000, 3100)) if GRAFANA in world.active else set()),
+                            ("_sockets", lambda pid: {"ours"} if GRAFANA in world.active else set()),
+                            ("_grafana_up", world.grafana_up),
                             ("_check_datasource", lambda url, token: world.happened("datasource")),
                             ("Grafana", lambda url, token="", **login: token or login), ("_accepted", lambda who: isinstance(who, dict) or who in world.tokens)):
             self.use(mock.patch.object(localstack, name, value))
@@ -395,19 +427,193 @@ class Install(Home):
 
     def test_an_upgrade_killed_twice_still_goes_back_to_the_data_from_before_it(self):
         self.installed_old()
-        self.world.step = 0
-        localstack.install(False, undoable=True)           # once without a failure, to find the last step
-        self.world.fail_at, self.world.failure = self.world.step, Killed()
-        localstack.undo()
-        self.world.step = 0
-        with mock.patch.object(localstack, "_go_back"), self.assertRaises(Killed):
-            localstack.install(False)
+        self.kill_at("restart " + GRAFANA)                 # the new version never comes up
         (paths.grafana_data_dir() / "data/grafana.db").write_text("half changed")
         self.world.versions["grafana"] = "13.5.0"          # a newer LTFA is used for the next try
         self.world.broken = {"13.5.0"}
         with self.assertRaises(StackError):
             localstack.install(False)
         self.assertEqual((paths.grafana_data_dir() / "data/grafana.db").read_text(), "made by 13.3.2")
+
+    def kill_at(self, step: str) -> None:
+        """An install that ends at this step without a chance to clean up."""
+        self.world.fail_on, self.world.failure = step, Killed()
+        with mock.patch.object(localstack, "_go_back"), self.assertRaises(Killed):
+            localstack.install(False)
+        self.world.fail_on, self.world.failure = "", StackError("made to fail")
+
+    def database(self) -> Path:
+        return paths.grafana_data_dir() / "data/grafana.db"
+
+    def failed_install(self, step: str) -> str:
+        self.world.fail_on = step
+        with self.assertRaises(StackError) as caught:
+            localstack.install(False)
+        self.world.fail_on = ""
+        return str(caught.exception)
+
+    def kept(self) -> list[str]:
+        """The databases kept beside the one in use."""
+        return sorted(f.read_text() for f in (paths.grafana_data_dir() / "data.newer").rglob("grafana.db"))
+
+    def test_work_saved_after_a_killed_upgrade_survives_a_failed_run(self):
+        for running in (True, False):              # False: it was stopped since, and the note alone knows that it came up
+            with self.subTest(running=running):
+                self.installed_old()
+                self.kill_at("datasource")
+                self.database().write_text("saved later")
+                if not running:
+                    self.world.active.discard(GRAFANA)
+                self.failed_install("datasource")
+                self.assertEqual(self.database().read_text(), "saved later")
+                self.assertIn("grafana-13.4.1", self.units()[GRAFANA])
+            localstack.remove(True)
+            self.forget_servers()
+
+    def test_a_new_version_that_came_up_after_a_restart_of_the_pc_is_not_taken_back(self):
+        self.installed_old()
+        self.kill_at("restart " + GRAFANA)          # the unit is written, and systemd starts it at the next sign-in
+        self.world.active.add(GRAFANA)
+        self.database().write_text("weeks on the new version")
+        self.failed_install("datasource")
+        self.assertEqual(self.database().read_text(), "weeks on the new version")
+
+    def test_the_old_version_that_ran_on_after_a_killed_run_is_copied_anew(self):
+        self.installed_old()
+        write = localstack._write_unit
+
+        def ends_here(unit: str, text: str) -> bool:
+            if unit == GRAFANA:
+                raise Killed()
+            return write(unit, text)
+
+        with mock.patch.object(localstack, "_write_unit", ends_here), mock.patch.object(localstack, "_go_back"):
+            with self.assertRaises(Killed):         # the version is noted as new, the unit is still the old one
+                localstack.install(False)
+        self.world.active |= {INFLUXDB, PORT, GRAFANA}
+        self.database().write_text("weeks on the old version")
+        self.world.broken = {"13.4.1"}
+        self.failed_install("")
+        self.assertEqual(self.database().read_text(), "weeks on the old version")
+        self.assertEqual(localstack._read_state("grafana")["version"], "13.3.2")
+        self.assertEqual(self.world.active, {INFLUXDB, PORT, GRAFANA})
+
+    def test_services_that_ran_before_a_killed_run_run_again_after_a_failed_one(self):
+        self.installed_old()
+        self.kill_at(f"stop {PORT} {INFLUXDB}")        # nothing of InfluxDB is changed yet
+        self.world.active -= {PORT, INFLUXDB}                      # as that step leaves it
+        self.failed_install("datasource")
+        self.assertEqual(self.world.active, {INFLUXDB, PORT, GRAFANA})
+
+    def test_a_failure_after_the_new_version_came_up_still_goes_back_and_says_where_its_data_is(self):
+        self.installed_old()
+        self.world.fail_on = "datasource"
+        with self.assertRaises(StackError) as caught:
+            localstack.install(False)
+        self.assertEqual(self.database().read_text(), "made by 13.3.2")
+        self.assertIn("grafana-13.3.2", self.units()[GRAFANA])
+        self.assertIn("made to fail", str(caught.exception))
+        self.assertIn(str(paths.grafana_data_dir() / "data.newer"), str(caught.exception))
+
+    def test_newer_data_that_was_kept_is_never_overwritten(self):
+        self.installed_old()
+        self.failed_install("datasource")
+        first = self.kept()
+        self.database().write_text("made by 13.3.2, used again")
+        self.failed_install("datasource")
+        self.assertEqual(len(self.kept()), 2)
+        self.assertLessEqual(set(first), set(self.kept()))
+        localstack.remove(True)
+        self.assertFalse(paths.grafana_data_dir().exists())
+
+    def test_undo_takes_back_nothing_of_an_earlier_run(self):
+        self.installed_old()
+        localstack.install(False, undoable=True)          # never finished
+        now = self.units()
+        self.database().write_text("weeks of work")
+        self.failed_install("fetch influxdb")             # a later setup that fails before it changes anything
+        localstack.undo()
+        self.assertEqual((self.units(), self.database().read_text()), (now, "weeks of work"))
+
+    def test_undo_takes_back_nothing_of_a_killed_run(self):
+        self.installed_old()
+        self.kill_at("datasource")
+        self.database().write_text("weeks of work")
+        localstack.undo()
+        self.assertEqual(self.database().read_text(), "weeks of work")
+
+    def test_sharing_when_another_program_has_the_port_at_another_address(self):
+        first = localstack.install(False)
+        self.world.ports = {"ours": 3000, "other": 3000}          # the other one at the address on the home network
+        self.assertEqual(localstack.install(False), first)        # not shared: it is in nobody's way
+        shared = localstack.install(True)
+        self.assertEqual(shared.grafana_url, "http://127.0.0.1:3001")
+        self.assertIn("http_port = 3001", paths.grafana_conf().read_text())
+        self.world.ports = {"ours": 3001, "other": 3000}
+        self.assertEqual(localstack.install(True), shared)
+
+    def test_a_port_taken_just_before_grafana_started_is_named(self):
+        restart = localstack._restart
+
+        def taken(unit: str) -> None:
+            restart(unit)
+            if unit == GRAFANA:                    # another program was quicker, and ours gave up
+                self.world.ports = {"other": 3000}
+                self.world.active.discard(GRAFANA)
+
+        with mock.patch.object(localstack, "_restart", taken):
+            with self.assertRaisesRegex(StackError, "ltfa-grafana\nAnother program listens on port 3000"):
+                localstack.install(False)
+
+    def test_a_shared_grafana_keeps_its_port(self):
+        localstack.install(False)
+        self.world.ports = {"ours": 3000}
+        self.assertEqual(localstack.install(True).grafana_url, "http://127.0.0.1:3000")
+
+    def unreachable(self) -> None:
+        """The real systemctl, as it answers in a shell without a session bus."""
+        done = mock.Mock(returncode=1, stdout="", stderr="Failed to connect to bus: No such file or directory")
+        self.use(mock.patch.object(localstack, "_systemctl", self.real_systemctl))
+        self.use(mock.patch.object(localstack.subprocess, "run", return_value=done))
+
+    def everything(self) -> dict[str, str]:
+        roots = (paths.data_dir(), paths.config_dir(), paths.user_units_dir())
+        return {str(f): f.read_text() for root in roots for f in root.rglob("*") if f.is_file()}
+
+    def test_remove_deletes_nothing_when_the_service_manager_does_not_answer(self):
+        localstack.install(False)
+        before, programs = self.everything(), self.tools()
+        self.unreachable()
+        for data in (False, True):
+            with self.subTest(data=data), self.assertRaisesRegex(StackError, "does not answer.*Nothing was deleted"):
+                localstack.remove(data)
+            self.assertEqual((self.everything(), self.tools()), (before, programs))
+
+    def test_remove_deletes_nothing_when_the_state_of_a_unit_is_unknown(self):
+        localstack.install(False)
+        before = self.everything()
+        for unit in localstack.UNITS:
+            answers = lambda verb, *a, check=True, unit=unit: "" if verb != "show" or a[-1] == unit else "inactive"
+            with self.subTest(unit), mock.patch.object(localstack, "_systemctl", answers):
+                with self.assertRaisesRegex(StackError, "nothing was deleted"):
+                    localstack.remove(True)
+            self.assertEqual(self.everything(), before)
+
+    def test_stop_and_undo_do_not_take_no_answer_for_stopped(self):
+        self.installed_old()
+        localstack.install(False, undoable=True)
+        before = self.everything()
+        self.unreachable()
+        for action in (localstack.stop, localstack.undo):
+            with self.subTest(action.__name__), self.assertRaisesRegex(StackError, "does not answer"):
+                action()
+            self.assertEqual(self.everything(), before)
+
+    def test_a_folder_name_with_an_equals_sign_is_refused_before_the_download(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / "a=b")}):
+            with self.assertRaisesRegex(StackError, "character"):
+                localstack.install(False)
+        self.assertEqual(self.world.calls, [])
 
     def test_undo_and_finish(self):
         _, before = self.installed_old()
@@ -572,6 +778,48 @@ class Errors(Home):
         for error in (web.ClientError("Grafana said no"), OSError(28, "No space left on device", "/x")):
             with self.subTest(error), self.assertRaisesRegex(StackError, "said no|No space left on device"), localstack._plain_errors():
                 raise error
+
+    def test_a_state_that_cannot_be_asked_is_an_error_and_not_an_answer(self):
+        done = mock.Mock(returncode=1, stdout="", stderr="Failed to connect to bus: No medium found")
+        with mock.patch.object(localstack.subprocess, "run", return_value=done):
+            for ask in (localstack._state, localstack._main_pid):
+                with self.subTest(ask.__name__), self.assertRaisesRegex(StackError, "does not answer"):
+                    ask(GRAFANA)
+
+    def test_a_unit_whose_state_is_unknown_is_stopped_all_the_same(self):
+        with mock.patch.object(localstack, "_systemctl", return_value="") as systemctl:
+            localstack.stop()
+        self.assertEqual(systemctl.call_args, mock.call("stop", *localstack.STOP_ORDER))
+
+    def test_which_grafana_runs_now(self):
+        answer = {"status": 200, "body": b'{"database":"ok","version":"13.3.2"}'}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(answer["status"])
+                self.end_headers()
+                self.wfile.write(answer["body"])
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        state = self.use(mock.patch.object(localstack, "_state", return_value="active"))
+        self.use(mock.patch.object(localstack, "_main_pid", return_value=1))
+        ports = self.use(mock.patch.object(localstack, "_listening", return_value={server.server_port}))
+        self.assertEqual(localstack._grafana_up(), "13.3.2")
+        answer["body"] = b'{"database":"ok"}'              # it can hide its version
+        self.assertEqual(localstack._grafana_up(), "")
+        answer["status"] = 503
+        self.assertIsNone(localstack._grafana_up())
+        answer["status"] = 200
+        ports.return_value = set()                          # what listens there is not ours
+        self.assertIsNone(localstack._grafana_up())
+        ports.return_value, state.return_value = {server.server_port}, "activating"
+        self.assertIsNone(localstack._grafana_up())
 
     def test_writing_replaces_as_a_whole(self):
         path = self.home / "new/file"

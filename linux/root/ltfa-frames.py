@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
 """LTFA: frame rates and frame times of running games, measured from outside them (ltfa-frames.service, root).
 
-Nothing is loaded into a game and no launch option is needed. Two kernel events are read, in a trace instance of our own:
+Nothing is loaded into a game and no launch option is needed. Three kernel events are read, in a trace instance of our own:
   sched_waking of a thread that Mesa or vkd3d-proton wakes once per presented frame   -> presented frames, per process
   amdgpu's display commits                                                            -> displayed frames (one screen only)
+  suspend_resume, when the PC goes on after a sleep                                   -> which interval is the sleep's and nobody's frame
 and the kernel's per-process GPU time (fdinfo) gives GPU busy. Every 2 seconds the statistics of the last 10 seconds go to
 /run/ltfa-frames/games.json. They are calculated as Wtf.Core/GameStatistics.cs does (docs/data-model.md, Game readings).
 
 Every frame, for benchmarks: /run/ltfa-frames/reports/<number>.json, the last 15, one about every 2 seconds:
   run      the same as long as recording went on without a stop; number goes up by one, across runs too
-  from, to the time the report covers, in seconds of the monotonic clock: in one run each begins where the one before ended,
-           so a reader that finds another "from" has missed something
+  from, to the time the report covers, in seconds of the monotonic clock, which stands still while the PC sleeps: in one run each
+           begins where the one before ended, so a reader that finds another "from" has missed something
   time     the wall clock at "to"
   lost     kernel events dropped because they were not read in time; when it is not 0, frames may be missing
   games    process, pid, and ms: for each frame presented in that time, in order, the milliseconds since the game's frame before it,
            however long ago that was: a freeze, or a time in which the game drew nothing, is one long interval when it goes on.
+           The interval in which the PC slept is left out, also when the game already stood still before that or went on late: the first
+           frame after the sleep only begins the next interval. So the intervals can add up to less than the time.
            When a game replaces the thread that presents, frames can come some reports later than their time. Only when it does so twice
            within seconds, or is slower than 3 FPS right after it, several frames can be in one interval or the last ones be missing
 
 While the collector (the user's unit ltfa-telegraf) is stopped, nothing is recorded and the kernel events are off.
 """
-import collections, contextlib, glob, json, math, os, re, shutil, signal, sys, time
+import bisect, collections, contextlib, glob, json, math, os, re, shutil, signal, sys, time
 
 RUNTIME = os.environ.get("RUNTIME_DIRECTORY", "/run/ltfa-frames")
 OUT, REPORTS = RUNTIME + "/games.json", RUNTIME + "/reports"
@@ -42,6 +45,9 @@ MIN_FPS = 3                    # as on Windows: a program that draws less is not
 WAKE = re.compile(r"-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): sched_waking: comm=(.+) pid=(\d+) prio=")
 SAME_FRAME = 0.0005            # seconds: two wake-ups this close are of one frame
 LOST = re.compile(r"CPU:\d+ \[LOST (?:(\d+) )?EVENTS\]")
+# The kernel stops all programs before the PC sleeps. This comes just before it lets them go on: it is later than every frame from before
+# the sleep and earlier than every frame after it.
+AWAKE = re.compile(r"([\d.]+): suspend_resume: thaw_processes\[\d+\] begin")
 COMMIT = re.compile(r"([\d.]+): amdgpu_dm_atomic_commit_tail_begin:")
 
 
@@ -86,11 +92,6 @@ def rates(name, s):
             f"framerate_{name}_1_low": 1000 / longest(s, .01), f"framerate_{name}_0_1_low": 1000 / longest(s, .001)}
 
 
-def intervals(times):
-    t = sorted(times)
-    return sorted((b - a) * 1000 for a, b in zip(t, t[1:]) if b > a)
-
-
 def launched_by_steam(pid):
     """Whether Steam's launcher of a game is among the parents of a process. Steam's own windows, browsers and the desktop have none."""
     for _ in range(64):
@@ -114,6 +115,7 @@ class Frames:
         self.commits = collections.deque()
         self.owner = {}                                    # thread id -> (process id, program)
         self.gpu = {}                                      # process id -> times and GPU nanoseconds
+        self.sleeps = []                                   # when the PC went on after one
         self.last = {}                                     # process id -> (key in presents, time) of its last frame in a report
 
     def line(self, text):
@@ -125,8 +127,16 @@ class Frames:
                     times.append(t)
         elif m := COMMIT.search(text):
             self.commits.append(float(m[1]))
+        elif m := AWAKE.search(text):
+            self.sleeps.append(float(m[1]))
+            self.gpu = {}                                  # GPU busy begins anew: the time it took to stop and start is not the game's
         elif m := LOST.match(text):
             self.lost += int(m[1] or 1)
+
+    def intervals(self, times):
+        """Milliseconds between each two of these times, which are in order, without the intervals in which the PC slept."""
+        slept = {bisect.bisect_left(times, s) for s in self.sleeps}
+        return [(b - a) * 1000 for i, (a, b) in enumerate(zip(times, times[1:]), 1) if b > a and i not in slept]
 
     def program(self, tid):
         """The game a thread belongs to, or None. A Windows program is one; a native program only when Steam launched it as a game."""
@@ -183,7 +193,7 @@ class Frames:
         self.gpu = {p: v for p, v in self.gpu.items() if p in best}
         games, playing = [], []
         for pid, (_, exe, times, key) in sorted(best.items(), key=lambda x: -len(x[1][2]))[:4]:
-            s = intervals(times)
+            s = sorted(self.intervals(sorted(times)))
             drawing = len(s) > 1 and 1000 * len(s) / sum(s) >= MIN_FPS
             # A game in the reports stays there when it gets slower: those are the frames that matter most.
             if drawing or key == self.last.get(pid, (None,))[0]:
@@ -197,7 +207,7 @@ class Frames:
                 ms["gpu_busy_avg"] = busy * sum(s) / len(s)
             games.append(dict(process=exe, fps=fps, ms=ms))
         # Display updates belong to no program: they are a game's only when there is one game and one screen.
-        shown, screens = intervals(self.commits), 0
+        shown, screens = sorted(self.intervals(sorted(self.commits))), 0
         for p in glob.glob("/sys/class/drm/card*-*/status"):
             with open(p) as f:
                 screens += f.read().strip() == "connected"
@@ -219,9 +229,11 @@ class Frames:
             before = self.last[pid][1] if pid in self.last else max((x for x in t if x < since), default=None)
             if before is not None:
                 t = [before] + [x for x in t if x > before + SAME_FRAME]
-            games.append(dict(process=exe, pid=pid, ms=[round((b - a) * 1000, 3) for a, b in zip(t, t[1:])]))
+            games.append(dict(process=exe, pid=pid, ms=[round(x, 3) for x in self.intervals(t)]))
             if t and t[-1] != before:
                 self.last[pid] = (key, t[-1])
+        oldest = min([now - WINDOW, *(t for _, t in self.last.values())])
+        self.sleeps = [s for s in self.sleeps if s > oldest]                   # the others are in no interval that is still to come
         write_json(f"{REPORTS}/{self.number}.json", {"run": self.run, "number": self.number, "from": since, "to": now,
                                                      "time": time.time() - (time.monotonic() - now), "lost": self.lost, "games": games})
         with contextlib.suppress(FileNotFoundError):
@@ -237,13 +249,15 @@ def trace():
     os.mkdir(INSTANCE)
     fd = None
     try:
-        write(INSTANCE + "/trace_clock", "mono")
+        write(INSTANCE + "/trace_clock", "mono")           # the clock of time.monotonic()
         write(INSTANCE + "/buffer_size_kb", "512")
         # Filtered in the kernel: without this every wake-up on the PC would be recorded.
         write(INSTANCE + "/events/sched/sched_waking/filter", " || ".join(f'comm == "{m}"' for m in MARKERS))
         write(INSTANCE + "/events/sched/sched_waking/enable", "1")
         if os.path.isdir(INSTANCE + "/events/amdgpu_dm"):
             write(INSTANCE + "/events/amdgpu_dm/amdgpu_dm_atomic_commit_tail_begin/enable", "1")
+        if os.path.isdir(INSTANCE + "/events/power/suspend_resume"):           # not in a kernel that cannot sleep
+            write(INSTANCE + "/events/power/suspend_resume/enable", "1")
         fd = os.open(INSTANCE + "/trace_pipe", os.O_RDONLY | os.O_NONBLOCK)
         yield fd
     finally:

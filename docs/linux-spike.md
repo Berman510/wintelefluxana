@@ -6,7 +6,7 @@ Steel Legend WiFi, kernel 7.3 from Valve). CachyOS, Bazzite, NVIDIA, Intel and t
 
 ## Result
 
-`ltfa-collect.py` reads the kernel's sensors and writes the [2.x data model](data-model.md) with `source=kernel`: 107
+`ltfa/collect.py` reads the kernel's sensors and writes the [2.x data model](data-model.md) with `source=kernel`: 107
 readings a gather. It also writes a sensor scan, from which `New-SensorProfile` and `New-SensorDashboard.ps1` made the
 dashboard; the only change they needed was to allow the source name. 42 of the 55 panels worked as they were.
 Collector and Telegraf together: about 0.2% of one core and 69 MB (three minutes, idle PC).

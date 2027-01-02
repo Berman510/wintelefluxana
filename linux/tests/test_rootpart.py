@@ -311,6 +311,22 @@ class Install(Sandbox):
                 self.assertEqual(rootpart.installed_version(), "2.1.0")
                 self.assertEqual(self.calls(), calls)
 
+    @sandboxed
+    def test_a_lock_on_a_file_that_was_removed_meanwhile_does_not_count(self):
+        """A removal deletes the lock file at its end. Who opened it before that and locks it afterwards would not be alone."""
+        self.install("2.1.0")
+        package, calls = self.package(), self.calls()
+        shutil.copy("/usr/bin/flock", self.dir / "flock")
+        for other in ("", "; : >/run/ltfa-install.lock"):  # nobody else so far, or already the next one
+            self.stand_in("/usr/bin/flock", f'rm /run/ltfa-install.lock{other}; exec "{self.dir}/flock" "$@"')
+            for call, arguments in ((rootpart.install_root_part, package), (rootpart.remove_root_part, ()), (rootpart.update_root_part, ("2.2.0",))):
+                with self.subTest(call.__name__, other=other):
+                    self.refused("busy", call, *arguments)
+                    self.assertEqual((self.tree(), rootpart.installed_version(), self.calls()), (INSTALLED, "2.1.0", calls))
+        self.stand_in("/usr/bin/flock", f'exec "{self.dir}/flock" "$@"')
+        rootpart.install_root_part(*package)
+        self.assertEqual(rootpart.installed_version(), "2.2.0")
+
 
 class Remove(Sandbox):
     @sandboxed
@@ -478,25 +494,35 @@ exit $r""")
         with open(package[0], "rb") as f:
             return subprocess.Popen([*rootpart.SHELL, rootpart.INSTALL, "ltfa", package[1]], stdin=f, stderr=subprocess.PIPE, start_new_session=True, **more)
 
-    def every_moment(self, command, before, signal, whom="group", times="once", sides=("before", "after"), check=None):
-        """Run the command once for each moment, from the same start, and check what is there when all of it has ended."""
+    def begin_with(self, before, cut=False):
+        """What every run of the test starts from. cut: the power went off between the two renames of an upgrade."""
         if before:
             rootpart.install_root_part(*self.packages[before])
-        saved = self.dir / "saved"
+        if cut:
+            (OPT / ".ltfa-new/old").mkdir(parents=True)
+            (OPT / ".ltfa-new").chmod(0o700)
+            (OPT / "ltfa").rename(OPT / ".ltfa-new/old/ltfa")
         for folder, name in ((OPT, "opt"), (UNITS, "units")):
-            shutil.copytree(folder, saved / name)
+            shutil.copytree(folder, self.dir / "saved" / name)
+
+    def back_to_the_start(self):
+        for folder, name in ((OPT, "opt"), (UNITS, "units")):
+            for p in folder.iterdir():
+                shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+            shutil.copytree(self.dir / "saved" / name, folder, dirs_exist_ok=True)
+        self.log.unlink(missing_ok=True)
+        Path("/run/hit").unlink(missing_ok=True)
+
+    def every_moment(self, command, before, signal, whom="group", times="once", sides=("before", "after"), check=None, cut=False):
+        """Run the command once for each moment, from the same start, and check what is there when all of it has ended."""
+        self.begin_with(before, cut)
         self.signals_at_programs()
         plan, count, hit, results = Path("/run/plan"), Path("/run/n"), Path("/run/hit"), []
         for side in sides:
             at = 0
             while True:
                 at += 1
-                for folder, name in ((OPT, "opt"), (UNITS, "units")):
-                    for p in folder.iterdir():
-                        shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
-                    shutil.copytree(saved / name, folder, dirs_exist_ok=True)
-                self.log.unlink(missing_ok=True)
-                hit.unlink(missing_ok=True)
+                self.back_to_the_start()
                 Path("/run/plan.hit").write_text(f"{at}\n")
                 plan.write_text(f"{at} {side} {signal} {whom} {times}\n")
                 count.write_text("0\n")
@@ -628,6 +654,74 @@ exit $r""")
             self.assertEqual(self.state(), "2.2.0")
         self.every_moment("install", "2.1.0", "KILL", check=check)
 
+    @sandboxed
+    def test_after_a_power_cut_a_signal_does_not_lose_the_old_version(self):
+        self.every_moment("install", "2.1.0", "HUP", cut=True)
+
+    @sandboxed
+    def test_after_a_power_cut_signals_that_do_not_stop_coming_do_not_lose_the_old_version(self):
+        self.every_moment("install", "2.1.0", "TERM", times="on", sides=("before",), cut=True)
+
+    @sandboxed
+    def test_when_the_old_version_cannot_be_put_back_it_is_not_deleted(self):
+        self.begin_with("2.1.0", cut=True)
+        shutil.copy("/usr/bin/mv", self.dir / "real/mv")
+        self.stand_in("/usr/bin/mv", "exit 1")
+        self.refused("failed", rootpart.install_root_part, *self.packages["2.2.0"])
+        self.assertEqual((OPT / ".ltfa-new/old/ltfa/VERSION").read_text(), "2.1.0\n")
+        self.stand_in("/usr/bin/mv", f'exec "{self.dir}/real/mv" "$@"')
+        rootpart.install_root_part(*self.packages["2.2.0"])
+        self.assertEqual(self.state(), "2.2.0")
+
+    @sandboxed
+    def test_when_only_the_installing_script_is_killed_the_old_version_comes_back(self):
+        """Between its two renames, when /opt/ltfa is missing. Nothing in that script can answer SIGKILL: the shell that waits for it does."""
+        self.begin_with("2.1.0")
+        shutil.copy("/usr/bin/mv", self.dir / "real/mv")
+        self.stand_in("/usr/bin/mv", f'"{self.dir}/real/mv" "$@" || exit; [ "$2" != /opt/ltfa ] || kill -KILL $PPID')
+        for command in ("install", "update"):
+            with self.subTest(command):
+                self.back_to_the_start()
+                p = self.start(command)
+                said = p.communicate(timeout=30)[1]
+                self.assertEqual(p.returncode, 128 + 9, said)
+                for s in rootpart.SERVICES:               # written beside their places, and used or removed by the next run
+                    (UNITS / f".{s}.service.new").unlink()
+                self.assertEqual(self.state(), "2.1.0")
+
+    def between_all_commands(self, script, argument, before, more):
+        """Signals to the first shell just before the commands of its own, also those of its traps: one, and as many more after it."""
+        at = 0
+        while True:
+            at += 1
+            self.back_to_the_start()
+            # Bash runs the DEBUG trap before each command. The script itself is unchanged.
+            spy = f"""set -T; n_=0; trap '(( ++n_ < {at} || n_ > {at + more} )) || {{ : >/run/hit; kill -HUP $$; kill -TERM $$; }}' DEBUG\n"""
+            with self.subTest(at=at, more=more), open(self.packages["2.2.0"][0], "rb") as f:
+                r = subprocess.run([*rootpart.SHELL, spy + script, "ltfa", argument], stdin=f, capture_output=True, timeout=30)
+                self.assertEqual(self.state(), "2.2.0" if r.returncode == 0 else before, (r.returncode, r.stderr))
+            if not os.path.exists("/run/hit"):
+                break
+        self.assertGreater(at, 15)
+
+    @sandboxed
+    def test_signals_between_the_commands_of_an_installation_leave_nothing_behind(self):
+        self.begin_with("2.1.0")
+        for more in (0, 1, 10**6):
+            self.between_all_commands(rootpart.INSTALL, self.packages["2.2.0"][1], "2.1.0", more)
+
+    @sandboxed
+    def test_signals_between_the_commands_of_a_refused_installation_leave_nothing_behind(self):
+        self.begin_with(None)
+        for more in (0, 1, 10**6):
+            self.between_all_commands(rootpart.INSTALL, "0" * 64, None, more)
+
+    @sandboxed
+    def test_signals_between_the_commands_of_the_updater_leave_nothing_behind(self):
+        self.begin_with("2.1.0")
+        for more in (0, 1, 10**6):
+            self.between_all_commands((ROOT / "update").read_text("utf-8"), "2.2.0", "2.1.0", more)
+
     def nobody_listens(self, command):
         """Run with standard error a pipe whose reader is gone."""
         r, w = os.pipe()
@@ -687,6 +781,8 @@ class Sensors(Sandbox):
         (self.rapl / "energy_uj").write_text("1000\n")
         self.events = Path("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/ltfa-telegraf.service/cgroup.events")
         os.mkdir("/run/ltfa")
+
+    def start(self):
         p = subprocess.Popen([ROOT / "ltfa-sensors.sh"] if os.access(ROOT / "ltfa-sensors.sh", os.X_OK) else ["bash", ROOT / "ltfa-sensors.sh"],
                              env={"RUNTIME_DIRECTORY": "/run/ltfa", "PATH": "/nowhere"}, stderr=subprocess.PIPE)
         self.addCleanup(p.stderr.close)
@@ -707,6 +803,7 @@ class Sensors(Sandbox):
     @sandboxed
     def test_it_works_only_while_the_collector_runs(self):
         watts = Path("/run/ltfa/cpu_package_watts")
+        self.start()
         self.rounds(5)
         self.events.parent.mkdir(parents=True)
         self.events.write_text("populated 0\nfrozen 0\n")
@@ -725,6 +822,45 @@ class Sensors(Sandbox):
         self.assertEqual(len([c for c in self.calls() if c.startswith("modprobe")]), 1)
         self.process.kill()
         self.assertEqual(self.process.stderr.read(), b"")
+
+    def watts(self, *readings):
+        """What is published after each reading: (seconds since the last one, sleep of the PC included; joules the counter has gone up)."""
+        uptime, plan, results = self.dir / "uptime", Path("/run/plan"), Path("/run/results")
+        now, energy, lines = 5000.0, 7_000_000, []
+        for seconds, joules in readings:
+            now, energy = now + seconds, energy + round(joules * 1e6)
+            lines.append(f"{now:.2f} {energy}\n")
+        plan.write_text("".join(lines[1:]))
+        uptime.write_text(lines[0].split()[0] + " 1.00\n")
+        (self.rapl / "energy_uj").write_text(lines[0].split()[1] + "\n")
+        results.write_text("")
+        self.mount("--bind", str(uptime), "/proc/uptime")
+        # In the place of the 10 seconds: notes what there is, and goes on to the next reading. At the end it only waits.
+        self.stand_in("/usr/bin/sleep", f"""cd /run/ltfa; [ ! -e /run/done ] || {{ read -rt 0.1 <> <(:); exit; }}
+{{ cat cpu_package_watts 2>/dev/null || echo none; }} >>/run/results; rm -f cpu_package_watts
+if read -r up uj </run/plan; then sed -i 1d /run/plan; echo "$up 1.00" >"{uptime}"; echo "$uj" >"{self.rapl}/energy_uj"; else : >/run/done; fi""")
+        self.events.parent.mkdir(parents=True)
+        self.events.write_text("populated 1\n")
+        self.start()
+        self.wait(Path("/run/done").exists)
+        self.process.kill()
+        self.assertEqual(self.process.stderr.read(), b"")
+        return results.read_text().split()
+
+    @sandboxed
+    def test_cpu_power_is_the_energy_by_the_time_since_the_last_reading(self):
+        self.assertEqual(self.watts((0, 0), (10, 1000), (10.01, 500.5), (10.5, 2100), (12, 600)), ["none", "100.000", "50.000", "200.000", "50.000"])
+
+    @sandboxed
+    def test_no_cpu_power_for_a_time_in_which_the_pc_slept(self):
+        for_an_hour, for_10_seconds = (3612, 1010), (20.3, 1000)
+        self.assertEqual(self.watts((0, 0), (10, 1000), for_an_hour, (10, 800), for_10_seconds, (10, 700), (10, 600)),
+                         ["none", "100.000", "none", "80.000", "none", "70.000", "60.000"])
+
+    @sandboxed
+    def test_no_cpu_power_when_the_counter_began_again(self):
+        self.assertEqual(self.watts((0, 0), (10, 1000), (10, -900), (10, 800), (8000, -850), (10, 700)),
+                         ["none", "100.000", "none", "80.000", "none", "70.000"])
 
 
 class Answers(unittest.TestCase):

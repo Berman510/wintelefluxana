@@ -266,7 +266,7 @@ function New-SensorProfile {
 
 function Test-KernelProfile {
     <#
-    Whether these 2.0 profiles are of Linux PCs: their source is "kernel" (linux/ltfa-collect.py). It is the source that decides what
+    Whether these 2.0 profiles are of Linux PCs: their source is "kernel" (linux/ltfa/collect.py). It is the source that decides what
     a dashboard asks for and says, never the system the generator runs on. Linux and Windows PCs in one dashboard are refused:
     their data has different names.
     #>

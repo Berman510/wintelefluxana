@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Live check of ltfa/localstack.py: installs, attacks, breaks, upgrades and removes the real InfluxDB and Grafana.
 
-    python3 linux/tests/live_localstack.py [--programs DIR] [--upgrade]
+    python3 linux/tests/live_localstack.py [--programs DIR] [--quick] [--upgrade | --upgrade-only]
 
-Downloads 550 MB, 550 MB more with --upgrade, and keeps them in --programs when that is given. Everything else is in a new
-folder in /tmp: home folder, settings, and a user service manager of its own, so the services, settings and data of the
-account it runs under are not touched. Everything is stopped and deleted at the end.
+Downloads 550 MB, 550 MB more for the upgrade, and keeps them in --programs when that is given. Everything else is in a new
+folder in $TMPDIR (/tmp): home folder, settings, and a user service manager of its own, so the services, settings and data of
+the account it runs under are not touched. Everything is stopped and deleted at the end. --upgrade-only runs nothing but the
+upgrade. Do not run two at once: both would pick the same free port before either listens on it.
 
 Needs a user service manager and user namespaces. On an Ubuntu CI runner: `sudo loginctl enable-linger $USER`,
 `export XDG_RUNTIME_DIR=/run/user/$UID` and `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
@@ -18,6 +19,7 @@ import random
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -254,8 +256,8 @@ def access(stack: localstack.Stack, work: Path) -> None:
     inside = localstack._main_pid(localstack.INFLUXDB)
     check("InfluxDB has a network of its own", localstack._apart(inside))
     check("it has no port in ours", not localstack._listening(inside), localstack._listening(inside))
-    socket = localstack._socket_file()
-    check("its socket file is private", socket.stat().st_mode & 0o777 == 0o600 and socket.parent.stat().st_mode & 0o777 == 0o700)
+    door = localstack._socket_file()
+    check("its socket file is private", door.stat().st_mode & 0o777 == 0o600 and door.parent.stat().st_mode & 0o777 == 0o700)
 
     def status(path: str, **headers: str) -> int:
         return web.send("GET", stack.grafana_url + path, "Grafana", headers=headers).status
@@ -395,6 +397,42 @@ def sign_in(manager: Manager, stack: localstack.Stack) -> None:
     check("both answer after it, with the data", until(lambda: answers(stack) and count(stack) == before, 90), f"{time.monotonic() - ready:.1f} s after sign-in")
 
 
+def no_answer(stack: localstack.Stack) -> None:
+    part("A service manager that does not answer, as in a shell without a session bus")
+    def kept() -> list[str]:
+        return sorted(str(p) for root in (paths.config_dir(), paths.user_units_dir(), paths.tools_dir()) for p in root.rglob("*"))
+
+    before, runtime = kept(), os.environ["XDG_RUNTIME_DIR"]
+    os.environ["XDG_RUNTIME_DIR"] = runtime + "/nobody"
+    try:
+        for name, action in (("remove", lambda: localstack.remove(False)), ("remove with data", lambda: localstack.remove(True)),
+                             ("stop", localstack.stop), ("undo", localstack.undo)):
+            try:
+                action()
+                check(f"{name}: an error", name == "undo")          # nothing to take back: it asks nobody
+            except localstack.StackError as error:
+                check(f"{name}: an error", "does not answer" in str(error), error)
+    finally:
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+    check("nothing was deleted", kept() == before)
+    check("both still run and answer", until(lambda: answers(stack), 30))
+
+
+def taken_elsewhere(stack: localstack.Stack) -> None:
+    part("Sharing while another program has Grafana's port at another address")
+    port = int(stack.grafana_url.rpartition(":")[2])
+    with socket.socket() as other:
+        other.bind(("127.0.0.2", port))             # as one on the home network's address would, without leaving this PC
+        other.listen()
+        check("not shared: nothing moves", localstack.install(False) == stack)
+        shared = localstack.install(True)
+        moved = int(shared.grafana_url.rpartition(":")[2])
+        check("shared: the next free port", moved != port and addresses(moved) == {"0.0.0.0"}, f"{port} to {moved}")
+        check("shared: it answers", web.send("GET", shared.grafana_url + "/api/health", "Grafana", timeout=5).status == 200)
+        check("shared again: the same port", localstack.install(True) == shared)
+    localstack.install(False)
+
+
 def killed_runs(work: Path) -> None:
     part("Install, killed again and again")
     localstack.remove(True)
@@ -460,6 +498,7 @@ def upgrade(work: Path, programs: Path) -> None:
     link_programs(programs)
     old = localstack.install(False)
     write(old)
+    check("the running Grafana says its version without a login", localstack._grafana_up() == OLD["grafana"][0], localstack._grafana_up())
     client = Grafana(old.grafana_url, old.grafana_token)
     client.publish({"uid": "mine", "title": "Mine", "panels": []}, None)
 
@@ -483,7 +522,7 @@ def upgrade(work: Path, programs: Path) -> None:
         localstack.install(False)
         check("a broken version is an error", False)
     except localstack.StackError as error:
-        check("a broken version is an error", "journalctl" in str(error), error)
+        check("a broken version is an error", "journalctl" in str(error) and "data.newer" in str(error), error)
     check("the old versions are back, with data and dashboards", until(lambda: answers(old), 90) and works(old, before))
 
     downloads.PINS_FILE = real
@@ -491,6 +530,29 @@ def upgrade(work: Path, programs: Path) -> None:
     check("upgraded, with the same logins, data and dashboards", same_logins(new, old) and works(new, after))
     localstack.undo()
     check("taken back", until(lambda: answers(old), 90) and works(old, before))
+
+    killed = subprocess.run([sys.executable, "-c", f"import os, sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent)!r}); "
+                             "sys.dont_write_bytecode = True\nfrom ltfa import localstack\n"
+                             "localstack._check_datasource = lambda url, token: os._exit(9)\nlocalstack.install(False)"],
+                            capture_output=True, text=True)
+    check("an upgrade killed near its end", killed.returncode == 9, killed.stderr[-300:] or killed.returncode)
+    publisher = Grafana(old.grafana_url, old.grafana_token)
+    publisher.publish({"uid": "later", "title": "Later", "panels": []}, None)
+
+    def fail(url: str, token: str) -> None:
+        raise localstack.StackError("made to fail")
+
+    real_check, localstack._check_datasource = localstack._check_datasource, fail
+    try:
+        localstack.install(False)
+        check("the next run fails", False)
+    except localstack.StackError as error:
+        check("the next run fails", "made to fail" in str(error), error)
+    finally:
+        localstack._check_datasource = real_check
+    check("the services run again", until(lambda: answers(old), 90))
+    saved = web.send("GET", old.grafana_url + "/api/dashboards/uid/later", "Grafana", headers={"Authorization": f"Bearer {old.grafana_token}"})
+    check("what was saved since is still there", saved.status == 200 and works(old, after), saved.status)
     new = localstack.install(False)
     check("upgraded again", same_logins(new, old) and works(new, after))
     check("the old programs are gone", sorted(p.name for p in paths.tools_dir().glob("*-*")) == sorted(f"{n}-{v}" for n, v in after.items()))
@@ -533,15 +595,35 @@ def link_programs(programs: Path) -> None:
             subprocess.run(["cp", "-al", str(folder), str(target)], check=True)
 
 
+def checks(manager: Manager, work: Path, began: float, quick: bool) -> None:
+    stack = first_install(work)
+    access(stack, work)
+    secrets_stay(stack, work, began)
+    units_are_valid()
+    if not quick:
+        measure(work)
+    again(stack)
+    crash(stack)
+    sign_in(manager, stack)
+    no_answer(stack)
+    taken_elsewhere(stack)
+    not_ours()
+    link_programs(PROGRAMS)
+    killed_runs(work)
+    removal(work)
+
+
 def main() -> int:
     global PROGRAMS
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--programs", type=Path, help="keep the unpacked downloads here (on the same disk as /tmp)")
     parser.add_argument("--upgrade", action="store_true", help="also upgrade from older versions")
     parser.add_argument("--quick", action="store_true", help="skip the slow measurement")
+    parser.add_argument("--upgrade-only", action="store_true", help="nothing but the upgrade from older versions")
     options = parser.parse_args()
     began = time.time()
-    work = Path(tempfile.mkdtemp(prefix="ltfa-live-", dir="/tmp"))
+    work = Path(tempfile.mkdtemp(prefix="ltfa-live-"))
+    sockets = set(Path("/tmp").glob("plugin*"))
     PROGRAMS = (options.programs or work / "programs").resolve()
     manager = Manager(work)
     try:
@@ -550,20 +632,9 @@ def main() -> int:
         for name in localstack.DATA_NAMES:
             downloads.fetch(name, PROGRAMS)
         link_programs(PROGRAMS)
-        stack = first_install(work)
-        access(stack, work)
-        secrets_stay(stack, work, began)
-        units_are_valid()
-        if not options.quick:
-            measure(work)
-        again(stack)
-        crash(stack)
-        sign_in(manager, stack)
-        not_ours()
-        link_programs(PROGRAMS)
-        killed_runs(work)
-        removal(work)
-        if options.upgrade:
+        if not options.upgrade_only:
+            checks(manager, work, began, options.quick)
+        if options.upgrade or options.upgrade_only:
             upgrade(work, PROGRAMS)
     except Exception:
         traceback.print_exc()
@@ -574,10 +645,9 @@ def main() -> int:
         manager.stop()
         subprocess.run(["chmod", "-R", "u+rwx", str(work)], capture_output=True)      # systemd makes folders without any rights
         shutil.rmtree(work, ignore_errors=True)
-        used = subprocess.run(["ss", "-xlH"], capture_output=True, text=True).stdout
-        for file in Path("/tmp").glob("plugin*"):        # empty socket files of Grafana plugins that were killed with it
-            if file.is_socket() and file.stat().st_uid == os.getuid() and file.stat().st_mtime >= began and str(file) not in used:
-                file.unlink()
+        new = sorted(str(p) for p in set(Path("/tmp").glob("plugin*")) - sockets)      # only said: /tmp is shared
+        if new:
+            print(f"  new in /tmp, perhaps empty socket files of Grafana plugins that were killed with it: {new}")
         if work.exists():
             failed.append(f"{work} is still there")
     print(f"\n{'FAILED: ' + '; '.join(failed) if failed else 'All checks passed'} ({time.time() - began:.0f} s)")

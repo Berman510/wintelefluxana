@@ -1,0 +1,167 @@
+"""Tests of ltfa/cli.py: arguments, where secrets come from, what is asked, and the exit codes."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from ltfa import cli, pcidentity, setup
+from ltfa.collector import Missing
+from ltfa.settings import EXISTING, LOCAL, Login, Settings
+from ltfa.setup import Result, SetupError
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.result = Result(Settings(), "deck", "http://127.0.0.1:3000/d/x")
+        self.run = mock.Mock(side_effect=lambda *a, **k: self.result)
+        for patch in (mock.patch.object(setup, "run", self.run), mock.patch.object(setup, "installed", lambda: True),
+                      mock.patch.object(cli.signal, "signal")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ltfa(self, *arguments, answers=None, passwords=()):
+        """(exit code, output, errors). answers: what someone types; None: nobody is there."""
+        out, err = io.StringIO(), io.StringIO()
+        typed = iter(answers or ())
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("sys.stdin", io.StringIO() if answers is None else Terminal()), \
+                mock.patch("builtins.input", lambda text: out.write(text + "\n") and next(typed)), \
+                mock.patch("getpass.getpass", mock.Mock(side_effect=list(passwords))):
+            try:
+                code = cli.main([str(a) for a in arguments])
+            except SystemExit as end:
+                code = end.code
+        return code, out.getvalue(), err.getvalue()
+
+    def file(self, text):
+        path = self.folder / f"secret{len(list(self.folder.iterdir()))}"
+        path.write_text(text, encoding="utf-8", newline="")
+        return path
+
+    def chosen(self):
+        return self.run.call_args.args[0]
+
+    def test_every_command_has_help_with_its_exit_codes(self):
+        for command in ("setup", "status", "rescan", "uninstall", "pause", "resume"):
+            code, out, _ = self.ltfa(command, "--help")
+            self.assertEqual(code, 0)
+            self.assertIn("exit codes:", out)
+        self.assertEqual(self.ltfa()[0], 2)
+        self.assertEqual(self.ltfa("explode")[0], 2)
+
+    def test_secrets_come_from_files(self):
+        code, out, err = self.ltfa("setup", "--influx-url", "http://db:8086", "--influx-user", "w", "--influx-password-file", self.file(" a b \n"),
+                                   "--influx-read-token-file", self.file("t\r\n"), "--grafana-url", "http://db:3000", "--grafana-token-file", self.file("g"))
+        self.assertEqual(code, 0, err)
+        c = self.chosen()
+        self.assertEqual((c.influx_write, c.influx_read, c.grafana), (Login("w", " a b "), Login(token="t"), Login(token="g")))
+        self.assertNotIn("a b", out + err)
+
+    def test_or_from_a_prompt(self):
+        self.ltfa("setup", "--influx-url", "http://db:8086", "--influx-admin-user", "root", answers=[], passwords=["typed"])
+        self.assertEqual(self.chosen().influx_admin, Login("root", "typed"))
+
+    def test_no_option_takes_a_secret(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            names = [o for a in cli._parser()._subparsers._group_actions[0].choices["setup"]._actions for o in a.option_strings]
+        self.assertFalse([n for n in names if ("password" in n or "token" in n) and not n.endswith("-file")])
+
+    def test_wrong_arguments(self):
+        good = self.file("x")
+        for arguments in (("--local", "--influx-url", "http://db:8086"), ("--influx-user", "w"), ("--influx-password-file", good),
+                          ("--influx-user", "w", "--influx-token-file", good), ("--influx-token-file", self.folder / "none"),
+                          ("--influx-token-file", self.file("")), ("--influx-token-file", self.file("a\nb")), ("--pc-name", "a", "--continue-pc", "b")):
+            with self.subTest(arguments[0]):
+                code, _, err = self.ltfa("setup", *arguments)
+                self.assertEqual(code, 2, err)
+        self.run.assert_not_called()
+
+    def test_a_first_install_is_asked_about_its_servers(self):
+        with mock.patch.object(setup, "installed", lambda: False), mock.patch.object(cli.paths, "telegraf_env", lambda: self.folder / "none"):
+            self.ltfa("setup", answers=["", "y"])
+            self.assertEqual((self.chosen().mode, self.chosen().lan), (LOCAL, True))
+            self.ltfa("setup", answers=["2", "http://db:8086", "", "root", "http://db:3000", ""], passwords=["a", "g"])
+            c = self.chosen()
+            self.assertEqual((c.mode, c.influx_url, c.influx_admin, c.grafana), (EXISTING, "http://db:8086", Login("root", "a"), Login(token="g")))
+            self.run.reset_mock()
+            self.ltfa("setup", "--yes", answers=[])
+            self.assertEqual(self.chosen(), setup.Choices())
+        self.ltfa("setup", answers=[])          # it is installed: nothing to ask
+        self.assertEqual(self.chosen(), setup.Choices())
+
+    def test_which_pc(self):
+        question = pcidentity.Question("same-hardware", "Title", "Text", (pcidentity.Option("a", "Continue a", "x"), pcidentity.Option("b", "Continue b", "")),
+                                       "b", "deck-2")
+        for typed, want in (([""], pcidentity.Answer(continue_pc="b")), (["9", "1"], pcidentity.Answer(continue_pc="a")),
+                            (["3", ""], pcidentity.Answer(pc_name="deck-2")), (["3", "mine"], pcidentity.Answer(pc_name="mine"))):
+            got = []
+            self.run.side_effect = lambda *a, ask: got.append(ask(question)) or self.result
+            self.ltfa("setup", answers=typed)
+            self.assertEqual(got, [want])
+
+    def test_nobody_is_asked_without_a_terminal(self):
+        self.ltfa("setup", "--continue-pc")
+        self.assertIsNone(self.run.call_args.kwargs["ask"])
+        self.assertTrue(self.chosen().another_pc)
+
+    def test_exit_codes_of_setup(self):
+        self.assertEqual(self.ltfa("setup")[0], 0)
+        self.result = Result(Settings(), "deck", "", (Missing("drive health", "made up"),))
+        code, out, _ = self.ltfa("setup")
+        self.assertEqual(code, 3)
+        self.assertIn("drive health: made up", out)
+        for error, want in ((SetupError("made up"), 1), (KeyboardInterrupt(), 130), (pcidentity.Cancelled("x"), 130), (EOFError(), 130)):
+            self.run.side_effect = error
+            code, _, err = self.ltfa("setup")
+            self.assertEqual(code, want)
+
+    def test_status(self):
+        got = {"state": "working", "problems": [], "version": "1", "mode": LOCAL, "pc": "deck", "collector": "active", "system_services": {"version": None, "states": {}},
+               "influxdb": {"url": "u", "database": "d", "newest_value_seconds": 3, "error": ""}, "grafana": {"url": "g", "shared": False, "error": ""},
+               "link": "l", "missing": [{"what": "CPU power", "why": "made up"}]}
+        for state, want in (("working", 0), ("problem", 1), ("paused", 3)):
+            with mock.patch.object(setup, "status", lambda: {**got, "state": state}):
+                code, out, _ = self.ltfa("status")
+                self.assertEqual(code, want)
+                self.assertIn("CPU power: made up", out)
+                code, out, _ = self.ltfa("status", "--json")
+                self.assertEqual((code, json.loads(out)["state"]), (want, state))
+        with mock.patch.object(setup, "status", lambda: {"state": "not installed", "problems": ["no"]}):
+            self.assertEqual(self.ltfa("status")[0], 4)
+
+    def test_recorded_data_is_deleted_only_after_a_yes(self):
+        with mock.patch.object(setup, "uninstall", return_value=["a note"]) as uninstall:
+            self.assertEqual(self.ltfa("uninstall", "--remove-data")[0], 2)
+            self.assertEqual(self.ltfa("uninstall", "--remove-data", answers=[""])[0], 130)
+            uninstall.assert_not_called()
+            self.assertEqual(self.ltfa("uninstall", "--remove-data", answers=["y"])[0], 0)
+            self.assertTrue(uninstall.call_args.args[0])
+            code, out, _ = self.ltfa("uninstall")
+            self.assertFalse(uninstall.call_args.args[0])
+            self.assertIn("a note", out)
+
+    def test_the_others(self):
+        for name in ("pause", "resume"):
+            with mock.patch.object(setup, name) as action:
+                self.assertEqual(self.ltfa(name)[0], 0)
+                action.assert_called_once()
+        with mock.patch.object(setup, "rescan", lambda report: Result(Settings(), "deck", "", (Missing("x", "y"),))):
+            self.assertEqual(self.ltfa("rescan")[0], 0)
+        with mock.patch.object(setup, "installed", lambda: False):
+            for name in ("pause", "resume", "rescan"):
+                self.assertEqual(self.ltfa(name)[0], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

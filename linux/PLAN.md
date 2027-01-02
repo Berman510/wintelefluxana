@@ -53,11 +53,11 @@ On the PC: program `~/.local/share/ltfa/app/<version>` with the link `current`, 
   removes the copy. `/opt/ltfa/update` does the same for a package it downloads itself from the release. `ltfa-sensors` and
   `ltfa-frames` do nothing while `ltfa-telegraf` is not running.
   Tests in a container: a package exchanged during the copy is refused, owners and modes, install twice, remove leaves nothing.
-- [ ] **5. Local servers.** `install(lan: bool) -> Stack` (urls, users), `start()`, `stop()`, `remove(data: bool)`. User units `ltfa-influxdb` and
+- [x] **5. Local servers.** `install(lan: bool) -> Stack` (urls, users), `start()`, `stop()`, `remove(data: bool)`. User units `ltfa-influxdb` and
   `ltfa-grafana`; bound to 127.0.0.1, Grafana to all addresses only with `lan`; logins on, random passwords, sign-up and usage reports off;
   next free port when one is taken; the units start in order and Telegraf after them.
   Tests: the configuration files, port choice, `lan` off and on; live in a container: write, read, restart, remove with and without data.
-- [ ] **6. Setup.** `run(choices: Choices, report: Callable[[Step], None]) -> Result`, used by `ltfa setup [--local | --influx-url ...]`, `ltfa status`,
+- [x] **6. Setup.** `run(choices: Choices, report: Callable[[Step], None]) -> Result`, used by `ltfa setup [--local | --influx-url ...]`, `ltfa status`,
   `ltfa rescan` and `ltfa uninstall [--remove-data]`. A failed step undoes what this run did and says what to do. Running it again keeps the
   settings. Without the root part it goes on and lists what is missing. Another PC's name in the database is asked about.
   Tests: both ways end to end with stand-ins, failure in every step, upgrade, name taken, paths with spaces.

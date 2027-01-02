@@ -12,6 +12,11 @@ def wake(t, waker, waker_id, name, tid):
     return f"  {waker}-{waker_id}   [003] d..2. {t:.6f}: sched_waking: comm={name} pid={tid} prio=120 target_cpu=003"
 
 
+def thaw(t):
+    """The kernel's line when it lets the programs go on after a sleep of the PC. The time has stood still meanwhile."""
+    return f"  systemd-sleep-4711    [002] ..... {t:.6f}: suspend_resume: thaw_processes[0] begin"
+
+
 class FrameCounting(unittest.TestCase):
     def measure(self, lines, now, owners=None):
         with tempfile.TemporaryDirectory() as d:
@@ -136,14 +141,15 @@ class EveryFrame(unittest.TestCase):
         self.addCleanup(p.stop)
         return proc.name
 
-    def play(self, f, wakes, end, start=50.0, at=None):
-        """Feed (time, waker, thread) in order, with a report about every 2 seconds. at: what to do when a time has come."""
-        wakes, now = sorted(wakes), start
+    def play(self, f, wakes, end, start=50.0, at=None, slept=()):
+        """Feed (time, waker, thread) in order, with a report about every 2 seconds. at: what to do when a time has come.
+        slept: when the PC went on after a sleep."""
+        wakes, now = sorted([*wakes, *((t, 0, None) for t in slept)]), start
         while now < end:
             now += 2.013
             while wakes and wakes[0][0] < now + 0.004:     # some come between the clock and the reading
                 t, waker, thread = wakes.pop(0)
-                f.line(wake(t, "a", waker, "WSI swapchain q", thread))
+                f.line(wake(t, "a", waker, "WSI swapchain q", thread) if waker else thaw(t))
             if at and now >= at[0]:
                 at[1]()
             f.report(now, f.publish(now))
@@ -173,6 +179,114 @@ class EveryFrame(unittest.TestCase):
                     self.expect(self.all_ms(), times)
                     got = self.reports()
                     self.assertEqual([r["from"] for r in got], [50.0] + [r["to"] for r in got[:-1]])
+
+    def test_a_sleep_of_the_pc_is_neither_a_long_frame_nor_a_gap(self):
+        """The time stands still during the sleep itself. What is left of it: stopping the programs, the devices, and all that again."""
+        self.alive(GAME)
+        for before, after in ((0.1, 0.02), (0.5, 0.3), (2.5, 1), (4, 9), (0.01, 15)):
+            for begin in (0.1, 1.0, 1.95, 2.1, 3.3):
+                with self.subTest(before=before, after=after, begin=begin), mock.patch.object(lf, "KEPT", 99):
+                    for name in os.listdir(self.dir + "/reports"):
+                        os.remove(f"{self.dir}/reports/{name}")
+                    first = [50 + i / 60 for i in range(360 + int(begin * 60))]
+                    slept = first[-1] + before
+                    then = [slept + after + i / 60 for i in range(240)]
+                    shortest = []
+                    f = self.frames(1, 50.0)
+                    publish = f.publish
+
+                    def publish_and_look(now):
+                        playing = publish(now)
+                        with open(lf.OUT, encoding="utf-8") as r:
+                            shortest.extend(g["fps"]["framerate_presented_0_1_low"] for g in json.load(r)["games"])
+                        return playing
+                    f.publish = publish_and_look
+                    self.play(f, [(t, PRESENTER, MESA) for t in first + then], then[-1] + 1, slept=[slept])
+                    got = self.all_ms()
+                    self.assertEqual(len(got), len(first) - 1 + len(then) - 1)
+                    self.assertLess(max(got), 17)
+                    self.assertGreater(min(shortest), 59)                              # nor in the statistics
+                    reports = self.reports()
+                    self.assertEqual([r["from"] for r in reports], [50.0] + [r["to"] for r in reports[:-1]])
+                    self.assertEqual({r["lost"] for r in reports}, {0})
+
+    def test_a_freeze_before_or_after_a_sleep_still_shows(self):
+        self.alive(GAME)
+        times = [50 + i / 60 for i in range(360)]
+        times += [times[-1] + 9 + i / 60 for i in range(30)]                           # 9 s, and half a second later the PC sleeps
+        slept = times[-1] + 1
+        then = [slept + 0.2 + i / 60 for i in range(30)]
+        then += [then[-1] + 12 + i / 60 for i in range(120)]
+        f = self.frames(1, 50.0)
+        with mock.patch.object(lf, "KEPT", 99):
+            self.play(f, [(t, PRESENTER, MESA) for t in times + then], then[-1] + 1, slept=[slept])
+        self.assertEqual([round(x) for x in self.all_ms() if x > 17], [9000, 12000])
+        self.assertEqual(len(self.all_ms()), len(times) - 1 + len(then) - 1)
+
+    def test_a_game_that_drew_nothing_before_and_after_two_sleeps(self):
+        self.alive(GAME)
+        times = [50 + i / 60 for i in range(360)]
+        then = [times[-1] + 40 + i / 60 for i in range(600)]
+        f = self.frames(1, 50.0)
+        with mock.patch.object(lf, "KEPT", 99):
+            self.play(f, [(t, PRESENTER, MESA) for t in times + then], then[-1] + 1, slept=[times[-1] + 15, times[-1] + 30])
+        got = self.all_ms()
+        self.assertEqual(len(got), len(times) - 1 + len(then) - 1)
+        self.assertLess(max(got), 17)
+        self.assertEqual(f.sleeps, [])                     # those that no frame can span any more are forgotten
+
+    def test_a_sleep_shows_neither_in_the_displayed_frames_nor_in_gpu_busy(self):
+        f = self.frames(1, 50.0)
+        del f.gpu_busy
+        with open(self.dir + "/status", "w") as w:
+            w.write("connected\n")
+        files = {"/sys/class/drm/card*-*/status": [self.dir + "/status"], f"/proc/{GAME}/fdinfo/*": [self.dir + "/fdinfo"]}
+        slept, games = 54.5, []
+        times = [50 + i * 0.01 for i in range(300)] + [55 + i * 0.01 for i in range(500)]              # from 53 to 55 stopping and starting
+        with mock.patch.object(lf.glob, "glob", lambda p: files[p]):
+            for now in (52, 54, 56, 58, 60):
+                while times and times[0] < now:
+                    t = times.pop(0)
+                    if slept and t > slept:
+                        f.line(thaw(slept))
+                        slept = None
+                    f.line(wake(t, "a", PRESENTER, "WSI swapchain q", MESA))
+                    f.line(f"  kworker/u64:1-77   [001] ..... {t + 0.002:.6f}: amdgpu_dm_atomic_commit_tail_begin: state=0")
+                busy = min(now, 53) - 50 + max(now - 55, 0)                            # half of the time in which the game ran
+                with open(self.dir + "/fdinfo", "w") as w:
+                    w.write(f"drm-client-id:\t5\ndrm-engine-gfx:\t{int(busy * 5e8)} ns\n")
+                f.report(now, f.publish(now))
+                with open(lf.OUT, encoding="utf-8") as r:
+                    games.append(json.load(r)["games"][0])
+        for g in games:
+            self.assertGreater(g["fps"]["framerate_displayed_0_1_low"], 99)
+            self.assertGreater(g["fps"]["framerate_presented_0_1_low"], 99)
+        self.assertNotIn("gpu_busy_avg", games[2]["ms"])   # begins anew
+        for g in games[3:]:
+            self.assertAlmostEqual(g["ms"]["gpu_busy_avg"], 5, 1)
+
+    def test_the_kernel_events_that_are_on(self):
+        """In a made-up folder in the place of the kernel's."""
+        make = os.mkdir
+
+        def mkdir(path, *mode):
+            make(path, *mode)
+            for event in () if path != lf.INSTANCE else ("sched/sched_waking", "amdgpu_dm/amdgpu_dm_atomic_commit_tail_begin", "power/suspend_resume"):
+                os.makedirs(f"{path}/events/{event}")
+            if path == lf.INSTANCE:
+                open(path + "/trace_pipe", "w").close()
+        with mock.patch.object(lf.os, "mkdir", mkdir), mock.patch.object(lf.os, "rmdir", lambda path: None), \
+                mock.patch.object(lf.os, "O_NONBLOCK", 0, create=True), lf.trace():
+            on = set()
+            for folder, _, files in os.walk(lf.INSTANCE + "/events"):
+                if "enable" in files:
+                    with open(folder + "/enable") as r:
+                        self.assertEqual(r.read(), "1", folder)
+                    on.add(os.path.basename(folder))
+            with open(lf.INSTANCE + "/trace_clock") as r:
+                clock = r.read()
+        self.assertEqual(on, {"sched_waking", "amdgpu_dm_atomic_commit_tail_begin", "suspend_resume"})
+        self.assertEqual(clock, "mono")                    # the clock of time.monotonic(): both stand still while the PC sleeps
 
     def test_a_thread_that_wakes_the_presenter_now_and_then_does_not_cut_a_freeze(self):
         self.alive(GAME)
@@ -258,7 +372,7 @@ class EveryFrame(unittest.TestCase):
         self.assertEqual([r["lost"] for r in self.reports()], [55, 0])
 
     def test_the_collector_reads_the_statistics(self):
-        spec = importlib.util.spec_from_file_location("ltfa_collect", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ltfa-collect.py"))
+        spec = importlib.util.spec_from_file_location("ltfa_collect", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ltfa/collect.py"))
         lc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(lc)
         f = self.frames(1, 50.0)

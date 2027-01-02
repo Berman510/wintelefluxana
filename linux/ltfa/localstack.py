@@ -6,7 +6,8 @@ user can open. ltfa-influxdb-port passes 127.0.0.1:<port> on to that file, and i
 
 Passwords are files of mode 0600 in <data>/secrets and belong to the data beside them: both stay, or both go.
 Before a run changes anything it notes what was there (_remember). A run that fails goes back to that. One that is killed
-leaves the note, and the next run goes on from where it stopped, with the same passwords.
+leaves the note, and the next run goes on from where it stopped, with the same passwords. Once Grafana has run since, that
+note is no longer the way back: what people did with it would be lost.
 """
 import base64
 import contextlib
@@ -97,6 +98,8 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
     if days is not None and days < 0:
         raise StackError("The days of history cannot be negative.")
     with _locked(), _plain_errors():
+        if _read_note().get("done"):                   # never finished: no longer to be taken back once this run has started
+            shutil.rmtree(_undo_dir())
         _check_folders()
         _check_system()
         pins = downloads.pins()
@@ -106,15 +109,19 @@ def install(lan: bool, *, database: str = "pcmetrics", days: int | None = None,
                     for name in DATA_NAMES}
         unfinished = _remember()
         try:
-            stack = _build(programs, pins, lan, database, days, unfinished)
+            with _plain_errors():
+                stack = _build(programs, pins, lan, database, days, unfinished)
         except BaseException as error:                 # Ctrl+C as well
             try:
-                _go_back()
+                kept = _go_back()
             except Exception as second:
                 raise StackError(f"{error} Going back to the previous state failed too: {second} Run this again.") from error
+            if kept and isinstance(error, StackError):
+                places = ", ".join(map(str, kept))
+                raise StackError(f"{error}\nWhat the newer version had made of its data is kept in {places}.") from error
             raise
         if undoable:
-            _write(_undo_file(), json.dumps({**json.loads(_undo_file().read_text(encoding="utf-8")), "done": True}))
+            _mark(done=True)
         else:
             _forget()
         return stack
@@ -129,7 +136,7 @@ def finish() -> None:
 def undo() -> None:
     """After install(undoable=True): back to the services, settings and programs from before. Recorded data stays."""
     with _locked(), _plain_errors():
-        if _undo_file().exists():
+        if _read_note().get("done"):                   # only what such a run left, not the note of one that was killed
             _go_back()
 
 
@@ -157,10 +164,14 @@ def remove(data: bool) -> None:
     Goes on when a part is gone already, and says at the end what could not be removed.
     """
     with _locked():
+        try:
+            _systemctl("show", "--property=Version")    # without an answer nobody can tell what runs
+        except StackError as error:
+            raise StackError(f"{error} Nothing was deleted.") from None
         for unit in STOP_ORDER:                     # one by one: an unknown unit would end the whole command
             _systemctl("stop", unit, check=False)
             _systemctl("disable", unit, check=False)
-        running = [unit for unit in (INFLUXDB, GRAFANA) if _state(unit) in ("active", "deactivating")]
+        running = [unit for unit in UNITS if _state(unit) not in ("inactive", "failed")]      # "" : not known
         if running:
             raise StackError(f"Still running, so nothing was deleted: {', '.join(running)}. Run this again.")
         problems: list[str] = []
@@ -231,7 +242,7 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
     _prepare("grafana", pins["grafana"].version)
     password = _secret(grafana, "admin-password")
     _secret(grafana, "secret-key")
-    port = _own_port("grafana", GRAFANA, GRAFANA_PORT)
+    port = _own_port("grafana", GRAFANA, GRAFANA_PORT, everywhere=lan)
     for folder in ("datasources", "dashboards", "plugins", "alerting"):
         paths.private_dir(grafana / "provisioning" / folder)
     changed = _write(_datasource_file(), _datasource(influx_url, database))
@@ -243,7 +254,13 @@ def _build(programs: dict[str, Path], pins: dict[str, downloads.Pin], lan: bool,
     # Asked for its health, and given a password, only when it is ours that listens there. The first start takes long: it
     # makes its database, and an upgrade changes it.
     grafana_url = f"http://127.0.0.1:{port}"
-    _wait("Grafana", GRAFANA, 300, lambda: port in _listening(_main_pid(GRAFANA)) and _healthy(grafana_url))
+    try:
+        _wait("Grafana", GRAFANA, 300, lambda: port in _listening(_main_pid(GRAFANA)) and _healthy(grafana_url))
+    except StackError as error:
+        if not _others_listen(port, GRAFANA):
+            raise
+        raise StackError(f"{error}\nAnother program listens on port {port} too. Run this again.") from None
+    _mark(came_up=True)                 # from here on people may use it, also when this run is killed
     token = _grafana_token(grafana_url, grafana, password)
     _check_datasource(grafana_url, token)
     _systemctl("enable", *ENABLED)
@@ -263,10 +280,11 @@ def _prepare(name: str, version: str) -> None:
     _save_state(name, version=version)
 
 
-def _own_port(name: str, unit: str, first: int) -> int:
-    """The port it had, unless another program has it now."""
+def _own_port(name: str, unit: str, first: int, everywhere: bool = False) -> int:
+    """The port it had, unless another program has it now. everywhere: it is to listen on every address of this PC."""
     had = _read_state(name).get("port") or 0
-    if not (had and _state(unit) == "active"):      # one of ours in use is not taken
+    # One of ours in use is not taken. To listen on every address, though, no other program may have the port at any of them.
+    if not (had and _state(unit) == "active" and not (everywhere and _others_listen(had, unit))):
         had = free_port(first, had)
     _save_state(name, port=had)
     return had
@@ -594,7 +612,7 @@ def _apart(pid: int) -> bool:
 def _check_folders() -> None:
     """These paths go into settings files and units, each with its own special characters; the rare ones are refused."""
     for folder in (paths.data_dir(), paths.config_dir(), _runtime_dir()):
-        if re.search(r'["\\$%`{}\x00-\x1f\x7f]', str(folder)):
+        if re.search(r'["\\$%`{}=\x00-\x1f\x7f]', str(folder)):      # '=': env would take the program's path for a variable
             raise StackError(f"The folder {str(folder)!r} has a character in its name that InfluxDB and Grafana cannot use here.")
 
 
@@ -711,29 +729,55 @@ def _undo_file() -> Path:
     return _undo_dir() / "before.json"
 
 
+def _read_note() -> dict:
+    try:
+        return json.loads(_undo_file().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def _mark(**values: object) -> None:
+    _write(_undo_file(), json.dumps({**_read_note(), **values}))
+
+
 def _remember() -> bool:
-    """Note what is there now, before the first change. True when a killed run left its note, which is older and stays."""
-    with contextlib.suppress(FileNotFoundError):
-        if not json.loads(_undo_file().read_text(encoding="utf-8")).get("done"):
+    """
+    Note what is there now, before the first change. True when a killed run was here.
+
+    The note of a killed run is older than this and stays, to be finished from. Unless its Grafana came up, or one runs now:
+    people may have used it since, and going back past that would lose their work. Then what is here now is noted instead.
+    """
+    note = _read_note()
+    killed = bool(note) and not note.get("done")
+    ran = []
+    if killed:
+        version = _grafana_up()
+        if version is None and not note.get("came_up"):
             return True
-    shutil.rmtree(_undo_dir(), ignore_errors=True)
+        if version:                             # killed between noting a new version and starting it: the old one runs
+            _save_state("grafana", version=version)
+        ran = note["running"]
+    if _undo_dir().exists():
+        shutil.rmtree(_undo_dir())              # a copy left here would pass for one of this run
     paths.private_dir(_undo_dir())
     files = [paths.influxdb_conf(), paths.grafana_conf(), _datasource_file(), *(_data(name) / "state.json" for name in DATA_NAMES),
              *(paths.user_units_dir() / unit for unit in UNITS)]
     _write(_undo_file(), json.dumps({
         "files": {str(f): f.read_text(encoding="utf-8") if f.exists() else None for f in files},
-        "running": [unit for unit in ENABLED if _state(unit) == "active"]}))
-    return False
+        "running": [unit for unit in ENABLED if unit in ran or _state(unit) == "active"]}))
+    return killed
 
 
-def _go_back() -> None:
-    before = json.loads(_undo_file().read_text(encoding="utf-8"))
+def _go_back() -> list[Path]:
+    """Back to what the note holds. The places where data of a newer version is kept."""
+    before = _read_note()
     units = {str(paths.user_units_dir() / unit): unit for unit in UNITS}
     _stop(*STOP_ORDER)
+    _mark(came_up=False)                       # until this is done, the note is the way back
     new = [units[name] for name, text in before["files"].items() if name in units and text is None]
     if new:
         _systemctl("disable", *new, check=False)
-    _put_back("grafana")                       # an older Grafana does not work with the database of a newer one
+    kept = [_put_back("grafana")]              # an older Grafana does not work with the database of a newer one
     for name, text in before["files"].items():
         path = Path(name)
         if text is not None:
@@ -749,23 +793,31 @@ def _go_back() -> None:
             _wait_influxdb()
         except StackError:                     # only then: the copy does not know what was recorded since
             _systemctl("stop", INFLUXDB)
-            _put_back("influxdb")
+            kept.append(_put_back("influxdb"))
             _systemctl("reset-failed", *UNITS, check=False)
             _systemctl("start", INFLUXDB, PORT)
             _wait_influxdb()
     shutil.rmtree(_undo_dir())
+    return [place for place in kept if place]
 
 
-def _put_back(name: str) -> None:
-    """The copy made before an upgrade, in place of what the newer version made of it, which is kept beside it."""
-    if (_undo_dir() / name).exists():
-        target = _data(name) / COPIED[name]
-        newer, back = target.with_name(target.name + ".newer"), target.with_name(target.name + ".back")
-        _copy(_undo_dir() / name, back)
-        if target.exists():
-            shutil.rmtree(newer, ignore_errors=True)
-            os.replace(target, newer)
-        os.replace(back, target)
+def _put_back(name: str) -> Path | None:
+    """The copy made before an upgrade, in place of what the newer version made of it. That is kept beside it: where."""
+    if not (_undo_dir() / name).exists():
+        return None
+    target = _data(name) / COPIED[name]
+    newer, back = target.with_name(target.name + ".newer"), target.with_name(target.name + ".back")
+    _copy(_undo_dir() / name, back)
+    kept = None
+    if target.exists():                         # one folder for each time, so that none is overwritten
+        paths.private_dir(newer)
+        number = 1
+        while (newer / str(number)).exists():
+            number += 1
+        kept = newer / str(number)
+        os.replace(target, kept)
+    os.replace(back, target)
+    return kept
 
 
 def _forget() -> None:
@@ -804,7 +856,8 @@ def _systemctl(*arguments: str, check: bool = True) -> str:
 
 
 def _property(unit: str, name: str) -> str:
-    return _systemctl("show", f"--property={name}", "--value", unit, check=False).strip()
+    # Checked: a service manager that does not answer must not pass for a service that does not run.
+    return _systemctl("show", f"--property={name}", "--value", unit).strip()
 
 
 def _state(unit: str) -> str:
@@ -816,7 +869,7 @@ def _main_pid(unit: str) -> int:
 
 
 def _stop(*units: str) -> None:
-    running = [unit for unit in units if _state(unit) not in ("inactive", "")]
+    running = [unit for unit in units if _state(unit) != "inactive"]
     if running:
         _systemctl("stop", *running)
 
@@ -850,6 +903,19 @@ def _healthy(url: str) -> bool:
         return False
 
 
+def _grafana_up() -> str | None:
+    """The version of our Grafana when it runs and answers now, "" when it does not say which; else None."""
+    if _state(GRAFANA) != "active":
+        return None
+    for port in _listening(_main_pid(GRAFANA)):
+        with contextlib.suppress(web.ClientError):
+            answer = web.send("GET", f"http://127.0.0.1:{port}/api/health", "Grafana", timeout=5)
+            if answer.status == 200:
+                data = answer.json()
+                return str(data.get("version", "")) if isinstance(data, dict) else ""
+    return None
+
+
 class _SocketFile(http.client.HTTPConnection):
     def connect(self) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -873,23 +939,46 @@ def _ask_influxdb(path: str, statement: str = "", login: tuple[str, str] | None 
         connection.close()
 
 
-def _listeners() -> dict[str, int]:
-    """Every TCP port something on this PC listens on, by the number of its socket."""
+def _listeners(ipv4: bool = False) -> dict[str, int]:
+    """
+    Every TCP port something on this PC listens on, by the number of its socket.
+
+    ipv4: only sockets at an IPv4 address, among them those of IPv6 that stand for one (::ffff:a.b.c.d).
+    """
     found = {}
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         with contextlib.suppress(FileNotFoundError), open(table, encoding="ascii") as lines:
             for columns in map(str.split, lines):
                 if columns[3] == "0A":
-                    found[columns[9]] = int(columns[1].rpartition(":")[2], 16)
+                    address, _, port = columns[1].rpartition(":")
+                    if not (ipv4 and len(address) == 32 and not address.startswith("0000000000000000FFFF0000")):
+                        found[columns[9]] = int(port, 16)
+    return found
+
+
+def _sockets(pid: int) -> set[str]:
+    """The sockets this process holds, by their number."""
+    found = set()
+    if pid:
+        with contextlib.suppress(OSError):          # it has just ended
+            for entry in os.scandir(f"/proc/{pid}/fd"):
+                with contextlib.suppress(OSError):  # closed since it was listed
+                    link = os.readlink(entry.path)
+                    if link.startswith("socket:["):
+                        found.add(link[len("socket:["):-1])
     return found
 
 
 def _listening(pid: int) -> set[int]:
     """The ports this process listens on."""
-    if not pid:
-        return set()
-    own = {os.readlink(entry.path) for entry in os.scandir(f"/proc/{pid}/fd")}
-    return {port for number, port in _listeners().items() if f"socket:[{number}]" in own}
+    own = _sockets(pid)
+    return {port for number, port in _listeners().items() if number in own}
+
+
+def _others_listen(port: int, unit: str) -> bool:
+    """Whether a program other than this service's listens on the port at some IPv4 address."""
+    own = _sockets(_main_pid(unit))
+    return any(taken == port and number not in own for number, taken in _listeners(ipv4=True).items())
 
 
 # ---------------------------------------------------------------------- shared

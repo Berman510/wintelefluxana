@@ -1,4 +1,4 @@
-# The dashboards of a Linux PC: a 2.0 profile whose source is "kernel" (linux/ltfa-collect.py). What decides is that source, never
+# The dashboards of a Linux PC: a 2.0 profile whose source is "kernel" (linux/ltfa/collect.py). What decides is that source, never
 # the system these tests run on: they run under Windows PowerShell 5.1, PowerShell 7 and PowerShell on Linux. The PC is made up
 # (examples/sensor-scan-kernel.json). ASCII on purpose (Windows PowerShell 5.1).
 
@@ -78,9 +78,9 @@ BeforeAll {
         elseif ($Node -is [object[]]) { foreach ($x in $Node) { Get-VisibleText $x } }
     }
     $script:NotOnLinux = '(?i)hwinfo|LibreHardwareMonitor|PresentMon|WHEA|Windows|\bWTFA\b|install\.ps1|\.ps1\b|nvidia-smi|hardware-profile\.json|event log|Kernel-Power|page file|pagefile|commit charge|tray icon|\bTDR\b'
-    # Lines and parts a text may name on Windows only: nvidia-smi's, and those linux/ltfa-collect.py never writes.
+    # Lines and parts a text may name on Windows only: nvidia-smi's, and those linux/ltfa/collect.py never writes.
     $script:NotOnLinux += '|slowdown (line|temperature|threshold)|PCIe bus load|its rails|CPU telemetry|at the GPU'
-    # What ltfa-collect.py and Telegraf on Linux write, and a pause.
+    # What collect.py and Telegraf on Linux write, and a pause.
     $script:Measurements = 'wtf_sensor', 'wtf_collector_health', 'wtf_collection_pause', 'system', 'mem', 'internal_agent', 'internal_write'
 }
 

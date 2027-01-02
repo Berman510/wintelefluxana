@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""LTFA spike: Linux kernel sensors as WTFA 2.x readings (docs/data-model.md), source=kernel.
+"""Linux kernel sensors as WTFA 2.x readings (docs/data-model.md), source=kernel.
 
-  ltfa-collect.py run          Telegraf execd input, signal = "STDIN": one gather per line on standard input
-  ltfa-collect.py scan [FILE]  the PC's readings as a sensor scan (what Wtf.Collector profile writes)
+  collect.py run [--root DIR]          Telegraf execd input, signal = "STDIN": one gather per line on standard input
+  collect.py scan FILE [--root DIR]    the PC's readings as a sensor scan (what Wtf.Collector profile writes)
 
-Standard library only. Runs without root. What needs root is prepared by ltfa-sensors.sh: the motherboard
-driver, and the CPU power and the drives' SMART data in /run/ltfa.
+Standard library only, and nothing of the package: Telegraf runs this file by itself. Runs without root. What needs root is
+prepared by ltfa-sensors.sh: the motherboard driver, and the CPU power and the drives' SMART data in /run/ltfa.
 A reading that cannot be taken is left out: never a zero or a repeated value in its place.
+--root: for tests, a folder with made-up /sys, /proc and /run in it.
 """
 import datetime, glob, json, math, os, re, sys, time
 
+SYSTEM = ""                 # --root
 ROOT_DIR = "/run/ltfa"      # written by ltfa-sensors.sh
 GAMES = "/run/ltfa-frames/games.json"      # written by ltfa-frames.py every 2 seconds
 GAMES_MAX_AGE = 6
@@ -55,11 +57,11 @@ def labelled(hwmon, kind):
 class Collector:
     def __init__(self):
         self.out, self.errors, self.said, self.prev = [], 0, {}, {}
-        self.cpu_name = next((l.split(":", 1)[1].strip() for l in text("/proc/cpuinfo").splitlines()
+        self.cpu_name = next((l.split(":", 1)[1].strip() for l in text(SYSTEM + "/proc/cpuinfo").splitlines()
                               if l.startswith("model name")), "CPU")
         self.cpu_name = re.sub(r"\s+\d+-Core Processor$", "", self.cpu_name)
         self.gpu_ids = {}
-        for l in (maybe("/usr/share/libdrm/amdgpu.ids") or "").splitlines():
+        for l in (maybe(SYSTEM + "/usr/share/libdrm/amdgpu.ids") or "").splitlines():
             p = [x.strip() for x in l.split(",", 2)]
             if len(p) == 3 and not l.startswith("#"):
                 self.gpu_ids[(p[0].upper(), p[1].upper())] = p[2]
@@ -84,26 +86,28 @@ class Collector:
     def gather(self):
         self.out, self.errors = [], 0
         self.hwmon = {}
-        for h in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+        for h in sorted(glob.glob(SYSTEM + "/sys/class/hwmon/hwmon*")):
             self.hwmon.setdefault(maybe(h + "/name") or "", []).append(h)
         for part in (self.cpu, self.rapl, self.gpus, self.board, self.memory, self.dimms, self.drives, self.network, self.games):
             try:
                 part()
             except Exception as e:          # one part that fails is reported and skipped
-                self.errors += 1
-                msg = f"{part.__name__}: {type(e).__name__}: {e}"
-                if time.monotonic() - self.said.get(msg, -1e9) > 3600:
-                    self.said[msg] = time.monotonic()
-                    print(msg, file=sys.stderr, flush=True)
+                self.error(f"{part.__name__}: {type(e).__name__}: {e}")
         seen = {}
         for r in self.out:
             k = metric_key(r)
             if k in seen:
-                self.errors += 1
-                print(f"two readings share one identity, the second is left out: {k}", file=sys.stderr, flush=True)
+                self.error(f"two readings share one identity, the second is left out: {k}")
             else:
                 seen[k] = r
         return list(seen.values())
+
+    def error(self, text):
+        """Counted each time, said at most once an hour."""
+        self.errors += 1
+        if time.monotonic() - self.said.get(text, -1e9) > 3600:
+            self.said[text] = time.monotonic()
+            print(text, file=sys.stderr, flush=True)
 
     # ---- parts
     def cpu(self):
@@ -118,7 +122,7 @@ class Collector:
                 elif m := re.match(r"Core (\d+)$", label):
                     add("cpu_core_temperature", "celsius", v, label, coreIndex=m[1])
         clocks = {}                         # the first logical CPU of each core
-        for d in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*"), key=lambda p: int(p.rsplit("cpu", 1)[1])):
+        for d in sorted(glob.glob(SYSTEM + "/sys/devices/system/cpu/cpu[0-9]*"), key=lambda p: int(p.rsplit("cpu", 1)[1])):
             core = maybe(d + "/topology/core_id")
             v = num(d + "/cpufreq/scaling_cur_freq", 1e-3)
             if core is not None and v is not None:
@@ -128,7 +132,7 @@ class Collector:
         if clocks:
             add("cpu_average_clock", "mhz", sum(clocks.values()) / len(clocks), "Cores (Average)")
         usage = {}
-        for l in text("/proc/stat").splitlines():
+        for l in text(SYSTEM + "/proc/stat").splitlines():
             if not (m := re.match(r"cpu(\d*)\s", l)):
                 continue
             f = [int(x) for x in l.split()[1:9]]           # guest time is already part of user time
@@ -199,7 +203,7 @@ class Collector:
     def board(self):
         # An unscaled ADC input keeps the chip's name (vin0): which rail it is on, and its divider, differ per board.
         rails = {"VCC": "3vcc", "VSB": "3vsb", "AVSB": "avsb", "VBAT": "vbat", "VTT": "vtt"}
-        name = f"{maybe('/sys/class/dmi/id/board_vendor') or ''} {maybe('/sys/class/dmi/id/board_name') or ''}".strip()
+        name = f"{maybe(SYSTEM + '/sys/class/dmi/id/board_vendor') or ''} {maybe(SYSTEM + '/sys/class/dmi/id/board_name') or ''}".strip()
         for chip in [c for c in self.hwmon if re.match(r"(nct\d|it8\d|f7\d|w83)", c)]:
             for h in self.hwmon[chip]:
                 sensor = f"{name} ({chip.upper()})"
@@ -216,7 +220,7 @@ class Collector:
                         add("board_temperature", "celsius", v, label or f"Temperature #{n}", probe=slug(label or f"temperature_{n}"))
 
     def memory(self):
-        m = {k: int(v.split()[0]) * 1024 for k, v in (l.split(":", 1) for l in text("/proc/meminfo").splitlines())}
+        m = {k: int(v.split()[0]) * 1024 for k, v in (l.split(":", 1) for l in text(SYSTEM + "/proc/meminfo").splitlines())}
         used = m["MemTotal"] - m["MemAvailable"]
         add = lambda reading, unit, v, label: self.add("system", "system", reading, unit, v, "Memory", label)
         add("system_memory_used", "bytes", used, "Memory used")
@@ -235,10 +239,10 @@ class Collector:
 
     def drives(self):
         now, blocks, found = time.monotonic(), {}, []
-        for l in text("/proc/diskstats").splitlines():
+        for l in text(SYSTEM + "/proc/diskstats").splitlines():
             f = l.split()
             blocks[f[2]] = (int(f[5]) * 512, int(f[9]) * 512)
-        for ctrl in sorted(glob.glob("/sys/class/nvme/nvme*")):
+        for ctrl in sorted(glob.glob(SYSTEM + "/sys/class/nvme/nvme*")):
             model = re.sub(r"\s+", " ", maybe(ctrl + "/model") or os.path.basename(ctrl))
             found.append((slug(model), maybe(ctrl + "/serial") or "", ctrl, model))
         count = {}
@@ -255,10 +259,10 @@ class Collector:
                 for op, v, label in (("read", blocks[node][0], "Read Rate"), ("write", blocks[node][1], "Write Rate")):
                     add("drive_rate", "bytes_per_second", self.rate((drive, op), v, now), label, op=op)
             sizes = {}                                     # each mounted file system of the drive once (/opt and others are binds)
-            for l in text("/proc/self/mounts").splitlines():
+            for l in text(SYSTEM + "/proc/self/mounts").splitlines():
                 dev, mount = l.split()[:2]
                 if dev.startswith(f"/dev/{node}p") and dev not in sizes:
-                    v = os.statvfs(mount.replace("\\040", " "))
+                    v = os.statvfs(SYSTEM + mount.replace("\\040", " "))
                     sizes[dev] = ((v.f_blocks - v.f_bfree) * v.f_frsize, v.f_blocks * v.f_frsize)
             total = sum(t for _, t in sizes.values())
             if total:
@@ -281,7 +285,7 @@ class Collector:
 
     def network(self):
         now = time.monotonic()
-        for d in sorted(glob.glob("/sys/class/net/*")):
+        for d in sorted(glob.glob(SYSTEM + "/sys/class/net/*")):
             if not os.path.exists(d + "/device"):          # virtual: no hardware behind it
                 continue
             nic = os.path.basename(d)
@@ -319,7 +323,8 @@ def metric_key(r):
 
 
 def line(r, ns):
-    esc = lambda s: re.sub(r"([,= ])", r"\\\1", s)
+    # No tag can hold a line break or end in a backslash: a game's name comes from a file name, which can have anything.
+    esc = lambda s: re.sub(r"([,= ])", r"\\\1", re.sub(r"[\x00-\x1f\x7f\\]", "_", s))
     tags = dict(r["tags"], component=r["component"], sensor=r["sensor"], reading=r["reading"], unit=r["unit"], source="kernel")
     return "wtf_sensor," + ",".join(f"{k}={esc(v)}" for k, v in sorted(tags.items())) + f" value={r['value']!r} {ns}"
 
@@ -338,6 +343,12 @@ def run():
         sys.stdout.flush()
 
 
+def parts():
+    """The CPU and the graphics card by name, the separate card first; '' for one that is not there."""
+    rows = Collector().gather()
+    return tuple(next((r["name"] for r in rows if r["component"] == kind), "") for kind in ("cpu", "gpu"))
+
+
 def scan(path):
     c = Collector()
     c.gather()
@@ -349,16 +360,26 @@ def scan(path):
         # What a game gets, known without one running; the dashboards take the kinds from here.
         processReadings=[dict(component="other", sensor="other[presentmon]", reading=reading, unit=unit) for reading, unit in GAME_READINGS]
         if os.path.exists(GAMES) else [])
-    with (open(path, "w", encoding="utf-8") if path else sys.stdout) as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
     print(f"{len(rows)} readings, {c.errors} errors", file=sys.stderr)
     return 0 if rows else 1
 
 
+def use_root(folder):
+    """Read everything below this folder instead (tests)."""
+    global SYSTEM, ROOT_DIR, GAMES
+    SYSTEM, ROOT_DIR, GAMES = folder, folder + "/run/ltfa", folder + "/run/ltfa-frames/games.json"
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["run"]:
+    args = sys.argv[1:]
+    if args[-2:-1] == ["--root"]:
+        use_root(args[-1])
+        args = args[:-2]
+    if args == ["run"]:
         run()
-    elif sys.argv[1:2] == ["scan"] and len(sys.argv) <= 3:
-        sys.exit(scan(sys.argv[2] if len(sys.argv) == 3 else None))
+    elif args[:1] == ["scan"] and len(args) == 2:
+        sys.exit(scan(args[1]))
     else:
         sys.exit(__doc__)

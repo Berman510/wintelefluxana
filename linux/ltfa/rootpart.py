@@ -21,13 +21,17 @@ SERVICES = ("ltfa-sensors", "ltfa-frames")
 SHELL = ("/usr/bin/env", "-i", "PATH=/usr/bin:/usr/sbin", "LC_ALL=C", "/usr/bin/bash", "-pc")
 
 # /opt/.ltfa-new: made new by root and closed to everyone else. One that is there was left by a run that was cut off, as by a power cut,
-# and can hold the only copy of the old version. During an installation the old version is in it, and a closed terminal or Ctrl-C signals
-# every process at once. So from then on this shell only waits (trap :) and clears up when root/install has ended, which decides what to do.
-INSTALL = """set -euo pipefail; umask 077; d=/opt/.ltfa-new
-exec 9>/run/ltfa-install.lock; flock -n 9 || exit 12
-trap 'trap "" HUP INT TERM QUIT PIPE; rm -rf $d' EXIT; trap 'exit 1' HUP INT TERM
-[ -e /opt/ltfa ] || [ ! -e $d/old/ltfa ] || mv -T $d/old/ltfa /opt/ltfa
-rm -rf $d; mkdir $d
+# and can hold the only copy of the old version: tidy puts that back before it deletes anything. During an installation the old version is
+# in it, and a closed terminal or Ctrl-C signals every process at once. So from then on this shell only waits (trap :) and clears up when
+# root/install has ended, which decides what to do.
+# A signal clears up by itself (end; exit 1): one that comes when the EXIT trap has just begun ends that trap.
+# The lock counts only while its file still has its name: a removal deletes it, and a run that had opened it before would not be alone.
+INSTALL = """set -euo pipefail; umask 077; d=/opt/.ltfa-new l=/run/ltfa-install.lock
+exec 9>$l; { flock -n 9 && [ /proc/self/fd/9 -ef $l ]; } || exit 12
+tidy() { [ -e /opt/ltfa ] || [ ! -e $d/old/ltfa ] || mv -T $d/old/ltfa /opt/ltfa && rm -rf $d; }
+end() { trap '' HUP INT TERM QUIT PIPE; tidy; }
+trap end EXIT; trap 'end; exit 1' HUP INT TERM
+tidy; mkdir $d
 head -c 300M >$d/package
 [ "$(sha256sum <$d/package)" = "$1  -" ] || exit 10
 [ "$(tar -tvzf $d/package root | grep -cv '^[-d]')" = 0 ] || exit 13
@@ -35,10 +39,10 @@ tar -xzf $d/package -C $d --no-same-owner --no-same-permissions root
 trap : HUP INT TERM
 bash -p $d/root/install"""
 
-# Once begun it goes on to its end: half a removal helps nobody.
-REMOVE = """set -eu; umask 077; u=/etc/systemd/system
+# Once begun it goes on to its end: half a removal helps nobody. The lock file goes last, because from then on others can begin.
+REMOVE = """set -eu; umask 077; u=/etc/systemd/system l=/run/ltfa-install.lock
 trap '' HUP INT TERM QUIT PIPE
-exec 9>/run/ltfa-install.lock; flock -n 9 || exit 12
+exec 9>$l; { flock -n 9 && [ /proc/self/fd/9 -ef $l ]; } || exit 12
 for s in ltfa-sensors ltfa-frames; do
 systemctl stop $s.service || :
 if systemctl -q is-active $s.service; then exit 1; fi
@@ -47,7 +51,7 @@ rm -f $u/$s.service $u/.$s.service.new $u/multi-user.target.wants/$s.service
 done
 systemctl daemon-reload || :
 rmdir /sys/kernel/tracing/instances/ltfa_frames 2>/dev/null || :
-rm -rf /opt/ltfa /opt/.ltfa-new /run/ltfa /run/ltfa-frames /run/ltfa-install.lock"""
+rm -rf /opt/ltfa /opt/.ltfa-new /run/ltfa /run/ltfa-frames $l"""
 
 SET_PASSWORD = "Open Konsole in Desktop Mode, type passwd and choose a password. Then start this again."
 REASONS = {
