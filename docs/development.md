@@ -64,7 +64,7 @@ the list of `Invoke-Setup.ps1`.
 | `.\tests\Invoke-Integration.ps1` | Temporary InfluxDB 1.x/2.x/3.x and Grafana: every dashboard query and alert rule, the scripts that read InfluxDB, alert evaluation | Internet for the pinned downloads, or `$env:WTF_DOWNLOAD_CACHE` |
 | `.\tests\Invoke-Lifecycle.ps1` | Real install, rollback, upgrade and uninstall of the service | An elevated, throw-away machine; runs in CI |
 | `.\tests\Invoke-MsiLifecycle.ps1` | Two test versions of the Windows Installer package really installed, upgraded, repaired, failed and uninstalled with a collector, and the take-over of a published release | An elevated, throw-away machine with the .NET SDK; runs in CI |
-| `python -m unittest discover -s linux/tests -t linux` | Unit tests of the Linux edition and its package | Python 3.11+ and git. On Windows, the tests that need Linux are skipped with the reason. For all of them: Linux with user namespaces, and ShellCheck |
+| `python linux/tests/run.py` | Unit tests of the Linux edition and its package | Python 3.11+ and git. On Windows, the tests that need Linux are skipped with the reason. For all of them: Linux with user namespaces, and ShellCheck |
 | `python3 linux/tests/live_setup.py <part>`, `live_localstack.py` | The Linux edition really installed, upgraded, broken and removed, with the real servers, for made-up users in `/tmp` | Linux with a user service manager; downloads 630 MB (`--programs` keeps them) |
 | `pwsh -File tests/Invoke-LinuxTests.ps1` | The tests of the dashboard generator under PowerShell on Linux, without the three that assume Windows (the script says why) | Linux, PowerShell 7, Pester 5.5+ |
 | `.\tests\Invoke-LocalStackTest.ps1` | Real download, start and rollback of the `-Local` InfluxDB and Grafana (own folders, ports 18086/13000, own task names) | An elevated machine; runs in CI. Here: `-AllowOnThisMachine` |
@@ -135,9 +135,10 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   not uploaded and are published nowhere. The second one has the app and the collector, pinned in that package only,
   so they install without an `-AllowUntrusted` switch.
 - **linux-parts**, **linux-package**, **linux-installs**: the Linux edition, all on `ubuntu-latest`. Its unit tests and ShellCheck on
-  Python 3.11 and the newest Python, where a skipped test fails the job; the dashboard generator's tests with the PowerShell that setup
-  installs; [its package](#the-linux-package) built twice, once from a checkout with Windows line endings, and compared; and that package
-  installed, run again, upgraded, broken and removed by the live tests. Three at a time, so the Windows jobs need not wait for a machine.
+  Python 3.11 and the newest Python, where a skipped test fails the job; those of the tray and its service with the system's Python, GTK and
+  D-Bus; the dashboard generator's tests with the PowerShell that setup installs; [its package](#the-linux-package) built twice, once from a
+  checkout with Windows line endings, and compared; and that package installed, run again, upgraded, broken and removed by the live tests.
+  Three at a time, so the Windows jobs need not wait for a machine.
   **linux** (**Linux edition**) passes only when all of them do.
 - **package**: `tools/Build-Release.ps1 -SmokeTest -TestBuild`, which builds the
   same version and files the release will have, except for [the signed programs](#the-signed-package). It checks the allowlist, runs the package from a
