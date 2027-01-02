@@ -385,9 +385,10 @@ function Remove-UnchosenDashboard {
     Takes a dashboard that the install no longer makes out of Grafana, unless someone edited it there.
     With -TargetFile, the one a local Grafana provisions from that file: without the file, Grafana removes it. Without a
     -Connection nobody can tell whether it was edited, so it stays. Else the one with this -Uid.
-    Returns Removed, Edited (it stays), NotOurs (without the tag wintelefluxana: it stays), Unknown (it stays) or Absent.
+    Returns Removed, Edited (it stays), NotOurs (without the tag wintelefluxana, or not of the PC -HostName: two long or similar
+    names can end up with one uid; it stays), Unknown (it stays) or Absent.
     #>
-    param($Connection, [string]$Uid, [string]$TargetFile)
+    param($Connection, [string]$Uid, [string]$HostName, [string]$TargetFile)
     if ($TargetFile) {
         if (-not (Test-Path -LiteralPath $TargetFile)) { return 'Absent' }
         if (-not $Connection) { return 'Unknown' }
@@ -400,10 +401,10 @@ function Remove-UnchosenDashboard {
     }
     $state = Get-GrafanaDashboardState $Connection -Uid $Uid
     if (-not $state.Exists) { return 'Absent' }
-    if ($state.Edited) { return 'Edited' }
     $d = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid"
     if ($d.Status -ne 200) { throw "Reading dashboard '$Uid' failed: $(Get-GrafanaErrorText $d)" }
-    if (@($d.Data.dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -notcontains 'wintelefluxana') { return 'NotOurs' }
+    if (@($d.Data.dashboard.PSObject.Properties['tags'] | ForEach-Object { $_.Value }) -notcontains 'wintelefluxana' -or "$(Get-DashboardHost $d.Data.dashboard)" -ne $HostName -or -not $HostName) { return 'NotOurs' }
+    if ($state.Edited) { return 'Edited' }
     $r = Invoke-GrafanaApi $Connection "api/dashboards/uid/$Uid" -Method DELETE
     if ($r.Status -notin 200, 404) { throw "Grafana did not remove the dashboard '$($state.Title)': $(Get-GrafanaErrorText $r)" }
     'Removed'
@@ -633,4 +634,25 @@ function Publish-KioskDashboard {
     [pscustomobject]@{ Uid = $uid; Url = $p.Url }
 }
 
-Export-ModuleMember -Function Test-CanvasGrafana, Remove-UnchosenDashboard, Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard
+function Remove-KioskDashboard {
+    <#
+    .SYNOPSIS
+    Ends the public link of a PC's case display and removes the copy it shows. First the link: it must not outlive anything here.
+    The copy is this PC's own and made anew by every install, so edits do not keep it. Throws when the link may still work.
+    #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName)
+    $uid = Get-KioskDashboardUid $HostName
+    $g = Invoke-GrafanaApi $Connection "api/dashboards/uid/$uid"
+    if ($g.Status -eq 404) { return }
+    if ($g.Status -ne 200) { throw "Reading the kiosk copy failed: $(Get-GrafanaErrorText $g)" }
+    if ("$($g.Data.dashboard.title)" -notlike "*(kiosk): $HostName") { throw "the dashboard '$uid' is not this PC's kiosk copy" }
+    $p = Invoke-GrafanaApi $Connection "api/dashboards/uid/$uid/public-dashboards"
+    if ($p.Status -eq 200 -and $p.Data -and $p.Data.PSObject.Properties['uid'] -and $p.Data.uid) {
+        $r = Invoke-GrafanaApi $Connection "api/dashboards/uid/$uid/public-dashboards/$($p.Data.uid)" -Method DELETE
+        if ($r.Status -notin 200, 404) { throw "Grafana did not end the public link: $(Get-GrafanaErrorText $r)" }
+    } elseif ($p.Status -notin 200, 404) { throw "Reading the public link failed: $(Get-GrafanaErrorText $p)" }
+    $r = Invoke-GrafanaApi $Connection "api/dashboards/uid/$uid" -Method DELETE
+    if ($r.Status -notin 200, 404) { throw "Grafana did not remove the kiosk copy: $(Get-GrafanaErrorText $r)" }
+}
+
+Export-ModuleMember -Function Test-CanvasGrafana, Remove-KioskDashboard, Remove-UnchosenDashboard, Get-PcFolderUid, Initialize-GrafanaPcFolder, Get-DashboardHost, Move-GrafanaHistoryDashboard, Get-DashboardFolderTarget, Move-GrafanaHomeDashboard, Initialize-GrafanaFolder, Set-GrafanaDashboardReplaced, Invoke-GrafanaApi, ConvertTo-ComparableDashboard, New-GrafanaConnection, Test-GrafanaConnection, Get-GrafanaOrgAdvice, Get-GrafanaDashboardState, Publish-GrafanaDashboard, ConvertTo-FixedDashboard, Set-GrafanaPublicDashboard, Select-DashboardUpdate, Publish-DashboardCopy, Update-ProvisionedDashboard, New-GrafanaServiceAccountToken, Get-KioskDashboardUid, Publish-KioskDashboard

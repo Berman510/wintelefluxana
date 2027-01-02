@@ -41,10 +41,10 @@ public sealed class WizardFormTests
     {
         var seen = new List<WizardPage>();
         while (f.CurrentPage != WizardPage.Summary) { seen.Add(f.CurrentPage); await f.NextAsync(); }
-        Assert.Equal([WizardPage.Action, WizardPage.Local, WizardPage.Options, WizardPage.CaseDisplay], seen);
+        Assert.Equal([WizardPage.Action, WizardPage.Local, WizardPage.Options, WizardPage.Dashboards], seen);
         Assert.Empty(_engine.Requests);
         f.Back();
-        Assert.Equal(WizardPage.CaseDisplay, f.CurrentPage);
+        Assert.Equal(WizardPage.Dashboards, f.CurrentPage);
         await f.NextAsync();
         await f.NextAsync();
         Assert.Equal("install", Assert.Single(_engine.Requests).Operation);
@@ -433,7 +433,7 @@ public sealed class WizardFormTests
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromMinutes(2)));
             var names = Directory.GetFiles(folder, "*.png").Select(Path.GetFileNameWithoutExtension).ToArray();
-            Assert.Equal(54, names.Length);
+            Assert.Equal(55, names.Length);
             Assert.All(Directory.GetFiles(folder), p => Assert.True(new FileInfo(p).Length > 5000));
         }
         finally { Directory.Delete(folder, recursive: true); }

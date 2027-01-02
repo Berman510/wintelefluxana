@@ -4,7 +4,7 @@
 BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot; $script:Scripts = Join-Path $Repo 'src\scripts'
     Import-Module (Join-Path $PSScriptRoot 'CanvasScenarios.psm1') -Force
-    foreach ($m in 'Wtf.Common', 'Grafana', 'CollectorInstall', 'Dashboards') { Import-Module (Join-Path $Scripts "$m.psm1") -Force }
+    foreach ($m in 'Wtf.Common', 'Grafana', 'CollectorInstall', 'DashboardKit', 'Dashboards') { Import-Module (Join-Path $Scripts "$m.psm1") -Force }
     function Get-Choice([hashtable]$With) { Get-DashboardChoice @With }
 }
 
@@ -75,17 +75,19 @@ Describe 'A dashboard that is no longer chosen' {
             }
         }
         $script:Conn = New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan' -Token (ConvertTo-SecureString 't' -AsPlainText -Force)
-        $script:Plain = @{ version = 3; uid = 'u1'; title = 'T'; tags = @('wintelefluxana'); panels = @(@{ id = 1; title = 'a' }) }
-        $script:Edited = @{ version = 3; uid = 'u1'; title = 'T'; tags = @('wintelefluxana'); panels = @(@{ id = 1; title = 'mine' }) }
+        $script:Plain = @{ version = 3; uid = 'u1'; title = 'T'; tags = @('wintelefluxana'); templating = @{ list = @(@{ name = 'host'; type = 'constant'; query = 'EXAMPLE-PC' }) }; panels = @(@{ id = 1; title = 'a' }) }
+        $script:Edited = @{ version = 3; uid = 'u1'; title = 'T'; tags = @('wintelefluxana'); templating = @{ list = @(@{ name = 'host'; type = 'constant'; query = 'EXAMPLE-PC' }) }; panels = @(@{ id = 1; title = 'mine' }) }
         function New-Provisioned { $f = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).json"; [IO.File]::WriteAllText($f, ($Plain | ConvertTo-Json -Depth 20)); $f }
     }
     It 'is removed when nobody edited it' {
-        Set-Grafana $Plain $Plain; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' | Should -Be 'Removed'; $script:Deleted | Should -Be @('/api/dashboards/uid/u1')
+        Set-Grafana $Plain $Plain; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'Removed'; $script:Deleted | Should -Be @('/api/dashboards/uid/u1')
     }
     It 'stays when it was edited, is not ours, or is not there' {
-        Set-Grafana $Edited $Plain; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' | Should -Be 'Edited'
-        $other = $Plain.Clone(); $other.tags = @('home'); Set-Grafana $other $other; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' | Should -Be 'NotOurs'
-        Set-Grafana $null $null; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' | Should -Be 'Absent'
+        Set-Grafana $Edited $Plain; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'Edited'
+        $other = $Plain.Clone(); $other.tags = @('home'); Set-Grafana $other $other; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'NotOurs'
+        Set-Grafana $Plain $Plain; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'EXAMPLE-PC2' | Should -Be 'NotOurs' -Because 'it is another PC''s'
+        Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' | Should -Be 'NotOurs'
+        Set-Grafana $null $null; Remove-UnchosenDashboard -Connection $Conn -Uid 'u1' -HostName 'example-pc' | Should -Be 'Absent'
         $script:Deleted | Should -HaveCount 0
     }
     It 'loses its file in a local Grafana only when it was not edited and that could be checked' {
@@ -95,6 +97,34 @@ Describe 'A dashboard that is no longer chosen' {
         Test-Path -LiteralPath $f | Should -BeTrue
         Set-Grafana $Plain $Plain; Remove-UnchosenDashboard -Connection $Conn -TargetFile $f | Should -Be 'Removed'
         Test-Path -LiteralPath $f | Should -BeFalse; Remove-UnchosenDashboard -Connection $Conn -TargetFile $f | Should -Be 'Absent'
+    }
+}
+
+Describe 'The public link of a case display that is no longer chosen' {
+    BeforeAll {
+        function Set-Kiosk([string]$Title, [int]$LinkStatus = 200) {
+            $script:Title = $Title; $script:LinkStatus = $LinkStatus; $script:Deleted = @()
+            Mock -ModuleName Grafana Invoke-GrafanaHttp {
+                $path = ([uri]$Uri).PathAndQuery
+                if ($Method -eq 'DELETE') { $script:Deleted += $path; return @{ Status = $(if ($path -like '*public*') { $script:LinkStatus } else { 200 }); Body = '{"message":"no"}' } }
+                if (-not $script:Title) { return @{ Status = 404; Body = '{}' } }
+                if ($path -like '*/public-dashboards') { @{ Status = 200; Body = '{"uid":"pd1","accessToken":"x"}' } } else { @{ Status = 200; Body = (@{ dashboard = @{ title = $script:Title } } | ConvertTo-Json) } }
+            }
+        }
+        $script:Conn = New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan' -Token (ConvertTo-SecureString 't' -AsPlainText -Force)
+        $script:Kiosk = '/api/dashboards/uid/wintelefluxana-kiosk-example-pc'
+    }
+    It 'ends before its dashboard goes' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC'; Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC'; $script:Deleted | Should -Be @("$Kiosk/public-dashboards/pd1", $Kiosk) }
+    It 'is never said to be gone when it is not' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC' 403; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Throw '*did not end the public link*'; $script:Deleted | Should -HaveCount 1 }
+    It 'of another PC stays' { Set-Kiosk 'Case display (kiosk): EXAMPLE_PC'; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Throw '*not this PC*'; $script:Deleted | Should -HaveCount 0 }
+    It 'that is gone already is no problem' { Set-Kiosk ''; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Not -Throw }
+}
+
+Describe 'The phone overview''s uid' {
+    It 'is the PC''s own, also for a long or unusual name' {
+        Get-PcPhoneUid 'EXAMPLE-PC' | Should -BeExactly 'wtf-phone-example-pc'
+        @('my_pc', 'my-pc', ('a' * 40), ('a' * 41) | ForEach-Object { Get-PcPhoneUid $_ } | Select-Object -Unique) | Should -HaveCount 4
+        (Get-PcPhoneUid ('a' * 63)).Length | Should -Be 40
     }
 }
 

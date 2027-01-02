@@ -14,7 +14,7 @@ internal sealed partial class WizardForm
         WizardPage.Driver => "Install the PawnIO driver?",
         WizardPage.Hwinfo => "HWiNFO is needed",
         WizardPage.Options => "Options",
-        WizardPage.CaseDisplay => "Case display dashboard",
+        WizardPage.Dashboards => "Which dashboards do you want?",
         WizardPage.Grafana => "Grafana dashboard",
         _ => "Summary",
     };
@@ -34,10 +34,7 @@ internal sealed partial class WizardForm
             case WizardPage.Driver: DriverPage(p, m); break;
             case WizardPage.Hwinfo: HwinfoPage(p, m); break;
             case WizardPage.Options: OptionsPage(p, m); break;
-            case WizardPage.CaseDisplay:
-                p.Say("A second dashboard for a small screen, next to the full one.");
-                p.Choices(nameof(m.CaseDisplay), p.Title, SetupModel.CaseDisplays.Select(c => (c, Wording.CaseDisplay(c).Title, Wording.CaseDisplay(c).Description)), m.CaseDisplay, c => m.CaseDisplay = c);
-                break;
+            case WizardPage.Dashboards: DashboardsPage(p, m); break;
             case WizardPage.Grafana: GrafanaPage(p, m); break;
             default: SummaryPage(p, m); break;
         }
@@ -176,11 +173,27 @@ internal sealed partial class WizardForm
         if (!m.Installs) p.Hint("Generating files only skips the tray and the benchmark extras.");
     }
 
+    private void DashboardsPage(PageLayout p, SetupModel m)
+    {
+        p.Say("Setup makes these for Grafana.");
+        foreach (var d in SetupModel.AllDashboards.Where(m.Offers))
+        {
+            var (title, description) = Wording.Dashboard(d);
+            p.Check(d, title, description, m.Makes(d), on => { m.SetMakes(d, on); if (d == SetupModel.Case) Refresh(d); });
+        }
+        if (m.Makes(SetupModel.Case))
+        {
+            p.Say("Layout of the case display", style: FontStyle.Bold);
+            p.Choices(nameof(m.CaseLayout), "Layout of the case display", SetupModel.CaseDisplays.Select(c => (c, Wording.CaseDisplay(c).Title, Wording.CaseDisplay(c).Description)), m.CaseLayout, c => m.CaseLayout = c);
+        }
+        p.Hint(Wording.NoDashboard + (m.Installs ? " Change this at any time in the tray's settings." : ""));
+    }
+
     private void GrafanaPage(PageLayout p, SetupModel m)
     {
         p.Choices(nameof(m.SendDashboard), p.Title,
             [(true, "Send it to my Grafana now", "a service-account token or a user with the Editor role; checked before anything is installed"),
-             (false, "I will import dashboard.json myself", "Dashboards > New > Import; the end of the install says where the file is")],
+             (false, "I will import the dashboards myself", "Dashboards > New > Import; the end of the install says where the file is")],
             m.SendDashboard, v => { m.SendDashboard = v; Refresh(nameof(m.SendDashboard)); });
         if (m.SendDashboard)
         {

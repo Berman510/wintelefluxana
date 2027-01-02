@@ -441,8 +441,14 @@ function Get-PcCanvasUid([Parameter(Mandatory)][string]$HostName) {
     $h = $HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-'; 'wtf-canvas-' + $h.Substring(0, [Math]::Min(29, $h.Length))
 }
 function Get-PcPhoneUid([Parameter(Mandatory)][string]$HostName) {
-    # A 2.0 PC's phone overview.
-    $h = $HostName.ToLowerInvariant() -replace '[^a-z0-9-]', '-'; 'wtf-phone-' + $h.Substring(0, [Math]::Min(30, $h.Length))
+    # A 2.0 PC's phone overview. A name that was cut or changed could be another PC's too: part of its hash tells them apart.
+    $name = $HostName.ToLowerInvariant(); $h = $name -replace '[^a-z0-9-]', '-'
+    if ($h -cne $name -or $h.Length -gt 30) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))[0..2] | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+        $h = $h.Substring(0, [Math]::Min(23, $h.Length)) + '-' + $hash
+    }
+    'wtf-phone-' + $h
 }
 function New-PcDashboardLink {
     [ordered]@{ title = 'All PCs'; type = 'dashboards'; tags = @($script:PcTag); asDropdown = $true; includeVars = $false; keepTime = $true

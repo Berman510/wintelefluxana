@@ -1727,9 +1727,10 @@ try {
             if ($kind -eq 'AllPCs') { Info 'All PCs stays in Grafana, since other PCs may use it; this PC no longer updates it. Delete it there if nobody does.'; continue }
             if ($dashUids[$kind] -eq 'wintelefluxana-case') { continue }      # one that all 1.x PCs share
             try {
-                switch (Remove-UnchosenDashboard -Connection $grafanaConn -Uid $dashUids[$kind]) {
+                switch (Remove-UnchosenDashboard -Connection $grafanaConn -Uid $dashUids[$kind] -HostName $pcHost) {
                     'Removed' { Info "Removed $($dashNames[$kind]) of this PC from Grafana: it is no longer chosen" }
-                    { $_ -in 'Edited', 'NotOurs' } { Info "Kept $($dashNames[$kind]): it was edited in Grafana. It is no longer updated; delete it there if you do not want it." }
+                    'NotOurs' { Info "Kept the dashboard $($dashUids[$kind]) in Grafana: it is not one that this PC made" }
+                    'Edited' { Info "Kept $($dashNames[$kind]): it was edited in Grafana. It is no longer updated; delete it there if you do not want it." }
                 }
             } catch { Write-Warning "$($dashNames[$kind]) is no longer chosen, but stays in Grafana: $($_.Exception.Message)" }
         }
@@ -1778,6 +1779,19 @@ try {
             Ok "Grafana token saved for later upgrades and the tray's refresh: $grafanaTokenFile (administrators only; -ForgetGrafanaToken deletes it)"
         } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
     } }
+
+    # No case display any more: a public link that was made for it must not go on showing this PC.
+    $oldKiosk = if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl']) { "$($manifest.settings.kioskUrl)" }
+    if ($oldKiosk -and $CaseDisplay -eq 'None') {
+        try {
+            if (-not $installGrafana) { throw 'this run has no Grafana token' }
+            Remove-KioskDashboard -Connection $installGrafana -HostName $pcHost
+            Info 'The public link of the case display no longer works: the case display is no longer chosen'
+        } catch {
+            Write-Warning "The case display is no longer chosen, but its public link may still work without signing in: $($_.Exception.Message). Delete the dashboard '$(Get-KioskDashboardUid $pcHost)' in Grafana, or run this again with -GrafanaToken."
+            Invoke-PostCommit 'Recording the public link' { $m.settings.kioskUrl = $oldKiosk; Write-WtfManifest -Manifest $m -Path $ManifestPath }      # so that the next run tries again
+        }
+    }
 
     $kioskUrl = $prevKioskUrl; $script:kioskSent = $false
     Invoke-PostCommit 'Kiosk link for the case display' { if ($CaseDisplay -ne 'None' -and -not $NoKioskLink -and $installGrafana -and (Test-Path -LiteralPath $caseFile)) {

@@ -5,7 +5,7 @@ namespace Wtf.Wizard;
 internal enum SetupAction { Change, Upgrade, Repair, Manage, Local, Remote, Generate }
 
 /// <summary>The questions, in the order they are asked. Which ones are asked depends on the answers (<see cref="SetupModel.Pages"/>).</summary>
-internal enum WizardPage { Action, Legacy, Influx, Account, Local, Source, Trust, Driver, Hwinfo, Options, CaseDisplay, Grafana, Summary }
+internal enum WizardPage { Action, Legacy, Influx, Account, Local, Source, Trust, Driver, Hwinfo, Options, Dashboards, Grafana, Summary }
 
 /// <summary>Programs in the setup folder that are neither a release nor signed.</summary>
 [Flags]
@@ -25,8 +25,13 @@ internal sealed class SetupModel
 {
     public const string Hwinfo = "hwinfo";
     public const string Lhm = "lhm";
-    public static readonly string[] CaseDisplays = ["Wide", "Tall", "Small", "None"];
-    public const string Canvas = "Canvas", FullDashboard = "Full";
+    public static readonly string[] CaseDisplays = ["Wide", "Tall", "Small"];
+    public const string Canvas = "Canvas", FullDashboard = "Full", Phone = "Phone", AllPCs = "AllPCs", Case = "Case", None = "None";
+
+    /// <summary>The dashboards there are, as install.ps1 -Dashboards calls them, in the order they are offered.</summary>
+    public static readonly string[] AllDashboards = [Canvas, FullDashboard, Phone, AllPCs, Case];
+
+    private readonly HashSet<string> _dashboards;
 
     private HwinfoChoice? _hwinfoChoice;
     private string _hwinfoFoundWith = "";
@@ -68,13 +73,14 @@ internal sealed class SetupModel
         StayPaused = !state.SettingOn("resumeAfterRestart");
         FrameCapture = state.FrameCapture;
         RemoveLocalStack = wasLocal;
-        CaseDisplay = CaseDisplays.Contains(state.Setting("caseDisplay")) ? state.Setting("caseDisplay")! : "Wide";
+        CaseLayout = CaseDisplays.Contains(state.Setting("caseDisplay")) ? state.Setting("caseDisplay")! : "Wide";
+        _dashboards = [.. (state.Setting("dashboards") ?? $"{Canvas},{FullDashboard}").Split(',').Where(AllDashboards.Contains)];
 
         GrafanaUrl = wasRemote ? state.Setting("grafanaUrl") ?? "" : "";
         SendDashboard = GrafanaUrl.Length > 0;
         GrafanaDatasource = state.Setting("grafanaDatasource") ?? "PC Metrics";
         DashboardLink = state.Setting("dashboardLink") ?? "";
-        FirstDashboard = state.Setting("firstDashboard") == FullDashboard ? FullDashboard : Canvas;
+        FirstDashboard = state.Setting("firstDashboard") is { } f && FirstDashboards.Contains(f) ? f : Canvas;
         OutputDir = state.OutputDir;
     }
 
@@ -156,7 +162,28 @@ internal sealed class SetupModel
     public bool StayPaused { get; set; }
     public bool FrameCapture { get; set; }
     public bool RemoveLocalStack { get; set; }
-    public string CaseDisplay { get; set; }
+    /// <summary>The case display's layout, when there is one.</summary>
+    public string CaseLayout { get; set; }
+
+    /// <summary>A dashboard is ticked. One this install cannot have (<see cref="Offers"/>) keeps its tick for when it can.</summary>
+    public bool Makes(string dashboard) => _dashboards.Contains(dashboard);
+
+    public void SetMakes(string dashboard, bool on)
+    {
+        if (on) _dashboards.Add(dashboard);
+        else _dashboards.Remove(dashboard);
+    }
+
+    /// <summary>The overviews drawn as a picture need the 2.0 collector, and All PCs a Grafana that several PCs share.</summary>
+    public bool Offers(string dashboard) => dashboard switch
+    {
+        Canvas or Phone => EffectiveSource.Length > 0,
+        AllPCs => !IsLocal,
+        _ => true,
+    };
+
+    /// <summary>The dashboards this run ends up with.</summary>
+    public IEnumerable<string> Dashboards => AllDashboards.Where(d => Offers(d) && Makes(d));
 
     public bool SendDashboard { get; set; }
     public string GrafanaUrl { get; set; }
@@ -169,8 +196,14 @@ internal sealed class SetupModel
     public string GrafanaChecked { get; set; } = "";
     public string DashboardLink { get; set; }
 
-    /// <summary>What the tray, and the home page of a Grafana on this PC, open: the canvas overview or the full dashboard.</summary>
+    /// <summary>What can open first.</summary>
+    public static readonly string[] FirstDashboards = [Canvas, FullDashboard, Phone];
+
+    /// <summary>What the tray, and the home page of a Grafana on this PC, should open.</summary>
     public string FirstDashboard { get; set; }
+
+    /// <summary>What they do open: as the installer decides it, another dashboard when that one is not made. Null when none of them is.</summary>
+    public string? OpensFirst => Dashboards.Where(FirstDashboards.Contains).OrderByDescending(d => d == FirstDashboard).FirstOrDefault();
 
     // ---- what the answers mean
     public bool Installs => Action != SetupAction.Generate;
@@ -287,7 +320,7 @@ internal sealed class SetupModel
         Add(WizardPage.Driver, OffersPawnIO);
         Add(WizardPage.Hwinfo, NeedsHwinfo && !State.Hwinfo.Healthy);
         Add(WizardPage.Options, !Settled);
-        Add(WizardPage.CaseDisplay, !Settled);
+        Add(WizardPage.Dashboards, !Settled);
         Add(WizardPage.Grafana, Action == SetupAction.Remote);
         pages.Add(WizardPage.Summary);
         return pages;
@@ -457,7 +490,8 @@ internal sealed class SetupModel
             p["PresentMon"] = PresentMon;
             p["WireView"] = WireView;
             p["DiskBuffer"] = DiskBuffer;
-            p["CaseDisplay"] = CaseDisplay;
+            p["Dashboards"] = _dashboards.Count > 0 ? string.Join(',', AllDashboards.Where(Makes)) : None;
+            p["CaseDisplay"] = Makes(Case) ? CaseLayout : None;
             p["FirstDashboard"] = FirstDashboard;
             if (Installs)
             {
@@ -539,10 +573,11 @@ internal sealed class SetupModel
         {
             var on = Wording.Options(this).Where(o => o.Get(this)).Select(o => o.Title).ToArray();
             Add("Options", on.Length > 0 ? string.Join(", ", on) : "none");
-            Add("Opens first", Wording.FirstDashboard(FirstDashboard));
-            Add("Case display", CaseDisplay);
+            var made = Dashboards.Select(d => Wording.Dashboard(d).Title + (d == Case ? $" ({CaseLayout})" : "")).ToArray();
+            Add("Dashboards", made.Length > 0 ? string.Join(", ", made) : "none: readings go to InfluxDB only");
+            if (made.Length > 1 && OpensFirst is { } first) Add("Opens first", Wording.Dashboard(first).Title);
         }
-        if (Action == SetupAction.Remote) Add("Grafana", SendDashboard ? (GrafanaChecked.Length > 0 ? $"{GrafanaUrl.Trim()}. {GrafanaChecked}" : GrafanaUrl.Trim()) : "you import dashboard.json yourself");
+        if (Action == SetupAction.Remote && (Dashboards.Any() || SendDashboard)) Add("Grafana", SendDashboard ? (GrafanaChecked.Length > 0 ? $"{GrafanaUrl.Trim()}. {GrafanaChecked}" : GrafanaUrl.Trim()) : "you import the dashboards yourself");
         if ((Action == SetupAction.Remote || ChangesRemote) && DashboardLink.Trim().Length > 0) Add("Tray opens", DashboardLink.Trim());
         return rows;
     }

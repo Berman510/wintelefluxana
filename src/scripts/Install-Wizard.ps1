@@ -193,7 +193,7 @@ function Invoke-InstallWizard {
         if ($collector2) { @{ Key = 'Phone'; Label = 'Phone overview'; Description = 'the most important readings in one column' } }
         if (-not $isLocal) { @{ Key = 'AllPCs'; Label = 'All PCs'; Description = 'every PC that sends to the same database, side by side' } }
         @{ Key = 'Case'; Label = 'Case display'; Description = 'large tiles for a small screen in or next to the case' })
-    Write-Host ''; Write-Host ' None ticked: readings still go to InfluxDB, and you can add dashboards later.' -ForegroundColor DarkGray
+    Write-Host ''; Write-Host ' With none ticked, readings still go to InfluxDB, and you can add dashboards later.' -ForegroundColor DarkGray
     $dashSel = Read-TuiMenu -Title 'Dashboards' -Multi -Options $kinds -Selected ([bool[]]@($kinds | ForEach-Object { $has.Made -contains $_.Key }))
     if ($null -eq $dashSel) { return $null }
     $chosen = @(for ($k = 0; $k -lt $kinds.Count; $k++) { if ($dashSel[$k]) { $kinds[$k].Key } })
