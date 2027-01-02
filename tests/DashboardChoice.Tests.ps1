@@ -102,11 +102,13 @@ Describe 'A dashboard that is no longer chosen' {
 
 Describe 'The public link of a case display that is no longer chosen' {
     BeforeAll {
-        function Set-Kiosk([string]$Title, [int]$LinkStatus = 200) {
-            $script:Title = $Title; $script:LinkStatus = $LinkStatus; $script:Deleted = @()
+        $script:Link = 'https://graf.lan/public-dashboards/0123abcd'
+        function Set-Kiosk([string]$Title, [int]$LinkStatus = 200, [int]$Left = 404) {
+            $script:Left = $Left; $script:Title = $Title; $script:LinkStatus = $LinkStatus; $script:Deleted = @()
             Mock -ModuleName Grafana Invoke-GrafanaHttp {
                 $path = ([uri]$Uri).PathAndQuery
                 if ($Method -eq 'DELETE') { $script:Deleted += $path; return @{ Status = $(if ($path -like '*public*') { $script:LinkStatus } else { 200 }); Body = '{"message":"no"}' } }
+                if ($path -eq '/api/public/dashboards/0123abcd') { return @{ Status = $script:Left; Body = '{}' } }
                 if (-not $script:Title) { return @{ Status = 404; Body = '{}' } }
                 if ($path -like '*/public-dashboards') { @{ Status = 200; Body = '{"uid":"pd1","accessToken":"x"}' } } else { @{ Status = 200; Body = (@{ dashboard = @{ title = $script:Title } } | ConvertTo-Json) } }
             }
@@ -114,10 +116,16 @@ Describe 'The public link of a case display that is no longer chosen' {
         $script:Conn = New-GrafanaConnection -Url 'https://graf.lan' -Root 'https://graf.lan' -Token (ConvertTo-SecureString 't' -AsPlainText -Force)
         $script:Kiosk = '/api/dashboards/uid/wintelefluxana-kiosk-example-pc'
     }
-    It 'ends before its dashboard goes' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC'; Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC'; $script:Deleted | Should -Be @("$Kiosk/public-dashboards/pd1", $Kiosk) }
-    It 'is never said to be gone when it is not' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC' 403; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Throw '*did not end the public link*'; $script:Deleted | Should -HaveCount 1 }
-    It 'of another PC stays' { Set-Kiosk 'Case display (kiosk): EXAMPLE_PC'; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Throw '*not this PC*'; $script:Deleted | Should -HaveCount 0 }
-    It 'that is gone already is no problem' { Set-Kiosk ''; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' } | Should -Not -Throw }
+    It 'ends before its dashboard goes' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC'; Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link $Link; $script:Deleted | Should -Be @("$Kiosk/public-dashboards/pd1", $Kiosk) }
+    It 'is never said to be gone when it is not' { Set-Kiosk 'Case display (kiosk): EXAMPLE-PC' 403; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link $Link } | Should -Throw '*did not end the public link*'; $script:Deleted | Should -HaveCount 1 }
+    It 'of another PC stays' { Set-Kiosk 'Case display (kiosk): EXAMPLE_PC'; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link $Link } | Should -Throw '*not this PC*'; $script:Deleted | Should -HaveCount 0 }
+    It 'that still works, or is on another server, is not said to be gone' {
+        Set-Kiosk '' -Left 200; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link $Link } | Should -Throw '*another organization*'
+        Set-Kiosk 'Case display (kiosk): EXAMPLE-PC'
+        { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link 'https://old.lan/public-dashboards/0123abcd' } | Should -Throw '*another Grafana*'
+        $script:Deleted | Should -HaveCount 0
+    }
+    It 'that is gone already is no problem' { Set-Kiosk ''; { Remove-KioskDashboard -Connection $Conn -HostName 'EXAMPLE-PC' -Link $Link } | Should -Not -Throw }
 }
 
 Describe 'The phone overview''s uid' {

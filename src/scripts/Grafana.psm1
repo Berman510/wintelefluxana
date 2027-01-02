@@ -638,8 +638,19 @@ function Remove-KioskDashboard {
     <#
     .SYNOPSIS
     Ends the public link of a PC's case display and removes the copy it shows. First the link: it must not outlive anything here.
-    The copy is this PC's own and made anew by every install, so edits do not keep it. Throws when the link may still work.
+    The copy is this PC's own and made anew by every install, so edits do not keep it. Throws when the link may still work: also for one of another server,
+    or of an organization that this account does not see (its dashboard is "not found", and the link goes on working).
     #>
+    param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName, [Parameter(Mandatory)][string]$Link)
+    if ($Link -notmatch '^(.+)/public-dashboards/([A-Za-z0-9-]+)\z') { throw 'the recorded link is not one of a public dashboard' }
+    $server, $token = $Matches[1], $Matches[2]
+    if (-not (Test-SameServer $server $Connection.Root)) { throw 'the link is on another Grafana than the one of this run' }
+    Remove-KioskCopy -Connection $Connection -HostName $HostName
+    $left = Invoke-GrafanaApi $Connection "api/public/dashboards/$token"
+    if ($left.Status -ne 404) { throw "the link is not known to have ended (Grafana answers $($left.Status)); it may be in another organization" }
+}
+
+function Remove-KioskCopy {
     param([Parameter(Mandatory)]$Connection, [Parameter(Mandatory)][string]$HostName)
     $uid = Get-KioskDashboardUid $HostName
     $g = Invoke-GrafanaApi $Connection "api/dashboards/uid/$uid"

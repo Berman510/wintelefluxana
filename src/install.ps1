@@ -1780,15 +1780,16 @@ try {
         } elseif ($GrafanaCredential) { Info 'The tray can update this dashboard after a hardware change only with a saved token: give one once with -GrafanaToken.' }
     } }
 
-    # No case display any more: a public link that was made for it must not go on showing this PC.
+    # No case display, or no public link, any more: one that was made must not go on showing this PC.
     $oldKiosk = if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl']) { "$($manifest.settings.kioskUrl)" }
-    if ($oldKiosk -and $CaseDisplay -eq 'None') {
+    if ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink)) {
+        $why = if ($CaseDisplay -eq 'None') { 'The case display is no longer chosen' } else { '-NoKioskLink is set' }
         try {
             if (-not $installGrafana) { throw 'this run has no Grafana token' }
-            Remove-KioskDashboard -Connection $installGrafana -HostName $pcHost
-            Info 'The public link of the case display no longer works: the case display is no longer chosen'
+            Remove-KioskDashboard -Connection $installGrafana -HostName $pcHost -Link $oldKiosk
+            Info "$why`: the public link of the case display no longer works"
         } catch {
-            Write-Warning "The case display is no longer chosen, but its public link may still work without signing in: $($_.Exception.Message). Delete the dashboard '$(Get-KioskDashboardUid $pcHost)' in Grafana, or run this again with -GrafanaToken."
+            Write-Warning "$why, but the public link of the case display may still work without signing in: $($_.Exception.Message). Delete the dashboard '$(Get-KioskDashboardUid $pcHost)' in Grafana, or run this again with -GrafanaToken."
             Invoke-PostCommit 'Recording the public link' { $m.settings.kioskUrl = $oldKiosk; Write-WtfManifest -Manifest $m -Path $ManifestPath }      # so that the next run tries again
         }
     }
