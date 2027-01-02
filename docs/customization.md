@@ -9,6 +9,18 @@
 > machine: HWiNFO sensor and reading names differ between CPUs, GPUs, motherboards and HWiNFO
 > versions. Let `install.ps1` generate your own files.
 
+## What you want to change, and where
+
+| You want to | Use |
+|---|---|
+| choose which dashboards there are | the tray's **Settings...**, tab **Dashboard** ([choices](dashboard.md#choosing-dashboards)) |
+| hide panels or sensors, or stop collecting a sensor | the tray's **Settings...**, tabs **Dashboard** and **Sensors** ([sensor choices](sensor-choices.md)) |
+| show new hardware | **Rescan hardware...** in the [tray](tray.md#rescan-hardware) |
+| set fan names and places, text size or parts of the Canvas overview | its [settings file](canvas-dashboard.md#settings) |
+| change a panel yourself | Grafana: save your copy under another name, so that an upgrade does not replace it |
+| build your own dashboard | the [data model](data-model.md#query-your-data): names, units and example queries |
+| change how the dashboards are made | [Add or change panels](#add-or-change-panels) |
+
 ## Regenerate after hardware or HWiNFO changes
 
 Detection runs every time the installer runs:
@@ -17,7 +29,7 @@ Detection runs every time the installer runs:
 .\install.ps1 -Upgrade
 ```
 
-Or regenerate only the files:
+Or regenerate only the files (1.x plugin; for 2.0, `.\rescan-hardware.ps1` does it):
 
 ```powershell
 .\scripts\Get-HardwareProfile.ps1 -OutFile .\output\hardware-profile.json
@@ -25,8 +37,9 @@ Or regenerate only the files:
 .\scripts\New-Dashboard.ps1       -ProfilePath .\output\hardware-profile.json -OutFile .\output\dashboard.json
 ```
 
-## Hardware profile
+## Hardware profile (1.x)
 
+The 2.0 collector writes a profile of its own ([data model](data-model.md)). On the 1.x plugin,
 `output\hardware-profile.json` (schema version 1) records what HWiNFO exposed when it was made. It is
 validated whenever it is read; profiles from older versions are migrated automatically.
 
@@ -47,6 +60,18 @@ and the computer name are replaced.
 
 ## Find sensor and reading names
 
+**With the 2.0 collector**, the profile of the last scan has every reading of this PC. In an elevated PowerShell:
+
+```powershell
+$p = Get-Content C:\ProgramData\wintelefluxana\telegraf\hardware-profile.json -Raw -Encoding UTF8 | ConvertFrom-Json
+$p.readings | Sort-Object component, sensor, reading | Format-Table component, sensor, reading, unit
+```
+
+These are tags of the measurement `wtf_sensor`; the value is always in the field `value`
+([example queries](data-model.md#example-queries)).
+
+**With the 1.x plugin:**
+
 ```powershell
 Import-Module .\scripts\HWiNFO.psm1
 Get-HwinfoReadings | Format-Table SensorName, ReadingName, Type, Unit, Value
@@ -63,7 +88,7 @@ WHERE $timeFilter AND "host" =~ /^$host$/
 GROUP BY time($__interval)
 ```
 
-If you **rename a sensor in HWiNFO**, the new name is what gets stored. The dashboard matches
+If you **rename a sensor in HWiNFO**, the new name is what the 1.x plugin stores. The 1.x dashboard matches
 sensors by HWiNFO's default name patterns (`GPU [#0]: ...`, `CPU [#0]: ...`, `DDR5 DIMM ...`,
 `S.M.A.R.T.: ...`, `System: ...`, the motherboard's `(Nuvoton ...)`/`(ITE ...)` chip), so renaming a
 sensor can hide it from the dashboard. Renaming readings is safer.

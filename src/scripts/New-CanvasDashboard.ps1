@@ -121,7 +121,7 @@ $quiet = if ($unmeasured.Count) { @('Limited visibility', 'stale') } else { @('H
 Add-CanvasFormat 'overall' 'none' 1 @('text') (@(Get-CanvasStateMap @{ '0' = $quiet; '0.0005' = @('Partly unknown', 'stale'); '1' = @('Warning', 'warning'); '1000' = @('Critical', 'critical') }) + (& $codeMap 2) + (& $answers 'No current data' 'stale'))
 Add-CanvasFormat 'telemetry' 'none' 0 @('text') @((& $codeMap 0), (& $answers 'Stale' 'stale'))
 # The sentence under the state: the most important condition that holds, else why there is none, else what is known of the telemetry.
-$sentences = @{ '0' = @($(if ($unmeasured.Count) { "Not measured on this PC: $((@($unmeasured | ForEach-Object { $_.Name -creplace ' thermals', ' temperature' }) -join ', '))." } else { 'All checked parts are within their limits.' }), 'label'); '1' = @('Some sensors give no current values: see "Health" below.', 'text') }
+$sentences = @{ '0' = @($(if ($unmeasured.Count) { "Not measured on this PC: $((@($unmeasured | ForEach-Object { $_.Name -creplace ' thermals', ' temperature' }) -join ', '))." } else { 'All checked parts are within their limits.' }), 'label'); '1' = @($(if ($Phone) { 'Some sensors give no current values: look for a dash below.' } else { 'Some sensors give no current values: see "Health" below.' }), 'text') }
 foreach ($c in $measured | ForEach-Object { $_.Conditions }) { $sentences["$((Get-CanvasIssueCode $c) - 0.9)"] = @($c.Text, $(if ($c.Severity -ge 1000) { 'critical' } else { 'warning' })) }
 Add-CanvasFormat 'issue' 'none' 0 @('text') (@(Get-CanvasStateMap $sentences) + (& $codeMap 3) + (& $answers 'Nothing received: PC off, collection paused or stopped, or no connection.' 'text'))
 $kinds = @($measured | ForEach-Object { $_.Conditions } | ForEach-Object { $_.Kind } | Where-Object { $_ -ne 'flag' } | Sort-Object -Unique)
@@ -654,9 +654,9 @@ $n = 0
 foreach ($a in $hits | Sort-Object { - $_.W * $_.H }, { $_.Name }) { Add-CanvasElement $a.Name $a.X $a.Y $a.W $a.H -Links $a.Links -Radius 6; $n++ }
 
 if ($Phone) {      # the same values, placed anew
-    $button = [ordered]@{}; $range = '?${__url_time_range}&var-ds=${ds}'
-    if (-not $NoFullDashboard) { $button['Full dashboard'] = "/d/$MainUid$range" }
-    if ($OtherUid) { $button['Canvas overview'] = "/d/$OtherUid$range" }
+    $button = [ordered]@{}; $sameTime = '?${__url_time_range}&var-ds=${ds}'      # not $range: that is $RANGE
+    if (-not $NoFullDashboard) { $button['Full dashboard'] = "/d/$MainUid$sameTime" }
+    if ($OtherUid) { $button['Canvas overview'] = "/d/$OtherUid$sameTime" }
     $column = Get-CanvasPhoneLayout -Element @(Get-CanvasElement) -Button $button
     Reset-CanvasElement -Width $column.Width -Height $column.Height
     foreach ($e in $column.Element) { Add-CanvasElement @e }

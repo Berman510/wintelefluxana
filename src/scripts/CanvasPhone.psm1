@@ -11,9 +11,14 @@ $script:Half = ($script:Width - $script:Gap) / 2
 $script:From = $null; $script:Out = $null; $script:Areas = $null
 
 function Get-PhoneText([string]$Text, [double]$Width, [int]$Size) {
-    # As the canvas overview shortens its texts, for a phone, where the panel is a little narrower than the design.
-    $n = [math]::Max(1, [int][math]::Floor($Width * 0.94 / ($Size * 0.52)))
-    if ($Text.Length -gt $n) { $Text.Substring(0, [math]::Max(1, $n - 1)).TrimEnd() + [char]0x2026 } else { $Text }
+    # A text too long for its place would go on a second line, over what is below it. Letters are measured about as wide as
+    # Grafana's font (Inter) has them, and the panel is a little narrower on a phone than in the design.
+    $room = $Width * 0.94 / $Size; $used = 0.0; $fits = 0
+    foreach ($c in $Text.ToCharArray()) {
+        $used += $(if ('MWmw@%'.IndexOf($c) -ge 0) { 0.88 } elseif (' .,:;|!''iljtfrI()[]'.IndexOf($c) -ge 0) { 0.34 } elseif ([char]::IsUpper($c) -or $c -eq '_') { 0.68 } else { 0.58 })
+        if ($used -le $room - 0.8) { $fits++ }      # as many as leave room for the dots
+    }
+    if ($used -gt $room) { $Text.Substring(0, [math]::Max(1, $fits)).TrimEnd() + [char]0x2026 } else { $Text }
 }
 
 function Test-PhoneSource([string]$Name) { $script:From.ContainsKey($Name) }
@@ -96,7 +101,7 @@ function Get-CanvasPhoneLayout {
 
     # ---- the status: what is wrong, if anything
     Copy-PhoneElement 'status' 0 $y $w 140
-    Add-PhoneLabel 'status.label' $pad ($y + 8) 140 'System status'; Copy-PhoneElement 'status.value' $pad ($y + 28) 230 34 'left'
+    Add-PhoneLabel 'status.label' $pad ($y + 8) 140 'System status'; Copy-PhoneElement 'status.value' $pad ($y + 28) 230 34 'left' 24
     Add-PhoneLabel 'telemetry.label' ($w - $pad - 120) ($y + 8) 120 'Telemetry' 13 'label' 'right'; Copy-PhoneElement 'telemetry' ($w - $pad - 120) ($y + 34) 120 20 'right'
     Copy-PhoneElement 'status.issue' $pad ($y + 62) $inner 36 'left'
     foreach ($n in @($script:From.Keys)) {

@@ -61,6 +61,12 @@ Describe 'Phone overview: <Name>' -ForEach $Cases {
         $here = & $names $d; $left = @(& $names (Get-Case $Name) | Where-Object { $here -cnotcontains $_ })
         foreach ($f in $all | ForEach-Object { Get-FieldOf $_ } | Select-Object -Unique) { $left | Should -Not -Contain $f }
     }
+    It 'asks within the time range and for this PC only' {
+        foreach ($t in @((Get-Canvas $d).targets | Where-Object { $_.PSObject.Properties['query'] })) {
+            $t.query | Should -Not -Match '__url|var-' -Because $t.refId
+            $t.query | Should -Match '\$timeFilter|time [<>]' -Because $t.refId
+        }
+    }
     It 'has no empty card' {
         foreach ($card in $all | Where-Object { $_.border.width -gt 0 -and $_.name -notlike 'open*' }) {
             $p = $card.placement

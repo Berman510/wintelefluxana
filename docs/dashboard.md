@@ -2,6 +2,7 @@
 
 [Back to the README](../README.md)
 
+- [Choosing dashboards](#choosing-dashboards)
 - [Layout](#layout)
 - [Case display](#case-display)
 - [Collector health: can I trust what I see?](#collector-health-can-i-trust-what-i-see)
@@ -51,6 +52,32 @@ as zero. Dashboards from earlier versions keep the old behaviour until the next 
 
 The first row, **Legend & help** (collapsed: click it to open), explains these markers on the
 dashboard itself, with a short how-to and links to these guides.
+
+## Choosing dashboards
+
+Setup asks which dashboards it makes, and the tray's **Settings...**, tab **Dashboard**, has the same choices later:
+
+| Dashboard | For | New install | `-Dashboards` |
+|---|---|---|---|
+| [Canvas overview](canvas-dashboard.md) | one look at the PC, drawn as a picture (needs the 2.0 collector and Grafana 11.6) | ticked | `Canvas` |
+| Full dashboard (this guide) | every reading and its history | ticked | `Full` |
+| [Phone overview](canvas-dashboard.md#phone-overview) | the most important readings in one column (needs the same as the Canvas overview) | | `Phone` |
+| [All PCs](#multiple-pcs-and-gpus) | every PC that sends to the same database, side by side (your own Grafana only) | | `AllPCs` |
+| [Case display](#case-display) | large tiles for a small screen in or next to the case | | `Case` |
+
+From an elevated PowerShell in the setup folder:
+
+```powershell
+.\install.ps1 -Upgrade -Dashboards Canvas,Full,Phone
+```
+
+- **An upgrade keeps the dashboards the PC has.** Nothing is added or taken away until you change the choice.
+- **None is fine** (`-Dashboards None`): the readings still go to InfluxDB, for dashboards of your own. [Data model](data-model.md#query-your-data)
+  has the names and example queries. You can tick a dashboard at any time, and its history is there.
+- **One you untick** is removed from Grafana when the change is applied, if it is this PC's own and nobody edited it there.
+  One that was edited stays and is no longer updated. **All PCs** always stays, because other PCs may use it. What you imported
+  by hand, you delete by hand.
+- **Unticking the case display** also ends its [public link](#kiosk-mode-setup). If that does not work, the installer says so, and tries again next time.
 
 ## Layout
 
@@ -107,15 +134,15 @@ for are left out.
 
 ![The Wide case display during a game: CPU temperature 60 degrees, GPU temperature 57 degrees, 330 FPS, CPU load 19%, GPU load 75%, GPU power 369 W and CPU power 84 W, each with a small graph](images/case-display.png)
 
-The installer generates and provisions it next to the full dashboard (`-CaseDisplay`, default
-`Wide`; kept by `-Upgrade`):
+Tick **Case display** in setup or in the settings window, and choose a layout. From PowerShell, `-CaseDisplay` does both
+(kept by `-Upgrade`):
 
 | `-CaseDisplay` | Arrangement | For |
 |---|---|---|
 | `Wide` | one row of tiles | bar screens such as 1920x480 or 1280x400 |
 | `Tall` | one column | the same screens mounted upright (480x1920) |
 | `Small` | two rows | 800x480, 1024x600 and similar panels, tablets |
-| `None` | not generated (a provisioned copy is removed) | |
+| `None` | no case display (the default of a new install) | |
 
 Signed in, open it as `<Grafana>/d/wintelefluxana-case?kiosk&autofitpanels`: `kiosk` hides
 Grafana's menus and `autofitpanels` stretches the tiles to the screen, whatever its resolution. Add
@@ -150,7 +177,7 @@ in. The installer sets this up by itself; the only manual step is choosing the s
      [an organization of its own](installation.md#accounts-wintelefluxana-uses-on-your-servers)
      and a service account that is Admin there only.
    The installer prints the link and records it: upgrades keep it, and the tray's
-   **Open case display** opens it. `-NoKioskLink` skips all this (recorded, kept by upgrades).
+   **Open case display** opens it. `-NoKioskLink` skips all this, and ends the link there is (recorded, kept by upgrades).
 2. **The screen (one command).** As the user who signs in on this PC:
 
    ```powershell
@@ -325,7 +352,7 @@ dashboard from that PC's hardware ("PC Health & Performance: *PC name*", uid
 `wintelefluxana-pc-<name>`): the PC is fixed (no Host dropdown), and every panel is one this PC's
 hardware can fill. With different PCs (an NVIDIA, an AMD and an Intel GPU, a WireView on one of
 them), each dashboard has the panels for its own hardware, and installing another PC never
-removes any. The shared **All PCs** overview (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
+removes any. The shared **All PCs** overview (when it is [chosen](#choosing-dashboards)) (uid `wintelefluxana-overview2`) shows every PC side by side: when each last sent data,
 CPU and GPU temperature, load and power, game FPS and crash events, with a list of the PCs'
 dashboards. It reads 1.x and 2.0 PCs: each is one row, tile and line, also a PC upgraded from 1.x,
 which has its 2.0 dashboard and its kept 1.x one in the list. A 2.0 PC whose collector runs without
@@ -339,7 +366,7 @@ WTFA
   All PCs
   <PC name>
     PC Health & Performance: <PC name>
-    Case Display: <PC name>
+    Case Display: <PC name>                    (each only when it is chosen)
     Case Display (kiosk): <PC name>
     PC Health & Performance 1.x: <PC name>     (only a PC upgraded from 1.x)
   <another PC>
@@ -373,6 +400,8 @@ dashboard, and `.\scripts\New-OverviewDashboard.ps1` the All PCs overview. `-Red
 scripts replaces drive serial numbers and computer names, for sharing.
 
 ## Data reference
+
+What the 1.x dashboard reads. For 2.0 see the [data model](data-model.md#query-your-data).
 
 | Measurement | Source | Tags | Fields |
 |---|---|---|---|

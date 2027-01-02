@@ -1,8 +1,8 @@
 # Canvas overview
 
 A dashboard that draws the PC: motherboard, CPU, memory, drives, GPU, fans, power supply and, if there is
-one, the WireView connector, with live values, a status and a few graphs. Setup makes it for every PC with the 2.0
-collector, and it is the dashboard that [opens first](#opening-first). The full dashboard is one click away. It needs Grafana
+one, the WireView connector, with live values, a status and a few graphs. Setup makes it for a PC with the 2.0 collector unless you
+[untick it](dashboard.md#choosing-dashboards), and it is the dashboard that [opens first](#opening-first). The full dashboard is one click away. It needs Grafana
 11.6 or newer. It was tried with one real PC and 36 made-up ones; below a width of about 1500 pixels long drive names wrap.
 
 ![Canvas overview of a made-up PC, everything healthy: the motherboard with CPU, memory, drive and GPU, fans, power supply and WireView connector drawn as a picture with live values, and a status card that says Healthy, all checked parts are within their limits](images/canvas-healthy.png)
@@ -17,15 +17,32 @@ What a problem looks like, first warnings, then something critical (all three pi
 | --- | --- |
 | **Canvas overview** (this page) | One look: is the PC all right, and if not, what is wrong. |
 | [Full dashboard](dashboard.md) | Every reading and its history. A click on a part of the overview opens it there, with the same time range. |
-| [Case display](dashboard.md) | A small screen in or on the PC. |
+| [Phone overview](#phone-overview) | The same look on a phone: one column. |
+| [Case display](dashboard.md#case-display) | A small screen in or on the PC. |
+
+## Phone overview
+
+Grafana cannot change a Canvas dashboard to fit a small screen: on a phone the picture only shrinks. The phone overview is a
+dashboard of its own (uid `wtf-phone-<host>`, `phone.json`) with the same values, checks and colours in one column: the status
+first, then CPU, GPU, game, memory, drives, fans and what else the PC has.
+
+1. Tick **Phone overview** in setup, or later in the tray's **Settings...**, tab **Dashboard**. From PowerShell:
+   `.\install.ps1 -Upgrade -Dashboards Canvas,Full,Phone`.
+2. On the phone, open the Canvas overview and tap **Phone view** at the top, or open the phone overview itself and save it as a
+   bookmark or on the home screen. In Home Assistant, a dashboard of its own for phones can open it.
+
+It is made from the same hardware scan and uses the same [settings](#settings). Below the cards are a graph of
+the temperatures and buttons to the other dashboards you chose. Grafana does not switch between the two by itself.
+
+![Phone overview of a made-up PC in one column: status Healthy, then cards for CPU, GPU, game, memory, drive, fans and the WireView connector with their current values, and a button to the full dashboard](images/phone-overview.png)
 
 ## Opening first
 
 An install, an upgrade and **Rescan hardware...** make this dashboard (`canvas.json`) and bring it to the same Grafana as the
-others. An upgrade from 2.1.0 or earlier needs nothing special: the overview is there afterwards. What opens first is a choice:
+others. What opens first is a choice among the Canvas overview, the full dashboard and the phone overview, as far as you have them:
 
-- **In the settings window:** the tray's **Settings...**, tab **Dashboard**, **Dashboard that opens first**.
-- **From PowerShell:** `.\install.ps1 -Upgrade -FirstDashboard Full` (or `Canvas`). Upgrades keep the choice.
+- **In the settings window:** the tray's **Settings...**, tab **Dashboard**, **Opens first**.
+- **From PowerShell:** `.\install.ps1 -Upgrade -FirstDashboard Full` (or `Canvas`, `Phone`). Upgrades keep the choice.
 
 | Install | What opens first |
 | --- | --- |
@@ -46,7 +63,7 @@ On the PC, in an **elevated** PowerShell in the setup folder (`C:\Program Files\
 
 If scripts are blocked, run `Set-ExecutionPolicy -Scope Process Bypass` first. This is for trying [settings](#settings) or a
 preview; setup makes the one in use. The dashboard has a uid of its own (`wtf-canvas-<host>`), and one that was made by hand with 2.1.0
-is updated by the next upgrade. The full dashboard's **All PCs** menu lists it: that is the way back.
+is updated by the next upgrade. The full dashboard's **All PCs** menu lists it: that is the way back. With `-Phone` the command makes the phone overview.
 
 `-Preview` makes the same dashboard with example values and a line that says so. `-PreviewState` chooses the
 example, such as `Warning`, `Missing`, `Stale` or `Idle` (`Get-CanvasSceneName` in `CanvasPreview.psm1` lists
@@ -190,6 +207,7 @@ version that needs a new number has to read the old one too and must never rewri
 | `CanvasModel.psm1` | Finds the parts in the profile, holds the one list of checks and their limits, reads the settings. |
 | `CanvasKit.psm1` | Palette, elements, wires, artwork, value formats. Knows nothing about hardware. |
 | `CanvasPreview.psm1` | Example readings, and what follows from them, for previews and tests. |
+| `CanvasPhone.psm1` | Places the parts in one column for the phone overview. |
 | `New-CanvasDashboard.ps1` | Places the parts, writes the queries and the graphs. |
 | `canvas\*.svg` | The drawings. They go into the dashboard itself; nothing is loaded from elsewhere. |
 
@@ -224,5 +242,5 @@ at the end. It never touches an installed collector or its database. For each ma
 the preview, which works them out on its own. Then it draws both in Edge or Chrome and compares the text of
 every element. The pictures are named after the scenario, `<name>.png` with real queries and
 `<name>-preview.png`; `report.txt` lists what is wrong. `-Scenario warning,stale` takes some, `-NoPicture` leaves
-the pictures out, `-Width` and `-PictureScale` set the screen. It needs PowerShell 7 and Node.js, which are for
+the pictures out, `-Phone` checks the phone overview, `-Width` and `-PictureScale` set the screen. It needs PowerShell 7 and Node.js, which are for
 development only. Pictures are not kept in the repository.

@@ -80,6 +80,8 @@ See [Dashboard guide](dashboard.md), [Customization](customization.md) and [Inst
 - Peak or minimum aggregation for relevant sensor families (for example temperature peaks and voltage minima) rather than averaging all transients away. Events shorter than the sampling window can still be missed.
 - Host, GPU and datasource selectors; support for monitoring multiple PCs from one generated dashboard.
 - Timeline annotations for crash-relevant events, configuration changes/manual notes, benchmark sessions and collection pauses, plus event/change/session tables. A collapsed **Legend & help** row at the top explains the markers on the dashboard itself, with a short how-to and links to the guides.
+- [Choice of dashboards](dashboard.md#choosing-dashboards) in setup, the settings window and `install.ps1`: Canvas overview, full dashboard, phone overview, All PCs, case display, or none.
+- [Phone overview](canvas-dashboard.md#phone-overview): the most important readings in one column, made from the PC's own hardware.
 - Optional separate compact case-display dashboard (see below).
 - [Canvas overview](canvas-dashboard.md): the PC drawn as a picture with live values, a state for each part, and a status card that names the most important problem. It opens first; [the full dashboard can instead](canvas-dashboard.md#opening-first).
 - Panels and single sensors can be [hidden](dashboard.md#choosing-what-it-shows-20) from the dashboard and shown again with their history.
@@ -257,7 +259,7 @@ See [Alerting](alerting.md) for evaluation windows, provisioning and notificatio
 - Separate compact **Case Display** dashboard with large, readable live tiles and sparklines.
 - Available CPU/GPU temperatures, CPU/GPU load, CPU/GPU power and game FPS (with a no-game state).
 - Hardware-aware tile selection; configurable tile selection/order and custom UID when generating variants.
-- Wide, Tall and Small layouts for bar displays, portrait screens, small case monitors and tablets; can disable generation with `-CaseDisplay None`.
+- Wide, Tall and Small layouts for bar displays, portrait screens, small case monitors and tablets; off on a new install until you tick it.
 - Five-second dashboard refresh and short recent history; Grafana kiosk/autofit URL options for full-screen display.
 - Kiosk link made by the installer: the case display fixed to this PC, shared as a Grafana public dashboard, so a kiosk screen needs no sign-in and nothing else in Grafana is exposed; locally and on a Grafana server (Home Assistant included). Anonymous viewing documented as the fallback.
 - Optional user-context logon task via `Register-CaseDisplay.ps1` to open Microsoft Edge kiosk mode on a selected Windows monitor (the kiosk link by default); manual position override and unregister option.
@@ -272,7 +274,7 @@ Part of the program `wintelefluxana.exe`, together with the setup and settings w
 - At-a-glance collector, sensor and InfluxDB status: a bar-chart icon with a green, amber or red status dot, a grey pause badge or a blue "starting" arrow; a tooltip and menu with a line each for the collector, the sensors and InfluxDB, and warning notifications when the state changes.
 - **Pause and resume collection** (UAC prompt per action). Local installs stop Telegraf, then the local Grafana and InfluxDB; remote installs stop Telegraf only. HWiNFO is never touched. A pause lasts until you resume, also across restarts (the installer option "Stay paused after a restart", on by default). The paused span is marked on the dashboard.
 - Reads bounded, rotated, allowlisted local Telegraf health records and service status, without database credentials or direct database queries.
-- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the [settings window](installation.md#the-settings-window): general, sensors, dashboard, database, Grafana and case display.
+- Dashboard and case-display shortcuts, double-click to open the main dashboard; **Settings...** opens the [settings window](installation.md#the-settings-window): general, sensors, dashboards, database and Grafana.
 - GitHub release checks with cached results, and an update window with a link to the release page. **Update** downloads the signed package, checks it, installs it and upgrades with your settings, after the UAC prompt; nothing is downloaded or installed without a click ([updates](tray.md#updates)).
 - **Settings...** and **Rescan hardware...** ask for administrator rights with the normal UAC prompt, after a check that only administrators can change the setup folder and the folders above it.
 - Runs as a normal signed-in user, not elevated; one configured user per PC, or every user who signs in (`-TrayAllUsers`), with a per-session single-instance mutex.

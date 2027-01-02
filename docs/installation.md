@@ -232,9 +232,9 @@ take a user name and password, but send them only over https (or to Grafana on t
 
 **What wintelefluxana changes in your Grafana:**
 
-- It adds its dashboards (uids starting with `wintelefluxana`): this PC's full dashboard, the Canvas overview, the
-  **All PCs** overview and the case display, in the folder `WTFA` with a folder per PC.
-- For the kiosk link, it adds a copy of the case display and a public link to it.
+- It adds the dashboards you [chose](dashboard.md#choosing-dashboards) (uids starting with `wintelefluxana` or `wtf-`), in the folder `WTFA` with a folder per PC.
+- When you untick one later, it removes this PC's own from Grafana, unless it was edited there.
+- For the kiosk link of a case display, it adds a copy of the case display and a public link to it.
 - On an upgrade from 1.x to 2.0, it moves the PC's own 1.x dashboard into the PC's folder and puts "1.x" in its title,
   unless you moved it yourself.
 - If your organization's home dashboard is an overview or shared dashboard of an earlier wintelefluxana version, the
@@ -270,7 +270,7 @@ The same questions in the console (arrow keys, Enter to accept the suggested val
 | **Days of history to keep**; **allow phones / other PCs to open Grafana?**; **signing in to Grafana** (open without signing in, or require it; on the network only after a second confirmation) | this PC | `-RetentionDays`, `-GrafanaLan`, `-GrafanaAnonymous` |
 | **Sensor source**: HWiNFO (preselected) or LibreHardwareMonitor | a new install, changing settings, and the upgrade of a 1.x install | `-SensorSource` ([the two sources](#the-collector)) |
 | **Options**: a checklist | not for upgrade / repair | see the list under this table |
-| **Case display dashboard**: Wide, Tall, Small or None | not for upgrade / repair | `-CaseDisplay` ([case display](dashboard.md#case-display)) |
+| **Dashboards**: a checklist, and the layout of the case display when that is ticked | not for upgrade / repair | `-Dashboards` ([which there are](dashboard.md#choosing-dashboards)), `-CaseDisplay` |
 | **Grafana dashboard**: send it now (URL, a token or a user name and password, datasource name; checked on the spot) or import it later by hand; then the **address you open the dashboard at**, for the tray (optional, used as given) | existing server; the link also when changing settings | `-GrafanaUrl`, `-GrafanaToken` or `-GrafanaCredential`, `-GrafanaDatasource`, `-DashboardLink` |
 | **Summary**, then **Ready**: Install (or Generate), only show what would be done (`-WhatIf`), or Cancel | always | nothing is changed before this |
 
@@ -340,15 +340,16 @@ If your datasource has another name, generate the dashboard with it
 (`-GrafanaDatasource 'My InfluxDB'`), or pick it once in the dashboard's **InfluxDB** dropdown and
 **Save dashboard** with **Update default variable values** ticked.
 
-**The files** are in `output\` of the setup folder (for an install from the Windows Installer package:
+**The files**, for the dashboards you [chose](dashboard.md#choosing-dashboards), are in `output\` of the setup folder (for an install from the Windows Installer package:
 `C:\ProgramData\wintelefluxana\output`):
 
 | File | Dashboard |
 |---|---|
 | `dashboard.json` | this PC's full dashboard |
 | `canvas.json` | the [Canvas overview](canvas-dashboard.md) (2.0; needs Grafana 11.6 or newer) |
+| `phone.json` | the [Phone overview](canvas-dashboard.md#phone-overview) (the same) |
 | `overview.json` | **All PCs**: every PC side by side |
-| `case-display.json` | the [case display](dashboard.md#case-display), unless you chose none |
+| `case-display.json` | the [case display](dashboard.md#case-display) |
 
 Pick one way:
 
@@ -362,7 +363,7 @@ Pick one way:
 
 **What you get.** Each PC has its own full dashboard, built from its own hardware, named after the PC (uid
 `wintelefluxana-pc2-<name>`, on the 1.x plugin `wintelefluxana-pc-<name>`), with no Host dropdown and no panels for
-hardware it lacks. **All PCs** shows every PC side by side (when it last sent data, temperatures, load, power, game FPS,
+hardware it lacks. **All PCs**, when you chose it, shows every PC side by side (when it last sent data, temperatures, load, power, game FPS,
 crash events), with links to each PC's dashboard. They go to the folder `WTFA` in Grafana, a PC's own in a
 [folder named after it](dashboard.md#multiple-pcs-and-gpus) (created when missing). Installing another PC adds its own
 dashboard and never changes this one.
@@ -685,8 +686,9 @@ Other useful parameters:
 | `-BufferLimit`, `-OutageMinutes`, `-DiskBuffer` | Output buffer (default: sized for `-OutageMinutes`, 5 minutes of InfluxDB outage) and an on-disk buffer that survives restarts. See [operations](operations.md#durability-and-buffering). |
 | `-WireView`, `-PresentMon` | Keep those dashboard panels even if not detected right now (the 2.0 collector needs no `-WireView`: it adds the panels when it finds the device). With LibreHardwareMonitor, `-PresentMon` is the game FPS and frame times themselves, which the collector gets with Intel's PresentMon: on by default, `-PresentMon:$false` turns them off, and the choice is recorded ([game readings](data-model.md#game-readings)). |
 | `-FrameCapture` | Exact benchmark FPS: Intel's PresentMon console app, used if already on the PC (Intel-signed, supported version), else downloaded and verified; adds the exact columns to the benchmark table. Off by default; the choice is recorded (turned off stays off); version, SHA-256 and source are recorded; rolled back with a failed install; `-FrameCapture:$false` removes it ([details](benchmarks.md#setting-up-frame-capture)). |
-| `-CaseDisplay Wide\|Tall\|Small\|None` | Layout of the [case display](dashboard.md#case-display) dashboard generated next to the full one (default `Wide`; `None` = not generated). |
-| `-FirstDashboard Canvas\|Full` | (2.0) What [opens first](canvas-dashboard.md#opening-first): the Canvas overview (default) or the full dashboard. Upgrades keep the choice. |
+| `-Dashboards Canvas,Full,Phone,AllPCs,Case` or `None` | [Which dashboards](dashboard.md#choosing-dashboards) are made (default of a new install: `Canvas,Full`). Upgrades keep the choice. |
+| `-CaseDisplay Wide\|Tall\|Small\|None` | Makes the [case display](dashboard.md#case-display) in this layout, or none. `-Dashboards Case` without it makes `Wide`. |
+| `-FirstDashboard Canvas\|Full\|Phone` | (2.0) What [opens first](canvas-dashboard.md#opening-first), when it is made: the Canvas overview (default), the full dashboard or the phone overview. Upgrades keep the choice. |
 | `-NoKioskLink` | Do not share the case display as a public [kiosk link](dashboard.md#kiosk-mode-setup), and end the one there is (recorded; kept by upgrades). |
 | `-GrafanaToken` / `-GrafanaCredential`, `-DashboardUpdate Ask\|Keep\|Copy\|Replace` | Send this PC's dashboards and the All PCs overview to your Grafana (checked first), and what happens to [one edited in Grafana](#4-import-the-dashboard). A token is kept (administrators only) for later upgrades and the tray's refresh; a password never. `-ForgetGrafanaToken` deletes the kept token. |
 | `-Tray` [`-TrayUser <account>`] | The [tray icon](tray.md) for the account signed in at the console (or the one given). On by default for a new install when someone is signed in; `-Tray:$false` leaves it out or removes it. Upgrades keep the choice. |
@@ -738,7 +740,7 @@ and shows a summary before anything is changed:
 ![The setup window's summary before a local install, with the choices made, a button that only shows what would be done, and Install](images/setup-summary.png)
 
 More of its pages: [InfluxDB and Grafana on this PC](images/setup-local.png), [PawnIO](images/setup-pawnio.png), [HWiNFO is missing](images/setup-hwinfo.png),
-[case display](images/setup-case-display.png), [finished](images/setup-finished.png), [a PC with 1.x](images/setup-upgrade.png).
+[dashboards](images/setup-dashboards.png), [finished](images/setup-finished.png), [a PC with 1.x](images/setup-upgrade.png).
 
 Ways to open it:
 
@@ -794,10 +796,9 @@ of the install. Windows asks for administrator rights once, when it opens.
 |---|---|
 | **General** | tray icon, start with Windows, tray icon for every user, stay paused after a restart, keep unsent data on disk |
 | **Sensors** | HWiNFO or LibreHardwareMonitor, the PawnIO driver, gaming panels, GPU power connector panels, exact benchmark FPS, and which sensors are collected |
-| **Dashboard** | which panels and which sensors the dashboard shows |
+| **Dashboard** | [which dashboards](dashboard.md#choosing-dashboards) there are, the layout of the case display, what opens first, and which panels and sensors the full dashboard shows |
 | **Database** | your server: address, version, database, account, **Test connection**. InfluxDB on this PC: how many days to keep |
 | **Grafana** | your Grafana: whether the dashboard is sent there, address, data source, sign-in, **Test connection**, and the address the tray opens. Grafana on this PC: access from other devices and signing in. Both: what happens to a dashboard you edited |
-| **Case display** | Wide, Tall, Small or None |
 | **About** | installed version, version of the setup files, folders, and links to the website, the releases and setup |
 
 - **OK** and **Apply** run the installer with what you changed; everything else stays as it is. Collecting restarts briefly.
@@ -806,7 +807,7 @@ of the install. Windows asks for administrator rights once, when it opens.
 - **Sensors to collect** lists every sensor of the last scan by device, with a box each. All are on until you turn one off. One that is
   off is not stored any more and is not in the dashboard; what was stored before stays. A new device is collected without asking.
 - **Dashboard** hides a panel or a sensor that is still collected: show it again later, and its history is there. The installer builds
-  the dashboard again when you apply. When it does not send dashboards to your Grafana, import the changed `dashboard.json` yourself.
+  the dashboard again when you apply. When it does not send dashboards to your Grafana, import the changed dashboards yourself.
 - A search in these lists changes nothing by itself. **All shown** and **None shown** change only what the search shows.
 - These lists need the 2.0 collector. Right after changing to it they appear with the next upgrade.
 - **Passwords and tokens** that are saved are not shown. Leave a field empty to keep the saved one. Another InfluxDB server,

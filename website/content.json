@@ -431,7 +431,7 @@
     {
       "id": "settings",
       "label": "Settings...",
-      "what": "Opens the settings window (administrator): tray, sensors, dashboard, database, Grafana and case display."
+      "what": "Opens the settings window (administrator): tray, sensors, dashboards, database and Grafana."
     },
     {
       "id": "rescan",
@@ -545,7 +545,7 @@
       "summary": "A Grafana dashboard that draws your motherboard, CPU, memory, drives, GPU and fans with live values. One status card names the most important problem. It opens first, and the full dashboard is one click away. Needs Grafana 11.6 or newer.",
       "source": {
         "file": "docs/canvas-dashboard.md",
-        "quote": "Setup makes it for every PC with the 2.0 collector, and it is the dashboard that [opens first](#opening-first)."
+        "quote": "Setup makes it for a PC with the 2.0 collector unless you [untick it](dashboard.md#choosing-dashboards), and it is the dashboard that [opens first](#opening-first)."
       }
     },
     {
@@ -1208,6 +1208,25 @@
       }
     },
     {
+      "file": "docs/images/phone-overview.png",
+      "sha256": "36cd4665585230c94dcdb8776aca9c554fec0f85e1769e6eba2fe9bfce7608b8",
+      "alt": "Phone overview of a made-up PC in one column: status Healthy, then cards for CPU, GPU, game, memory, drive, fans and the WireView connector with their current values, and a button to the full dashboard",
+      "provenance": {
+        "kind": "test-data-dashboard",
+        "description": "The phone overview in a test Grafana with made-up readings (New-CanvasDashboard.ps1 -Phone -Preview). The page says that it shows example data."
+      },
+      "review": {
+        "agent": {
+          "status": "reviewed",
+          "date": "2027-01-01",
+          "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found; the PC name is EXAMPLE-FULL)."
+        },
+        "owner": {
+          "status": "pending"
+        }
+      }
+    },
+    {
       "file": "docs/images/canvas-healthy.png",
       "sha256": "50224797aa474eb09752c48a0118f07c5b00e527a244574c859f3f4a5f34559e",
       "alt": "Canvas overview of a made-up PC, everything healthy: the motherboard with CPU, memory, drive and GPU, fans, power supply and WireView connector drawn as a picture with live values, and a status card that says Healthy, all checked parts are within their limits",
@@ -1608,22 +1627,21 @@
       }
     },
     {
-      "file": "docs/images/setup-case-display.png",
-      "sha256": "fec0beffd888950cc4865da05eeab9c12bb54a533d8e09662e41b75572b9c3e2",
-      "alt": "The setup window's case display page: Wide (chosen), Tall, Small or None",
+      "file": "docs/images/setup-dashboards.png",
+      "sha256": "677890fbf76da7159aeccd2d4159091217cfbbddfebfc993f702307d847b8526",
+      "alt": "The setup window's page Which dashboards do you want?: Canvas overview and Full dashboard are ticked; Phone overview and Case display are not",
       "provenance": {
         "kind": "app-window",
-        "description": "The 2.0 app's own window with example data (wintelefluxana.exe --snapshot)."
+        "description": "The app's own window with example data (wintelefluxana.exe setup --snapshot)."
       },
       "review": {
         "agent": {
           "status": "reviewed",
-          "date": "2026-12-29",
+          "date": "2027-01-01",
           "notes": "Reviewed for host names, user names, paths, addresses, serial numbers, URLs and tokens (none private found)."
         },
         "owner": {
-          "status": "approved",
-          "date": "2026-12-29"
+          "status": "pending"
         }
       }
     },
