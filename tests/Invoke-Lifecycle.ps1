@@ -253,7 +253,8 @@ try {
     foreach ($q in 'CREATE DATABASE pcmetrics', "CREATE USER telegraf WITH PASSWORD '$telegrafPw'", 'GRANT ALL ON pcmetrics TO telegraf') { $null = Invoke-InfluxQL -Url $url -Query $q -Headers $adminH -Post }
     $noDataSec = '20'      # delivery checks that fail on purpose (no HWiNFO data on a runner); the installer first asks after 15 s
     $profilePath = Join-Path $PSScriptRoot 'fixtures\profiles\v1-rtx5090-amd.json'
-    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf', '-Tray', 'false')     # the tray is on by default; its own steps add it
+    $base = @('-InfluxUrl', $url, '-InfluxVersion', '1', '-Database', 'pcmetrics', '-ProfilePath', $profilePath, '-OutputDir', (Join-Path $work 'out'), '-NonInteractive', '-Username', 'telegraf',
+        '-Dashboards', 'Canvas,Full,AllPCs,Case', '-Tray', 'false')     # the tray is on by default; its own steps add it (and drop these last two)
     $uninstall = {
         param([string[]]$Arguments = @(), [string]$Log)
         # -Command, not -File: -File passes "-Confirm:$false" as a string, which a switch refuses.

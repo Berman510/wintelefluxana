@@ -37,7 +37,7 @@ Or regenerate only the files (1.x plugin; for 2.0, `.\rescan-hardware.ps1` does 
 .\scripts\New-Dashboard.ps1       -ProfilePath .\output\hardware-profile.json -OutFile .\output\dashboard.json
 ```
 
-## Hardware profile (1.x)
+## Hardware profile
 
 The 2.0 collector writes a profile of its own ([data model](data-model.md)). On the 1.x plugin,
 `output\hardware-profile.json` (schema version 1) records what HWiNFO exposed when it was made. It is
