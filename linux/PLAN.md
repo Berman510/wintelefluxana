@@ -35,20 +35,20 @@ On the PC: program `~/.local/share/ltfa/app/<version>` with the link `current`, 
 
 ## Part 1
 
-- [ ] **1. Source `kernel` in the generator.** `SensorProfile.psm1` (host facts on Linux), `Wtf.Common.psm1` (atomic rename), `SensorQuery.psm1`
+- [x] **1. Source `kernel` in the generator.** `SensorProfile.psm1` (host facts on Linux), `Wtf.Common.psm1` (atomic rename), `SensorQuery.psm1`
   (`Get-GameFilter`), `Dashboards.psm1`, `New-SensorDashboard.ps1`, `New-CanvasDashboard.ps1`, phone overview. Everything `adapt-dashboard.py`
   does, except its spike title and fixed datasource, happens for a profile whose source is `kernel`; then the script is deleted.
   Tests: a made-up `kernel` profile in `examples/`, no `win_`, `hwinfo` or `nvidia_smi` query in any dashboard made from it, a native game
   passes the filter, the Windows examples unchanged, `New-WtfDashboardSet` runs under PowerShell on Linux.
-- [ ] **2. Downloads.** `fetch(name: str, into: Path, progress: Callable[[int, int], None] | None = None) -> Path` downloads over HTTPS only, checks
+- [x] **2. Downloads.** `fetch(name: str, into: Path, progress: Callable[[int, int], None] | None = None) -> Path` downloads over HTTPS only, checks
   size and SHA-256 before unpacking, unpacks into a new folder and moves it into place. `pins() -> dict[str, Pin]`.
   Tests: wrong hash, short download, an archive member outside the folder, a link leaving it, a second run that finds it done.
-- [ ] **3. Clients.** `Influx(url, user, password, token, org)`: `.version() -> tuple[int, ...]`, `.query(db, q) -> list[dict]`, `.databases()`,
+- [x] **3. Clients.** `Influx(url, user, password, token, org)`: `.version() -> tuple[int, ...]`, `.query(db, q) -> list[dict]`, `.databases()`,
   `.create_database(name, days)`, `.create_user(name, password, db, right)`, `.hosts(db) -> dict[str, str]` (name and the source that wrote it).
   `Grafana(url, token | user + password)`: `.health()`, `.ensure_datasource(...) -> str` (uid), `.ensure_folder(uid, title)`, `.publish(dashboard, folder)`.
   InfluxDB 1, 2 and 3 as `Influx.psm1` does. Errors say what to do, and never hold a secret.
   Tests against a local `http.server`: each version, refused login, redirect to another host (not followed with the secret), timeout.
-- [ ] **4. Root part.** `install_root_part(package: Path, sha256: str)` and `remove_root_part()`, through `pkexec`. The fixed command copies the package
+- [x] **4. Root part.** `install_root_part(package: Path, sha256: str)` and `remove_root_part()`, through `pkexec`. The fixed command copies the package
   into a new root-only folder, compares the checksum of the copy, unpacks from it, installs `/opt/ltfa` and the units, starts them, and
   removes the copy. `/opt/ltfa/update` does the same for a package it downloads itself from the release. `ltfa-sensors` and
   `ltfa-frames` do nothing while `ltfa-telegraf` is not running.
