@@ -1,4 +1,5 @@
 """Tests of ltfa/setup.py with stand-ins for the servers, systemd, the downloads and the part that runs as root. The real ones: live_setup.py."""
+import ast
 import json
 import os
 import re
@@ -11,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ltfa import collector, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup
+from ltfa import benchmark, collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, tray
 from ltfa import settings as store
 from ltfa.influx import InfluxError
 from ltfa.settings import EXISTING, LOCAL, Login, Pc, Secrets, Settings
@@ -186,7 +187,9 @@ class Runs(Home):
         self.use(mock.patch.object(collector, "start", lambda restart=False: systemctl("enable", collector.UNIT) + systemctl("start", collector.UNIT)))
         self.use(mock.patch.object(collector, "hardware", lambda: ("CPU", "GPU")))
         self.use(mock.patch.object(collector, "wait_for_services", lambda: []))
-        self.use(mock.patch.object(collector, "scan", lambda into, tree: into.write_text('{"readings": [1]}')))
+        self.use(mock.patch.object(collector, "scan", lambda into, tree: into.write_text('{"readings": [{"reading": "cpu_total_usage"}]}')))
+        self.use(mock.patch.object(control, "_reload_bus", lambda: None))
+        self.use(mock.patch.object(tray, "_has_panel", lambda: False))
 
         def generate(scan, into, host, kinds, *_):
             (into / "dashboard.json").write_text("{}")
@@ -391,7 +394,10 @@ class Runs(Home):
             packed.assert_not_called()
 
     def test_a_version_that_is_no_release_needs_its_package(self):
-        code, message = rootpart.REASONS[16]
+        with mock.patch.object(rootpart.subprocess, "run", return_value=mock.Mock(returncode=16, stderr=b"")), \
+                self.assertRaises(rootpart.RootPartError) as caught:
+            rootpart._as_root(["made up"])
+        code, message = caught.exception.reason, str(caught.exception)
         for there, done in ((VERSION, "repaired"), (OLD_ROOT, "updated")):
             with self.subTest(there):
                 self.root = there
@@ -399,7 +405,7 @@ class Runs(Home):
                         mock.patch.object(rootpart, "update_root_part", side_effect=rootpart.RootPartError(code, message)):
                     notes = self.run_setup().notes
                 self.assertIn(f"The system services were not {done}: {message}", notes)         # and not to run the same again
-                self.assertIn("ltfa setup --package FILE", message)
+                self.assertIn("Give its package: ~/.local/bin/ltfa setup --package FILE", message)
                 self.assertEqual(self.root, there)
 
     def test_a_package_is_used_with_its_checksum(self):
@@ -733,6 +739,69 @@ class Runs(Home):
         self.assertEqual(self.asked_for_root(), [])
         self.assertEqual(self.files(), {})
 
+    def test_uninstall_ends_the_tray_and_the_control_service_first(self):
+        """The tray calls the control service, which the desktop starts for every call, and that one reads what the collector has."""
+        self.run_setup()
+        self.states |= {control.UNIT: "active", tray.UNIT: "active"}
+        self.calls.clear()
+        setup.uninstall(report=self.steps.append)
+        self.assertEqual([c[-1] for c in self.calls if c[0] == "stop"][:3], [tray.UNIT, control.UNIT, collector.UNIT])
+        self.assertEqual([s.state for s in self.steps if s.name == "tray"], ["running", "done"])
+        self.assertFalse([f for f in (*control.files(), *tray.files()) if f.exists()])
+
+    def test_a_tray_that_cannot_be_removed_is_named_and_the_rest_goes_on(self):
+        self.run_setup()
+        with mock.patch.object(tray, "remove", return_value=["a file (made up)"]), self.assertRaisesRegex(SetupError, "a file .made up.*uninstall again"):
+            setup.uninstall()
+        self.assertFalse(paths.settings_file().exists())
+        self.assertNotEqual(self.states[collector.UNIT], "active")
+
+    def results(self) -> list[Path]:
+        made = [paths.data_dir() / "benchmarks/20270101-a/session.json", paths.data_dir() / "exports/one.zip"]
+        for file in made:
+            file.parent.mkdir(parents=True)
+            file.write_text("{}")
+            (paths.data_dir() / file.relative_to(paths.data_dir()).parts[0] / ".lock").touch()
+        return made
+
+    def test_uninstall_keeps_benchmarks_and_exports_with_the_data_and_deletes_them_with_it(self):
+        FakeInflux.users["w"] = ("1", "all")
+        there = dict(influx_url="http://127.0.0.1:8086", influx_write=Login("w", "1"))
+        for choices, words in ((there, "What you have measured and exported stays in"), ({}, "What was recorded stays in")):
+            with self.subTest(words):
+                self.run_setup(**choices)
+                made = self.results()
+                notes = setup.uninstall()
+                self.assertTrue(all(f.exists() for f in made))
+                self.assertTrue(any(n.startswith(words) and "~/.local/bin/ltfa uninstall --remove-data" in n for n in notes), notes)
+                self.run_setup(**choices)
+                setup.uninstall(remove_data=True)
+                self.assertEqual({n for n in self.files() if "influxdb" not in n}, set())
+                self.assertFalse([f for f in (paths.data_dir() / "benchmarks", paths.data_dir() / "exports") if f.exists()])
+
+    def test_uninstall_leaves_no_folders_without_results(self):
+        self.run_setup()
+        for file in self.results():
+            file.unlink()
+        (paths.data_dir() / "benchmarks/20270101-a").rmdir()
+        setup.uninstall()
+        self.assertFalse([f for f in (paths.data_dir() / "benchmarks", paths.data_dir() / "exports") if f.exists()])
+
+    def test_a_benchmark_that_runs_is_not_cut_off(self):
+        """Before anything is changed or deleted. One that is cut off already stops nothing."""
+        self.run_setup()
+        before, running = self.files(), {"id": "x", "name": "My game", "started": 1.0, "interrupted": False}
+        with mock.patch.object(benchmark, "state", lambda: {"running": running, "last": None}):
+            self.calls.clear()
+            for action, said in ((self.run_setup, "Nothing was changed"), (lambda: setup.uninstall(True), "Nothing was deleted")):
+                with self.assertRaisesRegex(SetupError, f"'My game' is running.*~/.local/bin/ltfa benchmark stop. {said}"):
+                    action()
+                self.assertEqual(self.files(), before)
+            self.assertFalse([c for c in self.calls if c[0] not in ("show", "is-system-running")], "a service was touched")
+            running["interrupted"] = True
+            self.run_setup()
+            setup.uninstall()
+
     def test_uninstall_leaves_what_is_not_ours(self):
         self.run_setup()
         for folder in (paths.data_dir(), paths.config_dir(), paths.tools_dir(), paths.user_units_dir()):
@@ -740,6 +809,34 @@ class Runs(Home):
             (folder / "mine.txt").write_text("x")
         setup.uninstall()
         self.assertEqual(sum(n.endswith("mine.txt") for n in self.files()), 4)
+
+
+class CommandName(Home):
+    """How a person can type the command. SteamOS does not look for programs in ~/.local/bin."""
+
+    @unittest.skipUnless(POSIX, "the command is for Linux")
+    def test_it_is_the_short_one_only_when_that_is_this_install(self):
+        other = self.home / "other"
+        for command in (paths.command(), other / "ltfa"):
+            command.parent.mkdir(parents=True)
+            command.write_text("#!/bin/sh\n")
+            command.chmod(0o755)
+        mine = str(paths.command().parent)
+        for path, name in (("/usr/bin:/bin", "~/.local/bin/ltfa"), (f"/usr/bin:{mine}", "ltfa"), (f"{other}:{mine}", "~/.local/bin/ltfa"),
+                           (f"{mine}:{other}", "ltfa")):
+            with self.subTest(path), mock.patch.dict(os.environ, {"PATH": path}):
+                self.assertEqual(paths.command_name(), name)
+        paths.command().unlink()
+        with mock.patch.dict(os.environ, {"PATH": str(other)}):
+            self.assertEqual(paths.command_name(), "~/.local/bin/ltfa")
+
+    def test_no_message_names_it_in_another_way(self):
+        for file in Path(setup.__file__).parent.glob("*.py"):
+            tree = ast.parse(file.read_text(encoding="utf-8"))
+            about = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
+                     and isinstance(n.body[0], ast.Expr)}
+            texts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in about]
+            self.assertFalse([t for t in texts if re.search(r"(^|[^/\w}-])ltfa (setup|status|rescan|uninstall|pause|resume|settings|benchmark|export)\b", t)], file.name)
 
 
 @unittest.skipUnless(POSIX, "setup needs Linux")

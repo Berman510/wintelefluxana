@@ -60,6 +60,11 @@ def driver(tree: str, arguments: list[str]) -> int:
         print("(stand-in: password asked)", flush=True)
         return marks(keys)
 
+    def remove() -> None:
+        kept.unlink(missing_ok=True)
+        for name in ("ltfa", "ltfa-frames"):            # as the real one
+            shutil.rmtree(Path(os.environ["LTFA_TEST_ROOT"]) / "run" / name, ignore_errors=True)
+
     def fill(step: str) -> None:
         with open(paths.home() / "a game", "wb", buffering=0) as file:
             for size in (1 << 20, 4096, 1):
@@ -68,7 +73,7 @@ def driver(tree: str, arguments: list[str]) -> int:
                         file.write(bytes(size))
 
     rootpart.installed_version, rootpart.install_root_part, rootpart.update_root_part = version, install, update
-    rootpart.remove_root_part = lambda: kept.unlink(missing_ok=True)
+    rootpart.remove_root_part = remove
     rootpart.has_password = lambda: not os.environ.get("LTFA_NO_PASSWORD")
     rootpart.service_states = lambda: {s: "active" for s in rootpart.SERVICES} if version() else {}
     for variable, then in (("LTFA_FAIL", lambda step: (_ for _ in ()).throw(setup.SetupError(f"made up: {step} failed."))),
@@ -101,6 +106,8 @@ from tests.live_localstack import check, failed, part  # noqa: E402
 PCS: list["MadeUpPc"] = []
 
 
+CONTROL = "io.github.berman510.Ltfa1"
+OURS = ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")
 PORT_TAKEN = re.compile("Another program (listens on|took) port")
 
 
@@ -183,6 +190,32 @@ class MadeUpPc(live.Manager):
                 print(text, flush=True)
         return p.returncode, text
 
+    def command(self, *arguments: str) -> tuple[int, str]:
+        """The command as it was installed."""
+        done = subprocess.run([self.home / ".local/bin/ltfa", *arguments], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    def control(self, method: str) -> dict | None:
+        """Call the control service, as the tray icon does. The bus starts it."""
+        done = subprocess.run(["busctl", "--user", "--json=short", "--timeout=60", "call", CONTROL, "/" + CONTROL.replace(".", "/"), CONTROL, method],
+                              env=self.env, capture_output=True, text=True)
+        if done.returncode:
+            check(f"the control service answers {method}", False, done.stderr.strip())
+            return None
+        return json.loads(json.loads(done.stdout)["data"][0]) if done.stdout.strip() else None
+
+    def controlled(self, action: str) -> bool:
+        """An action of the control service, until it has ended."""
+        self.control(action)
+        for _ in range(120):
+            time.sleep(1)
+            state = self.control("Status") or {}
+            if action.lower() not in state.get("actions", {"": ""}) and (state.get("result") or {}).get("action") == action.lower():
+                check(f"{action} through the control service works", state["result"]["good"], state["result"]["text"])
+                return state["result"]["good"]
+        check(f"{action} through the control service ends", False)
+        return False
+
     def json(self, name: str) -> dict:
         path = {"settings": self.config / "settings.json", "secrets": self.config / "secrets.json", "pc": self.data / "pc.json"}[name]
         return json.loads(path.read_text())
@@ -239,6 +272,7 @@ def values(pc: MadeUpPc, host: str, seconds: int = 60) -> list[dict]:
 def local(work: Path, programs: Path) -> None:
     pc = MadeUpPc(work, "pc", programs)
     pc.start()
+    pc.systemctl("start", "dbus.socket")            # a session bus of its own; the other parts have none
     host = os.uname().nodename
     part("A first install with everything on this PC")
     _, text = pc.ltfa("setup", "--local", "--yes", want=0)
@@ -248,8 +282,12 @@ def local(work: Path, programs: Path) -> None:
     check("its key for hardware marks is in the database", bool(me["key"]))
     check("and its mark under that key, which root made, with the registration", len(me["mark"]) == 64 and [r["hardware"] for r in Influx(
         s["influx_url"], secrets["influx_read"]["user"], secrets["influx_read"]["password"]).query(s["database"], "SELECT last(hardware) AS hardware FROM wtf_pc")] == [me["mark"]])
-    got = values(pc, host)
-    check("sensors arrive, also those of the system services", {"cpu_package_power", "board_fan_speed", "gpu_power"} <= {r["reading"] for r in got}, len(got))
+    for _ in range(30):                             # setup waits for the first values, which can be from before the system services' first ones
+        got = values(pc, host)
+        if arrived := {"cpu_package_power", "board_fan_speed", "gpu_power"} <= {r["reading"] for r in got}:
+            break
+        time.sleep(1)
+    check("sensors arrive, also those of the system services", arrived, len(got))
     write, read = (Influx(s["influx_url"], secrets[k]["user"], secrets[k]["password"]) for k in ("influx_write", "influx_read"))
     check("the collector's login cannot read", refused(lambda: write.query(s["database"], "SELECT * FROM wtf_sensor LIMIT 1")))
     check("Grafana's login cannot write", refused(lambda: read.write(s["database"], "x y=1")))
@@ -295,14 +333,57 @@ def local(work: Path, programs: Path) -> None:
     pc.ltfa("status", want=0)
     pc.ltfa("rescan", want=0)
 
+    part("The control service, which the bus starts when it is called")
+    check("it did not run before", not pc.active("ltfa-control.service"))
+    state = pc.control("Status") or {}
+    check("it answers with the state", state.get("installed") is True and state.get("pc") == host and state.get("overall") == "healthy", state)
+    check("and runs the installed program", "ltfa/app/current/ltfa/control.py" in pc.systemctl("show", "--property=ExecStart", "ltfa-control.service"))
+    pc.controlled("Pause")
+    check("nothing of ours records", not any(pc.active(u) for u in OURS))
+    pc.controlled("Resume")
+    check("all of it runs again", all(pc.active(u) for u in OURS))
+    before = (pc.data / "dashboards").stat().st_ino
+    pc.controlled("Rescan")
+    check("the dashboards are new", (pc.data / "dashboards").stat().st_ino != before)
+
+    part("An export, and a benchmark that a setup does not cut off")
+    token = secret(pc, "token", "made up")
+    code, text = pc.command("export", "--from", "20 minutes ago")
+    made = [str(p) for p in (pc.data / "exports").glob("*.zip")]
+    check("ltfa export saves a file and names it", code == 0 and len(made) == 1 and made[0] in text, text)
+    runs = subprocess.Popen([pc.home / ".local/bin/ltfa", "benchmark", "start", "a run"], env=pc.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(6)
+    _, text = pc.ltfa("setup", "--yes", want=1)
+    check("setup says why and how to go on", "'a run' is running" in text and "benchmark stop. Nothing was changed." in text, text)
+    code, text = pc.command("benchmark", "stop")
+    check("the benchmark ends when it is told to", code == 0 and runs.wait(60) is not None, text)
+    print(runs.stdout.read())
+    check("it is in the list", "a run" in pc.command("benchmark", "list")[1])
+
+    part("Its own servers, given as existing ones")
+    before, ports = pc.files(), {k: s[k].rpartition(":")[2] for k in ("influx_url", "grafana_url")}
+    for what, more in (("InfluxDB", ("--influx-url", f"http://localhost:{ports['influx_url']}", "--influx-user", "x", "--influx-password-file", token)),
+                       ("Grafana", ("--influx-url", "http://192.0.2.1:8086", "--grafana-url", f"http://{host}:{ports['grafana_url']}", "--grafana-token-file", token))):
+        _, text = pc.ltfa("setup", "--yes", *more, want=1)
+        check(f"{what} is known as LTFA's own", f"{what} at " in text and "LTFA's own on this PC" in text, text.strip().splitlines()[-1])
+    check("nothing was changed", pc.files() == before and all(pc.active(u) for u in OURS))
+
     part("An upgrade that fails, and one that works")
+    pc.systemctl("start", "ltfa-tray.service")
+    time.sleep(2)
+    check("(the tray icon's program runs)", pc.active("ltfa-tray.service"))
+    both = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service")]
     was = {n: t for n, t in pc.files().items()}
     newer = another_version(pc.work, "9.9.9")
     _, text = pc.ltfa("setup", "--yes", tree=newer, want=1, LTFA_FAIL="verify")
     now = pc.files()
     check("everything is as it was", now == was, [n for n in was.keys() | now.keys() if was.get(n) != now.get(n)][:9] or "")
     check("and runs", all(pc.active(u) for u in ("ltfa-telegraf.service", "ltfa-influxdb.service", "ltfa-grafana.service")))
+    again = [pc.pid("ltfa-control.service"), pc.pid("ltfa-tray.service")]
+    check("the control service and the tray icon run again, with the old program", "0" not in again and not {*both} & {*again}
+          and (pc.control("Status") or {}).get("version") == state["version"], [both, again])
     pc.ltfa("setup", "--yes", tree=newer, want=0)
+    check("they have the new program", (pc.control("Status") or {}).get("version") == "9.9.9" and pc.pid("ltfa-tray.service") not in ("0", again[1]))
     check("with a mark again after an update of the root part", len(pc.json("pc")["mark"]) == 64)
     check("the new version is the only one", [p.name for p in (pc.data / "app").iterdir() if not p.is_symlink()] == ["9.9.9"])
     check("Telegraf runs the new program", "9.9.9" in (pc.config / "telegraf.conf").read_text())
@@ -313,17 +394,25 @@ def local(work: Path, programs: Path) -> None:
     part("Uninstall, install again, and uninstall with the data")
     _, text = pc.ltfa("uninstall", tree=installed, want=0)
     left = sorted(pc.files())
-    check("only the PC's ID is left beside the data", left == [".local/share/ltfa/pc.json"], left)
+    kept = [n for n in left if re.search(r"ltfa/(exports/[^/]+\.zip|benchmarks/.+)$", n)]
+    check("only the PC's ID, the export and the benchmark are left beside the data", len(kept) > 1 and [n for n in left if n not in kept] == [
+        ".local/share/ltfa/pc.json"], left)
     check("no units", not list((pc.home / ".config/systemd/user").rglob("ltfa-*")))
+    check("nothing of it runs", not any(pc.active(u) for u in (*OURS, "ltfa-control.service", "ltfa-tray.service")))
+    check("and the bus starts nothing any more", subprocess.run(["busctl", "--user", "status", CONTROL], env=pc.env, capture_output=True).returncode != 0
+          and CONTROL not in subprocess.run(["busctl", "--user", "list", "--activatable"], env=pc.env, capture_output=True, text=True).stdout)
     pc.ltfa("uninstall", want=0)
     time.sleep(3)
     _, text = pc.ltfa("setup", "--local", "--yes", want=0)
     check("the same PC with the same data", pc.json("pc")["id"] == me["id"] and pc.json("pc")["name"] == host and len(values(pc, host, 3600)) > 20)
+    _, text = pc.ltfa("setup", "--yes", "--no-system-services", want=3)
+    check("the system services are removed when everything works", not (pc.work / "root.json").exists() and "the system services are removed" in text)
     (pc.home / ".config/systemd/user/ltfa-telegraf.service").unlink()
     (pc.config / "settings.json").write_text("{")
     shutil.rmtree(pc.tools / "telegraf-1.40.4")
     pc.ltfa("uninstall", "--remove-data", "--yes", want=0)
-    usual = {".local", ".local/share", ".local/bin", ".local/state", ".config", ".config/systemd", ".config/systemd/user"}
+    usual = {".local", ".local/share", ".local/bin", ".local/state", ".config", ".config/systemd", ".config/systemd/user",
+             ".config/autostart", ".local/share/applications"}         # folders of every desktop
     left = sorted({str(p.relative_to(pc.home)) for p in pc.home.rglob("*")} - usual)
     check("nothing is left, though parts were gone before", not left, left)
 

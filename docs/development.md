@@ -135,7 +135,7 @@ test that cannot run elevated, an input Telegraf itself drops), and the run's su
   not uploaded and are published nowhere. The second one has the app and the collector, pinned in that package only,
   so they install without an `-AllowUntrusted` switch.
 - **linux-parts**, **linux-package**, **linux-installs**: the Linux edition, all on `ubuntu-latest`. Its unit tests and ShellCheck on
-  Python 3.11 and the newest Python, where a skipped test fails the job; those of the tray and its service with the system's Python, GTK and
+  Python 3.11 and the newest Python, where a skipped test fails the job; those of the tray, its service and the setup window with the system's Python, GTK and
   D-Bus; the dashboard generator's tests with the PowerShell that setup installs; [its package](#the-linux-package) built twice, once from a
   checkout with Windows line endings, and compared; and that package installed, run again, upgraded, broken and removed by the live tests.
   Three at a time, so the Windows jobs need not wait for a machine.

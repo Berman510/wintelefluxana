@@ -6,11 +6,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from ltfa import cli, pcidentity, setup
+from ltfa import benchmark, cli, control, export, pcidentity, setup
 from ltfa.collector import Missing
 from ltfa.settings import EXISTING, LOCAL, Login, Settings
 from ltfa.setup import Result, SetupError
@@ -56,8 +57,9 @@ class Cli(unittest.TestCase):
         return self.run.call_args.args[0]
 
     def test_every_command_has_help_with_its_exit_codes(self):
-        for command in ("setup", "status", "rescan", "uninstall", "pause", "resume"):
-            code, out, _ = self.ltfa(command, "--help")
+        for command in ("setup", "status", "rescan", "uninstall", "pause", "resume", "settings", "benchmark", "export",
+                        *(f"benchmark {name}" for name in ("start", "stop", "cancel", "finish", "list", "compare", "choose", "send"))):
+            code, out, _ = self.ltfa(*command.split(), "--help")
             self.assertEqual(code, 0)
             self.assertIn("exit codes:", out)
         self.assertEqual(self.ltfa()[0], 2)
@@ -192,15 +194,86 @@ sys.exit(cli.main(["setup"]))
             self.assertIn("a note", out)
 
     def test_the_others(self):
-        for name in ("pause", "resume"):
-            with mock.patch.object(setup, name) as action:
+        for name, where in (("pause", control), ("resume", setup)):
+            with mock.patch.object(where, name) as action:
                 self.assertEqual(self.ltfa(name)[0], 0)
                 action.assert_called_once()
         with mock.patch.object(setup, "rescan", lambda report: Result(Settings(), "deck", "", (Missing("x", "y"),))):
             self.assertEqual(self.ltfa("rescan")[0], 0)
         with mock.patch.object(setup, "installed", lambda: False):
-            for name in ("pause", "resume", "rescan"):
-                self.assertEqual(self.ltfa(name)[0], 4)
+            for name in ("pause", "resume", "rescan", "export", "benchmark list"):
+                self.assertEqual(self.ltfa(*name.split())[0], 4)
+
+    def test_the_tray_icon(self):
+        for arguments, want in (((), None), (("--tray",), True), (("--no-tray",), False)):
+            self.ltfa("setup", *arguments)
+            self.assertIs(self.chosen().tray, want)
+
+    def test_it_ends_with_the_command_for_later(self):
+        with mock.patch.object(cli.paths, "command_name", lambda: "~/the/ltfa"):
+            self.assertIn("~/the/ltfa status", self.ltfa("setup")[1].splitlines()[-1])
+            with mock.patch.object(setup, "installed", lambda: False):
+                self.assertIn("Run ~/the/ltfa setup.", self.ltfa("pause")[2])
+
+    def test_no_pause_during_a_benchmark(self):
+        with mock.patch.object(control, "no_pause", lambda _: "Made up."), mock.patch.object(setup, "pause") as pause:
+            code, _, err = self.ltfa("pause")
+        self.assertEqual((code, err.strip()), (1, "Made up."))
+        pause.assert_not_called()
+
+    def test_benchmarks(self):
+        with mock.patch.multiple(benchmark, run=mock.Mock(return_value="60 FPS"), stop=mock.Mock(side_effect=[True, True, False]), finish=mock.Mock(return_value="closed"),
+                                 choose=mock.Mock(return_value="chosen"), send=mock.Mock(return_value="sent"),
+                                 sessions=mock.Mock(return_value=[{"id": "1-a", "status": "completed", "name": "a", "results": {"fps_avg": 59.5}},
+                                                                  {"id": "2-b", "status": "aborted", "name": "b"}]),
+                                 compare=mock.Mock(return_value={"rows": [dict(metric="fps_avg", baseline=50.0, candidate=60, percent=20.0, verdict="better"),
+                                                                          dict(metric="x", baseline=0, candidate=1, percent=None, verdict="")],
+                                                                 "config": [dict(label="Driver", old="", new="2")], "warnings": ["made up"]})):
+            for line, want in (("start a --game G.exe --seconds 60 --delay 5", "60 FPS"), ("stop", "ends now"), ("cancel", "ends now"), ("finish", "closed"),
+                               ("choose 1 G.exe", "chosen"), ("send 1", "sent"), ("list", "1-a  completed    59.5 FPS      a"),
+                               ("compare 1 latest", "Driver: unknown -> 2\nNote: made up")):
+                with self.subTest(line):
+                    code, out, err = self.ltfa("benchmark", *line.split())
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertIn(want, out)
+            self.assertEqual(benchmark.run.call_args.args[0], dict(name="a", game="G.exe", seconds=60, delay=5, gpu=-1, notes=""))
+            self.assertEqual([c.args for c in benchmark.stop.call_args_list], [(False,), (True,)])
+            self.assertEqual(benchmark.compare.call_args.args, ("1", "latest"))
+            self.assertEqual(self.ltfa("benchmark", "stop")[0], 1)
+            benchmark.run.side_effect = benchmark.Error("Made up.")
+            self.assertEqual(self.ltfa("benchmark", "start", "a")[::2], (1, "\nMade up.\n"))
+        self.assertEqual(self.ltfa("benchmark")[0], 2)
+
+    def test_an_export(self):
+        made = mock.Mock(truncated=(), failed=(), text=lambda: "Saved: a file. Made up.")
+        with mock.patch.object(export, "run", return_value=made) as run:
+            code, out, err = self.ltfa("export")
+            self.assertEqual((code, out, err), (0, "Saved: a file. Made up.\n", ""))
+            start, end, full, report, _ = run.call_args.args
+            self.assertEqual((round(end - start), full), (1800, False))
+            self.ltfa("export", "--from", "2 hours ago", "--to", "1 hour ago", "--full")
+            self.assertEqual((round(run.call_args.args[1] - run.call_args.args[0]), run.call_args.args[2]), (3600, True))
+            for some in ("truncated", "failed"):
+                with mock.patch.object(made, some, ("x",)):
+                    self.assertEqual(self.ltfa("export")[0], 3)
+            self.assertEqual(self.ltfa("export", "--from", "some day")[0], 2)
+            run.side_effect = export.Error("Made up.")
+            self.assertEqual(self.ltfa("export")[::2], (1, "\nMade up.\n"))
+
+    def test_the_settings_window(self):
+        """It opens before the first install too. Where it cannot, one sentence says what to do."""
+        window = types.SimpleNamespace(main=lambda: 0)
+        with mock.patch.dict(sys.modules, {"ltfa.setup_window": window}), mock.patch.object(sys.modules["ltfa"], "setup_window", window, create=True), \
+                mock.patch.object(setup, "installed", lambda: False), mock.patch.object(cli, "_no_window", lambda: ""):
+            self.assertEqual(self.ltfa("settings"), (0, "", ""))
+        with mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+            for there, instead in ((True, "~/.local/bin/ltfa setup --help"), (False, "sh ltfa-setup in the folder of the package")):
+                with mock.patch.object(setup, "installed", lambda: there):
+                    self.assertEqual(self.ltfa("settings"), (
+                        5, "", f"The settings window cannot open here, as there is no desktop: open it in Desktop Mode, or type {instead}.\n"))
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), mock.patch.dict(sys.modules, {"gi": None}):
+            code, _, err = self.ltfa("settings")
+        self.assertEqual((code, err), (5, "The settings window cannot open here, as GTK 3 for Python is missing: type ~/.local/bin/ltfa setup --help.\n"))
 
 
 if __name__ == "__main__":

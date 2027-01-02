@@ -239,9 +239,10 @@ def exec_of(desktop: str, file: str) -> list[str]:
     return [file if bare == "%k" else bare or re.sub(r'\\(["`$\\])', r"\1", quoted) for quoted, bare in words]
 
 
-STUB = """import signal, sys, time
+STUB = """import os, signal, sys, time
 def stop(number, frame): raise KeyboardInterrupt
 signal.signal(signal.SIGINT, stop)
+if sys.argv[1:] == ["settings"] and "NO_WINDOW" in os.environ: sys.exit(5)
 print("setup got", sys.argv[1:], sys.flags.isolated, sys.dont_write_bytecode, flush=True)
 if "--wait" in sys.argv:
     try: time.sleep(60)
@@ -253,6 +254,7 @@ sys.exit(3)
 @unittest.skipUnless(POSIX, "the package starts on Linux")
 class Start(Case):
     """From a folder with a name nobody would test with."""
+    NO_WINDOW = "No settings window can open here, as GTK 3 for Python is missing or the desktop does not answer: answer the questions below.\n"
 
     def setUp(self):
         super().setUp()
@@ -264,6 +266,11 @@ class Start(Case):
         self.main.write_text(STUB)
         self.desktop = self.folder / "LTFA Setup.desktop"
         self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        self.tools = self.dir / "tools"                     # a terminal window: it shows its arguments, and runs what it got
+        self.tools.mkdir()
+        (self.tools / "konsole").write_text('#!/bin/sh\nprintf "konsole %s\\n" "$@"\nshift\nexec "$@"\n')
+        (self.tools / "konsole").chmod(0o755)
+        self.in_a_desktop = {"PATH": f"{self.tools}:{os.environ['PATH']}", "DISPLAY": ":0"}
 
     def start(self, command, text="\n", **more):
         return subprocess.run(command, input=text, capture_output=True, text=True, cwd="/", timeout=30, env=self.env | more)
@@ -288,18 +295,29 @@ class Start(Case):
         for right_to_run in (True, False):
             if not right_to_run:
                 (self.folder / "ltfa-setup").chmod(0o644)
-            done = self.start(command)
+            done = self.start(command, **self.in_a_desktop)
             self.assertEqual((done.returncode, done.stderr), (3, ""))
-            self.assertEqual(done.stdout, "setup got ['setup'] 1 True\n\nPress Enter to close this window. ")
+            self.assertEqual(done.stdout, "setup got ['settings'] 1 True\n")
         # A desktop that gives the whole line to a shell, as KDE may, gets the same.
         line = re.sub(r"\\\\", r"\\", re.search(r"^Exec=(.*)$", self.desktop.read_text(), re.M)[1]).replace("%k", shlex.quote(str(self.desktop)))
-        self.assertEqual(self.start(["/bin/sh", "-c", line]).stdout, done.stdout)
+        self.assertEqual(self.start(["/bin/sh", "-c", line], **self.in_a_desktop).stdout, done.stdout)
+
+    def test_where_no_window_can_open_a_terminal_asks(self):
+        script = self.folder / "ltfa-setup"
+        done = self.start(exec_of(self.desktop.read_text(), str(self.desktop)), **self.in_a_desktop, NO_WINDOW="1")
+        self.assertEqual(done.stdout, f"konsole -e\nkonsole /bin/sh\nkonsole {script}\nkonsole --window\n{self.NO_WINDOW}"
+                                      "setup got ['setup'] 1 True\n\nPress Enter to close this window. ")
+        self.assertEqual(done.returncode, 3)
+        (self.tools / "konsole").unlink()
+        done = self.start([script], DISPLAY=":0", PATH=f"{self.tools}:/usr/bin:/bin", NO_WINDOW="1")
+        if not shutil.which("konsole"):
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (5, "", "Open a terminal in this folder and type: sh ltfa-setup\n"))
 
     def test_the_desktop_file_outside_its_folder(self):
         alone = self.dir / "LTFA Setup.desktop"
         shutil.copy(self.desktop, alone)
         for where in (str(alone), ""):
-            done = self.start(exec_of(alone.read_text(), where))
+            done = self.start(exec_of(alone.read_text(), where), **self.in_a_desktop)
             self.assertIn("Extract the whole package first", done.stdout)
             self.assertNotIn("setup got", done.stdout)
 
@@ -307,26 +325,20 @@ class Start(Case):
         lines = self.desktop.read_text().splitlines()
         self.assertEqual(lines[0], "[Desktop Entry]")
         entry = dict(line.split("=", 1) for line in lines[1:])
-        self.assertEqual((entry["Type"], entry["Terminal"], entry["Name"]), ("Application", "true", "LTFA Setup"))
+        self.assertEqual((entry["Type"], entry["Terminal"], entry["Name"]), ("Application", "false", "LTFA Setup"))
         if shutil.which("desktop-file-validate"):
             subprocess.run(["desktop-file-validate", self.desktop], check=True)
 
-    def test_a_double_click_on_the_program_opens_a_terminal(self):
-        tools = self.dir / "tools"
-        tools.mkdir()
-        (tools / "konsole").write_text('#!/bin/sh\nprintf "konsole %s\\n" "$@"\n')
-        (tools / "konsole").chmod(0o755)
-        path = f"{tools}:{os.environ['PATH']}"
-        program_ = self.folder / "ltfa-setup"
-        opened = self.start([program_], PATH=path, DISPLAY=":0").stdout.splitlines()
-        self.assertEqual(opened, ["konsole -e", "konsole /bin/sh", f"konsole {program_}", "konsole --window"])
+    def test_a_double_click_on_the_program_opens_the_window(self):
+        program_, path = self.folder / "ltfa-setup", self.in_a_desktop["PATH"]
+        self.assertEqual(self.start([program_], **self.in_a_desktop).stdout, "setup got ['settings'] 1 True\n")
         for arguments, more in ((["--yes"], {"DISPLAY": ":0"}), ([], {})):          # a script, and no desktop
-            self.assertIn("setup got", self.start([program_, *arguments], PATH=path, **more).stdout)
+            self.assertIn("setup got ['setup'", self.start([program_, *arguments], PATH=path, **more).stdout)
         outer, terminal = os.openpty()
         self.addCleanup(os.close, outer)
         self.addCleanup(os.close, terminal)
         done = subprocess.run([program_], stdin=terminal, capture_output=True, text=True, env=self.env | {"PATH": path, "DISPLAY": ":0"}, timeout=30)
-        self.assertIn("setup got", done.stdout)             # there is a terminal already
+        self.assertIn("setup got ['setup']", done.stdout)   # there is a terminal already
 
     def test_ctrl_c_ends_setup_and_the_result_stays_readable(self):
         p = subprocess.Popen(["/bin/sh", self.folder / "ltfa-setup", "--window", "--wait"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -346,6 +358,9 @@ class Start(Case):
         done = self.start([self.folder / "ltfa-setup"])
         self.assertEqual(done.returncode, 1)
         self.assertIn("Extract the whole package", done.stderr)
+        done = self.start([self.folder / "ltfa-setup"], **self.in_a_desktop)
+        self.assertIn("Extract the whole package", done.stderr)         # in a terminal window, which waits
+        self.assertTrue(done.stdout.endswith("konsole --window\n\nPress Enter to close this window. "), done.stdout)
 
     def test_the_package_installs_itself(self):
         """program.install() from the extracted folder, without the repository beside it."""

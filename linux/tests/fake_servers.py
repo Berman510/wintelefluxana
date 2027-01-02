@@ -357,6 +357,8 @@ class World:
                     (paths.influxdb_data_dir() / "meta").mkdir(exist_ok=True)
             elif verb == "stop":
                 self.active.discard(unit)
+            elif verb == "try-restart" and unit in self.active:
+                self.restarts.append(unit)
             elif verb in ("enable", "disable"):
                 if verb == "enable" and self.disk.full and self.enabled.get(unit) != "enabled":     # it makes a link
                     raise collector.CollectorError("systemctl --user enable failed: No space left on device")

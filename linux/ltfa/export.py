@@ -4,9 +4,9 @@ The files, their columns and the resolution are those of the Windows edition (sr
 incident report: LTFA records no system events, and the README in the ZIP says so.
 
 SHAREABLE has only the tags and texts that SCHEMA names, and in those whatever belongs to this PC or its person is replaced: names, the
-home folder, addresses, serial numbers and sign-ins, in every spelling that _forms() and the patterns know. Then the finished ZIP is read
-again and searched for all of it, as a second look that does not trust the first. When that finds something, or cannot know what to look
-for, nothing is saved. FULL has every tag and text of these measurements, and is searched for sign-ins only. The registrations of PCs
+home folder, addresses, serial numbers and sign-ins, in every spelling that Check knows. Then the finished ZIP is read again and searched
+for all of it, as a second look at what nobody took it out of. When that finds something, or cannot know what to look for, nothing is
+saved. FULL has every tag and text of these measurements, and is searched for sign-ins only. The registrations of PCs
 (wtf_pc, wtf_pc_key) are in neither.
 
 Everything goes row by row, and a file is compressed when it is done: an export needs little memory, and on the disk not much more than
@@ -36,7 +36,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -55,7 +55,7 @@ try:
 except ImportError:      # not Linux: only the tests run here
     fcntl = pwd = None
 
-__all__ = ["Error", "run", "folder", "parse_time"]
+__all__ = ["Error", "Export", "run", "folder", "parse_time"]
 
 HOURS = 24                          # the longest export
 ROWS = 1_000_000                    # of a measurement, as recorded
@@ -97,6 +97,11 @@ SCHEMA = {
 
 class Error(Exception):
     """Nothing was exported. The message is for people, and never repeats what was found."""
+
+
+# The words of _Failed.
+FAILURES = ("InfluxDB's answer was cut off", "InfluxDB answered HTTP", "InfluxDB did not answer", "InfluxDB reported a query error",
+            "unexpected response from InfluxDB")
 
 
 class _Failed(Exception):
@@ -261,6 +266,11 @@ def _time(text: str) -> str:
         raise _Failed("unexpected response from InfluxDB") from None
 
 
+# What is no text: a number, a yes or no, a time, and a benchmark's id without its name.
+VALUE = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z|\d{8}-\d{4,6}|[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|nan|[+-]?inf", re.IGNORECASE)
+ADAPTER = re.compile(r"nic\[adapter \d+\]")
+
+
 def no_formula(text: str) -> str:
     """A text that a spreadsheet would run gets an apostrophe. A number stays one."""
     if text[:1] in ("=", "+", "-", "@", "\t", "\r") and text and not re.fullmatch(r"[+-](\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", text):
@@ -333,7 +343,8 @@ def transform(lines: Iterable[str], out: TextIO, columns: dict[str, str], clean:
                 values = []
                 for name, rule, i in where:
                     text = tags.get(name, "") if i is None else row[i]
-                    values.append(_time(text) if rule == "time" else text if rule == "number" else written(rule, text))
+                    # A field can have been a text once, and is called a number all the same.
+                    values.append(_time(text) if rule == "time" else text if rule == "number" and VALUE.fullmatch(text) else written(rule, text))
                 series.add(tuple(v for v, yes in zip(values, is_tag) if yes))
                 found["first"] = min(found["first"] or values[0], values[0])
                 found["last"] = max(found["last"] or values[0], values[0])
@@ -431,8 +442,8 @@ _V4 = re.compile(r"(?<![0-9])(\d{1,3})([.\-_])(\d{1,3})\2(\d{1,3})\2(\d{1,3})(?!
 @dataclass
 class Identity:
     """What to look for, each with its kind. Only ever compared with, and never shown or written."""
-    names: list[tuple[str, str]] = field(default_factory=list)          # found inside of longer words too
-    whole: list[tuple[str, str]] = field(default_factory=list)          # serial numbers and ids: found on their own
+    names: list[tuple[str, str]] = field(default_factory=list)          # found inside of longer words too, unless they are short
+    whole: list[tuple[str, str]] = field(default_factory=list)          # serial numbers and ids: found only on their own
     addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = field(default_factory=set)
     macs: set[str] = field(default_factory=set)                         # 12 digits
     secrets: list[tuple[str, str]] = field(default_factory=list)
@@ -478,8 +489,8 @@ def identify(settings: store.Settings, secrets: store.Secrets, pc: store.Pc) -> 
     account = pwd.getpwuid(os.getuid()) if pwd else None
     found.name("the user's name", account.pw_name if account else getpass.getuser())
     found.name("the user's name", account.pw_gecos.split(",")[0] if account else "")
-    for home in {str(paths.home()), account.pw_dir if account else ""} - {"", "/"}:
-        found.names.append(("the home folder", home))
+    for home in {paths.home().as_posix(), account.pw_dir if account else ""} - {"", "/"}:
+        found.name("the home folder", home.strip("/"))
 
     # IPv4: the kernel's table of its own addresses, which every user can read.
     table = Path(root + "/proc/net/fib_trie").read_text(encoding="ascii")
@@ -520,22 +531,63 @@ def identify(settings: store.Settings, secrets: store.Secrets, pc: store.Pc) -> 
     return found
 
 
-def _forms(value: str) -> set[str]:
-    """The spellings of a name that may be found in a text: as it is, in a file or an address, and as a part of a sensor or a benchmark."""
-    plain = "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
-    found = set()
-    for text in {value, plain}:
-        small = text.lower()
-        found |= {text, quote(text), quote(text, safe=""), json.dumps(text)[1:-1], json.dumps(text, ensure_ascii=False)[1:-1], text.replace('"', '""')}
-        for letters in (r"[^a-z0-9]+", r"[\W_]+"):          # collect.slug() and benchmark ids; the collector of Windows
-            found |= {slug for mark in "_-" if len(slug := re.sub(letters, mark, small).strip(mark)) >= 3}
-            if len(joined := re.sub(letters, "", small)) >= 6:
-                found.add(joined)
-    return {_even(text) for text in found if text}
+# What a name is recognised by: its letters and digits. Case, accents, what is between them and how they are escaped make no difference.
+# These letters are no other ones with an accent, and people write some as two where they cannot type them.
+LIKE = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"})
+AS_TWO = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa"})
+ESCAPED = re.compile(r"(?:%[0-9a-f]{2})+|(?:\\u[0-9a-f]{4})+", re.IGNORECASE)
+GONE = "\0"                         # stands for REMOVED, letter by letter, while a text is searched: no name goes across it
+ASCII = str.maketrans({c: " " for c in map(chr, range(1, 128)) if not c.isalnum()})
 
 
-def _even(text: str) -> str:
-    return text.casefold() if text.isascii() else unicodedata.normalize("NFC", text).casefold()
+@lru_cache(maxsize=10_000)
+def _letters(text: str) -> str:
+    """Small letters without accents, ss for ß, and a space for each other character; nothing for an accent by itself."""
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c)).casefold().translate(LIKE)
+    return "".join(c if c.isalnum() or c == GONE else " " for c in text)
+
+
+def _readings(text: str) -> Iterator[tuple[str, list[tuple[int, int]] | None]]:
+    """The letters of a text, each with the place in the text it is from (None: the same). Twice when something in it may be escaped: in
+    "100%declan" it is not, although "%de" looks like it."""
+    if text.isascii():
+        yield text.lower().translate(ASCII), None
+    escaped = [*ESCAPED.finditer(text)]
+    for runs in ([] if text.isascii() else [[]]) + ([escaped] if escaped else []):
+        meant = {}                                          # where such a run begins: its end and what it means
+        for run in runs:
+            with contextlib.suppress(ValueError):
+                meant[run.start()] = run.end(), (bytes.fromhex(run[0].replace("%", "")).decode() if run[0][0] == "%" else json.loads(f'"{run[0]}"'))
+        letters, places, at = [], [], 0
+        while at < len(text):
+            end, part = meant.get(at, (at + 1, text[at]))
+            found = _letters(part)
+            letters.append(found)
+            places += [(at, end)] * len(found)
+            if not found and places:                        # an accent belongs to the letter before it
+                places[-1] = places[-1][0], end
+            at = end
+        yield "".join(letters), places
+
+
+def _patterns(value: str, whole: bool = False) -> set[str]:
+    """
+    For a name, in a text as _readings() gives it. Its parts may have anything that is no letter between them, or nothing, and from 6
+    letters on so may all its letters: a PC called annasdeck is found in "Annas Deck". whole, and a name of less than 4 letters: only on
+    its own, because it is a part of many words.
+    A name of digits only counts on its own too, and with less than 4 of them not at all: every export is full of such numbers.
+    """
+    value, found = unicodedata.normalize("NFC", value), set()
+    # As it is; with two letters for one; and with a gap for what is not ASCII, as in the ids of sensors and benchmarks.
+    for text in {value, value.casefold().translate(AS_TWO), re.sub(r"[^\x00-\x7f]", " ", value)}:
+        parts = _letters(text).split()
+        name = "".join(parts)
+        if len(name) < (4 if name.isdecimal() else 3 if text.isascii() and not value.isascii() else 1):
+            continue
+        pattern = " *".join(parts if len(name) < 6 or name.isdecimal() else name)
+        found.add(rf"(?<!\w){pattern}(?!\w)" if whole or len(name) < 4 or name.isdecimal() else pattern)
+    return found
 
 
 def _address_forms(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> set[str]:
@@ -546,55 +598,67 @@ def _address_forms(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> se
 
 
 class Check:
-    """Finds what belongs to this PC in a text, and takes it out."""
+    """Finds what belongs to this PC in a text, and takes it out. Both by the same rules: what is found can be taken out."""
 
     def __init__(self, identity: Identity, full: bool):
         self._secrets = [(kind, form) for kind, value in identity.secrets
                          for form in {value, quote(value, safe=""), json.dumps(value)[1:-1], value.replace('"', '""')}]
         self._full, self._own = full, {a for a in identity.addresses if a.version == 4}
-        # Kind, text and whether it counts only on its own: a short name, or a number, is found in a longer one too.
-        self._known = {form: (kind, len(form) < 4 or bool(re.fullmatch(r"[\d.:_-]+", form))) for kind, value in identity.names for form in _forms(value)}
-        for kind, value in identity.whole:
-            self._known |= {form: (kind, True) for form in _forms(value)}
-        for address in identity.addresses:
-            self._known |= {form: ("a network address", True) for form in _address_forms(address)}
-        for mac in identity.macs:
-            for size, marks in ((2, ":-_. "), (4, ".:-"), (12, "-")):
-                self._known |= {mark.join(re.findall("." * size, mac)): ("a MAC address", False) for mark in marks}
-        longest = sorted(self._known, key=len, reverse=True)
-        self._any = re.compile("|".join(rf"(?<![^\W_]){re.escape(form)}(?![^\W_])" if self._known[form][1] else re.escape(form) for form in longest) or r"(?!)",
-                               re.IGNORECASE)
+        found = {pattern: kind for values, whole in ((identity.names, False), (identity.whole, True)) for kind, value in values
+                 for pattern in _patterns(value, whole)} | {" *".join(mac): "a MAC address" for mac in identity.macs}
+        self._names = [(kind, re.compile(pattern)) for pattern, kind in found.items()]
+        self._any = re.compile("|".join(found) or r"(?!)")
+        forms = {form for address in identity.addresses for form in _address_forms(address)}
+        self._addresses = re.compile(rf"(?<![^\W_])(?:{'|'.join(map(re.escape, sorted(forms, key=len, reverse=True)))})(?![^\W_])" if forms else r"(?!)",
+                                     re.IGNORECASE)
+        # Those that a column of numbers can hold. Shorter ones are there by chance.
+        self._numbers = {text: kind for kind, text in [*self._secrets, *([] if full else [*identity.whole, *(("a MAC address", m) for m in identity.macs),
+                                                                                      *(("a network address", f) for f in forms)])]
+                         if text.isdecimal() and len(text) >= 8}
+
+    def _called(self, text: str) -> Iterator[tuple[int, int, str]]:
+        """Where a name is in a text, from, to and its kind."""
+        for letters, places in _readings(text.replace(REMOVED, GONE * len(REMOVED))):
+            if self._any.search(letters):
+                for kind, pattern in self._names:
+                    for match in pattern.finditer(letters):
+                        yield (*(match.span() if places is None else (places[match.start()][0], places[match.end() - 1][1])), kind)
 
     def clean(self, text: str) -> str:
         """The text with all of it replaced."""
-        if text.isdecimal():
-            return text if not self.find(text) else REMOVED
         text = unicodedata.normalize("NFC", text)
         for _, secret in self._secrets:
             text = text.replace(secret, REMOVED)
-        text = self._any.sub(REMOVED, text)
+        kept, at = [], 0
+        for begin, end, _ in sorted(self._called(text)):
+            if begin >= at:
+                kept += text[at:begin], REMOVED
+            at = max(at, end)
+        text = "".join(kept) + text[at:]
+        text = self._addresses.sub(REMOVED, text)
         for _, _, pattern in PATTERNS:
             text = pattern.sub(REMOVED, text)
-        return _V4.sub(lambda m: REMOVED if self._is_own(m) else m[0], text)
+        text = _V4.sub(lambda m: REMOVED if self._is_own(m) else m[0], text)
+        # Without what was between them, two parts can be one more: then nothing of it stays.
+        return REMOVED if self.find(text) else text
 
     def _is_own(self, match: re.Match) -> bool:
         numbers = [int(match[i]) for i in (1, 3, 4, 5)]
         return max(numbers) < 256 and bool({ipaddress.IPv4Address(bytes(n)) for n in (numbers, numbers[::-1])} & self._own)
 
-    def find(self, text: str) -> tuple[str, int] | None:
-        """The first thing in a text that must not be there, as its kind and its place."""
+    def find(self, text: str, own: bool = False) -> tuple[str, int] | None:
+        """The first thing in a text that must not be there, as its kind and its place. own: a text that LTFA writes, whose numbers, times
+        and checksums are no names."""
+        text = text.replace(REMOVED, GONE * len(REMOVED))               # the word itself is nobody's name
         for kind, secret in self._secrets:
             if (at := text.find(secret)) >= 0:
                 return kind, at
         if self._full:
             return None
-        text = _even(text)
-        for form, (kind, whole) in self._known.items():
-            at = text.find(form)
-            while at >= 0:
-                if not whole or not (text[max(0, at - 1):at].isalnum() or text[at + len(form):at + len(form) + 1].isalnum()):
-                    return kind, at
-                at = text.find(form, at + 1)
+        if called := min(self._called(OWN_VALUE.sub(lambda m: " " * len(m[0]), text) if own else text), default=None):
+            return called[2], called[0]
+        if match := self._addresses.search(text):
+            return "a network address", match.start()
         for kind, needs, pattern in PATTERNS:
             if needs in text and (match := pattern.search(text)):
                 return kind, match.start()
@@ -603,34 +667,68 @@ class Check:
                 return "a network address", match.start()
         return None
 
+    def find_number(self, text: str) -> str | None:
+        """The kind of what a number (VALUE) is besides, if anything."""
+        return self._numbers.get(text.lstrip("+-").partition(".")[0])
+
+
+# ---------------------------------------------------------------------- the second look
+
+OWN_VALUE = re.compile(rf"(?<!\w)(?:[0-9a-f]{{64}}|{VALUE.pattern})(?!\w)", re.IGNORECASE)
+
+
+def _own_words() -> set[str]:
+    """Every word that LTFA itself writes into an export, whatever happened in it. A PC or a person may be called like one of them, as Mark or
+    Bench, whose letters are in wtf_benchmark. Such a word stays: it is the same in the export of every PC, and says nothing about this
+    one. In what was recorded the name is taken out all the same."""
+    now, words = datetime.now(UTC), set()
+    every = [Result(name, status, failure=why) for name in SCHEMA for status in ("ok", "empty", "truncated", "failed", "absent") for why in FAILURES]
+    for full in (False, True):
+        for seconds in (0, 10, 60, 300):
+            plan = Plan(now, now, seconds)
+            text = " ".join((readme(plan, every, full, program.version()), json.dumps(manifest(plan, every, [], full, program.version())), _name(plan, full)))
+            words |= _words(OWN_VALUE.sub(" ", text))                   # the times of now are not those of the export
+    return words | _words("README.txt manifest.json metrics csv zip name bytes sha256")
+
 
 def check_archive(path: Path, check: Check, name: str) -> None:
     """Read a finished ZIP again and search it, its files' names and its own name. Raises Error when something must not be in it."""
-    own = _words(readme(Plan(datetime.now(UTC), datetime.now(UTC), 10), [Result(n) for n in SCHEMA], False, "")) | _words(" ".join(MANIFEST_WORDS))
+    own = _own_words()
 
-    def look(text: str, where: str, line: int) -> None:
-        if found := check.find(text):
-            raise Error(f"The privacy check found {found[0]} in {where}, line {line + text.count(chr(10), 0, found[1])}. Nothing was saved.")
+    def refuse(kind: str, where: str, line: int) -> None:
+        raise Error(f"The privacy check found {kind} in {where}, line {line}. Nothing was saved.")
 
-    def without_own(text: str, more: set[str] = frozenset()) -> str:
-        """Without the words that LTFA itself writes: a PC may be called like one of them."""
-        return re.sub(r"\w+", lambda m: " " if m[0].lower() in own or m[0].lower() in more else m[0], text)
-    look(without_own(name), "the file's name", 1)
+    def look(text: str, where: str, more: set[str] = frozenset()) -> None:
+        """At a text that LTFA wrote: without its own words, and more."""
+        text = re.sub(r"\w+", lambda m: " " if m[0].lower() in own or m[0].lower() in more else m[0], text)
+        if found := check.find(text, own=True):
+            refuse(found[0], where, 1 + text.count("\n", 0, found[1]))
+    look(name, "the file's name")
     with zipfile.ZipFile(path) as archive:
         for entry in archive.namelist():
             if not re.fullmatch(r"README\.txt|manifest\.json|metrics/[a-z_]+\.csv", entry):
                 raise Error("The privacy check found a file that does not belong there. Nothing was saved.")
-            look(without_own(entry), "a file's name", 1)
+            look(entry, "a file's name")
             with io.TextIOWrapper(archive.open(entry), encoding="utf-8", newline="") as file:
-                if entry.startswith("metrics/"):
-                    header = file.readline()
-                    look(without_own(header, _words(header)), entry, 1)
-                    line = 2
-                    while text := file.read(1 << 20) + file.readline():
-                        look(text, entry, line)
-                        line += text.count("\n")
-                else:
-                    look(without_own(file.read()), entry, 1)
+                if not entry.startswith("metrics/"):
+                    look(file.read(), entry)
+                    continue
+                rows = csv.reader(file)
+                header = ",".join(next(rows, []))
+                look(header, entry, _words(header))
+                seen = {""}                                             # the same few texts come again and again
+                for row in rows:
+                    for cell in row:
+                        if cell in seen:
+                            continue
+                        if VALUE.fullmatch(cell):
+                            kind = check.find_number(cell)
+                        else:
+                            kind = None if ADAPTER.fullmatch(cell) else (check.find(cell) or (None,))[0]
+                            if len(seen) < 50_000:
+                                seen.add(cell)
+                        if kind:
+                            refuse(kind, entry, rows.line_num)
 
 
 def _words(text: str) -> set[str]:
@@ -638,12 +736,6 @@ def _words(text: str) -> set[str]:
 
 
 # ---------------------------------------------------------------------- the ZIP
-
-MANIFEST_WORDS = ("product", "kind", "ltfa", "diagnostics", "schemaVersion", "version", "generatedUtc", "privacy", "startUtc", "endUtc",
-                  "hwinfoResolution", "limits", "rowsPerMeasurement", "hwinfoSeries", "bytesPerQuery", "bytesTotal", "reportFailed", "systemEvents",
-                  "measurements", "files", "bytes", "sha256", "ok empty truncated failed absent true false null raw", "as recorded mean and max per s",
-                  "InfluxDB did not answer HTTP reported a query error unexpected response from answer was cut off", *Result.__annotations__, "custom")
-
 
 def readme(plan: Plan, results: list[Result], full: bool, version: str) -> str:
     """What the export is, for whoever opens it."""
@@ -681,6 +773,19 @@ def readme(plan: Plan, results: list[Result], full: bool, version: str) -> str:
     return "\r\n".join(lines) + "\r\n"
 
 
+def manifest(plan: Plan, results: list[Result], files: list[dict[str, Any]], full: bool, version: str) -> dict[str, Any]:
+    """The same for programs. The keys are those of a Windows export, so that whoever reads one can read the other."""
+    return {"product": "ltfa", "kind": "diagnostics", "schemaVersion": 1, "version": version, "generatedUtc": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            "privacy": "full" if full else "shareable", "startUtc": f"{plan.start:%Y-%m-%dT%H:%M:%SZ}", "endUtc": f"{plan.end:%Y-%m-%dT%H:%M:%SZ}",
+            "hwinfoResolution": f"Sensor readings: {plan.seconds}s mean and max" if plan.seconds else "raw",
+            "limits": {"rowsPerMeasurement": ROWS, "hwinfoSeries": SERIES, "bytesPerQuery": BYTES, "bytesTotal": ALL_BYTES}, "reportFailed": None,
+            "systemEvents": "not recorded", "measurements": [asdict(r) for r in results], "files": files}
+
+
+def _name(plan: Plan, full: bool) -> str:
+    return f"ltfa-diagnostics-{'full' if full else 'shareable'}-{plan.start.astimezone():%Y%m%d-%H%M}-custom"
+
+
 def folder() -> Path:
     return paths.data_dir() / "exports"
 
@@ -700,24 +805,30 @@ def _alone() -> Iterator[None]:
 
 @dataclass(frozen=True)
 class Export:
+    """A finished one."""
     path: Path
     bytes: int
     sha256: str
     truncated: tuple[str, ...]          # measurements that a limit cut short
     failed: tuple[str, ...]             # measurements that InfluxDB did not give
 
+    def text(self) -> str:
+        """For people: where it is, and what is not in it."""
+        lines = [f"The export is saved: {self.path}"]
+        if self.truncated:
+            lines.append(f"Cut short by a limit, so it is not complete: {', '.join(self.truncated)}. Export a shorter time for all of it.")
+        if self.failed:
+            lines.append(f"Not exported, because InfluxDB did not give it: {', '.join(self.failed)}.")
+        return "\n".join(lines)
 
-def run(start: float, end: float, full: bool, report: Callable[[str], None] = lambda text: None, stop: threading.Event | None = None) -> Path:
-    """Save the ZIP of this time (seconds since 1970) in folder() and return its path. report: what it is doing, in some words. stop ends it."""
-    return make(start, end, full, report, stop).path
 
-
-def make(start: float, end: float, full: bool, report: Callable[[str], None] = lambda text: None, stop: threading.Event | None = None) -> Export:
-    """run(), with more about the result, for the command."""
+def run(start: float, end: float, full: bool, report: Callable[[str], None] = lambda text: None, stop: threading.Event | None = None) -> Export:
+    """Save the ZIP of this time (seconds since 1970) in folder(). report: what it is doing, in some words. stop ends it. What it returns
+    may be incomplete: its text() says so."""
     plan, stop = Plan.of(start, end), stop or threading.Event()
     settings, pc = store.load_settings(), store.load_pc()
     if not settings or not pc:
-        raise Error("LTFA is not installed. Run ltfa setup.")
+        raise Error(setup._not_installed())
     with _alone():
         for left in folder().glob(".work-*"):                   # of an export that was cut short
             shutil.rmtree(left)
@@ -774,16 +885,10 @@ def _make(plan: Plan, full: bool, settings: store.Settings, pc: store.Pc, work: 
         text = work / "text"
         text.write_text(readme(plan, results, full, version), encoding="utf-8", newline="")
         add("README.txt", text)
-        # The keys are those of a Windows export, so that whoever reads one can read the other.
-        text.write_text(json.dumps({
-            "product": "ltfa", "kind": "diagnostics", "schemaVersion": 1, "version": version, "generatedUtc": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
-            "privacy": "full" if full else "shareable", "startUtc": f"{plan.start:%Y-%m-%dT%H:%M:%SZ}", "endUtc": f"{plan.end:%Y-%m-%dT%H:%M:%SZ}",
-            "hwinfoResolution": f"Sensor readings: {plan.seconds}s mean and max" if plan.seconds else "raw",
-            "limits": {"rowsPerMeasurement": ROWS, "hwinfoSeries": SERIES, "bytesPerQuery": BYTES, "bytesTotal": ALL_BYTES}, "reportFailed": None,
-            "systemEvents": "not recorded", "measurements": [vars(r) for r in results], "files": files}, indent=2), encoding="utf-8")
+        text.write_text(json.dumps(manifest(plan, results, files, full, version), indent=2), encoding="utf-8")
         add("manifest.json", text)
     report("checking the file for what identifies this PC" if not full else "checking the file for passwords")
-    base = f"ltfa-diagnostics-{'full' if full else 'shareable'}-{plan.start.astimezone():%Y%m%d-%H%M}-custom"
+    base = _name(plan, full)
     check_archive(made, check, base + ".zip")
     with open(made, "rb+") as data:
         digest = hashlib.file_digest(data, "sha256").hexdigest()

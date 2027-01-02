@@ -49,7 +49,8 @@ GENERATOR = (
 NOT_LOADED = ("New-Dashboard.ps1",)             # Dashboards.psm1 names it for the 1.x profiles, which only Windows has
 CHECKED = r"linux/.+|src/scripts/canvas/.+"     # every tracked file here has to be in one of the lists
 LEFT_OUT = r"linux/\.gitattributes|linux/[A-Z-]+\.md|linux/tests/.+"
-REQUIRED = ("LICENSE", "dependencies.json", "ltfa/__init__.py", "ltfa/__main__.py", "ltfa/cli.py", "root/install", "root/update", "src/VERSION",
+REQUIRED = ("LICENSE", "dependencies.json", "root/install", "root/update", "src/VERSION",
+            *(f"ltfa/{name}.py" for name in ("__init__", "__main__", "cli", "setup", "control", "setup_window", "tray", "updates", "benchmark", "export")),
             *(f"src/scripts/{name}" for name in GENERATOR))
 LOADS = re.compile(r"""^[^#\n]*?(?:Import-Module|\.|&)\s+\(Join-Path\s+\$\w+\s+'([\w.-]+\.psm?1)'\)""", re.MULTILINE)
 
@@ -58,23 +59,33 @@ TIME = 1577836800                               # 2020-01-01: the time of every 
 
 LAUNCHER = r"""#!/bin/sh
 # Starts the setup of LTFA from this folder, wherever it is and whatever it is called. Arguments go to "ltfa setup".
-# --window (first) is for a terminal window that closes at the end: it waits until someone has read the result.
+# Opened in the file manager, without a terminal, it shows a window. Where none can open it asks in a terminal window instead, which it
+# starts with --window (first): that one waits at the end until someone has read the result.
 folder=$(dirname -- "$(readlink -f -- "$0")")
 python=/usr/bin/python3
 window=
 if [ "${1-}" = --window ]; then window=1; shift; fi
-
-# Opened in the file manager there is no terminal to ask in: get one.
-if [ -z "$window" ] && [ $# = 0 ] && [ ! -t 0 ] && [ -n "${DISPLAY-}${WAYLAND_DISPLAY-}" ] && command -v konsole >/dev/null; then
-    exec konsole -e /bin/sh "$folder/ltfa-setup" --window
-fi
+desktop=
+if [ -z "$window" ] && [ $# = 0 ] && [ ! -t 0 ] && [ -n "${DISPLAY-}${WAYLAND_DISPLAY-}" ]; then desktop=1; fi
 
 if [ ! -f "$folder/ltfa/__main__.py" ]; then
     set -- sh -c 'echo "The folder ltfa is missing. Extract the whole package, then start this again." >&2; exit 1'
 elif ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
     set -- sh -c 'echo "LTFA needs Python 3.11 or newer in /usr/bin/python3. SteamOS has it." >&2; exit 1'
 else
+    if [ -n "$desktop" ]; then
+        "$python" -IB "$folder/ltfa/__main__.py" settings
+        code=$?
+        [ "$code" = 5 ] || exit "$code"     # 5: no window can open (NO_WINDOW in cli.py)
+    elif [ -n "$window" ] && [ $# = 0 ]; then
+        echo "No settings window can open here, as GTK 3 for Python is missing or the desktop does not answer: answer the questions below."
+    fi
     set -- "$python" -IB "$folder/ltfa/__main__.py" setup "$@"
+fi
+if [ -n "$desktop" ]; then
+    command -v konsole >/dev/null && exec konsole -e /bin/sh "$folder/ltfa-setup" --window
+    echo "Open a terminal in this folder and type: sh ltfa-setup" >&2
+    exit 5
 fi
 [ -n "$window" ] || exec "$@"
 
@@ -87,16 +98,16 @@ exit "$code"
 """
 
 # Exec: the rules of the Desktop Entry Specification for quotes. Before them this is
-#   /bin/sh -c "cd "$(dirname "$1")" && [ -f ltfa-setup ] && exec /bin/sh ./ltfa-setup --window; echo ...; read -r _" sh <this file>
-# Started through /bin/sh, so it also works where the files have lost the right to be run. The echo is for someone who opens this file
+#   /bin/sh -c "cd "$(dirname "$1")" && [ -f ltfa-setup ] && exec /bin/sh ./ltfa-setup; konsole -e ..." sh <this file>
+# Started through /bin/sh, so it also works where the files have lost the right to be run. The konsole is for someone who opens this file
 # inside the archive, or has moved it.
 DESKTOP = r"""[Desktop Entry]
 Type=Application
 Name=LTFA Setup
 Comment=Install, repair or change LTFA, which records the sensors of this PC and the frame rates of its games
-Exec=/bin/sh -c "cd \\"\\$(dirname \\"\\$1\\")\\" && [ -f ltfa-setup ] && exec /bin/sh ./ltfa-setup --window; echo 'Extract the whole package first. Then open LTFA Setup in the new folder.'; read -r _" sh %k
+Exec=/bin/sh -c "cd \\"\\$(dirname \\"\\$1\\")\\" && [ -f ltfa-setup ] && exec /bin/sh ./ltfa-setup </dev/null; konsole -e /bin/sh -c 'echo Extract the whole package first. Then open LTFA Setup in the new folder.; read -r _'" sh %k
 Icon=utilities-system-monitor
-Terminal=true
+Terminal=false
 Categories=System;
 """
 
@@ -126,8 +137,11 @@ Later, in Konsole
 -----------------
 
 ~/.local/bin/ltfa status       shows whether everything works
-~/.local/bin/ltfa setup        repairs LTFA or changes its settings
-~/.local/bin/ltfa pause        stops recording until: ltfa resume
+~/.local/bin/ltfa settings     opens the window for settings and repair
+~/.local/bin/ltfa setup        the same in the terminal
+~/.local/bin/ltfa pause        stops recording until: ~/.local/bin/ltfa resume
+~/.local/bin/ltfa benchmark    measures a game, and compares what was measured
+~/.local/bin/ltfa export       saves what was recorded as a file
 ~/.local/bin/ltfa uninstall    removes LTFA; what was recorded stays
 
 To upgrade, extract the new package and open its "LTFA Setup".

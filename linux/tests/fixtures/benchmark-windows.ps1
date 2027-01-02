@@ -1,4 +1,4 @@
-<#
+﻿<#
 Makes benchmark-windows.json and export-windows.json: what the Windows edition (Benchmark.psm1, Diagnostics.psm1) calculates from made-up
 frames and sensor values. The tests of ltfa/benchmark.py and ltfa/export.py compare with them. No value here is from a real PC.
 

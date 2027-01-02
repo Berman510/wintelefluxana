@@ -148,15 +148,19 @@ def _text(path: Path) -> str | None:
         return None
 
 
+def _again() -> str:
+    return f"Delete it and run {paths.command_name()} setup again, with the servers, sign-ins and choices as at the first time."
+
+
 def _read(path: Path) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
-        raise SettingsError(f"{path} cannot be read ({type(error).__name__}). Put it right, or delete it and run setup again.") from None
+        raise SettingsError(f"{path} cannot be read ({type(error).__name__}). Put it right. Or: {_again()}") from None
     if not isinstance(data, dict) or not isinstance(data.get("schema"), int):
-        raise SettingsError(f"{path} is damaged. Delete it and run setup again.")
+        raise SettingsError(f"{path} is damaged. {_again()}")
     if data["schema"] > SCHEMA:
         raise SettingsError(f"{path} was written by a newer LTFA. Install that version again.")
     return data
@@ -184,14 +188,14 @@ def read_settings(data: dict) -> Settings:
     values = _known(Settings, data)
     for name in ("dashboards", "accounts"):
         if not isinstance(values.get(name, []), list):
-            raise SettingsError(f"{path} is damaged. Delete it and run setup again.")
+            raise SettingsError(f"{path} is damaged. {_again()}")
         if name in values:
             values[name] = tuple(str(one) for one in values[name])
     made = Settings(**values)
     wrong = [f.name for f in fields(Settings) if f.name not in ("days", "dashboards", "accounts")
              and type(getattr(made, f.name)) is not type(f.default)]
     if wrong or made.mode not in (LOCAL, EXISTING) or type(made.days) not in (int, type(None)):
-        raise SettingsError(f"{path} is damaged ({', '.join(wrong) or 'mode or days'}). Delete it and run setup again.")
+        raise SettingsError(f"{path} is damaged ({', '.join(wrong) or 'mode or days'}). {_again()}")
     return made
 
 
@@ -207,7 +211,7 @@ def load_secrets() -> Secrets:
         return Secrets(**{name: Login(**{k: str(v) for k, v in _known(Login, login).items()})
                           for name, login in _known(Secrets, data).items()})
     except (TypeError, AttributeError):
-        raise SettingsError(f"{paths.secrets_file()} is damaged. Delete it and run setup again.") from None
+        raise SettingsError(f"{paths.secrets_file()} is damaged. {_again()}") from None
 
 
 def save_secrets(secrets: Secrets) -> None:

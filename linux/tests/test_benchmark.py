@@ -207,8 +207,13 @@ class Frames(unittest.TestCase):
         self.assertEqual(got.gaps, [])
         measured = benchmark.measure(got, 3660)
         self.assertEqual(measured.results["frametime_max_ms"], 10)
-        self.assertIn("the PC slept for 3600 s, or its clock was set", measured.notes)
+        self.assertIn("the PC slept for 3600 s", measured.notes)
         self.assertAlmostEqual(measured.window[1], 3660, delta=0.05)
+
+    def test_a_report_counts_once(self):
+        given = steady(60)
+        again = given[:20] + given[6:20] + given[20:] + given[-3:]
+        self.assertEqual(self.read(again, 60), self.read(given, 60))
 
     def test_frames_before_and_after_the_benchmark_do_not_count(self):
         given = reports([program("Game.exe", 7, -1.2, 2000, 10000)], 10)
@@ -230,6 +235,61 @@ class Frames(unittest.TestCase):
         got = self.read([], 30)
         self.assertEqual((got.programs, got.gaps), ([], [(0, 30)]))
         self.assertEqual(benchmark.measure(got, 30).results, {})
+
+
+class Recorder(unittest.TestCase):
+    """What is copied from the folder of ltfa-frames."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.reports, self.file = Path(folder.name) / "run/ltfa-frames/reports", Path(folder.name) / "frames.jsonl"
+        self.reports.mkdir(parents=True)
+        self.file.touch()
+        patch = mock.patch.dict(os.environ, {"LTFA_TEST_ROOT": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.began = time.monotonic()
+        self.recorder = benchmark._Recorder(self.file, T0.timestamp(), benchmark._uptime())
+
+    def write(self, number: int, **more) -> Path:
+        """The report from number - 1 to number seconds after the start."""
+        path = self.reports / f"{number}.json"
+        path.write_text(json.dumps({"run": "a1", "number": number, "from": self.began + number - 1, "to": self.began + number, "time": 0.0, "lost": 0,
+                                    "games": [], **more}), encoding="utf-8")
+        return path
+
+    def recorded(self) -> list[int]:
+        self.recorder.collect()
+        self.assertEqual(self.recorder.problem, "")
+        return [r["number"] for r in benchmark._recorded(self.file)]
+
+    def test_one_that_is_deleted_while_they_are_listed(self):
+        """The others are neither left out nor taken again."""
+        for number in range(1, 16):
+            self.write(number)
+        self.assertEqual(self.recorded(), [*range(1, 16)])
+        self.write(16)
+        gone = mock.Mock(path=str(self.reports / "1.json"), **{"stat.side_effect": FileNotFoundError})
+        gone.name = "1.json"
+        (self.reports / "1.json").unlink()
+        with mock.patch("os.scandir", return_value=[gone, *os.scandir(self.reports)]):
+            self.assertEqual(self.recorded(), [*range(1, 17)])
+        self.assertEqual(self.recorded(), [*range(1, 17)])
+
+    def test_their_order_when_the_clock_was_set_back_between_them(self):
+        """The times of the files are of the clock that people set: the newest one can look like the oldest."""
+        for number, at in ((1, 1000), (2, 1002), (3, 999), (4, 1001)):
+            os.utime(self.write(number), (at, at))
+        self.assertEqual(self.recorded(), [1, 2, 3, 4])
+
+    def test_times_of_a_clock_that_nobody_sets(self):
+        self.write(1, time=T0.timestamp() - 3600)
+        self.write(0, time=T0.timestamp() + 3600)           # from before the start
+        self.assertEqual(self.recorded(), [1])
+        self.assertAlmostEqual(next(benchmark._recorded(self.file))["time"], T0.timestamp() + 1, delta=0.05)
+        self.assertAlmostEqual(self.recorder.until, T0.timestamp() + 1, delta=0.05)
+        self.assertAlmostEqual(self.file.stat().st_mtime, T0.timestamp(), delta=5)
 
 
 class Database:
@@ -276,6 +336,7 @@ class Runs(unittest.TestCase):
         writer.start()
         self.addCleanup(writer.join)
         self.addCleanup(self.ended.set)
+        self.addCleanup(self.stop.set)          # a test that fails leaves none running
 
     def connect(self) -> Database:
         if self.offline:
@@ -351,17 +412,78 @@ class Runs(unittest.TestCase):
         self.assertEqual(results["session_duration_s"], 5)
         self.assertNotIn("clock", results["notes"])
 
+    def frames_are_right(self, seconds: float, unreported: float = 0.0) -> dict:
+        """All of the last benchmark's frames, each once, and none from before or after it. unreported: how long before its end the last
+        report can have come, when nobody waited for the next one."""
+        results = benchmark.find("latest")["results"]
+        self.assertAlmostEqual(results["session_duration_s"], seconds, delta=0.3)
+        missing = results["session_duration_s"] - results["capture_duration_s"]
+        self.assertTrue(-0.1 < missing < 0.3 + unreported, missing)
+        self.assertNotRegex(results["notes"], "no frames are known for|slept")
+        return results
+
     def test_the_clock_is_set(self):
-        """It lasts as long as it should, and the result says that its times are not right."""
+        """It lasts as long as it should and has the frames of that time, and the result says that other values may not be."""
         for set_by, way in ((-3.0, "back"), (60.0, "forward")):
             with self.subTest(way):
                 self.clock(set_by, after=2)
                 began = time.monotonic()
                 benchmark.run({"name": f"Set {way}", "seconds": 5})
                 self.assertGreater(time.monotonic() - began, 4.9)
-                results = benchmark.find("latest")["results"]
+                results = self.frames_are_right(5)
                 self.assertRegex(results["notes"], rf"the clock of this PC was set {way} by {abs(set_by):.0f} s during the session")
-                self.assertFalse(results["capture_complete"])
+                self.assertTrue(results["capture_complete"])
+
+    def test_the_clock_is_set_just_before_the_start(self):
+        """Reports from before have a later time than the start then."""
+        for set_by in (-2.5, 60.0):
+            with self.subTest(set_by):
+                time.sleep(2)
+                self.clock(set_by)
+                benchmark.run({"name": f"Before {set_by}", "seconds": 5})
+                self.assertNotIn("clock", self.frames_are_right(5)["notes"])
+
+    def test_the_clock_is_set_just_after_the_end(self):
+        """While the report with the last frames is awaited: those that come later are not of the benchmark."""
+        for set_by in (-1.3, 60.0):
+            with self.subTest(set_by):
+                benchmark.run({"name": f"After {set_by}", "seconds": 5}, None, lambda text: self.clock(set_by) if text.startswith("working") else None)
+                self.assertTrue(self.frames_are_right(5)["capture_complete"])
+
+    def test_the_clock_is_set_and_it_is_cut_short(self):
+        """It ends when its process did, by a clock that nobody sets, and the result says what was set."""
+        for set_by, way in ((-3.0, "back"), (60.0, "forward")):
+            with self.subTest(way):
+                self.clock(set_by, after=1.5)
+                self.killed(3.5)
+                time.sleep(1)
+                self.assertIn("interrupted", benchmark.finish())
+                results = self.frames_are_right(3.5, unreported=0.4)
+                self.assertRegex(results["notes"], rf"the clock of this PC was set {way} by {abs(set_by):.0f} s during the session")
+
+    def killed(self, after: float) -> None:
+        """A benchmark whose process ends in the middle, after some seconds."""
+        real, end = benchmark._Recorder.collect, time.monotonic() + after
+
+        def collect(recorder) -> None:
+            real(recorder)
+            if time.monotonic() > end - 0.05:
+                raise KeyboardInterrupt
+        # It looks once a second: one that wakes it in time.
+        threading.Timer(after, self.stop.set).start()
+        with mock.patch.object(benchmark._Recorder, "collect", collect), self.assertRaises(KeyboardInterrupt):
+            benchmark.run({"name": f"Killed {after} {end}"}, self.stop)
+        self.stop.clear()
+
+    def test_sensor_values_after_the_clock_was_set_forward(self):
+        """They have later times, and are of the benchmark all the same."""
+        asked = []
+        self.database.ask = lambda query: asked.append(query) or []
+        self.clock(60.0, after=2)
+        benchmark.run({"name": "A run", "seconds": 5})
+        session = benchmark.find("latest")
+        until = max(benchmark._parse(x) for x in re.findall(r"time <= '([^']+)'", asked[0]))
+        self.assertAlmostEqual((until - benchmark._parse(session["end"])).total_seconds(), 60, delta=0.5)
 
     def test_cancelled(self):
         self.stop.cancelled = True
@@ -392,7 +514,7 @@ class Runs(unittest.TestCase):
         self.assertLess(running["started"], time.time())
         self.assertEqual(running["name"], "A run")
         if benchmark.fcntl:
-            self.assertFalse(running["interrupted"])
+            self.assertEqual((running["interrupted"], running["open_because"]), (False, ""))
             with self.assertRaisesRegex(Error, "Another benchmark is running"):
                 benchmark.run({"name": "Second"})
             with self.assertRaisesRegex(Error, "Another benchmark is running"):
@@ -431,10 +553,13 @@ class Runs(unittest.TestCase):
         with self.assertRaisesRegex(Error, "stays open and its end is kept"):
             self.run_for(1)
         end = benchmark._open()["stopRequestedAt"]
-        self.assertEqual(benchmark.state()["running"]["name"], "A run")
+        running = benchmark.state()["running"]
+        self.assertEqual((running["name"], running["interrupted"], running["open_because"]), ("A run", True, "influxdb"))
         self.offline = False
         self.assertIn("A run: completed.", benchmark.finish())
-        self.assertEqual(benchmark.find("latest")["end"], end)
+        session = benchmark.find("latest")
+        self.assertEqual(session["end"], end)
+        self.assertNotIn("openBecause", session)
 
     def test_influxdb_refuses_the_result(self):
         self.database.refuses = True
@@ -458,7 +583,13 @@ class Runs(unittest.TestCase):
         with open(frames, "a", encoding="utf-8") as file:
             file.write('{"run": "a1", "num')                     # the line it was writing
         os.utime(frames, (last, last))
-        self.assertTrue(benchmark.state()["running"]["interrupted"])
+        running = benchmark.state()["running"]
+        self.assertEqual((running["interrupted"], running["open_because"]), (True, "restart"))
+        self.offline = True                                      # and then a second reason
+        with self.assertRaisesRegex(Error, "stays open and its end is kept"):
+            benchmark.finish()
+        self.assertEqual(benchmark.state()["running"]["open_because"], "influxdb")
+        self.offline = False
         time.sleep(1)
         self.assertIn("A run: interrupted.", benchmark.finish())
         session = benchmark.find("latest")

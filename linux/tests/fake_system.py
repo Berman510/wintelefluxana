@@ -31,6 +31,7 @@ def make(root: Path, *, graphics: bool = True, live: bool = False) -> Path:
     write(root / "proc/cpuinfo", f"processor\t: 0\nmodel name\t: {CPU} 8-Core Processor")
     write(root / "proc/diskstats", " 259 0 nvme0n1 10 0 2048 1 20 0 4096 1 0 1 1")
     write(root / "proc/self/mounts", "/dev/nvme0n1p8 /home ext4 rw 0 0")
+    write(root / "proc/net/fib_trie", "Local:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 192.0.2.10\n        /32 host LOCAL")
     (root / "home").mkdir()
     if live:
         for name in ("stat", "meminfo"):

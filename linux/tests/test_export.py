@@ -4,11 +4,13 @@ import io
 import ipaddress
 import json
 import os
+import random
 import re
 import tempfile
 import threading
 import time
 import tracemalloc
+import unicodedata
 import unittest
 import zipfile
 from contextlib import closing
@@ -16,6 +18,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 from ltfa import export, settings
 from ltfa import http as web
@@ -155,6 +158,90 @@ class Transform(unittest.TestCase):
         self.assertEqual(self.rows(text, {"time": "time", "sensor": "adapter"})[0][1], "1970-01-01T00:00:00.001Z,nic[home wifi]")
 
 
+def checks(*names: str) -> export.Check:
+    return export.Check(export.Identity(names=[("the PC's name", n) for n in names]), False)
+
+
+class Names(unittest.TestCase):
+    """How a name is recognised: Check.clean() takes out what Check.find() finds, and that is every spelling of it."""
+
+    def test_spellings(self):
+        for name, texts in {
+                "living-room-pc": ("Living Room PC Tool.exe", "living.room.pc.exe", "livingroompc", "LIVING__ROOM+PC", "living%20room%20pc"),
+                "anna-desktop": ("Anna Desktop.exe", "Anna.Desktop.exe", "annaDesktop"), "tim-pc": ("TimPC.exe", "Tim PC.exe", "tim_pc"),
+                "anna.example": ("Anna Example.exe", "anna_example"), "Anna Example": ("Anna.Example.exe", "Anna  Example.exe", "anna-example"),
+                "annasdeck": ("Annas Deck Game.exe", "annas_deck"), "Anna Groß": ("Anna Groß.exe", "ANNA GROSS", "anna_gro", "Anna Gro\\u00df", "Anna Gro%C3%9F"),
+                "Anna Gross": ("anna groß",), "Søren": ("soren", "Soeren", "SØREN", "s_ren", "S%C3%B8ren", "S\\u00F8ren"), "Jörg": ("joerg", "JORG", "j_rg", "Jo\u0308rg"),
+                "José Pérez": ("jose perez", "jos_p_rez", "JosePerez"), "Łukasz": ("lukasz", "ŁUKASZ"), "李小龙王": ("李小龙王.exe",), "tim": ("tim", "Tim.exe", "my tim_x"),
+                "declan": ("100%declan", "100%DEclan%20x"), "facet": ("C:\\users\\uFACEt", "x\\uface\\uFACEt"), "İpek1": ("ipek1", "İPEK1")}.items():
+            check = checks(name)
+            for text in texts:
+                with self.subTest(name, text=text):
+                    self.assertIsNotNone(check.find(text))
+                    got = check.clean(text)
+                    self.assertIn(export.REMOVED, got)
+                    self.assertIsNone(check.find(got))
+                    self.assertFalse(export._patterns(name) & {""})
+        self.assertEqual(checks("living-room-pc", "room-pc").clean("My Living Room PC Tool.exe"), "My <removed> Tool.exe")
+        self.assertEqual(checks("Jörg").clean("a Jo\u0308rg, J%C3%B6rg"), "a <removed>, <removed>")
+
+    def test_what_is_another_word_stays(self):
+        for name, texts in {"tim": ("time", "Optimum", "tim2"), "a": ("Half-Life", "cat"), "": ("x",), "-": ("a-b",), "ö": ("_", "Cor"), "7": ("7", "gpu[7]"), "127": ("127",),
+                            "1401": ("11401", "1.40.1", "x1401"), "ab-c": ("abcd", "xab c"), "anna": ("an na", "Hanan")}.items():
+            for text in texts:
+                with self.subTest(name, text=text):
+                    self.assertEqual(checks(name).clean(text), text)
+
+    def test_any_name_in_any_spelling(self):
+        """Made up at random, the same ones each time. Nothing of 4 letters and more stays, and nothing that is left is found again."""
+        dice = random.Random(7)
+        own = sorted(w for w in export._own_words() if w.isalpha())
+        pieces = [export.REMOVED[a:b] for a in range(9) for b in range(a + 1, 10)]
+
+        def part() -> str:
+            kind = dice.randrange(6)
+            if kind == 0:
+                return dice.choice(own)
+            if kind == 1:
+                return dice.choice(pieces).strip("<>") or "x"
+            letters = ("abcdefghijklmnopqrstuvwxyz", "aeinorst" + "äöüßéèçñøåłæœþđı", "ABCdef0123456789", "абвгдежз" + "αβγδς")[kind - 2]
+            return "".join(dice.choice(letters) for _ in range(dice.randint(1, dice.choice((3, 8, 30)))))
+
+        def case(text: str) -> str:
+            return dice.choice((str, str.upper, str.lower, str.title, str.swapcase, str.casefold))(text)
+        escapes = (str, quote, lambda x: quote(x, safe=""), lambda x: quote(unicodedata.normalize("NFD", x)).lower(), lambda x: json.dumps(x)[1:-1],
+                   lambda x: json.dumps(x)[1:-1].replace("\\u00", "\\u00").upper().replace("\\U", "\\u"), lambda x: unicodedata.normalize("NFD", x),
+                   lambda x: "".join(f"%{b:02X}" for b in x.encode()), lambda x: "".join(f"\\u{ord(c):04x}" for c in x))
+        for number in range(2000):
+            parts = [part() for _ in range(dice.choice((1, 1, 2, 2, 3, 5)))]
+            name = dice.choice("- _.'").join(parts)
+            if sum(map(len, parts)) < 4 or "".join(parts).isdecimal():
+                continue
+            check = checks(name)
+            for _ in range(6):
+                between = ["", *(dice.choice(("", " ", "-", "_", ".", "  ", "+", " - ", "'", '"', "/", "__")) for _ in parts[1:])]
+                plain = "".join(x for pair in zip(between, map(case, parts)) for x in pair)
+                written = dice.choice(escapes)(plain)
+                with self.subTest(number=number, name=name, written=written):
+                    self.assertEqual(check.clean(f"({written})"), "(<removed>)")
+                    inside = check.clean(f"x{written}x.exe")
+                    self.assertNotIn(written.lower(), inside.lower().replace(export.REMOVED, "\0"))
+                    self.assertIsNone(check.find(inside))
+
+    def test_what_is_joined_by_taking_something_out(self):
+        for name, text in (("anna smith", "anna bob@example.org smith"), ("tim", "timbob@example.org tim"), ("bob", "bob192.0.2.45"), ("remo", "x@example.org"),
+                           ("move", "Move.exe"), ("removed", "removed removed"), ("red", "xRed red")):
+            check = export.Check(export.Identity([("a name", name)], addresses={ipaddress.ip_address(ADDRESS)}), False)
+            with self.subTest(name):
+                got = check.clean(text)
+                self.assertIn(export.REMOVED, got)
+                self.assertIsNone(check.find(got))
+                self.assertIsNone(check.find(export.REMOVED))
+        check = export.Check(export.Identity([("a name", "remo")], secrets=[("a password", "move"), ("a password", "made up")]), False)
+        self.assertEqual(check.clean("made up x, REMO"), "<removed> x, <removed>")
+        self.assertIsNone(check.find(export.REMOVED))
+
+
 class Install(unittest.TestCase):
     """A made-up PC, install and database."""
 
@@ -188,7 +275,7 @@ class Install(unittest.TestCase):
 
     def make(self, full: bool = False, **more) -> dict[str, str]:
         end = time.time()
-        made = export.make(end - 600, end, full, **more)
+        made = export.run(end - 600, end, full, **more)
         with zipfile.ZipFile(made.path) as archive:
             return {name: archive.read(name).decode() for name in archive.namelist()}
 
@@ -245,11 +332,61 @@ class Shareable(Install):
 
     def test_short_and_common_names(self):
         """A PC called like a word that LTFA writes, or with a name that is part of many words, can be exported, and its name is not in the data."""
-        for name in ("metrics", "pc", "memory", "value"):
+        for name in ("metrics", "pc", "memory", "value", "mark", "bench", "pause", "zip", "txt", "nic", "adapter", "remo", "moved"):
             settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", name))
             self.give(name, f"{name} x", "epcot")
             got = self.processes(self.make())
             self.assertEqual(got, ["<removed>", "<removed> x", "epcot"])
+
+    def everything(self) -> None:
+        """Rows of every measurement, one that fails and one that a limit cuts short."""
+        self.source.fields = {name: {"number": "float", "yes": "boolean", "note": "string", **dict.fromkeys(kind.text, "string")} for name, kind in export.SCHEMA.items()}
+        self.source.tags = {name: ["host", *kind.tags] for name, kind in export.SCHEMA.items()}
+        self.source.answers = {}
+        for name, kind in export.SCHEMA.items():
+            texts = {"sensor": "nic[home]", "session": "20261208-200000-mark-one", "process": "Game.exe", "version": "1.40.4"}
+            columns = ["time", "number", "yes", *kind.tags, *kind.text]
+            row = ["1.5e+06", "true", *(texts.get(c, f"{c} {name}") for c in columns[3:])]
+            self.source.answers[f'"{name}"'] = ",".join(columns) + "\n" + "".join(",".join([str(1796760000000 + n), *row]) + "\n" for n in range(3))
+        self.source.answers['"cpu"'] = export._Failed("InfluxDB answered HTTP 500")
+        del self.source.fields["mem"]
+
+    def test_no_word_of_an_export_makes_it_impossible(self):
+        """Whoever is called like a word that LTFA writes, or like a part of one: with benchmarks and without, when parts failed or are missing."""
+        self.everything()
+        files = self.make()
+        words = {w for text in files.values() for w in re.findall(r"\w+|[^\W_]+", text)} | {"custom", "full", "shareable", "txt", "zip"}
+        words |= {w[a:a + n] for w in words if len(w) < 30 for n in (3, 4, 6) for a in range(len(w) - n + 1)}
+        words |= {"01Z", "000Z", "12-08T", "2026", "2027", f"{datetime.now():%Y}", "20261208", "1796760000000", "1.5e", "true", "300s", "dead", "beef", "cafe"}
+        def only_sensors() -> None:
+            self.source.fields = {"wtf_sensor": {"value": "float"}}
+            self.give("Game.exe")
+        real = export.identify
+        for rows, hours, some in ((export.ROWS, 1, self.everything), (2, 1, self.everything), (2, 24, self.everything), (2, 1, only_sensors)):
+            some()
+            # All of them in one: none of them may be found.
+            with self.subTest(rows=rows, hours=hours, some=some.__name__), mock.patch("ltfa.export.ROWS", rows), mock.patch(
+                    "ltfa.export.identify", lambda *a: export.Identity([*real(*a).names, *(("the user's name", w) for w in words)])):
+                end = time.time()
+                export.run(end - 3600 * hours, end, False)
+        for failure in re.findall(r'_Failed\(f?"([^"{]+)', Path(export.__file__).read_text(encoding="utf-8")):
+            self.assertIn(failure.strip(), export.FAILURES)
+
+    def test_one_name_in_every_measurement(self):
+        for name in ("mark", "bench", "Mark One", "benchmark", "down", "agent", "remo", "true", "Anna Groß", "2026", "nic"):
+            with self.subTest(name):
+                self.everything()
+                settings.save_pc(settings.Pc("0f0f0f0f-1111-4222-8333-444444444444", name))
+                files = self.make()
+                self.assertEqual(len([f for f in files if f.startswith("metrics/")]), len(export.SCHEMA) - 2)
+                if name == "mark":                       # as LTFA's own word it stays, in what was recorded it does not
+                    rows = list(csv.DictReader(io.StringIO(files["metrics/wtf_benchmark.csv"], newline="")))
+                    self.assertEqual((rows[0]["session"], rows[0]["status"]), ("20261208-200000", "status wtf_bench<removed>"))
+
+    def test_a_number_that_was_a_text_once(self):
+        """InfluxDB can have both in one field, and names only one of them as its type."""
+        self.source.answers = {"wtf_sensor": f'time,value,host,sensor,process\n1,"{PC}, x",,cpu,Game.exe\n'}
+        self.assertIn("Z,cpu,Game.exe,\"<removed>, x\"\n", self.make()["metrics/wtf_sensor.csv"])
 
     def test_the_second_look(self):
         """What the first one did not take out stops the export, and the reason does not repeat it."""
@@ -275,7 +412,7 @@ class Shareable(Install):
     def test_times_are_no_addresses(self):
         self.give("Game.exe")
         end = time.time() // 3600 * 3600 - 3600 + 10 * 60 + 10          # ten past, and ten seconds
-        export.make(end - 3600, end, False)
+        export.run(end - 3600, end, False)
 
     def test_numbers_that_hold_an_address(self):
         self.source.answers = {"wtf_sensor": "time,value,host,sensor,process\n1,3221226029,,cpu,x\n"}
@@ -291,6 +428,12 @@ class Shareable(Install):
         self.assertEqual(self.source.asked, [])
         self.nothing_left()
 
+    def test_homes_that_say_nothing(self):
+        """/root is the same on every PC, and the word is part of many."""
+        with mock.patch.dict(os.environ, {"HOME": "/root"}):
+            self.give("root.exe", "/root/x", "Rooted")
+            self.assertEqual(self.processes(self.make()), ["root.exe", "/root/x", "Rooted"])
+
     def test_no_registration(self):
         self.assertFalse({"wtf_pc", "wtf_pc_key"} & export.SCHEMA.keys())
 
@@ -305,7 +448,9 @@ class Full(Install):
         self.assertIn("Do not post it publicly", files["README.txt"])
 
     def test_sign_ins_are_in_none(self):
-        for text in (PASSWORD, "made-up-token-77", "cd" * 32, "ab" * 32):
+        settings.save_secrets(settings.Secrets(influx_write=settings.Login("writer7", PASSWORD), influx_read=settings.Login("reader7", "4711004711"),
+                                               grafana=settings.Login(token="made-up-token-77")))
+        for text in (PASSWORD, "made-up-token-77", "cd" * 32, "ab" * 32, "4711004711"):
             self.give(text)
             with self.assertRaisesRegex(Error, "The privacy check found"):
                 self.make(full=True)
@@ -320,6 +465,21 @@ class Made(Install):
         files = self.make()
         self.assertIn("Not exported (the query failed): mem (InfluxDB answered HTTP 500)", files["README.txt"])
         self.assertNotIn("metrics/mem.csv", files)
+
+    def test_what_people_are_told(self):
+        """Also that it is not complete: the README in the ZIP is not read before it is sent."""
+        self.give(*["Game.exe"] * 2000)
+        end = time.time()
+        made = export.run(end - 600, end, False)
+        self.assertEqual((made.truncated, made.failed, made.text()), ((), (), f"The export is saved: {made.path}"))
+        self.source.fields |= {"mem": {"used": "integer"}, "cpu": {"used": "integer"}}
+        self.source.answers |= {"mem": export._Failed("InfluxDB answered HTTP 500"), "cpu": export._Failed("InfluxDB answered HTTP 500")}
+        with mock.patch("ltfa.export.BYTES", 20_000):
+            made = export.run(end - 600, end, False)
+        self.assertEqual((made.truncated, made.failed), (("wtf_sensor",), ("cpu", "mem")))
+        self.assertEqual(made.text().splitlines(), [
+            f"The export is saved: {made.path}", "Cut short by a limit, so it is not complete: wtf_sensor. Export a shorter time for all of it.",
+            "Not exported, because InfluxDB did not give it: cpu, mem."])
 
     def test_memory_and_uptime(self):
         self.source.fields |= {"mem": {"used": "integer"}, "system": {"uptime": "integer", "uptime_format": "string"}}
@@ -404,7 +564,7 @@ class Made(Install):
         self.source.answers = {"wtf_sensor": Rows()}
         tracemalloc.start()
         try:
-            made = export.make(time.time() - 600, time.time(), False)
+            made = export.run(time.time() - 600, time.time(), False)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()

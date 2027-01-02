@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import time
 import unittest
 from collections.abc import Callable
@@ -27,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from ltfa import collector, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup
+from ltfa import collector, control, dashboards, downloads, localstack, paths, pcidentity, program, rootpart, setup, tray
 from ltfa import http as web
 from ltfa import settings as store
 from ltfa.localstack import GRAFANA
@@ -40,6 +41,7 @@ POSIX = os.name == "posix"
 HOST = setup.socket.gethostname()
 X_ID = "1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e"
 NOTE = "setup-undo.json"
+CUT_OFF = "The last setup was cut off. Run ~/.local/bin/ltfa setup to finish it."
 # What is on a PC only while a setup runs, or after one that was cut off.
 OF_A_RUN = re.compile(r"ltfa-before|ltfa-servers|setup-undo|localstack-undo|/\.setup-|/\.new-|/\.before-|\.(back|part)$")
 # Of these, in the data folders, only the names are compared: they hold what was recorded.
@@ -91,7 +93,8 @@ class Back(Home):
         quick = {name: getattr(pcidentity, name) for name in ("ensure_key", "read_database")}         # they pause for seconds
         for what, changes in ((web, {"send": world.send}), (program, {"HERE": self.home.parent / "package-2.0.0"}),
                               (collector, {"systemctl": world.systemctl, "hardware": lambda: ("CPU", "GPU"), "wait_for_services": lambda: [],
-                                           "missing": lambda services: [], "scan": lambda into, tree: into.write_text('{"readings": [1]}')}),
+                                           "missing": lambda services: [], "scan": lambda into, tree: into.write_text('{"readings": [{"reading": "cpu_total_usage"}]}')}),
+                              (control, {"_reload_bus": lambda: None}), (tray, {"_has_panel": lambda: False}),
                               (localstack, {"_systemctl": world.systemctl, "_ask_influxdb": world.ask_influxdb, "_check_system": lambda: None, "_apart": lambda pid: True,
                                             "_listeners": lambda ipv4=False: {}, "_healthy": lambda url: GRAFANA in world.active, "_sockets": lambda pid: set(),
                                             "_listening": lambda pid: set(range(3000, 3100)), "_new_token": lambda url, password: "token",
@@ -339,7 +342,7 @@ class Cases(Back):
                         self.as_new(mode, paused)
                         choices, before = self.changes(mode)[name], self.picture()
                         self.fails(step, choices, Killed())
-                        self.assertEqual(setup.status()["problems"][:1], ["The last setup was cut off. Run ltfa setup to finish it."])
+                        self.assertEqual(setup.status()["problems"][:1], [CUT_OFF])
                         killed = self.picture()
                         # Values that arrived in time, or after it: see _has_recorded. Otherwise it goes back to before the first.
                         works = step in ("verify", "publish", "commit")
@@ -434,7 +437,7 @@ class Upgrades(Back):
                         left = self.fails(then, admin, error, half)
                         if half:                            # the one exception: their settings from before have to be written for the newer ones
                             self.assert_rules(ended=False)
-                            self.assertEqual(setup.status()["problems"], ["The last setup was cut off. Run ltfa setup to finish it."])
+                            self.assertEqual(setup.status()["problems"], [CUT_OFF])
                             left = self.fails("download", admin, SetupError("made up"))             # now there is space
                         self.assert_same(before, self.picture(), left)
                         self.assert_rules()
@@ -460,7 +463,7 @@ class Upgrades(Back):
                     self.installed()
                     self.assertEqual(program.version(), "2.0.0" if step == "download" else "2.1.0")
                     got = setup.status()
-                    self.assertEqual((got["version"], got["problems"][0]), (program.version(), "The last setup was cut off. Run ltfa setup to finish it."))
+                    self.assertEqual((got["version"], got["problems"][0]), (program.version(), CUT_OFF))
                     self.works_again(dict(influx_admin=Login("root", "r00t")) if name == "other servers" else {})     # it asks for that
                     self.assertEqual(setup.status()["version"], program.version())
 
@@ -827,6 +830,173 @@ class Single(Back):
                 with self.assertRaisesRegex(SetupError, "without sudo"):
                     action()
         self.assertEqual(os.listdir(self.home), [])
+
+
+class OwnAddresses(Back):
+    """An address given as an existing server leads to LTFA's own on this PC, which a setup with existing servers removes."""
+
+    def test_it_is_refused_however_it_is_written(self):
+        self.install(LOCAL)
+        before, (influx, board) = self.picture(), (localstack._read_state(name)["port"] for name in ("influxdb", "grafana"))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as one:       # which address this PC has to others; nothing is sent
+            try:
+                one.connect(("192.0.2.1", 9))
+                own = one.getsockname()[0]
+            except OSError:
+                own = "127.0.0.1"
+        hosts = ["localhost", "LocalHost", "127.0.0.1", HOST, own]
+        with contextlib.suppress(OSError), socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as one:
+            one.bind(("::1", 0))
+            hosts.append("[::1]")
+        for host in hosts:
+            for what, choices in (("InfluxDB at", dict(influx_url=f"http://{host}:{influx}")), ("Grafana at", dict(grafana_url=f"http://{host}:{board}/")),
+                                  ("InfluxDB at .* and Grafana at", dict(influx_url=f"http://{host}:{influx}/", grafana_url=f"http://{host}:{board}"))):
+                for more in (self.elsewhere(), {}):         # the other one is elsewhere, and nothing else was given
+                    with self.subTest(host=host, what=what, more=bool(more)), \
+                            self.assertRaisesRegex(SetupError, f"^{what} .* LTFA's own on this PC.*ltfa setup --local.*Nothing was changed"):
+                        setup.run(Choices(**more | choices))
+                    self.assertEqual(self.picture(), before)
+        setup.run(Choices(mode=LOCAL))                      # as it says
+        self.assert_same(before, self.picture(), "")
+        self.assertEqual(setup.status()["state"], "working")
+
+    def test_others_are_not(self):
+        """Another server on this PC, one on another PC with the same port, and any once LTFA's own are gone."""
+        self.install(LOCAL)
+        port = localstack._read_state("influxdb")["port"]
+        for url in (f"http://127.0.0.1:{port + 20}", f"http://192.0.2.1:{port}", f"http://nobody.invalid:{port}", SERVER, "http://localhost"):
+            self.assertEqual(localstack.served_at(url), "", url)
+        self.assertEqual(localstack.served_at(f"http://localhost:{port}"), "InfluxDB")
+        setup.run(Choices(**self.elsewhere()))
+        self.assertEqual(localstack.served_at(f"http://localhost:{port}"), "")
+
+
+class TrayAndControl(Back):
+    UNITS = (control.UNIT, tray.UNIT)
+
+    def run_both(self) -> None:
+        self.world.active |= {*self.UNITS}
+        self.world.restarts.clear()
+
+    def test_a_failed_upgrade_leaves_the_old_ones_running(self):
+        """With the old program: one that was started meanwhile has the new files."""
+        for mode in (LOCAL, EXISTING):
+            for step in setup.STEPS:
+                for error in (SetupError("made up"), FULL):
+                    with self.subTest(mode, step=step, error=error):
+                        self.as_new(mode)
+                        self.run_both()
+                        before = self.picture()
+                        self.assertLessEqual({str(f.relative_to(self.home)) for f in (*control.files(), *tray.files())}, before["files"].keys())
+                        self.use_version("2.1.0")
+                        self.assert_same(before, self.picture(), self.fails(step, {}, error))
+                        self.assertEqual([u for u in self.world.restarts if u in self.UNITS], [] if step in ("check", "download") else [*self.UNITS])
+
+    def test_an_upgrade_restarts_them(self):
+        self.as_new(LOCAL)
+        self.run_both()
+        self.use_version("2.1.0")
+        setup.run(Choices())
+        self.assertEqual([u for u in self.world.restarts if u in self.UNITS], [*self.UNITS])
+
+    def test_one_that_was_killed_after_it_worked(self):
+        """Nobody goes back any more, and the next run sets them up again."""
+        for part in (control, tray):
+            with self.subTest(part.UNIT):
+                self.as_new("")
+                with mock.patch.object(part, "install", side_effect=Killed):
+                    self.cut_off(lambda: setup.run(Choices()))
+                self.works_again({})
+                self.assertTrue(all(f.exists() for f in (*control.files(), *tray.files())))
+
+    def test_a_failed_first_install_leaves_none(self):
+        for step in setup.STEPS:
+            with self.subTest(step):
+                self.as_new("")
+                self.fails(step, {}, SetupError("made up"))
+                self.assertFalse([f for f in (*control.files(), *tray.files()) if f.exists()])
+
+    def test_their_failure_is_named_and_fails_nothing(self):
+        for part, words, error in ((control, "The control service, which the tray icon and the side menu use,", collector.CollectorError("Made up.")),
+                                   (tray, "The tray icon", OSError(errno.EACCES, "Permission denied", "a file"))):
+            with self.subTest(words):
+                self.as_new("")
+                with mock.patch.object(part, "install", side_effect=error):
+                    notes = setup.run(Choices()).notes
+                found = [n for n in notes if n.startswith(f"{words} could not be set up, and everything else works.")]
+                self.assertEqual(len(found), 1, notes)
+                self.assertRegex(found[0], "run ~/.local/bin/ltfa setup. The reason: (Made up.|Permission denied: a file)$")
+                self.assertEqual(setup.status()["state"], "working")
+
+    def test_the_icon_is_shown_as_chosen(self):
+        icon = tray._autostart()
+        for choice, shown in ((None, True), (False, False), (None, False), (True, True), (None, True)):
+            setup.run(Choices(tray=choice))
+            self.assertEqual(icon.exists(), shown, choice)
+
+
+class WithoutTheRootPart(Back):
+    """--no-system-services on a PC that has them."""
+
+    def test_they_are_removed_once_everything_works(self):
+        for mode in (LOCAL, EXISTING):
+            with self.subTest(mode):
+                self.as_new(mode)
+                seen, steps, real = [], [], rootpart.remove_root_part
+
+                def remove():
+                    seen.append((steps[-2].state, steps[-2].name, (paths.data_dir() / NOTE).exists()))
+                    real()
+                with mock.patch.object(rootpart, "remove_root_part", remove):
+                    notes = setup.run(Choices(system_services=False), steps.append).notes
+                self.assertEqual(seen, [("done", "commit", False)])
+                self.assertIsNone(self.world.root)
+                self.assertEqual((steps[-1].state, steps[-1].detail), ("done", "the system services are removed"))
+                self.assertFalse([n for n in notes if "system services" in n])
+                self.assertFalse(store.load_settings().system_services)
+                with mock.patch.object(rootpart, "remove_root_part", side_effect=AssertionError("asked again")):
+                    setup.run(Choices())
+                self.works_again({})
+
+    def test_no_dashboard_shows_what_they_measured(self):
+        self.as_new(LOCAL)
+        found, real = [], dashboards.generate
+
+        def generate(scan, *more):
+            found.append([r["reading"] for r in json.loads(scan.read_text())["readings"]])
+            return real(scan, *more)
+        both = json.dumps({"readings": [{"reading": "cpu_total_usage"}, {"reading": "cpu_package_power"}], "processReadings": [{"reading": "x"}]})
+        with mock.patch.object(dashboards, "generate", generate), mock.patch.object(collector, "scan", lambda into, tree: into.write_text(both)):
+            setup.run(Choices())
+            setup.run(Choices(system_services=False))
+        self.assertEqual(found, [["cpu_total_usage", "cpu_package_power"], ["cpu_total_usage"]])
+
+    def test_without_the_password_they_stay_and_it_says_so(self):
+        for reason in ("cancelled", "refused", "failed"):
+            with self.subTest(reason):
+                self.as_new(LOCAL)
+                with mock.patch.object(rootpart, "remove_root_part", side_effect=rootpart.RootPartError(reason, "Made up.\nmore")):
+                    notes = setup.run(Choices(system_services=False)).notes
+                self.assertIn("The system services are still there and run: Made up. To remove them, run ~/.local/bin/ltfa setup --no-system-services again.", notes)
+                self.assertEqual((self.world.root, setup.status()["state"]), ("2.0.0", "working"))
+                setup.run(Choices(system_services=False))
+                self.assertIsNone(self.world.root)
+
+
+class LostSettings(Back):
+    def test_an_install_without_its_settings_file_keeps_its_name_and_id(self):
+        """It is not the prototype, which had Telegraf's settings too, but never registered a PC."""
+        for mode, prototype in ((LOCAL, False), (EXISTING, False), (EXISTING, True)):
+            with self.subTest(mode, prototype=prototype):
+                self.as_new(mode)
+                choices = self.elsewhere() if mode == EXISTING else {}
+                setup.run(Choices(pc_name="my-own-name", **choices))
+                was = store.load_pc()
+                paths.settings_file().unlink()
+                if prototype:                               # its file stays when its data went to another server
+                    store.write_file(paths.telegraf_env(), f"LTFA_INFLUX_URL={SERVER}\n")
+                self.assertEqual(setup.run(Choices(**choices)).pc, "my-own-name")
+                self.assertEqual((store.load_pc().id, store.load_pc().name), (was.id, "my-own-name"))
 
 
 if __name__ == "__main__":

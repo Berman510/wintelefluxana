@@ -71,7 +71,7 @@ class Manager:
     def start(self) -> None:
         subprocess.run(["systemd-run", "--user", "--quiet", f"--unit={UNIT}", "-p", "Delegate=yes", "-p", "KillMode=mixed",
                         "-p", "Type=notify", "-p", "NotifyAccess=all",
-                        *(f"--setenv={k}={v}" for k, v in self.env.items()), "--setenv=DBUS_SESSION_BUS_ADDRESS=",
+                        *(f"--setenv={k}={v}" for k, v in self.env.items()), "-p", "UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS",
                         *self.around, "/usr/lib/systemd/systemd", "--user"], env=self.outer, check=True)
 
     def stop(self) -> None:

@@ -37,7 +37,9 @@ publish     dashboards                               as they were, new ones dele
 commit      the name of a PC that is continued       its registration from before, again        named
             a shorter or longer history, last        the old length, at once: InfluxDB deletes  named
                                                      within the hour
-(finish)    what was kept for going back, older programs, a prototype, local servers that are not used any more: nothing fails here
+(finish)    the control service and the tray icon: a failed run never touches their files, and restarts them when they may run its program
+            what was kept for going back, older programs, a prototype, local servers that are not used any more
+            last, the part that runs as root, when it was chosen to go without it. Nothing fails here: what did not work is a note
 
 What was there is noted on disk before the first change (_Before), also what the run made elsewhere. A run that was cut off
 leaves that note. The next run finishes it, and if it fails goes back to before the first. Unless values have arrived since:
@@ -136,6 +138,7 @@ class Choices:
     another_pc: bool = False                # ask which PC to continue
     system_services: bool | None = None     # False: without the part that runs as root
     package: Path | None = None             # the downloaded package, with its .sha256 beside it
+    tray: bool | None = None                # the tray icon starts with the desktop; None: as it was, and in a first install it does
 
 
 @dataclass(frozen=True)
@@ -296,7 +299,7 @@ class _Before:
             attempt("data folder", _unlink_data)
         if undone:
             left += attempt("InfluxDB and Grafana", self._same_servers) or []
-        attempt("program", lambda: program.undo(self.data["version"]))
+        other_program = attempt("program", lambda: program.undo(self.data["version"]))
         for path, was in ((Path(name), was) for name, was in self.data["files"].items()):
             if path in servers or path == store.pc_file() and not was and self.data["registered"]:
                 continue                            # the database knows this PC by that new ID now, and the next setup has to as well
@@ -306,6 +309,10 @@ class _Before:
         collector.systemctl("daemon-reload", check=False)
         for unit, (enabled, active) in units.items():
             attempt(unit, lambda: _set_unit(unit, enabled, active))
+        if other_program:                           # the tray calls the control service every minute, which then starts with the files it finds
+            from . import control, tray
+            for unit in (control.UNIT, tray.UNIT):
+                collector.systemctl("try-restart", unit, check=False)
         if problems:
             raise SetupError("; ".join(dict.fromkeys(problems)))
         return left + [f"what the newer version had made of its data, in {place}" for place in localstack.newer() if str(place) not in self.data["newer"]]
@@ -421,9 +428,9 @@ def rescan(report: Report = lambda step: None) -> Result:
         settings = _installed_settings()
         if collector.paused():
             raise SetupError("The collection is paused, so the system services are idle too and a scan would miss their sensors. "
-                             "Resume it first: ltfa resume")
+                             f"Resume it first: {paths.command_name()} resume")
         if collector.state() != "active":
-            raise SetupError("The collector is not running. Run ltfa setup to repair it.")
+            raise SetupError(f"The collector is not running. Run {paths.command_name()} setup to repair it.")
         return _Run(Choices(), report, None, settings).go(("scan", "dashboards", "publish", "commit"))
 
 
@@ -647,6 +654,7 @@ class _Run:
             if _BAD_IN_A_PATH.search(str(folder)):
                 raise SetupError(f"The folder {str(folder)!r} has a character in its name that the services cannot use.")
         collector.check_manager()
+        _no_benchmark("Nothing was changed.")
         was = store.load_settings()
         there = program.current() or (was.version if was else "")       # the settings can be those of an upgrade that was cut off early
         if _number(there) > _number(program.version()):
@@ -720,6 +728,7 @@ class _Run:
                 self.secrets = replace(self.secrets, grafana=Login())
                 new = replace(new, datasource=Settings.datasource, datasource_uid="", link="")
             new = replace(new, grafana_url=url)
+        self._not_its_own(new)
         if not new.influx_url:
             raise SetupError("Give the address of InfluxDB: --influx-url http://server:8086")
         if c.influx_url and web.address(c.influx_url) != web.address(was.influx_url) or c.database and c.database != was.database:
@@ -732,6 +741,17 @@ class _Run:
         if new.grafana_url and not self.secrets.grafana:
             raise SetupError("Give a service-account token for Grafana (--grafana-token-file), or a user name and password.")
         return new
+
+    @staticmethod
+    def _not_its_own(new: Settings) -> None:
+        """An existing server is never one of LTFA's own on this PC, whatever its address is called: setup removes those when others are used.
+        Nor does one of the two go with another server: each only knows the other one's sign-ins."""
+        found = {name: web.address(url) for url in (new.influx_url, new.grafana_url) if url and (name := localstack.served_at(url))}
+        if found:
+            own = " and ".join(f"{name} at {url}" for name, url in found.items())
+            raise SetupError(f"{own} {'is' if len(found) == 1 else 'are'} LTFA's own on this PC, and the two on this PC only work with each other. To use "
+                             f"them, run {paths.command_name()} setup --local, without addresses. Or give the addresses of other servers"
+                             f"{' (without a Grafana: --grafana-url with an empty text)' if [*found] == ['Grafana'] else ''}. Nothing was changed.")
 
     def _space(self) -> str:
         need = space_needed(self.settings.mode)
@@ -935,8 +955,8 @@ class _Run:
         """The part that runs as root. Setup goes on without it, and says what is then missing."""
         version, there = program.version(), rootpart.installed_version()
         if not self.settings.system_services:
-            self.services = there is not None
-            raise _Skip("left out, as chosen")
+            self.services = False
+            raise _Skip("left out, as chosen" + ("; those that are there are removed at the end" if there else ""))
         if there and (_number(there) > _number(version) or there == version) and _all_active():
             return f"version {there} is running"
         if rootpart.has_password() is False:
@@ -957,7 +977,7 @@ class _Run:
                     raise
                 self.services = rootpart.installed_version() is not None
                 done, why = "installed" if not there else "repaired" if there == version else "updated", str(error).splitlines()[0]
-                self.note(f"The system services were not {done}: {why}" + ("" if error.reason == "unpublished" else " Run ltfa setup again for that."))
+                self.note(f"The system services were not {done}: {why}" + ("" if error.reason == "unpublished" else f" Run {paths.command_name()} setup again for that."))
                 raise _Skip(f"not {done}: {why}") from None
         self.services = True
         return f"version {rootpart.installed_version()} is running"
@@ -980,9 +1000,9 @@ class _Run:
         c, pc, was = self.choices, self.pc, self.before.data["files"] if self.before else {}
         if was.get(str(paths.settings_file())):
             name = pc.name if pc else self.system_name
-        elif was.get(str(paths.telegraf_conf())):
-            # The prototype: it knew no IDs, and sent the system's own name. An ID that a failed run kept is this install's only
-            # when it was registered under the name that is wanted now.
+        elif was.get(str(paths.telegraf_conf())) and not was.get(str(collector.registration_file())):
+            # The prototype, which never registered a PC: it knew no IDs, and sent the system's own name. An ID that a failed run kept is this
+            # install's only when it was registered under the name that is wanted now.
             name = self.system_name
             if pc and (c.pc_name or c.continue_pc or name) != pc.name:
                 pc = None
@@ -996,7 +1016,7 @@ class _Run:
             why = f"the look-up failed{identity.because(self.database.problem)}" if self.database.failed else "no sign-in here can read the database"
             self.note(f"Whether another PC already uses the name {got.name} could not be checked: {why}.")
         if got.shared:
-            self.note(f"Another PC also stores its data as {got.name}, so both mix. Give one of them a name of its own: ltfa setup --pc-name NAME")
+            self.note(f"Another PC also stores its data as {got.name}, so both mix. Give one of them a name of its own: {paths.command_name()} setup --pc-name NAME")
         if got.running:
             self.note(f"Values for {', '.join(got.running)} still arrive from elsewhere: stop the other install, or both mix.")
         if self.database.looked_back and got.reason != "own-id":
@@ -1060,6 +1080,8 @@ class _Run:
         else:
             self.missing = collector.missing(False)
         collector.scan(self.stage / "scan.json", self.program)
+        if not self.services and rootpart.installed_version():
+            collector.drop_services(self.stage / "scan.json")
         found = json.loads((self.stage / "scan.json").read_text(encoding="utf-8"))["readings"]
         return f"{len(found)} readings"
 
@@ -1152,11 +1174,13 @@ class _Run:
 
     def _finish(self) -> Result:
         """Everything works: nothing of this may turn that into a failure."""
-        def attempt(action: Callable[[], object]) -> None:
+        from . import control, tray
+
+        def attempt(action: Callable[[], object], what: str = "Clearing up") -> None:
             try:
                 action()
             except (OSError, *ERRORS) as error:
-                self.note(f"Clearing up: {error}")
+                self.note(f"{what}: {store.problem(error) if isinstance(error, OSError) else error}")
 
         if not self.rescan:
             attempt(self._retire_accounts)
@@ -1167,12 +1191,31 @@ class _Run:
             if self.settings.mode == EXISTING and localstack.installed():
                 attempt(lambda: localstack.remove(False))
                 self.note(f"InfluxDB and Grafana on this PC were removed. What they recorded stays in {paths.data_dir()}.")
+            # Before the older program goes, which those that run now came from.
+            again = f"could not be set up, and everything else works. To try it again, run {paths.command_name()} setup. The reason"
+            attempt(control.install, f"The control service, which the tray icon and the side menu use, {again}")
+            attempt(lambda: tray.install(self.choices.tray), f"The tray icon {again}")
             attempt(program.finish)
             attempt(_remove_old_tools)
             attempt(self._remove_prototype)
+            if not self.settings.system_services and rootpart.installed_version():
+                self._remove_services()
         elif not self.services and self.settings.system_services:
-            self.note("The system services are not installed. Run ltfa setup to add them.")
+            self.note(f"The system services are not installed. Run {paths.command_name()} setup to add them.")
         return Result(self.settings, self.pc.name if self.pc else self.system_name, self.settings.link, tuple(self.missing), tuple(self.notes))
+
+    def _remove_services(self) -> None:
+        """Last of all: it waits for a password, and only with another one could it be taken back."""
+        self.report("running", "The system asks for your password now, to remove the system services")
+        try:
+            rootpart.remove_root_part()
+        except rootpart.RootPartError as error:
+            self.report("done", "the system services are still there")
+            self.note(f"The system services are still there and run: {str(error).splitlines()[0]} To remove them, run "
+                      f"{paths.command_name()} setup --no-system-services again.")
+        else:
+            self.report("done", "the system services are removed")
+            self.missing = collector.missing(False)
 
     def _retire_accounts(self) -> None:
         """What this PC does not use any more, or never did, on existing servers: accounts of the database or server before this one, which
@@ -1283,6 +1326,22 @@ def _system_id() -> str:
 
 def _has_data() -> bool:
     return any(os.path.lexists(p) for p in (paths.influxdb_data_dir(), paths.grafana_data_dir()))
+
+
+def _results() -> dict[Path, bool]:
+    """The folders of benchmarks and exports, and whether one holds any."""
+    return {folder: any(not p.name.startswith(".") for p in folder.iterdir())
+            for folder in (paths.data_dir() / "benchmarks", paths.data_dir() / "exports") if folder.is_dir()}
+
+
+def _no_benchmark(more: str) -> None:
+    """Setup and uninstall restart or end the collector and the control service, which would cut a benchmark off that runs. One that is cut
+    off already is in nobody's way."""
+    from . import benchmark
+    running = benchmark.state()["running"]
+    if running and not running["interrupted"]:
+        raise SetupError(f"The benchmark '{running['name']}' is running, and this would cut it off. Wait for its end, or end it: "
+                         f"{paths.command_name()} benchmark stop. {more}")
 
 
 def _data_places() -> str:
@@ -1478,10 +1537,14 @@ def installed() -> bool:
     return paths.settings_file().exists()
 
 
+def _not_installed() -> str:
+    return f"LTFA is not installed. Run {paths.command_name()} setup."
+
+
 def _installed_settings() -> Settings:
     settings = store.load_settings()
     if settings is None:
-        raise SetupError("LTFA is not installed. Run ltfa setup.")
+        raise SetupError(_not_installed())
     return settings
 
 
@@ -1513,11 +1576,11 @@ def status() -> dict:
     """
     settings = store.load_settings()
     if settings is None:
-        return {"state": "not installed", "problems": ["LTFA is not installed. Run ltfa setup."]}
+        return {"state": "not installed", "problems": [_not_installed()]}
     secrets, pc, paused, state = store.load_secrets(), store.load_pc(), collector.paused(), collector.state()
     problems = []
     if _note_file().exists():
-        problems.append("The last setup was cut off. Run ltfa setup to finish it.")
+        problems.append(f"The last setup was cut off. Run {paths.command_name()} setup to finish it.")
     if not paused and state != "active":
         problems.append("The collector is not running. To see why: journalctl --user -u ltfa-telegraf")
     version = rootpart.installed_version()
@@ -1557,6 +1620,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
     Remove LTFA, also when parts of it are gone. Recorded data stays unless remove_data, and then only what is on this PC goes:
     nothing is deleted on other servers. Returns notes; raises SetupError, at the end, with what could not be removed.
     """
+    from . import control, tray
     _not_as_root(" Nothing was deleted.")
     with _locked():
         problems: list[str] = []
@@ -1566,6 +1630,7 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
                 localstack.check_drives()
         except (collector.CollectorError, localstack.StackError) as error:
             raise SetupError(f"{str(error).removesuffix(' Nothing was deleted.')} Nothing was deleted.") from None
+        _no_benchmark("Nothing was deleted.")
         try:
             settings = store.load_settings()
         except store.SettingsError:
@@ -1584,12 +1649,14 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
             problems.extend(found)
             _tell(report, Step(name, title, "failed" if found else "done", "; ".join(found)))
 
+        # The tray first: it calls the control service, and the desktop starts that one for every call.
+        step("tray", "Tray icon and control service", lambda: tray.remove() + control.remove())
         step("collector", "Collector", collector.remove)
         root_there = rootpart.installed_version() is not None or Path(paths.ROOT_DIR).exists() or any(
             Path(paths.SYSTEM_UNITS_DIR / f"{name}.service").exists() for name in rootpart.SERVICES)
         step("services", "System services (asks for your password)", rootpart.remove_root_part, "" if root_there else "not installed")
         local = localstack.installed() or any(paths.tools_dir().glob("grafana-*")) or any(paths.tools_dir().glob("influxdb-*"))
-        has_data, places = _has_data(), _data_places()
+        has_data, places, results = _has_data(), _data_places(), any(_results().values())
 
         def servers() -> None:
             if remove_data:         # a library in InfluxDB makes .cache/snowflake in its home, which would keep that folder
@@ -1599,10 +1666,12 @@ def uninstall(remove_data: bool = False, report: Report = lambda step: None) -> 
              "" if local or (remove_data and has_data) else "not installed")
         step("files", "Settings and programs", lambda: _remove_files(remove_data, keep_program=bool(problems)))
         if problems:
-            raise SetupError(" ".join(["Could not remove everything: " + "; ".join(problems) + ". Run ltfa uninstall again for the rest.", *elsewhere]))
+            raise SetupError(" ".join(["Could not remove everything: " + "; ".join(problems) + f". Run {paths.command_name()} uninstall again for the rest.",
+                                       *elsewhere]))
         notes = elsewhere
-        if not remove_data and has_data:
-            notes.append(f"What was recorded stays in {places}. To delete it too: ltfa uninstall --remove-data, after another setup, "
+        if not remove_data and (has_data or results):
+            what = "What was recorded" if has_data else "What you have measured and exported"
+            notes.append(f"{what} stays in {places}. To delete it too: {paths.command_name()} uninstall --remove-data, after another setup, "
                          "or delete it there.")
         return notes
 
@@ -1638,6 +1707,7 @@ def _remove_files(remove_data: bool, keep_program: bool) -> list[str]:
             _dashboards_dir(), *_prototype_files(),
             *paths.data_dir().glob(".setup-*"), *(p for n in ("telegraf", "powershell") for p in paths.tools_dir().glob(f"{n}-*")),
             *paths.tools_dir().glob(".*")]
+    gone += [folder for folder, used in _results().items() if remove_data or not used]
     if remove_data:
         gone.append(store.pc_file())
     for path in gone:

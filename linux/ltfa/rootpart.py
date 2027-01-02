@@ -69,8 +69,8 @@ REASONS = {
     13: ("changed", "The package contains links or special files, which do not belong in it. Download it again."),
     14: ("download", "The release could not be downloaded from GitHub. Check the connection and try again."),
     15: ("failed", "This is not a version number, for example 2.2.0."),
-    16: ("unpublished", "This version is no published release, so the system cannot download it. Give its package: ltfa setup --package FILE, with its "
-                        ".sha256 beside it."),
+    16: ("unpublished", "This version is no published release, so the system cannot download it. Give its package: "
+                        "{ltfa} setup --package FILE, with its .sha256 beside it."),
     126: ("cancelled", "The password prompt was closed. Nothing was changed."),
     127: ("refused", "The system did not allow it. In Game Mode there is no password prompt: use Desktop Mode. Nothing was changed."),
 }
@@ -136,6 +136,7 @@ def _as_root(command: Sequence[str], stdin: IO[bytes] | int = subprocess.DEVNULL
         return
     said = done.stderr.decode("utf-8", "replace").strip().splitlines()[-5:]
     reason, message = REASONS.get(done.returncode, ("failed", f"The system services could not be changed (code {done.returncode})."))
+    message = message.replace("{ltfa}", paths.command_name())
     raise RootPartError(reason, "\n".join([message, *said]) if reason in ("failed", "refused", "download") else message)
 
 

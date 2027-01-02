@@ -7,6 +7,7 @@ ltfa-frames.py, where Windows has a PresentMon capture, and the rest from the se
 ltfa-frames keeps only its last reports, so run() copies them to the benchmark's folder as they come. What is missing there is named in
 the result and never made up. The folder (paths.data_dir()/benchmarks/<id>) has session.json, written before anything is sent, and
 frames.jsonl, which is written to or touched every second: when it stops, the benchmark was cut short, and finish() closes it there.
+The time of day counts only for when a benchmark began. Its length and its frames follow from clocks that nobody sets.
 Nobody is asked anything here. What goes wrong is raised as Error, a sentence for people.
 """
 import contextlib
@@ -178,9 +179,11 @@ def read_frames(reports: Iterable[dict], start: float, length: float) -> Recordi
     """The reports of ltfa-frames, in order, from the time start (since 1970) on and length seconds long."""
     streams: dict[tuple[str, int], _Stream] = {}
     gaps: list[tuple[float, float]] = []
-    lost, slept, until, run, was = False, 0.0, 0.0, None, None
+    lost, slept, until, run, was = False, 0.0, 0.0, None, -math.inf
     unsure: set[tuple[str, int]] = set()            # their next interval began at a frame that may not have been the last before it
     for report in reports:
+        if report["to"] <= was:                     # its frames were counted already
+            continue
         end = report["time"] - start
         begin = end - (report["to"] - report["from"])
         if end <= 0:
@@ -314,7 +317,7 @@ def _missing(recording: Recording) -> list[str]:
         why = ("the system dropped events because it was too busy" if recording.lost else "ltfa-frames.service gave no report, or it was not read in time")
         notes.append(f"no frames are known for {which} after the start: {why}")
     if recording.slept:
-        notes.append(f"the PC slept for {round(recording.slept)} s, or its clock was set")
+        notes.append(f"the PC slept for {round(recording.slept)} s")
     return notes
 
 
@@ -482,7 +485,9 @@ def work_out(session: dict, measured: Measured | None, ask: Reader | None, start
         begin, until = (start + timedelta(seconds=s) for s in measured.window)
     seconds, whole = (until - begin).total_seconds(), (end - start).total_seconds()
     if ask:
-        got = telemetry(ask, session["host"], begin, until, game=name, gpu=session.get("gpu", -1))
+        # After the clock was set forward the values have later times. When it was set back nothing is added: that could be from before.
+        ahead = timedelta(seconds=max(0, session.get("clockSetBy", 0)))
+        got = telemetry(ask, session["host"], begin, until + ahead, game=name, gpu=session.get("gpu", -1))
         results |= got
         if not name and "sampled_fps_app" in got:
             name, source = got["sampled_fps_app"], "sampled"
@@ -597,7 +602,7 @@ class _Database:
     def __init__(self) -> None:
         settings, secrets = store.load_settings(), store.load_secrets()
         if not settings or not settings.influx_url:
-            raise Error("LTFA is not installed. Run ltfa setup.")
+            raise Error(setup._not_installed())
         login = secrets.influx_write
         self.major, self._name = settings.influx_major, settings.database
         self._client = Influx(settings.influx_url, login.user, login.password, login.token, settings.org, major=self.major)
@@ -715,15 +720,17 @@ def _is_recorded() -> bool:
 
 def state() -> dict:
     """
-    Quick, from files. running: None, or {id, name, started, interrupted}: started in seconds since 1970, later than now while it waits;
-    interrupted when it was cut short and finish() can close it. last: None, or {id, name, programs}: those that can be chosen,
-    each {name, frames, seconds, fps, used}.
+    Quick, from files. running: None, or {id, name, started, interrupted, open_because}: started in seconds since 1970, later than now
+    while it waits; interrupted when nothing records it any more and finish() can close it, and then why it is still open: "restart" (of
+    the PC, or the program that recorded it ended) or "influxdb" (its result could not be worked out without it).
+    last: None, or {id, name, programs}: those that can be chosen, each {name, frames, seconds, fps, used}.
     """
     every = sessions()
     running = next((s for s in every if s["status"] == "running"), None)
     last = next((s for s in every if s["status"] != "running"), None)
+    interrupted = bool(running) and not _is_recorded()
     return {"running": running and {"id": running["id"], "name": running["name"], "started": _parse(running["start"]).timestamp(),
-                                    "interrupted": not _is_recorded()},
+                                    "interrupted": interrupted, "open_because": running.get("openBecause", "restart") if interrupted else ""},
             "last": last and {"id": last["id"], "name": last["name"], "programs": [
                 {"name": c["app"], "frames": c["frames"], "seconds": c["seconds"], "fps": c["fps"], "used": c["app"] == last["results"].get("app")}
                 for c in last.get("candidates", []) if _frames(last).exists()]}}
@@ -736,34 +743,39 @@ def _reports_dir() -> Path:
 
 
 class _Recorder:
-    """Copies the reports of ltfa-frames to a benchmark's folder, each once."""
+    """Copies the reports of ltfa-frames to a benchmark's folder, each once and in their order. A report's "time" becomes that of a clock
+    that showed start when _uptime() was begun and was never set since: the PC's own may be set at any moment."""
 
-    def __init__(self, file: Path, start: float):
-        self._file, self._start, self._seen = file, start, set[tuple[str, int]]()
-        self.until = 0.0                # the wall clock at the end of the newest one
+    def __init__(self, file: Path, start: float, begun: float):
+        self._file, self._start, self._begun, self._seen = file, start, begun, set[tuple[str, int]]()
+        self.until = 0.0                # the time at the end of the newest one
         self.problem = ""               # why no more are recorded
 
+    def touch(self) -> None:
+        """The file's time is the last moment of the recording, by the same clock."""
+        now = self._start + _uptime() - self._begun
+        os.utime(self._file, (now, now))
+
     def collect(self) -> None:
-        """Takes what is new. Without anything new the file is touched all the same: its time is the last moment of the recording."""
+        """Takes what is new, and touches the file also when nothing is."""
         try:
-            there = []
+            new = []
             with contextlib.suppress(FileNotFoundError):
                 for entry in os.scandir(_reports_dir()):
-                    if re.fullmatch(r"\d+\.json", entry.name):
-                        there.append(((entry.name, entry.stat().st_mtime_ns), entry.path))
-            there.sort(key=lambda x: (x[0][1], int(x[0][0][:-5])))
-            new = []
-            for key, path in there:
-                if key not in self._seen:
-                    with contextlib.suppress(FileNotFoundError), open(path, encoding="utf-8") as file:
-                        new.append(json.load(file))
-            self._seen = {key for key, _ in there}
-            new = [r for r in new if r["time"] > self._start]
+                    # Every 2 seconds the oldest one is deleted, which can be now: that ends neither the list nor what is known of the others.
+                    with contextlib.suppress(FileNotFoundError):
+                        if re.fullmatch(r"\d+\.json", entry.name) and (key := (entry.name, entry.stat().st_mtime_ns)) not in self._seen:
+                            with open(entry.path, encoding="utf-8") as file:
+                                new.append(json.load(file))
+                            self._seen.add(key)
+            # When the PC slept since the last look, a report from just before that gets the time after it. Its frames count all the same.
+            shift = self._start + _uptime() - self._begun - time.monotonic()
+            new = [r | {"time": r["to"] + shift} for r in sorted(new, key=lambda r: r["to"]) if r["to"] + shift > self._start]
             if new and not self.problem:
                 with open(self._file, "a", encoding="utf-8") as file:
                     file.writelines(json.dumps(r, separators=(",", ":")) + "\n" for r in new)
                 self.until = new[-1]["time"]
-            os.utime(self._file)
+            self.touch()
         except (OSError, ValueError, LookupError, TypeError) as error:
             self.problem = self.problem or (error.strerror if isinstance(error, OSError) and error.strerror else "a report could not be read")
 
@@ -828,7 +840,7 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
         raise Error(f"The length must be 0 or 5 to {MOST} seconds, and the delay 0 to 600.")
     settings, pc = store.load_settings(), store.load_pc()
     if not settings or not pc:
-        raise Error("LTFA is not installed. Run ltfa setup.")
+        raise Error(setup._not_installed())
     with _alone():
         if there := _open():
             raise Error(f"A benchmark is there already ({there['name']}): stop or finish it first.")
@@ -865,21 +877,19 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
         with contextlib.suppress(web.ClientError, store.SettingsError):
             _Database().write([start_line(session)])
             session["startSent"] = True
-        recorder = _Recorder(_frames(session), start)
+        recorder = _Recorder(_frames(session), start, begun)
         limit = seconds or math.inf
         while True:
             passed = _uptime() - begun
             if passed < MOST + LAST_REPORT:
                 recorder.collect()
             else:
-                os.utime(_frames(session))
+                recorder.touch()
+            _watch_clock(session, time.time() - start - passed)
             if passed >= limit or _stopped(stop, place):
                 break
             stop.wait(min(1, limit - passed))
-        now = time.time()
-        end, step = max(start, min(now, start + limit)), now - start - (_uptime() - begun)
-        if abs(step) > 1:
-            session["clockSetBy"] = round(step, 1)
+        end = start + min(_uptime() - begun, limit)
         session |= {"status": "running", "stopRequestedAt": _iso(_at(end)), "stopStatus": "aborted" if _cancelled(stop, place) else "completed",
                     "captureStopped": recorder.problem}
         _save(session)
@@ -894,6 +904,14 @@ def run(request: dict, stop: threading.Event | None = None, report: Callable[[st
 def _uptime() -> float:
     """Seconds that go on while the PC sleeps, and when its clock is set."""
     return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def _watch_clock(session: dict, step: float) -> None:
+    """Note by how much the time of day is not what it would be if nobody had set it. At once: a benchmark can be cut short."""
+    if abs(step) > max(1, abs(session.get("clockSetBy", 0)) + 0.5):
+        session["clockSetBy"] = round(step, 1)
+        with contextlib.suppress(OSError):
+            _save(session)
 
 
 def _not_paused() -> None:
@@ -961,10 +979,11 @@ def _close(session: dict) -> str:
         database = _Database()
     except web.ClientError as error:
         if status != "aborted":
+            _save(session | {"openBecause": "influxdb"})
             raise Error(f"InfluxDB cannot be reached for the sensor values of the benchmark: {error} The benchmark stays open and its end is "
                         "kept: finish it later, or cancel it to close it without them.") from None
         why = "InfluxDB could not be reached: there are no sensor values"
-    done = {k: v for k, v in session.items() if k not in ("stopRequestedAt", "stopStatus")} | {"status": status, "end": session["stopRequestedAt"]}
+    done = {k: v for k, v in session.items() if k not in ("stopRequestedAt", "stopStatus", "openBecause")} | {"status": status, "end": session["stopRequestedAt"]}
     done |= _result(done, database, notes=[why] if why else [])
     _save(done)                                          # before it is sent: what is on this PC counts
     with contextlib.suppress(OSError):
@@ -980,8 +999,8 @@ def _result(session: dict, database: _Database | None, app: str = "", notes: Ite
     if session.get("cut"):
         notes.append(f"{session['cut']} during the session: it ends at {_time(end)}, the last moment that was recorded")
     if step := session.get("clockSetBy"):
-        notes.append(f"the clock of this PC was set {'back' if step < 0 else 'forward'} by {abs(step):.0f} s during the session: its length, "
-                     "and which frames and sensor values are in it, are not exact")
+        notes.append(f"the clock of this PC was set {'back' if step < 0 else 'forward'} by {abs(step):.0f} s during the session: which "
+                     "sensor values are in it is not exact")
     if database and not database.ask:
         notes.append("no sensor values: no sign-in on this PC can read the database")
     reports = _recorded(_frames(session))
@@ -994,8 +1013,6 @@ def _result(session: dict, database: _Database | None, app: str = "", notes: Ite
         if session.get("cut"):                           # the last seconds before it are in no report: that is said already
             recording.gaps = [g for g in recording.gaps if g[1] < length]
         measured = measure(recording, length, game=session["game"], app=app, cut=session.get("cut", ""))
-        if step and "capture_complete" in measured.results:
-            measured.results["capture_complete"] = False
         if session.get("captureStopped"):
             measured.results["capture_stopped"] = session["captureStopped"]
             measured.notes.append(f"frame capture ended early: {session['captureStopped']}")

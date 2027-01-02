@@ -32,7 +32,7 @@ def state(**more: object) -> dict:
     setup_ = more.pop("setup", {})
     lines = control.lines(got(**setup_) if "state" not in setup_ else got(**setup_), 124, 0, 3600)
     worst = max((line["state"] for line in lines.values()), key=control.RANK.__getitem__)
-    return {"installed": True, "version": "2.2.0", "pc": "deck", "overall": worst, "lines": lines, "error": "", "missing": [], "problems": [], "games": [],
+    return {"installed": True, "version": "2.2.0", "pc": "deck", "paused": setup_.get("state") == "paused", "checking": [], "overall": worst, "lines": lines, "error": "", "missing": [], "problems": [], "games": [],
             "dashboard": True, "case_display": False, "settings": False, "actions": {}, "result": None, "benchmarks": None, "exports": False,
             "update": "", "update_due": False} | more
 
@@ -41,6 +41,7 @@ def benchmarks(running: dict | None = None, last: dict | None = None) -> dict:
     return {"running": None if running is None else {"id": "1", "name": "Run", "started": 1000, "interrupted": False} | running, "last": last, "games": ["Game"]}
 
 
+NOT_YET = dict.fromkeys(("collector", "sensors", "influxdb"), {"state": "unknown", "detail": "checking..."})
 PAUSED = {"setup": {"state": "paused", "collector": "inactive"}}
 ERROR = "Cannot reach InfluxDB at http://192.0.2.7:8086 (Connection refused). Check the address and that it is running."
 # Every state with a menu of its own, at the time 1000 + 272 s. The report of this work shows them as a table: python3 test_tray.py --menus
@@ -52,15 +53,19 @@ STATES: dict[str, dict] = {
     "paused": {"status": state(**PAUSED, benchmarks=benchmarks(), exports=True)},
     "pausing": {"status": state(actions={"pause": ""})},
     "rescanning": {"status": state(actions={"rescan": "Make the dashboards"})},
+    "looking again": {"status": state(checking=["influxdb", "problems"])},
+    "right after an action": {"status": state(lines=NOT_YET, overall="unknown", paused=None, dashboard=False, checking=list(control.CHECKED))},
+    "running although paused": {"status": state(setup={"state": "paused"}, benchmarks=benchmarks())},
     "collector failed": {"status": state(setup={"state": "problem", "collector": "failed"})},
     "InfluxDB does not answer": {"status": state(setup={"state": "problem", "influx": {"newest_value_seconds": None, "error": ERROR}, "problems": [ERROR]})},
     "no new values": {"status": state(setup={"state": "problem", "influx": {"newest_value_seconds": 95}})},
     "the last setup was cut off": {"status": state(problems=["The last setup was cut off. Run ltfa setup to finish it."])},
-    "not installed": {"status": state(installed=False, lines={}, overall="unavailable", error=control.NOT_INSTALLED, dashboard=False)},
+    "not installed": {"status": state(installed=False, lines={}, overall="unavailable", error=control.not_installed(), dashboard=False)},
     "benchmark waits": {"status": state(benchmarks=benchmarks({"started": 1280}), actions={"benchmark": ""})},
     "benchmark runs": {"status": state(benchmarks=benchmarks({}), exports=True, actions={"benchmark": ""})},
     "benchmark stops": {"status": state(benchmarks=benchmarks({}), actions={"benchmark": "stopping"})},
-    "benchmark cut short by a restart": {"status": state(benchmarks=benchmarks({"interrupted": True}))},
+    "benchmark cut short by a restart": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "restart"}))},
+    "benchmark whose result needs InfluxDB": {"status": state(benchmarks=benchmarks({"interrupted": True, "open_because": "influxdb"}))},
     "two programs drew in the last one": {"status": state(benchmarks=benchmarks(last={"id": "1", "name": "Run", "programs": PROGRAMS}))},
     "exporting": {"status": state(exports=True, actions={"export": "checking it for names"})},
 }
@@ -119,18 +124,30 @@ class Menu(unittest.TestCase):
                  "Export diagnostics > Last 30 minutes...")
         self.has("pausing", "[Pausing...]")
         self.assertIn("[Resuming...]", menu(view(state(actions={"resume": ""}))))
+        self.has("running although paused", "Resume collection", "[Start benchmark... (resume collection first)]",
+                 f"[Collector: degraded - running although paused: resume it, or run {paths.command_name()} pause]", "[Sensors: healthy - 124 readings]")
+
+    def test_what_is_being_looked_at_again_is_marked(self):
+        self.has("looking again", "[InfluxDB: healthy - writing (checking again)]", "[Collector: healthy - running]", "Pause collection", "Open dashboard")
+        self.has("right after an action", "[Collector: checking...]", "[Sensors: checking...]", "[InfluxDB: checking...]", "[Open dashboard]", "[Pause collection]")
+        long = state(setup={"state": "problem", "influx": {"newest_value_seconds": None, "error": "x" * 200}, "problems": ["x" * 200]}, checking=["influxdb"])
+        self.assertTrue(view(long)[Id.INFLUXDB].label.endswith("... (checking again)"))
 
     def test_benchmarks(self):
-        self.has("benchmark waits", "[Benchmark starts in 8 s: switch to the game]", "Cancel benchmark (kept, marked aborted)")
+        self.has("benchmark waits", "[Benchmark starts in 8 s: switch to the game]", "Cancel benchmark (nothing is recorded yet)")
         self.has("benchmark runs", "Stop benchmark: Run (4:32)", "Cancel benchmark (kept, marked aborted)")
         self.assertNotIn("Cancel benchmark (kept, marked aborted)", self.has("benchmark stops", "[Stopping the benchmark...]"))
-        self.has("benchmark cut short by a restart", "Finish benchmark cut short by a restart: Run...", "Cancel benchmark (kept, marked aborted)")
+        self.has("benchmark cut short by a restart", "Finish benchmark that was cut short: Run...", "Cancel benchmark (kept, marked aborted)")
+        self.has("benchmark whose result needs InfluxDB", "Finish benchmark (its result needs InfluxDB): Run...", "Cancel benchmark (kept, marked aborted)")
+        self.assertIn("Finish benchmark: Run...", menu(view(state(benchmarks=benchmarks({"interrupted": True})))), "no reason is known")
         self.has("two programs drew in the last one", "Start benchmark...", "Change the game of the last benchmark...")
         for doing, running, text in (("starting", None, "[Starting the benchmark...]"), ("working out", None, "[Working out the benchmark...]"),
                                      ("working out the result", {}, "[Working out the benchmark...]")):
             shown = menu(view(state(benchmarks=benchmarks(running), actions={"benchmark": doing}), now=1272))
             self.assertIn(text, shown)
             self.assertNotIn("Cancel benchmark (kept, marked aborted)", shown)
+        self.assertIn("Stop benchmark: Run (0:00)", menu(view(state(benchmarks=benchmarks({"started": 1280}), actions={"benchmark": "measuring"}), now=1272)),
+                      "the clock was set back")
         self.assertIn(f"Stop benchmark: {'x' * 37}... (0:00)", menu(view(state(benchmarks=benchmarks({"name": "x" * 99})), now=1000)))
 
     def test_rescan_export_and_updates(self):
@@ -140,7 +157,7 @@ class Menu(unittest.TestCase):
 
     def test_problems(self):
         self.has("the last setup was cut off", "Needs attention: The last setup was cut off. Run ltfa setup to finish it...")
-        self.has("not installed", "[LTFA is not installed. Run ltfa setup.]", "[Sensors: unknown]", "[Pause collection]", "[Rescan hardware...]")
+        self.has("not installed", f"[{control.not_installed()}]", "[Sensors: unknown]", "[Pause collection]", "[Rescan hardware...]")
         self.has("InfluxDB does not answer", "[InfluxDB: degraded - cannot reach InfluxDB (Connection refused); data is kept in the buffer]")
         shown = self.has("the control service does not answer", "[Sensors: unknown]", "[InfluxDB: unknown]", "[Open dashboard]", "[Pause collection]")
         self.assertTrue(shown[1].startswith("[Status could not be read: LTFA's control service"))
@@ -156,7 +173,7 @@ class Menu(unittest.TestCase):
         self.assertEqual(tray.overall(state(missing=many)), "healthy", "a PC can be healthy without them")
 
     def test_the_icon_shows_the_worst(self):
-        want = {"before the first answer": "unknown", "the control service does not answer": "unknown", "paused": "paused", "collector failed": "unavailable",
+        want = {"right after an action": "unknown", "running although paused": "degraded", "before the first answer": "unknown", "the control service does not answer": "unknown", "paused": "paused", "collector failed": "unavailable",
                 "InfluxDB does not answer": "degraded", "no new values": "stale", "not installed": "unavailable"}
         for name, s in STATES.items():
             self.assertEqual(tray.overall(s["status"], s.get("error", "")), want.get(name, "healthy"), name)
@@ -169,10 +186,11 @@ class Menu(unittest.TestCase):
         self.assertEqual(tips["benchmark runs"][0], "LTFA: benchmark running")
         self.assertEqual(tips["benchmark cut short by a restart"][0], "LTFA")
         self.assertIn("InfluxDB: degraded - cannot reach", tips["InfluxDB does not answer"][1])
-        self.assertEqual(tips["not installed"][1], control.NOT_INSTALLED)
+        self.assertEqual(tips["not installed"][1], control.not_installed())
 
     def test_the_names_on_the_bus_are_those_of_the_service(self):
         self.assertEqual((tray.CONTROL, tray.CONTROL, tray.CONTROL_OBJECT), (control.BUS_NAME, control.INTERFACE, control.OBJECT))
+        self.assertEqual({line["detail"] for line in control.Control._nothing_yet()["lines"].values()}, {tray.CHECKING})
 
 
 class Windows(unittest.TestCase):
@@ -194,6 +212,23 @@ class Windows(unittest.TestCase):
         for state_, latest in (("current", "2.2.0"), ("available", "2.3.0"), ("available", "2.3.0"), ("failed", ""), ("available", "2.4.0")):
             one._say_update({"state": state_, "latest": latest})
         self.assertEqual(said, ["2.3.0", "2.4.0"])
+
+    def test_the_name_of_a_game_can_be_as_long_as_the_service_takes_it(self):
+        row = next(r for r in tray.benchmark_window({"name": "", "game": "", "seconds": 0, "delay": 0, "notes": ""}, [])["rows"] if r["name"] == "game")
+        self.assertEqual(control.benchmark_request("x", "x" * row["most"], 0, 0, "")["game"], "x" * 128)
+
+    def test_what_is_only_remembered_is_no_reason_for_a_notice(self):
+        """The second look goes on: whether the problem is still there is not known yet."""
+        said, one = [], tray.Tray.__new__(tray.Tray)
+        one.error, one.asking, one.asked, one.began, one.was_healthy, one.doubted = "", False, False, time.monotonic(), True, time.monotonic() - 999
+        one.notify = lambda title, text: said.append(text)
+        bad = {"setup": {"state": "problem", "collector": "failed"}}
+        one.status = state(**bad, checking=["influxdb", "problems"])
+        one._announce()
+        self.assertEqual(said, [])
+        one.status = state(setup={"state": "problem", "collector": "failed"})
+        one._announce()
+        self.assertEqual(said, ["Collection needs attention: service failed"])
 
     def test_which_game(self):
         row = tray.game_window({"id": "1", "name": "Run", "programs": PROGRAMS})["rows"][0]
@@ -313,6 +348,8 @@ try:
 except FileNotFoundError:
     answers = []
 open(home + "/answers", "w").write("\\n".join(answers[1:]))
+with open(home + "/closed", "a") as f:
+    f.write("x")
 print(answers[0] if answers else "null")
 """
 
@@ -358,23 +395,24 @@ class Panel:
                 self.items.setdefault(id_, {}).update(properties)
             assert not gone
 
-    def ask(self, path, interface, method, signature="()", *values):
-        """Signals are let in while it waits, so the order of the two is kept."""
+    def ask(self, path, interface, method, signature="()", *values, then=lambda answer: None):
+        """Signals are let in while it waits. then(answer) is called before the signals that came after it, so the order of the two is kept."""
         answers = []
-        self.bus.call(self.item, path, interface, method, GLib.Variant(signature, values) if values else None, None, 0, 10000, None,
-                      lambda bus, result: answers.append(bus.call_finish(result)))
+
+        def done(bus, result):
+            answers.append(bus.call_finish(result).unpack())
+            then(answers[0])
+        self.bus.call(self.item, path, interface, method, GLib.Variant(signature, values) if values else None, None, 0, 10000, None, done)
         assert self.pc.turn(lambda: answers)
-        return answers[0].unpack()
+        return answers[0]
 
     def read(self):
-        _, root = self.ask(tray.MENU, "com.canonical.dbusmenu", "GetLayout", "(iias)", 0, -1, [])
-
         def take(node):
             id_, properties, children = node
             self.items[id_], self.children[id_] = properties, [child[0] for child in children]
             for child in children:
                 take(child)
-        take(root)
+        self.ask(tray.MENU, "com.canonical.dbusmenu", "GetLayout", "(iias)", 0, -1, [], then=lambda answer: take(answer[1]))
 
     def opens(self):
         """Somebody opens the menu."""
@@ -398,9 +436,14 @@ class Panel:
             raise AssertionError(f"{text!r} is not in {self.texts()}")
 
     def click(self, text):
-        """An entry by its text, as a person finds it."""
+        """An entry by its text, as a person finds it: one that is grey just now is waited for."""
         name = text.split(" > ")[-1]
-        id_ = next(i for i, p in self.items.items() if p.get("label", "").replace("__", "_") == name and p["visible"] and p["enabled"])
+
+        def there():
+            return [i for i, p in self.items.items() if p.get("label", "").replace("__", "_") == name and p["visible"] and p["enabled"]]
+        if not self.pc.turn(there):
+            raise AssertionError(f"{text!r} cannot be clicked in {self.texts()}")
+        id_ = there()[0]
         self.ask(tray.MENU, "com.canonical.dbusmenu", "Event", "(isvu)", id_, "clicked", GLib.Variant("i", 0), 0)
 
     def icon(self, name):
@@ -418,9 +461,10 @@ class Live(unittest.TestCase):
         """Without modules there are no benchmarks and exports. times: seconds for the constants of tray.py."""
         modules = times.pop("modules", False)
         with mock.patch.dict(os.environ, {"LTFA_FRESH": "0.2"}):
-            self.bus = Bus(self, modules=modules)
+            self.bus = Bus(self, modules=modules, wait=0.3)
         self.home = self.bus.folder
         (self.home / "window.py").write_text(WINDOW)
+        self.addCleanup(self.close_all)
         (self.home / "bin").mkdir()
         fake = self.home / "bin/systemd-run"
         fake.write_text('#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done > "$HOME/started.new"; mv "$HOME/started.new" "$HOME/started"\n')
@@ -454,10 +498,10 @@ class Live(unittest.TestCase):
 
     def test_the_menu_as_a_panel_reads_it(self):
         self.start()
-        self.panel.shows("[Sensors: healthy - 2 readings]")
+        self.panel.shows("[InfluxDB: healthy - writing]")
         shown = self.panel.texts()
         self.assertEqual(shown[1:], ["[Collector: healthy - running]", "[Sensors: healthy - 2 readings]", "[InfluxDB: healthy - writing]", "Open dashboard",
-                                     "Pause collection", "Check for updates", "Rescan hardware...", "Exit"])
+                                     "Pause collection", "Check for updates", "Settings...", "Rescan hardware...", "Exit"])
         kept = {k: dict(v) for k, v in self.panel.items.items()}
         self.panel.read()
         self.assertEqual(self.panel.items, kept, "what it told is what it has")
@@ -476,8 +520,10 @@ class Live(unittest.TestCase):
     def test_pause_and_resume(self):
         self.start()
         self.panel.shows("Pause collection")
+        self.hold()
         self.panel.click("Pause collection")
         self.panel.shows("[Pausing...]")
+        self.go_on()
         self.panel.shows("Resume collection")
         self.assertEqual(self.panel.state(), "paused")
         self.panel.click("Resume collection")
@@ -485,6 +531,67 @@ class Live(unittest.TestCase):
         self.assertEqual(self.panel.state(), "healthy")
         self.assertEqual([c for c in self.bus.calls() if c != "status"], ["paused", "working"])
         self.assertEqual((self.windows(), self.panel.notices), ([], []))
+
+    def test_resume_when_it_runs_although_it_is_paused(self):
+        self.start(EVERY=1)
+        self.bus.set_status(got("paused"))
+        self.panel.shows("Resume collection")
+        self.assertEqual(self.panel.state(), "degraded")
+        self.panel.click("Resume collection")
+        self.panel.shows("Pause collection")
+        self.assertEqual([c for c in self.bus.calls() if c != "status"], ["working"])
+
+    def test_servers_that_do_not_answer_hide_no_pause_and_no_benchmark(self):
+        self.start(modules=True)
+        self.panel.shows("[InfluxDB: healthy - writing]")
+        (self.home / "hang").touch()
+        self.hold()
+        self.panel.click("Pause collection")
+        self.panel.shows("[Pausing...]")
+        self.go_on()
+        self.panel.shows("Resume collection")
+        self.panel.shows("[Collector: paused - until you resume it, also after a restart]")
+        self.assertEqual(self.panel.state(), "paused")
+        self.panel.click("Resume collection")
+        self.panel.shows("[InfluxDB: checking...]")
+        self.assertEqual((self.panel.state(), self.panel.notices), ("unknown", []))
+        self.answer({"name": "Run", "game": "", "seconds": 0, "delay": 0, "notes": ""})
+        self.panel.click("Start benchmark...")
+        self.assertTrue(self.stop_entry().startswith("Stop benchmark: Run"))
+        (self.home / "hang").unlink()
+        self.panel.shows("[InfluxDB: healthy - writing]")
+        self.assertEqual(self.panel.state(), "healthy")
+
+    def hold(self):
+        """No action of the service ends from now on."""
+        (self.home / "hold").touch()
+
+    def go_on(self):
+        (self.home / "hold").unlink()
+
+    def stop_entry(self):
+        """The entry that stops the benchmark, with its time. It is waited for."""
+        found = []
+        self.assertTrue(self.bus.turn(lambda: found.extend(t for t in self.panel.texts() if t.startswith("Stop benchmark")) or found), self.panel.texts())
+        return found[0]
+
+    def closed(self, number):
+        """So many windows have taken their answer. The tray hears of it a little later."""
+        file = self.home / "closed"
+        self.assertTrue(self.bus.turn(lambda: not number or file.exists() and len(file.read_text()) >= number))
+
+    def close_all(self):
+        """They write in the folder of this test, which is deleted at its end."""
+        (self.home / "keep-open").unlink(missing_ok=True)
+        self.closed(len(self.windows()))
+
+    def click_for_window(self, text, number):
+        """Click until it is there: while the one before is not quite gone, a click does nothing."""
+        for _ in range(20):
+            self.panel.click(text)
+            if self.bus.turn(lambda: len(self.windows()) >= number, 1):
+                break
+        return self.window(number)
 
     def test_a_pause_from_the_command_is_seen_when_the_menu_opens(self):
         self.start(OLD=0)
@@ -499,11 +606,14 @@ class Live(unittest.TestCase):
         self.panel.shows("Rescan hardware...")
         self.panel.click("Rescan hardware...")
         self.assertIn("Collection is not interrupted.", self.window()["text"])
+        self.closed(1)
         time.sleep(0.3)
         self.assertNotIn("rescan", self.bus.calls(), "the window was closed")
         self.answer({})
-        self.panel.click("Rescan hardware...")
-        self.panel.shows("[Rescanning hardware: Make the dashboards...]")
+        self.hold()
+        self.click_for_window("Rescan hardware...", 2)
+        self.panel.shows("[Rescanning hardware: Read the sensors...]")
+        self.go_on()
         self.assertTrue(self.bus.turn(lambda: self.panel.notices))
         self.assertEqual(self.panel.notices[0][3:5], ("LTFA", "The hardware was read again, and the dashboards are new."))
 
@@ -521,10 +631,10 @@ class Live(unittest.TestCase):
         self.panel.shows("Check for updates")
         self.panel.click("Check for updates")
         self.assertEqual((self.window()["heading"], self.window()["problem"]), ("Could not check for updates", "Cannot reach GitHub."))
+        self.closed(1)
         (self.home / "update").write_text("999.3.0")
         self.answer({}, {})
-        self.panel.click("Check for updates")
-        self.assertEqual(self.window(2)["heading"], "Version 999.3.0 is available")
+        self.assertEqual(self.click_for_window("Check for updates", 2)["heading"], "Version 999.3.0 is available")
         self.assertEqual(self.started()[-1], "https://github.com/Berman510/wintelefluxana/releases/tag/v999.3.0")
 
     def test_an_update_is_said_once(self):
@@ -560,14 +670,14 @@ class Live(unittest.TestCase):
         first = {row["name"]: row["value"] for row in self.window(1)["rows"]}
         self.assertEqual(first, {"name": "Benchmark", "game": "Detect automatically", "seconds": 0, "delay": 10, "notes": ""})
         self.assertEqual(self.window(1)["rows"][1]["options"], ["Detect automatically", "Game"])
-        self.assertTrue(self.bus.turn(lambda: any(t.startswith("Stop benchmark: A_B & <i> (0:0") for t in self.panel.texts())), self.panel.texts())
+        self.assertTrue(self.stop_entry().startswith("Stop benchmark: A_B & <i> (0:0"))
         self.assertIn("A__B", self.panel.items[Id.BENCHMARK]["label"], "a single one would mark a key")
         self.assertEqual(self.panel.icon("ToolTip")[2], "LTFA: benchmark running")
         self.panel.click("Pause collection")
         self.assertIn("A benchmark is running (A_B & <i>): stop it", self.window(3)["problem"])
         time.sleep(1.1)
         self.panel.opens()
-        self.panel.click(next(t for t in self.panel.texts() if t.startswith("Stop benchmark")))
+        self.panel.click(self.stop_entry())
         self.assertTrue(self.bus.turn(lambda: self.panel.notices))
         self.assertEqual(self.panel.notices[0][3:5], ("LTFA benchmark", "completed: A_B &amp; &lt;i&gt; - 100 fps average"))
         self.panel.shows("Change the game of the last benchmark...")
@@ -583,13 +693,13 @@ class Live(unittest.TestCase):
         self.panel.shows("Export diagnostics > Last 30 minutes...")
         self.answer({"privacy": "shareable"}, {})
         self.panel.click("Export diagnostics > Last 30 minutes...")
-        self.assertEqual(self.window(2)["heading"], "The export is saved")
-        self.assertEqual(self.window(2)["text"], "1800-shareable.zip")
+        self.assertEqual(self.window(2)["ok"], "Open exports folder")
+        self.assertEqual(self.window(2)["text"], "The export is saved: ~/exports/1800-shareable.zip\nCut short by a limit: wtf_sensor.")
         self.assertEqual(self.started()[-2:], ["xdg-open", str(self.home / "exports")])
         now = int(time.time())
+        self.closed(2)
         self.answer({"start": now, "end": now - 5, "privacy": "full"})
-        self.panel.shows("Export diagnostics > Custom range...")
-        self.panel.click("Export diagnostics > Custom range...")
+        self.click_for_window("Export diagnostics > Custom range...", 3)
         self.assertEqual(self.window(4)["problem"], "The end of the window must be after its start.")
 
     def test_a_second_click_opens_no_second_window(self):
@@ -601,6 +711,28 @@ class Live(unittest.TestCase):
         self.window()
         self.bus.turn(lambda: False, 0.5)
         self.assertEqual(len(self.windows()), 1)
+        (self.home / "keep-open").unlink()
+
+    def test_what_ends_while_a_window_is_open_is_said_as_a_notification(self):
+        self.start(modules=True)
+        self.panel.shows("Start benchmark...")
+        broken = {"name": "broken", "game": "", "seconds": 0, "delay": 0, "notes": ""}
+        now = int(time.time())
+        self.bus.call("StartBenchmark", "(ssuus)", *broken.values())
+        self.assertEqual(self.window(1)["heading"], "The benchmark did not complete")
+        self.closed(1)
+        (self.home / "keep-open").touch()               # from now on nobody closes a window
+        for number in (1, 2):
+            self.assertTrue(self.bus.turn(lambda: "benchmark" not in self.bus.call("Status")["actions"]))
+            self.bus.call("StartBenchmark", "(ssuus)", *broken.values())
+            self.assertTrue(self.bus.turn(lambda number=number: len(self.windows()) + len(self.panel.notices) == 1 + number), number)
+        self.assertEqual(self.panel.notices[-1][3:5], ("LTFA", "The benchmark did not complete No frames were recorded."))
+        before = len(self.windows()), len(self.panel.notices)
+        for number, seconds in ((1, 600), (2, 1200)):
+            self.assertTrue(self.bus.turn(lambda: "export" not in self.bus.call("Status")["actions"]))
+            self.bus.call("Export", "(xxb)", now - seconds, now, False)
+            self.assertTrue(self.bus.turn(lambda number=number: len(self.windows()) + len(self.panel.notices) == sum(before) + number), number)
+        self.assertEqual(self.panel.notices[-1][4], "Export diagnostics The export is saved: ~/exports/1200-shareable.zip\nCut short by a limit: wtf_sensor.")
         (self.home / "keep-open").unlink()
 
     def test_without_a_window_there_is_at_least_the_text(self):
@@ -615,16 +747,15 @@ class Live(unittest.TestCase):
     def test_the_service_ends_and_comes_back(self):
         self.start(EVERY=1)
         self.panel.shows("[InfluxDB: healthy - writing]")
-        self.bus.kill()
-        self.bus.turn(lambda: False, 1.5)
+        old = self.bus.kill()
+        self.assertTrue(self.bus.turn(lambda: self.bus.pid() not in (0, old)), "the next look starts it again")
         self.panel.shows("[InfluxDB: healthy - writing]")
         # One that cannot be started any more: nothing is shown as if it were known.
         service = Path(self.bus.env["XDG_DATA_HOME"]) / f"dbus-1/services/{control.BUS_NAME}.service"
         service.write_text(f"[D-BUS Service]\nName={control.BUS_NAME}\nExec=/bin/false\n")
         self.bus.ask("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "ReloadConfig")
-        self.bus.turn(self.bus.pid)
         self.bus.kill()
-        self.panel.shows("[InfluxDB: unknown]")
+        self.panel.shows("[InfluxDB: unknown]", 20)
         self.assertEqual(self.panel.state(), "unknown")
         self.assertIn("Recording goes on without it", self.panel.icon("ToolTip")[3])
 

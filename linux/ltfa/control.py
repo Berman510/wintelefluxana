@@ -6,10 +6,18 @@ user service ltfa-control on the session's D-Bus. Recording does not depend on i
 WHEN IT RUNS. The first call starts it, by D-Bus. It polls nothing: every look at the PC is the answer to somebody's call, and callers
 within FRESH seconds share one. After IDLE seconds without a call it ends, unless an action runs.
 
+WHAT STATUS() MAY SAY. InfluxDB and Grafana can take 10 seconds each to answer, or not to. So a look goes on in a thread, and:
+1. Status() waits for it no longer than WAIT. What runs, the benchmarks and the last result are always those of now.
+2. What the look has not found out yet is named in 'checking', and Changed follows when it has. Until then it is what the last look
+   found, or unknown ('checking...') when there is none that still counts.
+3. A look counts only while no action has ended since it began. So nothing from before an action is shown as the state after it.
+4. What this PC says by itself (paused, the collector's state) comes first. When it is another than in the last look, that one does not
+   count either: the command, or a person with systemctl, has done something. Only within FRESH seconds of a look can that go unnoticed.
+
 THE INTERFACE, io.github.berman510.Ltfa1. What is a structure is one text of JSON.
   Status() -> s             status() below
   Live() -> s               live(): the game, its frame rate, temperatures and power, read now
-  Links() -> s              links(): what the tray opens
+  Links() -> s              links(): what the tray opens. For the tray only: the one answer with addresses in it
   Pause() Resume() Rescan() StartBenchmark(name, game, seconds, delay, notes) StopBenchmark(cancel) ChooseGame(benchmark, program)
   Export(start, end, full)  times in seconds since 1970
                             These return as soon as the action has begun, or fail with the error .Refused and a sentence for people.
@@ -19,7 +27,8 @@ THE INTERFACE, io.github.berman510.Ltfa1. What is a structure is one text of JSO
 
 Every program of the signed-in user can call this. So it offers only what that user's programs can do anyway, tells no password, token
 or server address (Links: the addresses to open, which hold no sign-in), and a text from a caller is only ever a name, a note or a
-number: never a command, a path or an address.
+number: never a command, a path or an address. The side menu, whose channel others can read, gets all it shows from Status() and Live(),
+and uses neither Links() nor Export() with full.
 
 BENCHMARKS AND EXPORTS are the modules benchmark.py and export.py. Without them Status() says so, and menus leave their entries out. This
 is all that is used of them (Benchmarks and Exports below); what they raise as `Error` is a sentence for people.
@@ -35,8 +44,9 @@ import threading
 import time
 import traceback
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -44,9 +54,9 @@ from urllib.parse import urlsplit
 if __name__ == "__main__":              # as the service, see unit(): python3 -IB <folder>/ltfa/control.py
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from ltfa.control import main
-    os._exit(main())                    # not sys.exit, which would wait for a look at a server that does not answer
+    os._exit(main())                    # not sys.exit, which would wait for a call that GitHub does not answer
 
-from . import collect, collector, dashboards, paths, program, setup, updates
+from . import collect, collector, dashboards, paths, program, rootpart, setup, updates
 from . import settings as store
 from .settings import LOCAL, Settings, write_file
 
@@ -57,6 +67,7 @@ BUS_NAME = INTERFACE = "io.github.berman510.Ltfa1"
 OBJECT = "/io/github/berman510/Ltfa1"
 UNIT = "ltfa-control.service"
 FRESH = 5                   # seconds that a look at the PC counts as now
+WAIT = 0.3                  # seconds that Status() waits for a look: servers nearby have answered by then, and nothing has to be told twice
 IDLE = 600                  # seconds without a call after which the service ends
 STARTING = setup.FRESH      # seconds after the collector's start in which it is no problem that no values are there yet
 ASK_AGAIN = 3600            # seconds until GitHub is asked again when it did not answer
@@ -64,7 +75,9 @@ ASK_AGAIN = 3600            # seconds until GitHub is asked again when it did no
 RANK = {"healthy": 0, "paused": 0, "unknown": 2, "degraded": 3, "stale": 4, "unavailable": 5}
 DOING = {"pause": "pausing the collection", "resume": "resuming the collection", "rescan": "rescanning the hardware",
          "benchmark": "running a benchmark", "export": "exporting diagnostics"}
-NOT_INSTALLED = "LTFA is not installed. Run ltfa setup."
+LINES = ("collector", "sensors", "influxdb")
+# What a look finds out, by its name in Status(). 'dashboard' is case_display and pc too.
+CHECKED = ("paused", *LINES, "missing", "problems", "dashboard")
 
 
 class Refused(Exception):
@@ -81,8 +94,9 @@ class Benchmarks(Protocol):
     Error: type[Exception]
 
     def state(self) -> dict:
-        """Quick, from files. running: None, or {id, name, started, interrupted}: seconds since 1970, later than now while it waits;
-        interrupted when it was cut short, by a restart or the end of the process that ran it. last: None, or {id, name, programs},
+        """Quick, from files. running: None, or {id, name, started, interrupted, open_because}: seconds since 1970, later than now while it
+        waits; interrupted when nothing records it any more, and then why it is still open: 'restart' (of the PC, or of the process that
+        ran it) or 'influxdb' (its result needs an answer from there). last: None, or {id, name, programs},
         where programs are those that drew frames: [{name, frames, seconds, fps, used}], used for the one the result is about."""
 
     def run(self, request: dict, stop: Stop, report: Callable[[str], None]) -> str:
@@ -101,12 +115,17 @@ class Benchmarks(Protocol):
         """Work out the result of a finished one again, for another of its programs. Returns its line."""
 
 
+class Export(Protocol):
+    def text(self) -> str:
+        """For people: the name of the file, what a limit cut short and what was not exported."""
+
+
 class Exports(Protocol):
     """What control and the tray use of export.py."""
     Error: type[Exception]
 
-    def run(self, start: float, end: float, full: bool, report: Callable[[str], None]) -> Path:
-        """Save the ZIP of this time in folder() and return its path. report: called with what it is doing, in some words."""
+    def run(self, start: float, end: float, full: bool, report: Callable[[str], None]) -> Export:
+        """Save the ZIP of this time in folder(). report: called with what it is doing, in some words."""
 
     def folder(self) -> Path:
         """Where the finished ZIPs are. It may not be there yet."""
@@ -133,14 +152,33 @@ def _line(state: str, detail: str) -> dict[str, str]:
     return {"state": state, "detail": detail}
 
 
-def plain(text: str) -> str:
-    """A message without the addresses of servers, for menus that others may see."""
-    return " ".join(re.sub(r"(?: at)? https?://[^\s,;)]*[^\s,;).:]", "", text).split())
+def not_installed() -> str:
+    return f"LTFA is not installed. Run {paths.command_name()} setup."
+
+
+def _hosts() -> list[str]:
+    """The names or addresses of this install's servers."""
+    with contextlib.suppress(OSError, ValueError, store.SettingsError):
+        if settings := store.load_settings():
+            return [host for url in (settings.influx_url, settings.grafana_url) if (host := urlsplit(url).hostname)]
+    return []
+
+
+def plain(text: str, hosts: Sequence[str] = ()) -> str:
+    """A message without the addresses of servers, for menus that others may see. hosts: names that can be in it by themselves, as in the
+    error about a certificate. IPv4 addresses are never left in it."""
+    text = re.sub(r"(?:(?: at)? )?[a-z][a-z0-9+]*://[^\s,;)]*[^\s,;).:]", "", text)
+    text = "\n".join(" ".join(line.split()) for line in text.splitlines())
+    for host in hosts:
+        # Not inside a longer name or a path. InfluxDB is the program, and influxdb may be the PC it is on.
+        text = re.sub(rf"(?<![\w./-]){re.escape(host)}(?::\d+)?(?![\w-]|\.\w)", lambda m: m[0] if m[0] in ("InfluxDB", "Grafana") else "the server", text,
+                      flags=re.IGNORECASE)
+    return re.sub(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?!\d)", "the server", text)
 
 
 def _first(text: str) -> str:
     """Its first sentence, to go on a line: 'Cannot reach InfluxDB (...). Check ...' becomes 'cannot reach InfluxDB (...)'."""
-    sentence = re.split(r"\.(?:\s|$)", plain(text), maxsplit=1)[0]
+    sentence = re.split(r"\.(?:\s|$)", plain(text), maxsplit=1)[0].rstrip(".")
     return sentence[:1].lower() + sentence[1:]
 
 
@@ -148,17 +186,21 @@ def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | No
     """
     The three lines of the menus, from setup.status(). readings and errors: of a look at the sensors now. running_for: seconds since
     the collector's start, None when that is not known. fails: it ends right after each start. The words are those of the Windows tray.
+    While got['influxdb'] is None, which is before it has answered, the lines that depend on it are left out.
     """
-    if got["state"] == "paused":
+    paused, state, influx = got["state"] == "paused", got["collector"], got["influxdb"]
+    running = state == "active"
+    if paused and state not in ("active", "activating"):
         return {"collector": _line("paused", "until you resume it, also after a restart"), "sensors": _line("paused", "not read while paused"),
                 "influxdb": _line("paused", "stopped with the collector" if got["mode"] == LOCAL else "not written while paused")}
-    state, influx = got["collector"], got["influxdb"]
-    age, error = influx["newest_value_seconds"], influx["error"]
-    running = state == "active"
+    asked = influx is not None and not (paused and got["mode"] == LOCAL)        # setup.status() does not ask one that a pause has stopped
+    age, error = (influx["newest_value_seconds"], influx["error"]) if asked else (None, "")
     early = running and running_for is not None and running_for < STARTING
     old = running and not error and (age is None or age > setup.FRESH)
 
-    if fails:
+    if paused:          # started by hand, or a pause that could not stop it
+        collector_ = _line("degraded", f"{'running' if running else 'starting'} although paused: resume it, or run {paths.command_name()} pause")
+    elif fails:
         collector_ = _line("unavailable", "service failed, and is started again and again (journalctl --user -u ltfa-telegraf)")
     elif state == "activating":
         collector_ = _line("unknown", "service starting")
@@ -178,7 +220,12 @@ def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | No
     else:
         sensors = _line("healthy", f"{readings} readings")
 
-    if error and error in got["problems"]:
+    found = {"collector": collector_, "sensors": sensors}
+    if influx is None:
+        return found if paused or not running else {"sensors": sensors}
+    if not asked:
+        influxdb = _line("unknown", "not looked at while paused")
+    elif error and error in got["problems"]:
         influxdb = _line("degraded", _first(error) + ("; data is kept in the buffer" if running else ""))
     elif error:
         influxdb = _line("unknown", "answers, but no sign-in here can read whether values arrive")
@@ -186,7 +233,12 @@ def lines(got: dict, readings: int = 0, errors: int = 0, running_for: float | No
         influxdb = _line("unknown", "answers; no values yet" if early else "answers, but no new values arrive")
     else:
         influxdb = _line("healthy", "writing") if running else _line("unknown", "nothing is written while the collector is not running")
-    return {"collector": collector_, "sensors": sensors, "influxdb": influxdb}
+    return {**found, "influxdb": influxdb}
+
+
+def can_be_a_program(name: str) -> bool:
+    """What a file can be called: the rule of benchmark.py for the names that it offers. Such a name is compared, and never started."""
+    return re.fullmatch(r'[^"\\/:*?<>|]{1,128}', name) is not None and not any(unicodedata.category(c) in ("Cc", "Cf") for c in name)
 
 
 def safe_url(url: str) -> bool:
@@ -219,6 +271,19 @@ def _fails() -> bool:
     return collector.systemctl("show", "--property=SubState", "--value", collector.UNIT, check=False).strip() == "auto-restart"
 
 
+def _facts() -> tuple[bool, str]:
+    """Whether collection is paused, and the collector's state: what setup.status() begins with."""
+    return collector.paused(), collector.state()
+
+
+def _here(settings: Settings, paused: bool, state: str) -> dict:
+    """What setup.status() says that takes no server. influxdb: None, for not known yet."""
+    pc = store.load_pc()
+    missing = [] if paused else collector.missing(rootpart.installed_version() is not None)
+    return {"state": "paused" if paused else "working", "mode": settings.mode, "pc": pc.name if pc else "", "collector": state, "influxdb": None,
+            "link": settings.link, "missing": [{"what": m.what, "why": m.why} for m in missing]}
+
+
 def _cut_off() -> bool:
     """A setup that did not get to its end, and not one that runs now."""
     if not setup._note_file().exists():
@@ -232,23 +297,34 @@ def _cut_off() -> bool:
 
 # ---------------------------------------------------------------------- the state, the rules and the actions
 
+@dataclass
+class _Look:
+    """One look at the PC and its servers, in a thread of its own."""
+    ended: int                          # how many actions had ended when it began. It counts only while there are no more
+    seen: dict                          # what Status() says of it; 'checking' in it: what it has not found out yet
+    facts: tuple[bool, str] | None      # _facts() that seen belongs to, None: seen is made up of nothing
+    at: float = 0.0                     # when it was done
+    done: threading.Event = field(default_factory=threading.Event)
+
+
 class Control:
     """
     changed() is called when status() is another one, finished(action, good, text) when an action has ended, both from any thread.
-    status(), live() and check_for_updates() can take seconds; the others return at once or raise Refused.
+    check_for_updates() can take seconds; the others return at once or raise Refused.
     """
 
     def __init__(self, changed: Callable[[], None] = lambda: None, finished: Callable[[str, bool, str], None] = lambda action, good, text: None):
         self._changed, self._finished = changed, finished
         self.benchmarks: Benchmarks | None = part("benchmark")
         self.exports: Exports | None = part("export")
-        self._guard, self._looking, self._reading = threading.Lock(), threading.Lock(), threading.Lock()
+        self._guard, self._reading = threading.Lock(), threading.Lock()
         self._running: dict[str, str] = {}              # the actions that run, and what each does now
         self._threads: list[threading.Thread] = []
         self._result: dict | None = None
         self._stop: Stop | None = None
-        self._seen: dict | None = None
-        self._seen_at = 0.0
+        self._ended = 0                                 # how many actions have ended
+        self._look: _Look | None = None                 # the newest one
+        self._unsure = False                            # somebody got an answer with something in 'checking', and waits for changed()
         self._asked: float | None = None
         self._collector: collect.Collector | None = None
 
@@ -256,45 +332,101 @@ class Control:
 
     def status(self) -> dict:
         """
+        Returns at once, by the rules at the top of this file. checking: which of CHECKED are being looked at again.
         installed, version, pc; overall (the worst of the three) and lines: collector, sensors and influxdb, each with state and detail.
+        paused: whether collection is, None when that is not known. It is not the same as overall 'paused': the collector may run all the same.
         error: why all this is not known, or ''. missing: what is not measured, each with what and why. problems: others, as sentences.
         dashboard, case_display, settings: whether there is one to open. actions: those that run, and what each does now (a benchmark:
         'starting', 'stopping', 'working out', or what it says itself).
-        result: the last one that ended, with action, good and text.
+        result: the last one that ended, with action, good, text and at, in seconds since 1970.
         benchmarks: None without them, or {running, last, games}. exports: whether there are any.
         update: a newer release that is known, or ''. update_due: whether it is time to ask for one.
         """
-        seen = self._look()
-        with self._guard:
-            actions, result = dict(self._running), self._result
+        while True:
+            look = self._newest_look()
+            look.done.wait(WAIT)
+            with self._guard:                           # one moment for all of it: the look still counts, and these are the actions
+                if look.ended == self._ended:
+                    seen, actions, result = look.seen, dict(self._running), self._result
+                    self._unsure = self._unsure or bool(seen["checking"])
+                    break
         return {**seen, "actions": actions, "result": result, "benchmarks": self._benchmark_state(seen), "exports": self.exports is not None,
                 "update": updates.newer(seen["version"]), "update_due": updates.due() and not self._asked_lately()}
 
-    def _look(self) -> dict:
-        with self._looking:                             # whoever comes meanwhile waits for the same answer
-            if self._seen is None or time.monotonic() - self._seen_at > FRESH:
-                self._seen = self._look_now()
-                self._seen_at = time.monotonic()
-            return self._seen
+    def _newest_look(self) -> _Look:
+        """The one that goes on, or that was done FRESH seconds ago or less. Else a new one, which begins with what the last one found."""
+        with self._guard:
+            last = self._look if self._look and self._look.ended == self._ended else None
+            if last and not (last.done.is_set() and time.monotonic() - last.at > FRESH):
+                return last
+            look = _Look(self._ended, {**(last.seen if last else self._nothing_yet()), "checking": list(CHECKED)}, last and last.facts)
+            threading.Thread(target=self._see, args=(look,), name="look", daemon=True).start()
+            self._look = look
+            return look
 
-    def _look_now(self) -> dict:
-        seen = {"installed": True, "version": program.version(), "pc": "", "overall": "unknown", "lines": {}, "error": "", "missing": [],
-                "problems": [], "games": [], "dashboard": False, "case_display": False, "settings": (program.HERE / "ltfa/setup_window.py").is_file()}
+    @staticmethod
+    def _nothing_yet() -> dict:
+        return {"installed": True, "version": program.version(), "pc": "", "paused": None, "overall": "unknown",
+                "lines": dict.fromkeys(LINES, _line("unknown", "checking...")), "error": "", "missing": [], "problems": [], "games": [], "dashboard": False,
+                "case_display": False, "settings": (program.HERE / "ltfa/setup_window.py").is_file(), "checking": []}
+
+    def _see(self, look: _Look) -> None:
+        """All of a look: first what this PC says, then with what the servers do."""
+        nothing = self._nothing_yet() | {"lines": {}}
         try:
-            got = setup.status()
-            if got["state"] == "not installed":
-                return {**seen, "installed": False, "overall": "unavailable", "error": NOT_INSTALLED}
-            settings = store.load_settings()
-            rows, errors = self._read_sensors() if got["collector"] == "active" else ([], 0)
-            lines_ = lines(got, len(rows), errors, _uptime(), got["collector"] == "activating" and _fails())
+            for tries in (1, 2, 3):
+                facts, settings = _facts(), store.load_settings()
+                if settings:
+                    sensors = self._read_sensors() if facts[1] == "active" else ([], 0)
+                    self._found(look, self._put_together(_here(settings, *facts), settings, sensors, look if look.facts == facts else None), facts)
+                    got = setup.status()
+                if settings is None or got["state"] == "not installed":
+                    self._found(look, {**nothing, "installed": False, "overall": "unavailable", "error": not_installed()}, None)
+                    break
+                # Otherwise the command has paused it meanwhile, for instance: once more. A collector that starts again and again is never the same.
+                if facts == (got["state"] == "paused", got["collector"]) == _facts() or tries == 3:
+                    self._found(look, self._put_together(got, settings, sensors), facts)
+                    break
         except (OSError, subprocess.SubprocessError, *setup.ERRORS) as error:
-            return {**seen, "error": f"Status could not be read: {plain(str(error))}"}
-        problems = ["The last setup was cut off. Run ltfa setup to finish it."] if _cut_off() else []
-        if got["grafana"]["error"]:
-            problems.append(plain(got["grafana"]["error"]))
-        return {**seen, "pc": got["pc"], "lines": lines_, "overall": max((line["state"] for line in lines_.values()), key=RANK.__getitem__),
-                "missing": got["missing"], "problems": problems, "games": list(dict.fromkeys(r["tags"]["process"] for r in rows if "process" in r["tags"])),
-                "dashboard": safe_url(got["link"]), "case_display": bool(settings and _case_display(settings))}
+            self._found(look, {**nothing, "error": f"Status could not be read: {self._plain(str(error))}"}, None)
+        except Exception as error:
+            traceback.print_exc()                       # for the journal
+            self._found(look, {**nothing, "error": f"Status could not be read: {_journal(error)}"}, None)
+        finally:
+            look.at = time.monotonic()
+            look.done.set()
+
+    def _found(self, look: _Look, seen: dict, facts: tuple[bool, str] | None) -> None:
+        with self._guard:
+            look.seen, look.facts = seen, facts
+            tell = self._unsure and look is self._look and look.ended == self._ended
+            if tell:
+                self._unsure = False
+        if tell:
+            self._changed()
+
+    def _put_together(self, got: dict, settings: Settings, sensors: tuple[list[dict], int], last: _Look | None = None) -> dict:
+        """What Status() says of got, which is setup.status(), or _here() while the servers have not answered: last is what was found before."""
+        rows, errors = sensors
+        known = lines(got, len(rows), errors, _uptime(), got["collector"] == "activating" and _fails())
+        before = last.seen if last else self._nothing_yet()
+        lines_ = {name: {**known[name], "detail": self._plain(known[name]["detail"])} if name in known else before["lines"][name] for name in LINES}
+        problems = [f"The last setup was cut off. Run {paths.command_name()} setup to finish it."] if _cut_off() else []
+        if got["influxdb"] is None:
+            problems = before["problems"] or problems
+        elif got["grafana"]["error"]:
+            problems.append(self._plain(got["grafana"]["error"]))
+        games = dict.fromkeys(r["tags"]["process"] for r in rows if "process" in r["tags"])
+        return {**self._nothing_yet(), "pc": got["pc"], "paused": got["state"] == "paused", "lines": lines_,
+                "overall": max((line["state"] for line in lines_.values()), key=RANK.__getitem__), "missing": got["missing"], "problems": problems,
+                "games": [game for game in games if can_be_a_program(game) and game == game.strip()], "dashboard": safe_url(got["link"]),
+                "case_display": bool(_case_display(settings)),
+                "checking": [*(name for name in LINES if name not in known), "problems"] if got["influxdb"] is None else []}
+
+    @staticmethod
+    def _plain(text: str) -> str:
+        """For everything that somebody else wrote. The home folder's name is that of the account."""
+        return plain(text, _hosts()).replace(f"{paths.home()}{os.sep}", "~/")
 
     def _read_sensors(self) -> tuple[list[dict], int]:
         """The readings as the collector takes them, read here from the kernel: no password is needed for that, and no server."""
@@ -356,21 +488,22 @@ class Control:
         errors = tuple(m.Error for m in (self.benchmarks, self.exports) if m)
         good = False
         try:
-            text, good = plain(work()), True
+            text, good = self._plain(work()), True
         except (OSError, subprocess.SubprocessError, *setup.ERRORS, setup.SetupError, *errors) as error:
-            text = plain(str(error))
+            text = self._plain(str(error))
         except Exception as error:
             traceback.print_exc()                       # for the journal
-            text = f"{type(error).__name__}. To see more: journalctl --user -u ltfa-control"
+            text = _journal(error)
         with self._guard:
             del self._running[action]
-            self._result = {"action": action, "good": good, "text": text}
-            self._seen = None
+            self._result = {"action": action, "good": good, "text": text, "at": time.time()}
+            self._ended += 1                            # every look that began before this counts no more
         self._finished(action, good, text)
         self._changed()
 
     def _says(self, action: str, text: str) -> None:
         """What an action does now."""
+        text = self._plain(text)
         with self._guard:
             if self._running.get(action) in (None, text):
                 return
@@ -380,7 +513,7 @@ class Control:
     @staticmethod
     def _needs_install() -> None:
         if not setup.installed():
-            raise Refused(NOT_INSTALLED)
+            raise Refused(not_installed())
 
     def pause(self) -> None:
         self._needs_install()
@@ -397,14 +530,14 @@ class Control:
 
         def work() -> str:
             result = setup.rescan(lambda step: self._says("rescan", step.title) if step.state == "running" else None)
-            return " ".join(["The hardware was read again, and the dashboards are new.", *map(plain, result.notes)])
+            return " ".join(["The hardware was read again, and the dashboards are new.", *result.notes])
         self._begin("rescan", work, ("pause", "resume"))
 
     def check_for_updates(self) -> updates.Answer:
         self._asked = time.monotonic()
         answer = updates.check(program.version())
         self._changed()
-        return answer
+        return replace(answer, problem=self._plain(answer.problem))
 
     def _asked_lately(self) -> bool:
         return self._asked is not None and time.monotonic() - self._asked < ASK_AGAIN
@@ -475,7 +608,12 @@ class Control:
         if start < now - 400 * 24 * 3600:
             raise Refused("That is more than 400 days ago.")
         module = self.exports
-        self._begin("export", lambda: str(module.run(start, end, full, lambda text: self._says("export", text))), ("pause",))
+        self._begin("export", lambda: module.run(start, end, full, lambda text: self._says("export", text)).text(), ("pause",))
+
+
+def _journal(error: Exception) -> str:
+    """For one that nobody expected: its own text can hold anything."""
+    return f"{type(error).__name__}. To see more: journalctl --user -u ltfa-control"
 
 
 def no_pause(benchmarks: Benchmarks | None) -> str:
@@ -487,7 +625,7 @@ def no_pause(benchmarks: Benchmarks | None) -> str:
 
 
 def benchmark_request(name: str, game: str, seconds: int, delay: int, notes: str) -> dict:
-    """What a caller asks for, checked as Test-TrayBenchmarkRequest (Tray.psm1) does, or Refused."""
+    """What a caller asks for, checked as Test-TrayBenchmarkRequest (Tray.psm1) does, or Refused. Its names of programs are narrower."""
     name, notes, game = name.strip(), notes.strip(), re.sub(r"\.exe$", "", game.strip(), flags=re.IGNORECASE)
     if not name:
         raise Refused("Give the benchmark a name.")
@@ -497,7 +635,7 @@ def benchmark_request(name: str, game: str, seconds: int, delay: int, notes: str
         raise Refused("The notes are longer than 500 characters.")
     if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in name + notes):
         raise Refused("The name and notes must be one line of text.")
-    if game and not re.fullmatch(r"[\w .()+\-]{1,64}", game):
+    if game and not can_be_a_program(game):
         raise Refused("That is not the name of a program.")
     if seconds and not 5 <= seconds <= 7200:
         raise Refused("The length must be 0 or 5 to 7200 seconds.")
@@ -536,7 +674,7 @@ class _Service:
         self.Gio, self.GLib, self.idle = Gio, GLib, idle
         self.loop = GLib.MainLoop()
         self.code, self.last, self.open = 0, time.monotonic(), 0
-        self.pool = ThreadPoolExecutor(8)               # enough that Status() with a server that does not answer holds up nothing else
+        self.pool = ThreadPoolExecutor(8)               # so that GitHub, which may not answer, holds up nothing else
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.control = Control(lambda: self._signal("Changed"),
                                lambda action, good, text: self._signal("Finished", GLib.Variant("(sbs)", (action, good, text))))
@@ -606,7 +744,7 @@ class _Service:
         except Exception as problem:
             # Its text can hold what is not for everyone who can call this, so it goes to the journal.
             traceback.print_exc()
-            error = (f"{INTERFACE}.Failed", f"{type(problem).__name__}. To see more: journalctl --user -u ltfa-control")
+            error = (f"{INTERFACE}.Failed", _journal(problem))
 
         def reply() -> bool:
             self.open -= 1

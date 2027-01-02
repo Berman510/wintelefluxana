@@ -41,6 +41,7 @@ WATCHER = "org.kde.StatusNotifierWatcher"
 NOTIFICATIONS = "org.freedesktop.Notifications"
 ITEM, MENU = "/StatusNotifierItem", "/MenuBar"
 EVERY = 60                  # seconds between two looks while a panel shows the icon
+CHECKING = "checking..."    # what control.py says of a line that it cannot know yet
 OLD = 5                     # seconds after which opening the menu looks again
 SETTLED = 120               # seconds after the start in which GitHub is not asked
 SECOND_LOOK = 30            # seconds after which a problem that has just come is looked at again, before it is said
@@ -91,29 +92,33 @@ def view(status: dict | None, error: str = "", now: float = 0, asking: bool = Fa
     Every entry for an answer of Control.status(), None before the first one. error: why there is no answer. asking: GitHub is being asked.
     What this version or this install does not have is not visible.
     """
-    s = status or {"installed": True, "version": "", "lines": {}, "error": "", "missing": [], "problems": [], "dashboard": False, "case_display": False,
+    s = status or {"installed": True, "version": "", "paused": None, "checking": [], "lines": {}, "error": "", "missing": [], "problems": [],
+                   "dashboard": False, "case_display": False,
                    "settings": False, "actions": {}, "benchmarks": None, "exports": False, "update": "", "overall": "unknown"}
     error = error or s["error"]
-    known, paused, actions = bool(status) and not error, s["overall"] == "paused", s["actions"]
+    known, paused, actions = bool(status) and not error, s["paused"], s["actions"]
     usable = bool(status) and s["installed"]
     items = {Id.TITLE: Item(f"LTFA {s['version']} (beta)".replace("  ", " "), False)}
     for id_, key, name in ((Id.COLLECTOR, "collector", "Collector"), (Id.SENSORS, "sensors", "Sensors"), (Id.INFLUXDB, "influxdb", "InfluxDB")):
         line = s["lines"].get(key)
         if error:
             text, dot = _short(error, 110) if id_ == Id.COLLECTOR else f"{name}: unknown", ""
-        elif line:
-            text, dot = _short(f"{name}: {line['state']} - {line['detail']}", 110), line["state"]
+        elif line and line["detail"] != CHECKING:
+            again = " (checking again)" if key in s["checking"] else ""
+            text, dot = _short(f"{name}: {line['state']} - {line['detail']}", 110 - len(again)) + again, line["state"]
         else:
-            text, dot = f"{name}: checking...", ""
+            text, dot = f"{name}: {CHECKING}", ""
         items[id_] = Item(text, False, dot=dot)
     items[Id.GAP] = Item(_gap(s["missing"]) if s["missing"] else "Not measured", visible=known and bool(s["missing"]))
     items[Id.PROBLEM] = Item(_short(f"Needs attention: {s['problems'][0]}", 107).rstrip(".") + "..." if s["problems"] else "Needs attention", visible=known and bool(s["problems"]))
 
-    items[Id.DASHBOARD] = Item("Open dashboard") if s["dashboard"] else Item("Open dashboard (no address configured)" if known else "Open dashboard", False)
+    items[Id.DASHBOARD] = Item("Open dashboard") if s["dashboard"] else Item(
+        "Open dashboard (no address configured)" if known and "dashboard" not in s["checking"] else "Open dashboard", False)
     items[Id.CASE_DISPLAY] = Item("Open case display", visible=s["case_display"])
 
     going = "Pausing..." if "pause" in actions else "Resuming..." if "resume" in actions else ""
-    items[Id.PAUSE] = Item(going or ("Resume collection" if paused else "Pause collection"), usable and not going)
+    # None without an error: right after an action, for a moment. Which of the two it is to be is not known yet.
+    items[Id.PAUSE] = Item(going or ("Resume collection" if paused else "Pause collection"), usable and not going and (paused is not None or bool(error)))
     _benchmark_items(items, s, paused, usable, now)
     exporting = "export" in actions
     items[Id.EXPORT] = Item("Exporting diagnostics..." if exporting else "Export diagnostics", visible=s["exports"])
@@ -130,20 +135,23 @@ def view(status: dict | None, error: str = "", now: float = 0, asking: bool = Fa
     return items
 
 
-def _benchmark_items(items: dict[int, Item], s: dict, paused: bool, usable: bool, now: float) -> None:
+def _benchmark_items(items: dict[int, Item], s: dict, paused: bool | None, usable: bool, now: float) -> None:
     b, doing = s["benchmarks"] or {"running": None, "last": None}, s["actions"].get("benchmark")
     there, runs = s["benchmarks"] is not None, b["running"]
     name = _short(runs["name"], 40) if runs else ""
+    # By what it does where that is known: after the clock was set back its start can be later than now although it runs.
+    waits = bool(runs) and not runs["interrupted"] and runs["started"] > now and not (doing or "").startswith("measuring")
     if runs and runs["interrupted"]:
-        item = Item(f"Finish benchmark cut short by a restart: {name}...", usable)
+        item = Item({"restart": f"Finish benchmark that was cut short: {name}...", "influxdb": f"Finish benchmark (its result needs InfluxDB): {name}..."}.get(
+            runs.get("open_because", ""), f"Finish benchmark: {name}..."), usable)
     elif doing == "stopping":
         item = Item("Stopping the benchmark...", False)
     elif doing and doing.startswith("working out"):
         item = Item("Working out the benchmark...", False)
-    elif runs and runs["started"] > now:
+    elif waits:
         item = Item(f"Benchmark starts in {math.ceil(runs['started'] - now)} s: switch to the game", False)
     elif runs:
-        gone = int(now - runs["started"])
+        gone = max(0, int(now - runs["started"]))
         item = Item(f"Stop benchmark: {name} ({gone // 60}:{gone % 60:02})", usable)
     elif doing is not None:
         item = Item("Starting the benchmark...", False)
@@ -152,7 +160,8 @@ def _benchmark_items(items: dict[int, Item], s: dict, paused: bool, usable: bool
     else:
         item = Item("Start benchmark...", usable)
     items[Id.BENCHMARK] = Item(item.label, item.enabled, there)
-    items[Id.CANCEL] = Item("Cancel benchmark (kept, marked aborted)", usable, bool(runs) and item.enabled or item.label.startswith("Benchmark starts"))
+    items[Id.CANCEL] = Item("Cancel benchmark (nothing is recorded yet)" if waits else "Cancel benchmark (kept, marked aborted)", usable,
+                            bool(runs) and (item.enabled or waits and doing != "stopping"))
     last = b["last"]
     items[Id.CHANGE_GAME] = Item("Change the game of the last benchmark...", usable, not runs and doing is None and bool(last) and len(last["programs"]) > 1)
 
@@ -217,7 +226,7 @@ def benchmark_window(values: dict, games: Sequence[str], problem: str = "") -> d
         return {"name": name, "label": label, "kind": kind, "hint": hint, "value": values[name], **more}
     return _message("Start a benchmark", "", "Start", "Cancel", problem, [
         row("name", "Name", "text", "same name before and after a change, to compare", most=100),
-        row("game", "Game", "pick", "also finds games and tests that open later; or pick yours, or type its name", options=[DETECT, *games], most=64),
+        row("game", "Game", "pick", "also finds games and tests that open later; or pick yours, or type its name", options=[DETECT, *games], most=128),
         row("seconds", "Length (s)", "number", "0 = until you stop it from this menu", most=7200),
         row("delay", "Delay (s)", "number", "time to switch to the game first", most=600),
         row("notes", "Notes", "text", "optional, e.g. driver version or setting changed", most=500)])
@@ -437,7 +446,7 @@ class Tray:
                 then(json.loads(got[0]) if got else None)
                 return
             said = error[1] if error[0].startswith(CONTROL) else "LTFA's control service does not answer. Recording goes on without it."
-            (failed or (lambda text: self.window("message", _message("That was not done", "", problem=text))))(said)
+            (failed or (lambda text: self.tell("message", _message("That was not done", "", problem=text))))(said)
         self._call(CONTROL, CONTROL_OBJECT, CONTROL, method, values, done, seconds)
 
     # ------------------------------------------------------------------ the state
@@ -481,7 +490,9 @@ class Tray:
     def _announce(self) -> None:
         """Say that a healthy state has gone bad when a second look finds it too: after a sleep of the PC the last value is old for a moment."""
         state = overall(self.status, self.error)
-        if state in ("healthy", "paused"):
+        if self.status and set(self.status["checking"]) & set(self.status["lines"]):
+            pass                                # the service says when it knows
+        elif state in ("healthy", "paused"):
             self.was_healthy, self.doubted = state == "healthy", None
         elif state in ("degraded", "stale", "unavailable") and self.was_healthy:
             if self.doubted is None:
@@ -510,7 +521,7 @@ class Tray:
         elif id_ in (Id.DASHBOARD, Id.CASE_DISPLAY, Id.EXPORTS_FOLDER):
             self._open_link({Id.DASHBOARD: "dashboard", Id.CASE_DISPLAY: "case_display", Id.EXPORTS_FOLDER: "exports"}[Id(id_)])
         elif id_ == Id.PAUSE:
-            self.control("Resume" if s["overall"] == "paused" else "Pause")
+            self.control("Resume" if s["paused"] else "Pause")
         elif id_ == Id.BENCHMARK:
             if s["benchmarks"]["running"]:
                 self.control("StopBenchmark", self.GLib.Variant("(b)", (False,)))
@@ -546,10 +557,21 @@ class Tray:
             self.Gio.Subprocess.new(["systemd-run", "--user", "--quiet", "--collect", "--property=ExitType=cgroup", *token, "--", *command],
                                     self.Gio.SubprocessFlags.NONE)
         except self.GLib.Error as error:
-            self.window("message", _message("That could not be opened", "", problem=error.message))
+            self.tell("message", _message("That could not be opened", "", problem=error.message))
+
+    def tell(self, key: str, shown: dict, then: Callable[[dict], object] = lambda values: None) -> None:
+        """A window for what nobody has asked for just now. While the last one of its key is still open, the text comes as a notification."""
+        if f"window {key}" in self.sent:
+            self._say(shown)
+        else:
+            self.window(key, shown, then)
+
+    def _say(self, shown: dict) -> None:
+        self.notify("LTFA", " ".join(t for t in (shown["heading"], shown["problem"] or shown["text"]) if t))
 
     def window(self, key: str, shown: dict, then: Callable[[dict], object] = lambda values: None) -> None:
-        """Show it in a process of its own. then(values) when its first button was chosen. One of each key at a time."""
+        """Show it in a process of its own. then(values) when its first button was chosen. One of each key at a time: a second click does
+        nothing."""
         if f"window {key}" in self.sent:
             return
         self.sent.add(f"window {key}")
@@ -566,7 +588,7 @@ class Tray:
                 _, out, _ = process.communicate_utf8_finish(result)
                 values = json.loads(out)
             except (self.GLib.Error, ValueError):       # no GTK, or no screen: then at least the text
-                self.notify("LTFA", " ".join(t for t in (shown["heading"], shown["problem"] or shown["text"]) if t))
+                self._say(shown)
                 return
             if values is not None:
                 then(values)
@@ -646,13 +668,13 @@ class Tray:
         if not good:
             failed = {"pause": "Pause did not complete", "resume": "Resume did not complete", "rescan": "The hardware was not read again",
                       "benchmark": "The benchmark did not complete", "export": "Nothing was exported"}
-            self.window("message", _message(failed.get(action, "That did not complete"), "", problem=text))
+            self.tell("message", _message(failed.get(action, "That did not complete"), "", problem=text))
         elif action == "benchmark":
             self.notify("LTFA benchmark", text)
         elif action == "rescan":
             self.notify("LTFA", text)
         elif action == "export":
-            self.window("exported", _message("The export is saved", Path(text).name, "Open exports folder"), lambda _: self._open_link("exports"))
+            self.tell("exported", _message("Export diagnostics", text, "Open exports folder"), lambda _: self._open_link("exports"))
 
     def notify(self, title: str, text: str, is_update: bool = False) -> None:
         """A notification. The desktop keeps it back while 'do not disturb' is on, which KDE can do by itself for full-screen programs."""

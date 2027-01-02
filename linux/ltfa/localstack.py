@@ -44,7 +44,7 @@ except ImportError:      # not Linux: only the tests run here
     fcntl = None
 
 __all__ = ["Stack", "StackError", "install", "finish", "undo", "forget", "keep_days", "check_drives", "installed", "files", "versions", "newer", "start", "stop",
-           "remove", "free_port"]
+           "remove", "free_port", "served_at"]
 
 INFLUXDB, GRAFANA = "ltfa-influxdb.service", "ltfa-grafana.service"
 PORT, PORT_PROXY = "ltfa-influxdb-port.socket", "ltfa-influxdb-port.service"
@@ -266,6 +266,29 @@ def check_drives() -> None:
         if _data(name).is_symlink() and not _data(name).exists():
             raise StackError(f"What was recorded is in {os.readlink(_data(name))}, which is not there now. Connect the drive and run this "
                              f"again, or delete {_data(name)} to leave it on the drive. Nothing was deleted.")
+
+
+def served_at(url: str) -> str:
+    """'InfluxDB' or 'Grafana' when this address leads to that one of the two on this PC, however it is written, else ''. What counts is the
+    port, and that the name or address is one of this PC's own."""
+    parts = urllib.parse.urlsplit(web.address(url))
+    if not installed() or not parts.port:
+        return ""
+    name = next((name for name in DATA_NAMES if _read_state(name).get("port") == parts.port), "")
+    return {"influxdb": "InfluxDB", "grafana": "Grafana"}[name] if name and _is_here(parts.hostname) else ""
+
+
+def _is_here(host: str) -> bool:
+    """Whether a name or address is this PC's own: a socket can be bound to no other."""
+    try:
+        found = socket.getaddrinfo(host, 0, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return False                                # nobody knows it: the check of the servers says so
+    for family, kind, protocol, _, place in found:
+        with contextlib.suppress(OSError), socket.socket(family, kind, protocol) as one:
+            one.bind((place[0], 0, *place[2:]))
+            return True
+    return False
 
 
 def free_port(first: int, preferred: int = 0) -> int:

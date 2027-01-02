@@ -19,12 +19,17 @@ from . import collect, paths
 from .settings import Login, Settings, write_file
 
 __all__ = ["UNIT", "CollectorError", "Missing", "Prototype", "telegraf_conf", "unit", "configure", "files", "systemctl", "check_manager", "start",
-           "stop", "state", "pause", "resume", "paused", "hardware", "missing", "wait_for_services", "scan", "remove", "prototype", "test_root"]
+           "stop", "state", "pause", "resume", "paused", "hardware", "missing", "wait_for_services", "scan", "drop_services",
+           "remove", "prototype", "test_root"]
 
 UNIT = "ltfa-telegraf.service"
 PYTHON = "/usr/bin/python3"
 BOARD_CHIPS = re.compile(r"nct\d|it8\d|f7\d|w83")           # as in collect.py
 NO_SERVICES = "the system services are not installed"
+# What collect.py takes from /run/ltfa. Without the services the motherboard's sensors stay until the PC restarts, or longer: the system may
+# load their driver by itself.
+OF_SERVICES = ("cpu_package_power", "drive_available_spare", "drive_remaining_life", "power_on_hours", "power_on_count", "media_errors",
+               "unsafe_shutdowns", "drive_host_data_total")
 
 
 class CollectorError(Exception):
@@ -350,6 +355,14 @@ def scan(into: Path, program: Path) -> None:
         raise CollectorError(f"The sensors could not be read: {type(error).__name__}.") from None
     if done.returncode:
         raise CollectorError("No sensor of this PC could be read. " + " ".join(done.stderr.split())[-300:])
+
+
+def drop_services(scan_: Path) -> None:
+    """Take out of a scan what collect.py reads from the part that runs as root, which is about to be removed: no dashboard shows it then."""
+    found = json.loads(scan_.read_text(encoding="utf-8"))
+    found["readings"] = [r for r in found["readings"] if r["reading"] not in OF_SERVICES]
+    found["processReadings"] = []
+    scan_.write_text(json.dumps(found), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------- the prototype

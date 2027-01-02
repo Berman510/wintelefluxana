@@ -1,5 +1,7 @@
 """Every path LTFA uses. Those below the home folder follow HOME and the XDG variables and are read at each call."""
+import contextlib
 import os
+import shutil
 from pathlib import Path, PurePosixPath
 
 # The part owned by root, and what the root services publish. Fixed: nothing of the user's decides them.
@@ -90,6 +92,14 @@ def state_dir() -> Path:
 
 def command() -> Path:
     return home() / ".local/bin/ltfa"
+
+
+def command_name() -> str:
+    """The command as this person can type it in a terminal: every message names it so. SteamOS does not look for programs in its folder."""
+    with contextlib.suppress(OSError):
+        if (found := shutil.which("ltfa")) and os.path.samefile(found, command()):
+            return "ltfa"
+    return "~/.local/bin/ltfa"
 
 
 def user_units_dir() -> Path:

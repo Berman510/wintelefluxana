@@ -128,7 +128,7 @@ public sealed class PowerShellEngineTests : IDisposable
         var clock = Stopwatch.StartNew();
         // The child has this script's own output, so the output never ends while it runs.
         var r = await Engine(StartChild + "\n[Console]::Out.WriteLine('{\"type\":\"result\",\"ok\":true,\"exitCode\":0,\"message\":\"done\"}')").RunAsync(new("install"), Log, CancellationToken.None);
-        Assert.True(r.Ok);
+        Assert.True(r.Ok, r.Message);
         Assert.True(Runs(Child()));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(40));
     }

@@ -6,22 +6,27 @@ import json
 import os
 import signal
 import sys
+import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from . import dashboards, paths, pcidentity, program, setup
+from . import benchmark, control, dashboards, export, paths, pcidentity, program, setup
 from . import settings as store
 from .settings import EXISTING, LOCAL, Login
 
 __all__ = ["main"]
 
-DONE, FAILED, USAGE, INCOMPLETE, NOT_INSTALLED, CANCELLED = 0, 1, 2, 3, 4, 130
+DONE, FAILED, USAGE, INCOMPLETE, NOT_INSTALLED, NO_WINDOW, CANCELLED = 0, 1, 2, 3, 4, 5, 130        # NO_WINDOW: ltfa-setup knows it
 EXIT_CODES = {
     "setup": "exit codes: 0 done, 1 failed and taken back, 2 wrong arguments, 3 done but something is not measured, 130 cancelled",
     "status": "exit codes: 0 working, 1 a problem, 2 wrong arguments, 3 paused, 4 not installed",
     "uninstall": "exit codes: 0 done, 1 something could not be removed (run it again), 2 wrong arguments, 130 cancelled",
+    "export": "exit codes: 0 saved, 1 failed, 2 wrong arguments, 3 saved without some of it, 4 not installed, 130 cancelled",
+    "settings": "exit codes: 0 done, 1 failed, 2 wrong arguments, 5 no window can open here",
     "": "exit codes: 0 done, 1 failed, 2 wrong arguments, 4 not installed",
 }
+NO_DESKTOP = "there is no desktop"
 LOGINS = {
     "influx": ("influx_write", "InfluxDB, for the collector (needs only the right to write)"),
     "influx-read": ("influx_read", "InfluxDB, for Grafana (needs only the right to read)"),
@@ -65,6 +70,7 @@ def _parser() -> argparse.ArgumentParser:
     this.add_argument("--dashboards", metavar="LIST", help=f"which to make, with commas: {','.join(dashboards.KINDS)}")
     this.add_argument("--system-services", action=argparse.BooleanOptionalAction, default=None,
                       help="the services for frame rates, CPU power, motherboard sensors and drive health, which need your password")
+    this.add_argument("--tray", action=argparse.BooleanOptionalAction, default=None, help="show the tray icon when the desktop starts")
     this.add_argument("--package", type=Path, metavar="FILE", help="the downloaded package, with its .sha256 beside it")
     s.add_argument("--yes", action="store_true", help="ask nothing: stop where an answer is needed")
     st = command("status", "Show whether everything works, and what is not measured.", "status")
@@ -73,9 +79,40 @@ def _parser() -> argparse.ArgumentParser:
     u = command("uninstall", "Remove LTFA. What was recorded stays.", "uninstall")
     u.add_argument("--remove-data", action="store_true", help="delete what was recorded on this PC too; other servers are not touched")
     u.add_argument("--yes", action="store_true", help="do not ask before recorded data is deleted")
-    command("pause", "Stop recording until ltfa resume, also after a restart.")
+    command("pause", f"Stop recording until {paths.command_name()} resume, also after a restart.")
     command("resume", "Record again.")
+    command("settings", "Open the window for settings and repair, or for the first install.", "settings")
+    _benchmark_parser(command("benchmark", "Measure a game for some time, and compare what was measured."))
+    e = command("export", "Save what was recorded in some hours as a ZIP file, without what identifies this PC.", "export")
+    e.add_argument("--from", dest="start", default="30 minutes ago", metavar="TIME", help="as in '2 hours ago' or 'yesterday at 10pm' (%(default)s)")
+    e.add_argument("--to", dest="end", default="now", metavar="TIME", help="at most 24 hours later (%(default)s)")
+    e.add_argument("--full", action="store_true", help="with the names of this PC and its devices: do not post it publicly")
     return main_
+
+
+def _benchmark_parser(parser: argparse.ArgumentParser) -> None:
+    actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+
+    def action(name: str, help_: str) -> argparse.ArgumentParser:
+        return actions.add_parser(name, help=help_, description=help_, epilog=EXIT_CODES[""], allow_abbrev=False)
+    b = action("start", f"Measure until the time is over, Ctrl+C or {paths.command_name()} benchmark stop.")
+    b.add_argument("name")
+    b.add_argument("--game", default="", metavar="PROGRAM", help="as in Game.exe; without it, the one with the most frames")
+    b.add_argument("--seconds", type=int, default=0, metavar="N", help="how long (5 to 7200)")
+    b.add_argument("--delay", type=int, default=0, metavar="N", help="begin so many seconds later (up to 600)")
+    b.add_argument("--gpu", type=int, default=-1, metavar="NUMBER", help="the graphics card, when there are several")
+    b.add_argument("--notes", default="", metavar="TEXT")
+    action("stop", "End the one that runs, and keep its result.")
+    action("cancel", "End the one that runs, marked as aborted.")
+    action("finish", "Close one that was cut short.")
+    action("list", "Show what was measured.")
+    c = action("compare", "Show two of them beside each other.")
+    c.add_argument("baseline", help="an id from the list, its beginning, or latest")
+    c.add_argument("candidate")
+    c = action("choose", "Work out a result again, for another of its programs.")
+    c.add_argument("benchmark")
+    c.add_argument("program")
+    action("send", "Send a result to InfluxDB again.").add_argument("benchmark")
 
 
 # ---------------------------------------------------------------------- what is shown
@@ -220,7 +257,7 @@ def _choices(o: argparse.Namespace, asks: bool) -> setup.Choices:
         mode=mode, lan=share, days=o.days, data_folder=o.data_folder, influx_url=url, database=o.database, org=o.org, grafana_url=grafana_url,
         dashboards=None if o.dashboards is None else tuple(k for k in o.dashboards.split(",") if k), pc_name=o.pc_name,
         continue_pc="" if o.continue_pc == "?" else o.continue_pc, another_pc=o.continue_pc == "?", system_services=o.system_services,
-        package=o.package, **got)
+        package=o.package, tray=o.tray, **got)
 
 
 # ---------------------------------------------------------------------- the commands
@@ -229,7 +266,9 @@ def _setup(o: argparse.Namespace) -> int:
     asks = not o.yes and sys.stdin.isatty()
     choices = _choices(o, asks)
     _say(f"LTFA {program.version()} (beta)")
-    return _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None))
+    code, ltfa = _result(setup.run(choices, _Progress(), ask=_which_pc if asks else None)), paths.command_name()
+    _say(f"\nLater, in a terminal: {ltfa} status shows how it is doing, and {ltfa} --help what else there is.")
+    return code
 
 
 def _status(o: argparse.Namespace) -> int:
@@ -284,8 +323,81 @@ def _rescan(o: argparse.Namespace) -> int:
     return DONE
 
 
+def _settings(o: argparse.Namespace) -> int:
+    if why := _no_window():
+        instead = f"{paths.command_name()} setup --help" if setup.installed() else "sh ltfa-setup in the folder of the package"
+        _say(f"The settings window cannot open here, as {why}: {'open it in Desktop Mode, or ' if why == NO_DESKTOP else ''}type {instead}.", error=True)
+        return NO_WINDOW
+    from . import setup_window
+    return setup_window.main()
+
+
+def _no_window() -> str:
+    """Why no window can open, '' when one can. It needs GTK, which the desktop of SteamOS has."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return NO_DESKTOP
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+    except (ImportError, ValueError):
+        return "GTK 3 for Python is missing"
+    return "" if Gtk.init_check()[0] else "the desktop does not answer"
+
+
+def _benchmark(o: argparse.Namespace) -> int:
+    if not setup.installed():
+        return _not_installed()
+    if o.action == "start":
+        stop = threading.Event()
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):            # its end, which keeps the result
+            with contextlib.suppress(AttributeError):
+                if signal.getsignal(getattr(signal, name)) != signal.SIG_IGN:       # as in main()
+                    signal.signal(getattr(signal, name), lambda *_: stop.set())
+        request = {name: getattr(o, name) for name in ("name", "game", "seconds", "delay", "gpu", "notes")}
+        _say(benchmark.run(request, stop, lambda text: _say(f"{text}...")))
+    elif o.action in ("stop", "cancel"):
+        if not benchmark.stop(o.action == "cancel"):
+            _say("No benchmark is running.", error=True)
+            return FAILED
+        _say("The benchmark ends now.")
+    elif o.action == "finish":
+        _say(benchmark.finish())
+    elif o.action == "choose":
+        _say(benchmark.choose(o.benchmark, o.program))
+    elif o.action == "send":
+        _say(benchmark.send(o.benchmark))
+    elif o.action == "list":
+        for one in benchmark.sessions():
+            fps = one.get("results", {}).get("fps_avg")
+            _say(f"{one['id']}  {one['status']:<11}  {f'{fps} FPS' if fps else '':<12}  {one['name']}")
+    else:
+        got = benchmark.compare(o.baseline, o.candidate)
+        for row in got["rows"]:
+            percent = "" if row["percent"] is None else f"{row['percent']:+.1f} %"
+            _say(f"{row['metric']:<24}{row['baseline']:>12g}{row['candidate']:>12g}{percent:>10}  {row['verdict']}".rstrip())
+        for row in got["config"]:
+            _say(f"{row['label']}: {row['old'] or 'unknown'} -> {row['new'] or 'unknown'}")
+        for text in got["warnings"]:
+            _say(f"Note: {text}")
+    return DONE
+
+
+def _export(o: argparse.Namespace) -> int:
+    if not setup.installed():
+        return _not_installed()
+    try:
+        start, end = export.parse_time(o.start), export.parse_time(o.end)
+    except ValueError as error:
+        raise _Usage(str(error)) from None
+    now = time.time()
+    made = export.run(min(start, now), min(end, now), o.full, lambda text: _say(f"{text}..."), threading.Event())
+    _say(made.text())
+    return INCOMPLETE if made.truncated or made.failed else DONE
+
+
 def _not_installed() -> int:
-    _say("LTFA is not installed. Run ltfa setup.", error=True)
+    _say(f"LTFA is not installed. Run {paths.command_name()} setup.", error=True)
     return NOT_INSTALLED
 
 
@@ -311,8 +423,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             if signal.getsignal(number) != signal.SIG_IGN:      # as under nohup, or in the background of a script
                 signal.signal(number, interrupted)
                 numbers.append(number)
-    command = {"setup": _setup, "status": _status, "rescan": _rescan, "uninstall": _uninstall, "pause": _simple(setup.pause, "Recording is paused."),
-               "resume": _simple(setup.resume, "Recording again.")}[options.command]
+    command = {"setup": _setup, "status": _status, "rescan": _rescan, "uninstall": _uninstall, "pause": _simple(control.pause, "Recording is paused."),
+               "resume": _simple(setup.resume, "Recording again."), "settings": _settings, "benchmark": _benchmark, "export": _export}[options.command]
     try:
         return command(options)
     except _Usage as error:
@@ -324,6 +436,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
     except setup.SetupError as error:
         _say(f"\n{error}", error=True)
         return FAILED
-    except (store.SettingsError, OSError, *setup.ERRORS) as error:
+    except (benchmark.Error, export.Error, store.SettingsError, OSError, *setup.ERRORS) as error:
         _say(f"\n{error}", error=True)
         return FAILED

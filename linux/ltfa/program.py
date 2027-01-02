@@ -115,9 +115,11 @@ def current() -> str:
         return ""
 
 
-def undo(was: str) -> None:
-    """After install(): back to what was there, which needs no space. was: the version that was the current one, '' for none."""
+def undo(was: str) -> bool:
+    """After install(): back to what was there, which needs no space. was: the version that was the current one, '' for none. Returns
+    whether there were other files meanwhile, which a program that was started then goes on using."""
     number = version()
+    others = _before(number).exists() or current() != was
     if _before(number).exists():
         shutil.rmtree(paths.app_dir(number), ignore_errors=True)
         os.replace(_before(number), paths.app_dir(number))
@@ -136,6 +138,7 @@ def undo(was: str) -> None:
             _delete(path)
     with contextlib.suppress(OSError):
         paths.app_root().rmdir()
+    return others
 
 
 def forget_older() -> None:

@@ -664,7 +664,7 @@ jobs:
         include:
           - { name: Python 3.11, python: '3.11', generator: '' }      # the oldest it is for
           - { name: newest Python, python: '3.x', generator: '' }
-          - { name: desktop, python: '', generator: '' }      # the tray and its service, with the system's Python, GTK and D-Bus
+          - { name: desktop, python: '', generator: '' }      # tray, its service and the setup window, with the system's Python, GTK and D-Bus
           - { name: dashboard generator, python: '3.x', generator: dashboards }
           - { name: canvas generator, python: '3.x', generator: canvas }
     steps:
@@ -701,13 +701,13 @@ jobs:
           python -c 'import sys; print(sys.version, sys.prefix); assert not sys.prefix.startswith("/opt/")'
           # A skipped test is one that nobody would miss. Only those that need PyGObject may be: the part "desktop" runs them.
           python -B linux/tests/run.py --may-skip 'PyGObject (python3-gi)'
-      - name: Tests of the tray and its service
+      - name: Tests of the tray, its service and the setup window
         if: matrix.name == 'desktop'
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends python3-gi gir1.2-gtk-3.0 dbus-daemon
-          /usr/bin/python3 -B linux/tests/run.py --may-skip '' test_control test_tray
+          sudo apt-get install -qy --no-install-recommends python3-gi gir1.2-gtk-3.0 dbus-daemon xvfb
+          /usr/bin/python3 -B linux/tests/run.py --may-skip '' test_control test_tray test_updates test_setup_window
       - name: Install Pester (pinned)
         if: matrix.generator != ''
         shell: pwsh
@@ -810,6 +810,9 @@ jobs:
       - name: Start a user service manager
         run: |
           set -euo pipefail
+          # What SteamOS has for the control service and the tray.
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends python3-gi dbus-user-session
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
           sudo loginctl enable-linger "$USER"
           sudo systemctl start "user@$(id -u).service"
