@@ -38,7 +38,7 @@ Pull request 1, dashboards:
 Pull request 2, metrics:
 
 - [x] 7 Metrics list: model, window, save, `metrics` command
-- [ ] 8 Guide for own dashboards (written; its queries and all 439 of a real PC ran through Grafana on one server; the other InfluxDB versions not tried)
+- [ ] 8 Guide for own dashboards (written; its queries and all 446 of a real PC ran through Grafana on one server; the other InfluxDB versions not tried)
 
 ## Inputs to get right
 

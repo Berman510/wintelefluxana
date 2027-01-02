@@ -26,7 +26,7 @@ public class MetricsTests
         // Every game: with HWiNFO the sensor tag names the program, so a query with other[presentmon] misses all that run.
         Assert.Equal("""SELECT mean("value") FROM "wtf_sensor" WHERE "host" = 'EXAMPLE-PC' AND "component" = 'other' AND "reading" = 'framerate_presented_avg' AND "unit" = 'fps' AND $timeFilter GROUP BY time($__interval), "process" fill(null)""",
             all.Single(m => m.ByGame).Query("EXAMPLE-PC"));
-        Assert.Equal(["cpu", "nvidia_smi", "win_cpu", "wtf_collector_health"], all.Where(m => m.Field.Length == 0).Select(m => m.Measurement));
+        Assert.Equal(["cpu", "nvidia_smi", "win_cpu", "wtf_collector_health", "wtf_benchmark", "wtf_benchmark_span"], all.Where(m => m.Field.Length == 0).Select(m => m.Measurement));
         Assert.Equal("SHOW FIELD KEYS FROM \"cpu\"", all.Single(m => m.Measurement == "cpu").Query("EXAMPLE-PC"));
     }
 
@@ -43,7 +43,7 @@ public class MetricsTests
     public void The_1x_plugin_has_its_own_measurement_and_quotes_are_escaped()
     {
         var m = MetricsReport.Read(Parse("""{ "SchemaVersion": 1, "ComputerName": "PC", "Readings": [ { "Sensor": "Bob's \\ hub", "Reading": "Fan 1", "Field": "fan", "Unit": "RPM" } ] }"""), new HashSet<string>(), []).Metrics;
-        Assert.Equal("""SELECT mean("fan") FROM "hwinfo" WHERE "host" = 'PC' AND "sensorName" = 'Bob\'s \\ hub' AND "readingName" = 'Fan 1' AND $timeFilter GROUP BY time($__interval) fill(null)""", Assert.Single(m).Query("PC"));
+        Assert.Equal("""SELECT mean("fan") FROM "hwinfo" WHERE "host" = 'PC' AND "sensorName" = 'Bob\'s \\ hub' AND "readingName" = 'Fan 1' AND $timeFilter GROUP BY time($__interval) fill(null)""", Assert.Single(m, x => x.Field.Length > 0).Query("PC"));
     }
 
     [Fact]
@@ -83,10 +83,92 @@ public class MetricsTests
     [InlineData(false, "--out")]
     [InlineData(false, "--out", "")]
     [InlineData(false, "list.csv")]
+    [InlineData(true, "--hand-back", "0123456789abcdef0123456789abcdef", "csv")]
+    [InlineData(false, "--hand-back", "0123456789abcdef0123456789abcdef", "C:\\a.csv")]
+    [InlineData(false, "--hand-back", "..\\other", "csv")]
     public void Arguments(bool understood, params string[] args)
     {
-        Assert.Equal(understood, MetricsEntry.TryParse(args, out var file));
-        Assert.True(file is null || Path.IsPathFullyQualified(file));
+        var (kind, value, _) = MetricsEntry.Parse(args);
+        Assert.Equal(understood, kind != MetricsEntry.Kind.NotUnderstood);
+        Assert.True(kind != MetricsEntry.Kind.File || Path.IsPathFullyQualified(value));
+    }
+
+    [Fact]
+    public async Task The_list_comes_back_whole_through_the_pipe_or_not_at_all()
+    {
+        static System.IO.Pipes.NamedPipeServerStream Server(string name) => new(MetricsEntry.Pipe(name), System.IO.Pipes.PipeDirection.In, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+        var content = string.Concat(Enumerable.Repeat("12 \u00b0C, line\r\n", 20000));
+        var name = Guid.NewGuid().ToString("N");
+        using (var pipe = Server(name))
+        {
+            var sent = Task.Run(() => MetricsEntry.HandBack(name, content));
+            Assert.Equal(content, await Task.Run(() => MetricsEntry.Receive(pipe, sent)));
+            await sent;
+        }
+        name = Guid.NewGuid().ToString("N");
+        using (var pipe = Server(name))
+        {
+            var cut = Task.Run(() => { using var c = new System.IO.Pipes.NamedPipeClientStream(".", MetricsEntry.Pipe(name), System.IO.Pipes.PipeDirection.Out); c.Connect(10_000); c.Write("half"u8); });
+            Assert.Null(await Task.Run(() => MetricsEntry.Receive(pipe, cut)));
+        }
+        using (var pipe = Server(Guid.NewGuid().ToString("N"))) Assert.Null(MetricsEntry.Receive(pipe, Task.CompletedTask));
+    }
+
+    [Fact]
+    public void Two_readings_of_one_name_are_not_mixed()
+    {
+        static MetricsReport Two(string off) => MetricsReport.Read(Parse("""
+            { "SchemaVersion": 2, "Readings": [
+                { "metricKey": "A", "component": "gpu", "sensor": "gpu[0]", "reading": "gpu_power", "unit": "watt", "tags": { "rail": "x" }, "sourceReadingName": "first" },
+                { "metricKey": "B", "component": "gpu", "sensor": "gpu[0]", "reading": "gpu_power", "unit": "watt", "tags": { "rail": "x", "hwinfoReading": "7" }, "sourceReadingName": "second" },
+                { "metricKey": "C", "component": "gpu", "sensor": "gpu[0]", "reading": "gpu_power", "unit": "watt", "tags": { "rail": "y" }, "sourceReadingName": "other rail" } ] }
+            """), new HashSet<string> { off }, []);
+        string Of(MetricsReport r, string name) => r.Metrics.Single(m => m.Name == name).Query("PC");
+        Assert.Contains("\"rail\" = 'x' AND \"hwinfoReading\" = '' AND $timeFilter", Of(Two(""), "first"));
+        Assert.Contains("\"hwinfoReading\" = '7'", Of(Two(""), "second"));
+        Assert.DoesNotContain("hwinfoReading", Of(Two(""), "other rail"));
+        Assert.DoesNotContain("hwinfoReading", Of(Two("B"), "first"));      // InfluxDB 3 finds nothing with a tag that was never written
+    }
+
+    [Fact]
+    public void Game_readings_that_are_turned_off_say_so()
+    {
+        var m = MetricsReport.Read(Parse("""{ "SchemaVersion": 2, "PresentMon": { "Enabled": false }, "ProcessReadings": [ { "component": "other", "sensor": "s", "reading": "r", "unit": "fps" } ] }"""), new HashSet<string>(), []).Metrics;
+        Assert.Equal("not collected", m.Single(x => x.ByGame).State);
+    }
+
+    [Fact]
+    public void Of_1x_game_readings_there_is_one_entry_for_every_program()
+    {
+        var m = MetricsReport.Read(Parse("""
+            { "SchemaVersion": 1, "Readings": [ { "Sensor": "PresentMon [dwm.exe]", "Reading": "FPS", "Field": "other", "Unit": "" }, { "Sensor": "PresentMon [a.exe]", "Reading": "FPS", "Field": "other", "Unit": "" } ] }
+            """), new HashSet<string>(), []).Metrics;
+        Assert.Equal("""SELECT mean("other") FROM "hwinfo" WHERE "host" = 'PC' AND "readingName" = 'FPS' AND "sensorName" =~ /^PresentMon \[/ AND $timeFilter GROUP BY time($__interval), "sensorName" fill(null)""", Assert.Single(m, x => x.ByGame).Query("PC"));
+    }
+
+    [Fact]
+    public void Every_measurement_of_the_configuration_is_listed()
+    {
+        string[] config = ["[[inputs.internal]]", "[[inputs.exec]]", "  alias = \"downtime\"", "  alias = \"config-watch\"", "  alias = \"pause-marker\"", "  alias = \"eventlog-backfill\"", "[[processors.starlark]]"];
+        var names = MetricsReport.Read(Parse("""{ "SchemaVersion": 2 }"""), new HashSet<string>(), config).Metrics.Select(m => m.Measurement);
+        Assert.Equal(["gpu_pcie_health", "internal_agent", "internal_gather", "internal_write", "wtf_annotation", "wtf_benchmark", "wtf_benchmark_span", "wtf_collection_pause", "wtf_collector_health", "wtf_downtime"], names.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{ "SchemaVersion": 2, "Readings": ["x", 1, null], "ProcessReadings": ["y"] }""", true)]
+    [InlineData("""{ "SchemaVersion": 2.5, "Readings": [] }""", true)]
+    [InlineData("[]", true)]
+    [InlineData("""{ "SchemaVersion": 2, "ComputerName": "\ud800" }""", false)]
+    public void A_damaged_profile_is_read_as_far_as_possible_or_refused_with_a_message(string profile, bool readable)
+    {
+        var root = Directory.CreateTempSubdirectory("wtf-metrics-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(root, "telegraf")).FullName, "hardware-profile.json"), profile);
+            if (readable) Assert.All(MetricsReport.Load(root).Metrics, m => Assert.Equal("", m.Field));
+            else Assert.Throws<MetricsException>(() => MetricsReport.Load(root));
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Fact]
@@ -99,9 +181,9 @@ public class MetricsTests
             {
                 using var f = new MetricsForm(Sample()) { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000) };
                 f.Show();
-                Assert.Equal("7 entries", f.CountText);
+                Assert.Equal("9 entries", f.CountText);
                 f.Search.Text = "VOLT 12v";
-                Assert.Equal("1 of 7", f.CountText);
+                Assert.Equal("1 of 9", f.CountText);
                 Assert.Contains("\"rail\" = '12v'", f.QueryText);
                 f.Search.Text = "nothing like it";
                 Assert.Equal("", f.QueryText);

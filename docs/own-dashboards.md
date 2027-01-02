@@ -79,7 +79,7 @@ list, their query shows the fields there are. The [data guide](data-model.md#que
 
 ## Your first panel
 
-1. In the list of metrics, search `gpu temp`, choose **GPU Temperature** and choose **Copy query**.
+1. In the list of metrics, search `gpu temp`, choose the line with `gpu_temperature` under **Reading** and choose **Copy query**.
 2. In Grafana choose **Dashboards > New > New dashboard**, add a visualization and choose your InfluxDB data source.
 3. Switch the query editor to text (the pencil icon, **Switch to raw query**), and paste the query.
 4. On the right, choose the panel type (**Time series** for a graph, **Stat** for one big number) and, under **Standard
@@ -97,18 +97,20 @@ SELECT last("value") FROM "wtf_sensor" WHERE "host" = 'gaming-pc' AND "component
   AND "reading" = 'gpu_temperature' AND $timeFilter GROUP BY time($__interval), "sensor" fill(none)
 ```
 
-**All fans in one graph** (Time series, alias `$tag_header$tag_fan`):
+**All fans in one graph** (Time series, alias `$tag_sensor $tag_reading $tag_header$tag_fan`):
 
 ```sql
 SELECT mean("value") FROM "wtf_sensor" WHERE "host" = 'gaming-pc' AND "unit" = 'rpm'
-  AND $timeFilter GROUP BY time($__interval), "header", "fan" fill(null)
+  AND $timeFilter GROUP BY time($__interval), "sensor", "reading", "header", "fan" fill(null)
 ```
 
-**Hottest moments of every temperature** (Time series, alias `$tag_reading $tag_sensor`):
+**Hottest moments of every temperature** (Time series, alias `$tag_sensor $tag_reading $tag_probe$tag_coreIndex`). Limits that a
+sensor reports, such as a drive's critical temperature, are left out:
 
 ```sql
 SELECT max("value") FROM "wtf_sensor" WHERE "host" = 'gaming-pc' AND "unit" = 'celsius'
-  AND $timeFilter GROUP BY time($__interval), "sensor", "reading" fill(null)
+  AND "reading" !~ /limit|critical|warning|resolution/
+  AND $timeFilter GROUP BY time($__interval), "sensor", "reading", "probe", "coreIndex", "ccd" fill(null)
 ```
 
 **Frame rate by game** (Time series, alias `$tag_process`):

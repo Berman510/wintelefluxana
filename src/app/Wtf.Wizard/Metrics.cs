@@ -15,16 +15,22 @@ internal sealed class MetricsException(string message) : Exception(message);
 /// <param name="Tags">The tags that tell it from every other one, without the PC's name.</param>
 /// <param name="HasValue">The last hardware scan read a value.</param>
 /// <param name="Collected">It was not turned off in the settings.</param>
-internal sealed record Metric(string Device, string Name, string Measurement, string Field, IReadOnlyList<(string Key, string Value)> Tags, string Unit, bool HasValue = true, bool Collected = true, bool ByGame = false)
+/// <param name="Without">Tags that only another reading of the same name has: without saying so, a query would mix the two.</param>
+internal sealed record Metric(string Device, string Name, string Measurement, string Field, IReadOnlyList<(string Key, string Value)> Tags, string Unit, bool HasValue = true, bool Collected = true, bool ByGame = false, IReadOnlyList<string>? Without = null)
 {
     public string Reading => Tags.FirstOrDefault(t => t.Key is "reading" or "readingName").Value ?? "";
     public string State => !Collected ? "not collected" : HasValue ? "" : "no value at the last scan";
     public string TagText => string.Join(", ", Tags.Select(t => $"{t.Key}={t.Value}"));
 
     /// <summary>InfluxQL for a Grafana panel; for a measurement with many fields, the query that lists them.</summary>
-    public string Query(string host) => Field.Length == 0 ? $"SHOW FIELD KEYS FROM {Id(Measurement)}" :
-        $"SELECT mean({Id(Field)}) FROM {Id(Measurement)} WHERE {string.Join(" AND ", Tags.Prepend(("host", host)).Select(t => $"{Id(t.Item1)} = {Text(t.Item2)}"))} AND $timeFilter " +
-        $"GROUP BY time($__interval){(ByGame ? ", \"process\"" : "")} fill(null)";
+    public string Query(string host)
+    {
+        if (Field.Length == 0) return $"SHOW FIELD KEYS FROM {Id(Measurement)}";
+        var where = Tags.Prepend(("host", host)).Select(t => $"{Id(t.Item1)} = {Text(t.Item2)}").Concat((Without ?? []).Select(k => $"{Id(k)} = ''"));
+        var old = Measurement == "hwinfo";      // the 1.x plugin has the program in the sensor's name: PresentMon [<program>]
+        if (ByGame && old) where = where.Append("\"sensorName\" =~ /^PresentMon \\[/");
+        return $"SELECT mean({Id(Field)}) FROM {Id(Measurement)} WHERE {string.Join(" AND ", where)} AND $timeFilter GROUP BY time($__interval){(ByGame ? old ? ", \"sensorName\"" : ", \"process\"" : "")} fill(null)";
+    }
 
     private static string Id(string name) => '"' + name.Replace("\\", "\\\\").Replace("\"", "\\\"") + '"';
     private static string Text(string value) => '\'' + value.Replace("\\", "\\\\").Replace("'", "\\'") + '\'';
@@ -37,13 +43,17 @@ internal sealed record Metric(string Device, string Name, string Measurement, st
 internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyList<Metric> Metrics)
 {
     private const long MaxBytes = 32L << 20;
+    private const string Games = "Games (one series per program)";
 
-    /// <summary>What Telegraf's own inputs write, by the input's name; the ones that are in the configuration are listed.</summary>
+    /// <summary>What Telegraf's own inputs write, by the name or alias of the input (or processor) in the configuration.</summary>
     private static readonly (string Input, string Measurement, string What)[] Inputs =
     [
         ("cpu", "cpu", "CPU use"), ("mem", "mem", "Memory use"), ("swap", "swap", "Page file use"), ("disk", "disk", "Space on drives"), ("diskio", "diskio", "Drive reads and writes"),
         ("net", "net", "Network traffic"), ("system", "system", "Uptime and load"), ("nvidia_smi", "nvidia_smi", "What the NVIDIA driver reports"), ("win_services", "win_services", "State of Windows services"),
         ("win_eventlog", "win_eventlog", "Windows events: errors, crashes, restarts"), ("internal", "internal_write", "Telegraf itself: points written and dropped"),
+        ("internal", "internal_gather", "Telegraf itself: what each input read"), ("internal", "internal_agent", "Telegraf itself: errors and work done"),
+        ("downtime", "wtf_downtime", "When the PC was off or asleep"), ("config-watch", "wtf_annotation", "Changes of drivers, BIOS, Windows and hardware, and your notes"),
+        ("pause-marker", "wtf_collection_pause", "Pauses from the tray"), ("starlark", "gpu_pcie_health", "PCIe recoveries of the GPU"),
     ];
 
     /// <param name="root">The install's data folder, such as C:\ProgramData\wintelefluxana.</param>
@@ -65,15 +75,23 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
             var config = Path.Combine(folder, "telegraf.conf");
             return Read(profile.RootElement, off, File.Exists(config) ? File.ReadLines(config) : []) with { Host = HostTag() };
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { throw new MetricsException($"The list of this PC's metrics could not be read: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { throw new MetricsException($"The list of this PC's metrics could not be read: {e.Message}"); }
     }
 
     internal static MetricsReport Read(JsonElement profile, IReadOnlySet<string> off, IEnumerable<string> config)
     {
         var all = new List<Metric>();
-        var second = profile.ValueKind == JsonValueKind.Object && profile.TryGetProperty("SchemaVersion", out var v) && v.ValueKind == JsonValueKind.Number && v.GetInt32() >= 2;
-        foreach (var r in Items(profile, "Readings"))
+        var second = profile.ValueKind == JsonValueKind.Object && profile.TryGetProperty("SchemaVersion", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var schema) && schema >= 2;
+        var games = !(profile.ValueKind == JsonValueKind.Object && profile.TryGetProperty("PresentMon", out var pm) && pm.ValueKind == JsonValueKind.Object && pm.TryGetProperty("Enabled", out var on) && on.ValueKind == JsonValueKind.False);
+        foreach (var r in Objects(profile, "Readings"))
         {
+            if (!second && Text(r, "Sensor").StartsWith("PresentMon [", StringComparison.Ordinal))
+            {
+                // One entry for every game: the profile has the program that ran during the scan.
+                if (!all.Any(m => m.ByGame && m.Name == Text(r, "Reading") && m.Field == Text(r, "Field")))
+                    all.Add(new(Games, Text(r, "Reading"), "hwinfo", Text(r, "Field"), [("readingName", Text(r, "Reading"))], Text(r, "Unit"), Collected: games, ByGame: true));
+                continue;
+            }
             if (!second) { all.Add(new(Text(r, "Sensor"), Text(r, "Reading"), "hwinfo", Text(r, "Field"), [("sensorName", Text(r, "Sensor")), ("readingName", Text(r, "Reading"))], Text(r, "Unit"))); continue; }
             var tags = Identity(r);
             if (r.TryGetProperty("tags", out var more) && more.ValueKind == JsonValueKind.Object)
@@ -81,22 +99,34 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
             all.Add(new(Text(r, "sourceSensorName"), Text(r, "sourceReadingName"), "wtf_sensor", "value", tags, Text(r, "unit"),
                 !r.TryGetProperty("hasValue", out var has) || has.ValueKind != JsonValueKind.False, !off.Contains(Text(r, "metricKey"))));
         }
-        foreach (var r in Items(profile, "ProcessReadings"))
+        foreach (var r in Objects(profile, "ProcessReadings"))
             // Without the sensor: with HWiNFO it names the program (other[presentmon_<program>]), so it would find one game or none.
-            all.Add(new("Games (one series per program)", Text(r, "reading").Replace('_', ' '), "wtf_sensor", "value", [.. Identity(r).Where(t => t.Key != "sensor")], Text(r, "unit"),
-                Collected: !off.Contains($"presentmon|{Text(r, "reading")}|{Text(r, "unit")}".ToLowerInvariant()), ByGame: true));
+            all.Add(new(Games, Text(r, "reading").Replace('_', ' '), "wtf_sensor", "value", [.. Identity(r).Where(t => t.Key != "sensor")], Text(r, "unit"),
+                Collected: games && !off.Contains($"presentmon|{Text(r, "reading")}|{Text(r, "unit")}".ToLowerInvariant()), ByGame: true));
+        // HWiNFO can list two readings under one name; the second has a tag more (hwinfoReading), and the first matches both.
+        foreach (var same in all.Select((m, i) => (Metric: m, Index: i)).Where(x => second && !x.Metric.ByGame).GroupBy(x => string.Join('\n', x.Metric.Tags.Take(4).Select(t => t.Value))).Where(g => g.Count() > 1).Select(g => g.ToArray()).ToArray())
+            foreach (var (m, i) in same)
+            {
+                // Only of one that is collected: on InfluxDB 3, a condition on a tag that was never written finds nothing.
+                var more = same.Where(o => o.Index != i && o.Metric.Collected && o.Metric.HasValue && m.Tags.All(o.Metric.Tags.Contains)).SelectMany(o => o.Metric.Tags.Select(t => t.Key)).Except(m.Tags.Select(t => t.Key)).ToArray();
+                if (more.Length > 0) all[i] = m with { Without = more };
+            }
         all = [.. all.OrderBy(m => m.Device, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)];
 
         var inputs = new HashSet<string>(StringComparer.Ordinal); var counters = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var line in config)
         {
             if (Regex.Match(line, @"^\s*\[\[inputs\.([a-z_]+)\]\]") is { Success: true } i) inputs.Add(i.Groups[1].Value);
+            else if (Regex.Match(line, @"^\s*alias = ""([a-z-]+)""") is { Success: true } a) inputs.Add(a.Groups[1].Value);
+            else if (Regex.IsMatch(line, @"^\s*\[\[processors\.starlark\]\]")) inputs.Add("starlark");
             else if (Regex.Match(line, @"^\s*Measurement = ""(win_[a-z_]+)""") is { Success: true } m) counters.Add(m.Groups[1].Value);
         }
         const string windows = "Windows and Telegraf (many fields each)";
         all.AddRange(Inputs.Where(i => inputs.Contains(i.Input)).Select(i => new Metric(windows, i.What, i.Measurement, "", [], "")));
         all.AddRange(counters.Select(c => new Metric(windows, "Windows performance counters", c, "", [], "")));
         if (second) all.Add(new(windows, "The sensor collector itself: readings, errors", "wtf_collector_health", "", [], ""));
+        all.Add(new(windows, "Benchmarks: sessions and results, once there was one", "wtf_benchmark", "", [], ""));
+        all.Add(new(windows, "Benchmarks: from start to end, once there was one", "wtf_benchmark_span", "", [], ""));
         return new(Text(profile, "ComputerName"), Text(profile, "GeneratedAt"), all);
     }
 
@@ -119,8 +149,10 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
     private static extern bool GetComputerNameEx(int format, [Out] char[]? name, ref uint size);
 
     /// <summary>A table for a spreadsheet when the file's name ends in .csv, else text to read.</summary>
-    public void Save(string file) =>
-        File.WriteAllText(file, Path.GetExtension(file).Equals(".csv", StringComparison.OrdinalIgnoreCase) ? ToCsv() : ToText(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+    public void Save(string file) => Write(file, IsTable(file) ? ToCsv() : ToText());
+
+    internal static bool IsTable(string file) => Path.GetExtension(file).Equals(".csv", StringComparison.OrdinalIgnoreCase);
+    internal static void Write(string file, string content) => File.WriteAllText(file, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
     public string ToCsv()
     {
@@ -170,6 +202,8 @@ internal sealed record MetricsReport(string Host, string ScannedAt, IReadOnlyLis
 
     private static IEnumerable<JsonElement> Items(JsonElement o, string name) =>
         o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Where(x => x.ValueKind is JsonValueKind.Object or JsonValueKind.String) : [];
+
+    private static IEnumerable<JsonElement> Objects(JsonElement o, string name) => Items(o, name).Where(x => x.ValueKind == JsonValueKind.Object);
 
     private static string Text(JsonElement o, string name) =>
         o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";

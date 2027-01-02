@@ -98,6 +98,10 @@ internal static class SettingsSnapshots
             Application.DoEvents();
             using var picture = WindowPicture.Of(list);
             picture.Save(Path.Combine(folder, $"{++number:00}-metrics.png"), ImageFormat.Png);
+            Snapshots.ChangeDpi(list, 192);
+            Application.DoEvents();
+            using var scaled = WindowPicture.Of(list);
+            scaled.Save(Path.Combine(folder, $"{++number:00}-metrics-scaled-200.png"), ImageFormat.Png);
         }
         Shot("small-general", Remote(), SettingsTab.General, size: new Size(480, 380));
         Shot("small-sensors", Remote(), SettingsTab.Sensors, size: new Size(480, 380));
