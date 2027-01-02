@@ -91,6 +91,14 @@ internal static class SettingsSnapshots
             Shot($"scaled-{dpi * 100 / 96}-dashboard", Remote(), SettingsTab.Dashboard, null, f => Open(f, "HiddenPanels", 1), dpi: dpi);
             Shot($"scaled-{dpi * 100 / 96}-grafana", Remote(), SettingsTab.Grafana, dpi: dpi);
         }
+        using (var list = new MetricsForm(SampleCatalog.Metrics()) { StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000) })
+        {
+            list.Show();
+            list.Search.Text = "gpu 0 temp";
+            Application.DoEvents();
+            using var picture = WindowPicture.Of(list);
+            picture.Save(Path.Combine(folder, $"{++number:00}-metrics.png"), ImageFormat.Png);
+        }
         Shot("small-general", Remote(), SettingsTab.General, size: new Size(480, 380));
         Shot("small-sensors", Remote(), SettingsTab.Sensors, size: new Size(480, 380));
         Shot("small-dashboard", Remote(), SettingsTab.Dashboard, size: new Size(480, 380));
