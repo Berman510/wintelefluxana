@@ -308,7 +308,7 @@ function Get-UninstallComponent {
     <#
     The optional components this install added and that are still on the PC, from the install manifest,
     or from the kept record when an earlier uninstall kept some. Each: Id, Label, Description, Default
-    (remove or keep), and what to act on (Folders, Tasks, FirewallRules, Hwinfo). The rest of the install
+    (remove or keep), and what to act on (Folders, Tasks, FirewallRules, Hwinfo; PortFilter of localStack). The rest of the install
     (collector service, Telegraf and its config with the credentials, tray, setup copy) is not optional:
     it is always removed. A component that was on the PC before the install is never listed. HWiNFO and PawnIO
     that cannot be shown to be the installer's is left out; -Notes collects why.
@@ -336,15 +336,17 @@ function Get-UninstallComponent {
         $homes = @((Get-RecordValue $paths 'localInfluxDb'), (Get-RecordValue $paths 'localGrafana') | Where-Object { $_ })
         $tasks = @(@($Manifest.scheduledTasks) | Where-Object { $_ -and $_ -ne $script:TrayTask })
         $rules = @(@($Manifest.firewallRules) | Where-Object { $_ })
+        $port = [int](Get-RecordValue $Manifest 'portFilter')
     } else {
         $ls = Get-RecordValue $Kept 'localStack'
         $homes = @((Get-RecordValue $ls 'influxHome'), (Get-RecordValue $ls 'grafanaHome') | Where-Object { $_ })
         $tasks = @(@(Get-RecordValue $ls 'tasks') | Where-Object { $_ })
         $rules = @(@(Get-RecordValue $ls 'firewallRules') | Where-Object { $_ })
+        $port = [int](Get-RecordValue $ls 'portFilter')
     }
     if ($homes.Count) {
         $out.Add([pscustomobject]@{ Id = 'localStack'; Label = 'Local InfluxDB and Grafana'; Description = 'the programs, their startup tasks and firewall rule'
-            Default = 'remove'; Folders = $homes; Tasks = $tasks; FirewallRules = $rules; Hwinfo = $null })
+            Default = 'remove'; Folders = $homes; Tasks = $tasks; FirewallRules = $rules; PortFilter = $port; Hwinfo = $null })
     }
 
     # What was collected: InfluxDB's history and accounts, Grafana's settings and dashboards, and the benchmark sessions
@@ -427,7 +429,7 @@ function New-KeptRecord {
     $ls = $kept | Where-Object Id -eq 'localStack'
     if ($ls) {
         $rec.localStack = [ordered]@{ influxHome = @($ls.Folders | Where-Object { (Split-Path -Leaf $_) -eq 'influxdb' })[0]
-            grafanaHome = @($ls.Folders | Where-Object { (Split-Path -Leaf $_) -eq 'grafana' })[0]; tasks = @($ls.Tasks); firewallRules = @($ls.FirewallRules) }
+            grafanaHome = @($ls.Folders | Where-Object { (Split-Path -Leaf $_) -eq 'grafana' })[0]; tasks = @($ls.Tasks); firewallRules = @($ls.FirewallRules); portFilter = $ls.PortFilter }
     }
     if ($HwinfoPending) { $rec.hwinfo = $HwinfoPending; $rec.kept = @($rec.kept) + 'hwinfo' }
     if ($PawnIOPending) { $rec.pawnio = $PawnIOPending; $rec.kept = @($rec.kept) + 'pawnio' }
@@ -439,7 +441,7 @@ function Get-KeptStack {
     param($Kept)
     $ls = Get-RecordValue $Kept 'localStack'
     if (-not $ls) { return $null }
-    [ordered]@{ Tasks = @(@(Get-RecordValue $ls 'tasks') | Where-Object { $_ }); Rules = @(@(Get-RecordValue $ls 'firewallRules') | Where-Object { $_ })
+    [ordered]@{ Tasks = @(@(Get-RecordValue $ls 'tasks') | Where-Object { $_ }); Rules = @(@(Get-RecordValue $ls 'firewallRules') | Where-Object { $_ }); PortFilter = [int](Get-RecordValue $ls 'portFilter')
         InfluxHome = Get-RecordValue $ls 'influxHome'; GrafanaHome = Get-RecordValue $ls 'grafanaHome'; DataRoot = Get-RecordValue $Kept 'dataRoot'; Remove = $false }
 }
 

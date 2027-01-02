@@ -18,6 +18,8 @@ reinstall of that PC. This script exists for when that isn't an option. It keeps
     exit) - no extra service-wrapper software.
   * Both listen on 127.0.0.1 only. -GrafanaLan opens Grafana (not InfluxDB) to your local
     network so you can view the dashboard from another device.
+  * The port InfluxDB uses for backup and restore (-InfluxPort + 2), which WTFA does not need, is closed: a
+    Windows Filtering Platform filter blocks connections to it on this PC (PortFilter.psm1).
   * InfluxDB listens on 127.0.0.1 only and has authentication on, with three generated accounts
     (<DataRoot>\influxdb\credentials.json, admin-only): wtf_admin for the installer, telegraf with
     ALL on the database (writes; the scripts' reads), and grafana with READ only, so nothing done in
@@ -410,6 +412,7 @@ if ($ConfigOnly) {
 Step 'Starting InfluxDB and Grafana'
 Stop-StackTask $influxTask @($influxHome)
 Confirm-StackTrust 'InfluxDB' $influxHome
+$closedPort = Close-InfluxPort -Port ($InfluxPort + 2) -InfluxHome $influxHome -Transaction $tx      # before it listens there
 # The first accounts are checked once (below). This file says that it is still to be done, and whether the InfluxDB was new. A
 # rollback leaves it where it leaves the accounts, so the next run checks them; later ones do not, as administrators may have been added.
 $uncheckedFile = Join-Path $influxData 'accounts-not-checked.txt'
@@ -425,6 +428,7 @@ if (-not (Wait-Http "$influxUrl/ping" 60)) {
     throw "InfluxDB did not start. Run `"$influxExe`" -config `"$influxConf`" in a console to see why."
 }
 Ok "InfluxDB running at $influxUrl (task '$influxTask')"
+if ($closedPort) { Confirm-InfluxPortClosed -Port $closedPort }
 
 $dbq = '"' + $Database.Replace('"', '\"') + '"'
 # A fresh server has no databases at all (internal monitoring is off, so no _internal either): no 'series'.
@@ -542,7 +546,7 @@ if ($GrafanaLan) {
 }
 
 [pscustomobject]@{ InfluxUrl = $influxUrl; GrafanaUrl = $grafanaUrl; DashboardDir = $dashDir; InfluxTask = $influxTask; GrafanaTask = $grafanaTask
-    FirewallRule = $rule; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot
+    FirewallRule = $rule; PortFilter = $closedPort; InfluxHome = $influxHome; GrafanaHome = $grafanaHome; DataRoot = $DataRoot
     Anonymous = [bool]$GrafanaAnonymous; AdminPasswordFile = $(if (Test-Path -LiteralPath $adminPasswordFile) { $adminPasswordFile })
     InfluxUser = $influxCred.telegraf.user; InfluxPassword = (ConvertTo-StackSecureString $influxCred.telegraf.password); InfluxCredentialFile = $influxCredFile
     GrafanaToken = $grafanaToken; GrafanaTokenFile = $(if ($grafanaToken) { $tokenFile }) }

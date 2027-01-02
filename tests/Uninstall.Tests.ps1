@@ -20,7 +20,7 @@ BeforeAll {
         $m = [ordered]@{ schemaVersion = 1; product = 'wintelefluxana'; version = '1.12.0'; installedAt = '2026-12-01T00:00:00Z'; mode = $Mode; paths = $paths
             services = @(@{ name = 'wtf-uninstall-test-no-such-service'; binary = "$($dirs.telegraf)\telegraf.exe" })
             scheduledTasks = @(if ($Mode -eq 'local') { 'wtf-test InfluxDB', 'wtf-test Grafana' }) + 'wintelefluxana-tray'
-            firewallRules = @(if ($Mode -eq 'local') { 'wtf-test Grafana (TCP 3000)' }); settings = [ordered]@{ hwinfoInstalled = $HwinfoInstalled; pawnIOInstalled = $PawnIOInstalled } }
+            firewallRules = @(if ($Mode -eq 'local') { 'wtf-test Grafana (TCP 3000)' }); portFilter = $(if ($Mode -eq 'local') { 8088 } else { 0 }); settings = [ordered]@{ hwinfoInstalled = $HwinfoInstalled; pawnIOInstalled = $PawnIOInstalled } }
         $json = $m | ConvertTo-Json -Depth 6
         [IO.File]::WriteAllText((Join-Path (New-Item -ItemType Directory -Force -Path $pd).FullName 'install-manifest.json'), $json)
         [pscustomobject]@{ Manifest = ($json | ConvertFrom-Json); InstallRoot = $pf; DataRoot = $pd; Dirs = $dirs }
@@ -281,7 +281,16 @@ Describe 'The record of what an uninstall kept' {
         $stack = Get-KeptStack $back
         $stack.InfluxHome, $stack.GrafanaHome, $stack.DataRoot | Should -Be @($f.Dirs.influxHome, $f.Dirs.grafanaHome, $f.DataRoot)
         $stack.Rules | Should -Be @('wtf-test Grafana (TCP 3000)')
+        $stack.PortFilter | Should -Be 8088 -Because 'the kept InfluxDB keeps its closed port'; ($again | Where-Object Id -eq 'localStack').PortFilter | Should -Be 8088
         $stack.Remove | Should -BeFalse
+    }
+    It 'records no closed port as a number too, also from a manifest of an earlier version' {
+        (New-WtfManifest -Paths @{} -PortFilter $(if ($false) { 1 }) | ConvertTo-Json -Depth 5 | ConvertFrom-Json).portFilter | Should -Be 0
+        $f = New-FakeInstall; $f.Manifest.PSObject.Properties.Remove('portFilter')
+        $c = @(Get-UninstallComponent -Manifest $f.Manifest)
+        $rec = New-KeptRecord -Components $c -Choice (Resolve-UninstallChoice -Components $c -Choices @{ localStack = 'keep' }) -InstallRoot $f.InstallRoot -DataRoot $f.DataRoot -Version '1.12.0'
+        $back = $rec | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+        $back.localStack.portFilter | Should -Be 0; (Get-KeptStack $back).PortFilter | Should -Be 0
     }
     It 'refuses a file that is not a wintelefluxana record, or one from a newer version' {
         $p = Join-Path $TestDrive 'kept.json'
@@ -336,6 +345,41 @@ Describe 'Uninstalling without questions (-NonInteractive)' {
         $e.Owned | Should -Contain "$($f.DataRoot)\output"
         $e.Foreign | Should -Be @('output-mine')
     }
+}
+
+Describe 'The closed port of InfluxDB, when it is uninstalled' {
+    BeforeAll {
+        # Those parts of uninstall.ps1, with stand-ins for what they call.
+        $text = [IO.File]::ReadAllText($script:Uninstall)
+        $own = [regex]::Match($text, '(?s)function Remove-OwnedPortFilter.*?\n\}').Value; $part = [regex]::Match($text, '(?s)function Remove-OptionalPart.*?\n\}').Value
+        $own | Should -Match 'Remove-PortFilter'; $part | Should -Match 'Remove-OwnedPortFilter'
+        $script:Port = [scriptblock]::Create("[CmdletBinding(SupportsShouldProcess)] param(`$components, `$choice, `$There, `$Fails, `$KeepFiles)
+            function Info(`$t) { `"info: `$t`" }
+            function Get-Component(`$id) { `$components | Where-Object Id -eq `$id }
+            function Get-PortFilter { if (`$Fails -eq 'read') { throw 'Access is denied' }; `$There }
+            function Remove-PortFilter { if (`$Fails) { throw 'Access is denied' }; 'opened' | Write-Output; `$true }
+            function Remove-OwnedTask { }; function Stop-ProcessesUnder { }; function Remove-OwnedFirewallRule { }; function Start-Sleep { }; function Remove-Folder { }
+            $own
+            $part
+            Remove-OptionalPart 'C:\pf' 'C:\pd'")
+        function Get-Said([string]$Choice, $There = 8088, [string]$Fails, [switch]$OnlyShow, [switch]$NoStack) {
+            $c = @(if (-not $NoStack) { [pscustomobject]@{ Id = 'localStack'; Folders = @(); Tasks = @(); FirewallRules = @(); PortFilter = 8088 } })
+            @(& $script:Port -components $c -choice @{ localStack = $Choice } -There $There -Fails $Fails -KeepFiles $true -WhatIf:$OnlyShow 3>&1) -join '|'
+        }
+    }
+    It 'goes with the local InfluxDB, and stays with one that is kept' {
+        Get-Said 'remove' | Should -Match 'info: Removed the filter'
+        Get-Said 'keep' | Should -BeNullOrEmpty
+    }
+    It 'goes too when nothing is recorded, and is not mentioned when there is none' {
+        Get-Said -NoStack | Should -Match 'info: Removed the filter'
+        Get-Said -NoStack -There 0 | Should -BeNullOrEmpty; Get-Said 'remove' -There 0 | Should -BeNullOrEmpty
+    }
+    It 'names the way to remove it when Windows refuses (<_>), if an install recorded it' -ForEach 'read', 'remove' {
+        Get-Said 'remove' -Fails $_ | Should -Match 'could not be removed \(Access is denied\).*docs/troubleshooting\.md'
+    }
+    It 'says nothing when it cannot be looked for and was never recorded' { Get-Said -NoStack -Fails 'read' | Should -BeNullOrEmpty }
+    It '-WhatIf removes nothing' { Get-Said 'remove' -OnlyShow | Should -BeNullOrEmpty }
 }
 
 Describe 'What starts the 2.0 app, when it is uninstalled' {

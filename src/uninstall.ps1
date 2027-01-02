@@ -9,8 +9,8 @@ InfluxDB credentials), logs and backups, the tray and the installer copy it uses
 
 Each optional part the install added is listed and either removed or kept:
   Frame capture        the PresentMon copy in wintelefluxana's folder      removed  (-KeepFrameCapture)
-  Local InfluxDB and   the programs, startup tasks and firewall rule       removed  (-KeepLocalStack:
-    Grafana            (-Local installs)                                             they keep running)
+  Local InfluxDB and   the programs, startup tasks, firewall rule and      removed  (-KeepLocalStack:
+    Grafana            the filter that closes a port (-Local installs)               they keep running)
   Local history        their data: InfluxDB history, Grafana settings;     kept     (-RemoveData)
                        and the benchmark sessions kept in ProgramData
   Reports              incident reports, diagnostics exports, raw          removed  (-KeepReports)
@@ -68,6 +68,7 @@ Import-Module (Join-Path $PSScriptRoot 'scripts\Uninstall.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\AppStartup.psm1') -Force       # the 2.0 app's startup entry and Start menu entry
 Import-Module (Join-Path $PSScriptRoot 'scripts\HWiNFO.Setup.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'scripts\PawnIO.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'scripts\PortFilter.psm1') -Force
 $WhatIfPreference = $wi
 
 $why = Get-UninstallOptionProblem -NonInteractive:$NonInteractive -Interactive:$Interactive -RemoveHWiNFO:$RemoveHWiNFO -RemovePawnIO:$RemovePawnIO -ConfirmEachStep:([bool]$PSBoundParameters['Confirm'])
@@ -173,6 +174,14 @@ function Remove-OwnedFirewallRule([string]$name, [string[]]$roots) {
         if ($PSCmdlet.ShouldProcess("firewall rule '$name'", 'Remove')) { Remove-NetFirewallRule -Name $_.Name; Info "Removed firewall rule '$name'" }
     }
 }
+function Remove-OwnedPortFilter($recorded) {
+    <# The filter that closes a port of the local InfluxDB: ours by its GUID, so also one that no record mentions. #>
+    try {
+        if ((Get-PortFilter) -and $PSCmdlet.ShouldProcess('the filter that closes a port of the local InfluxDB', 'Remove')) { $null = Remove-PortFilter; Info 'Removed the filter that closed a port of the local InfluxDB' }
+    } catch {
+        if ($recorded -and -not $WhatIfPreference) { Write-Warning "The filter that closes port $recorded could not be removed ($($_.Exception.GetBaseException().Message)). The command in docs/troubleshooting.md, 'The port of InfluxDB that setup closes', removes it." }
+    }
+}
 function Stop-ProcessesUnder([string[]]$roots) {
     $roots = @($roots | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' })
     if (-not $roots.Count) { return }
@@ -201,11 +210,13 @@ function Get-Component([string]$id) { $components | Where-Object Id -eq $id | Se
 function Remove-OptionalPart([string]$installRoot, [string]$dataRoot) {
     <# The optional components chosen for removal, except the local history, HWiNFO and PawnIO (done last). #>
     $ls = Get-Component 'localStack'
-    if ($ls -and $choice['localStack'] -eq 'remove') {
+    if (-not $ls) { Remove-OwnedPortFilter }
+    elseif ($choice['localStack'] -eq 'remove') {
         foreach ($t in $ls.Tasks) { Remove-OwnedTask $t $ls.Folders }
         Stop-ProcessesUnder $ls.Folders      # Grafana plugins run as separate processes
         if (-not $WhatIfPreference) { Start-Sleep -Seconds 2 }
         foreach ($r in $ls.FirewallRules) { Remove-OwnedFirewallRule $r $ls.Folders }
+        Remove-OwnedPortFilter $ls.PortFilter
         if (-not $KeepFiles) { foreach ($f in $ls.Folders) { Remove-Folder $f @($installRoot) "local $(Split-Path -Leaf $f) program files" } }
     }
     if ($KeepFiles) { return }
@@ -371,6 +382,7 @@ try {
             foreach ($rule in @(Get-NetFirewallRule -DisplayName "$TaskPrefix Grafana (TCP *)" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName } | Select-Object -Unique)) {
                 Remove-OwnedFirewallRule $rule @(Join-Path $LocalInstallRoot 'grafana')
             }
+            Remove-OwnedPortFilter
             if (-not $KeepFiles) {
                 Remove-Folder (Join-Path $LocalInstallRoot 'influxdb') @($LocalInstallRoot) 'local InfluxDB program files'
                 Remove-Folder (Join-Path $LocalInstallRoot 'grafana') @($LocalInstallRoot) 'local Grafana program files'

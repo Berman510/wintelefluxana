@@ -2207,7 +2207,7 @@ function Read-WtfManifest {
 
 function New-WtfManifest {
     <# Builds the manifest object. Never pass secrets: only paths, names, versions and settings. #>
-    param([string]$Mode = 'remote', [hashtable]$Paths, [object[]]$Services = @(), [object[]]$ScheduledTasks = @(), [string[]]$FirewallRules = @(),
+    param([string]$Mode = 'remote', [hashtable]$Paths, [object[]]$Services = @(), [object[]]$ScheduledTasks = @(), [string[]]$FirewallRules = @(), [int]$PortFilter,
           [hashtable]$Dependencies = @{}, [string[]]$ManagedFiles = @(), [string]$DashboardUid, [hashtable]$Settings = @{}, $Previous,
           [bool]$InstalledFromPackage)      # run from the Windows Installer package's folder: removing the package uninstalls it (msi/scripts)
     $now = [DateTime]::UtcNow.ToString('o')
@@ -2222,6 +2222,7 @@ function New-WtfManifest {
         services       = @($Services)
         scheduledTasks = @($ScheduledTasks)
         firewallRules  = @($FirewallRules)
+        portFilter     = $PortFilter      # the port of the local InfluxDB that is closed (PortFilter.psm1); 0: none
         dependencies   = $Dependencies
         managedFiles   = @($ManagedFiles)
         dashboardUid   = $DashboardUid
