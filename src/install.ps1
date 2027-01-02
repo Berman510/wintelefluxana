@@ -1793,8 +1793,10 @@ try {
     # No case display, or no public link, any more: one that was made must not go on showing this PC.
     $oldKiosk = if ($manifest -and $manifest.settings.PSObject.Properties['kioskUrl']) { "$($manifest.settings.kioskUrl)" }
     if ($oldKiosk -and "$($manifest.mode)" -ne $(if ($Local) { 'local' } else { 'remote' })) {
-        # Of the Grafana this install used before: gone with a local one that is removed; else said once, as this run cannot end it.
-        if ($manifest.mode -ne 'local' -or $KeepLocalStack) { Write-Warning "The case display's public link of the Grafana used until now still works without signing in: $(Protect-Url $oldKiosk). To end it, delete the dashboard '$(Get-KioskDashboardUid $pcHost)' there." }
+        # Of the Grafana this install used before: gone with a local one only when its tasks really are (a failed removal leaves them
+        # in the record). Else it is said once, as this run cannot end it.
+        $oldRuns = -not $oldStack -or -not $oldStack.Remove -or @($m.scheduledTasks | Where-Object { $_ -in $oldStack.Tasks }).Count
+        if ($manifest.mode -ne 'local' -or $oldRuns) { Write-Warning "The case display's public link of the Grafana used until now still works without signing in: $(Protect-Url $oldKiosk). To end it, delete the dashboard '$(Get-KioskDashboardUid $pcHost)' there." }
     } elseif ($oldKiosk -and ($CaseDisplay -eq 'None' -or $NoKioskLink)) {
         $why = if ($CaseDisplay -eq 'None') { 'The case display is no longer chosen' } else { '-NoKioskLink is set' }
         try {
