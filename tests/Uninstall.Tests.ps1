@@ -373,6 +373,27 @@ Describe 'What starts the 2.0 app, when it is uninstalled' {
     }
 }
 
+Describe 'The ID kept from an install that failed after it registered this PC' {
+    BeforeAll {
+        # That line of uninstall.ps1, with stand-ins for what it calls.
+        $code = [regex]::Match([IO.File]::ReadAllText($script:Uninstall), '(?m)^    if \(-not \$KeepFiles -and \(Get-WtfPendingPc\)[^\r\n]*').Value
+        $code | Should -Not -BeNullOrEmpty
+        $script:Part = [scriptblock]::Create("[CmdletBinding(SupportsShouldProcess)] param(`$KeepFiles, `$Kept)
+            function Get-WtfPendingPc { `$Kept }
+            function Set-WtfPendingPc { 'removed it' }
+            $code")
+    }
+    It 'goes with every uninstall, but not with -KeepFiles or -WhatIf, and only when it is there' {
+        $it = [pscustomobject]@{ Id = '1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e'; Name = 'PC' }
+        & $Part -Kept $it | Should -Be 'removed it'
+        & $Part -Kept $it -KeepFiles $true | Should -BeNullOrEmpty; & $Part -Kept $it -WhatIf | Should -BeNullOrEmpty; & $Part | Should -BeNullOrEmpty
+    }
+    It 'whatever is installed: after all the branches' {
+        $src = [IO.File]::ReadAllText($script:Uninstall)
+        $src.IndexOf('(Get-WtfPendingPc)') | Should -BeGreaterThan $src.IndexOf("'No wintelefluxana installation found on this PC.'")
+    }
+}
+
 Describe 'uninstall.ps1 -WhatIf' -Tag 'RunsUninstaller' {
     # These start the real uninstaller (against a fake install under TestDrive). On a PC with wintelefluxana installed,
     # leave them to CI: Pester's ExcludeTag.

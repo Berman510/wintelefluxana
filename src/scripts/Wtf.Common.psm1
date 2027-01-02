@@ -1997,16 +1997,34 @@ function Get-PcNameProblem {
     if ($Name -notmatch '^[\p{L}\p{N}].*(?<=[\p{L}\p{M}\p{N}])\z') { return 'A name starts and ends with a letter or a digit.' }
 }
 
-function Get-WtfChosenName {
-    <# The name chosen for this PC's data, or '' when it is Windows' own. A record that is not a name does not count. #>
+function Get-PcRecord([string]$Name) {
+    # A text from this PC's record in the registry, '' without one: everybody can read it, and only administrators can change it.
     try {
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PcRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
         try {
             $key = $base.OpenSubKey($script:PcRegistryKey)
             if (-not $key) { return '' }
-            try { $name = "$($key.GetValue('Name', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))" } finally { $key.Dispose() }
+            try { "$($key.GetValue($Name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))" } finally { $key.Dispose() }
         } finally { $base.Dispose() }
-    } catch { Write-Verbose "The chosen name could not be read: $_"; return '' }
+    } catch { Write-Verbose "The record '$Name' of this PC could not be read: $_"; '' }
+}
+
+function Set-PcRecord([Collections.IDictionary]$Values) {
+    # Writes texts into that record; '' removes one, and the key goes with the last of them.
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PcRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $base.CreateSubKey($script:PcRegistryKey)
+        try {
+            foreach ($n in $Values.Keys) { if ($Values[$n]) { $key.SetValue($n, $Values[$n], [Microsoft.Win32.RegistryValueKind]::String) } else { $key.DeleteValue($n, $false) } }
+            $empty = -not ($key.ValueCount + $key.SubKeyCount)
+        } finally { $key.Dispose() }
+        if ($empty) { $base.DeleteSubKey($script:PcRegistryKey, $false) }
+    } finally { $base.Dispose() }
+}
+
+function Get-WtfChosenName {
+    <# The name chosen for this PC's data, or '' when it is Windows' own. A record that is not a name does not count. #>
+    $name = Get-PcRecord 'Name'
     if (Get-PcNameProblem $name) { '' } else { $name }
 }
 
@@ -2014,13 +2032,23 @@ function Set-WtfChosenName {
     <# Records the name chosen for this PC's data; '' removes the record. Needs an administrator. #>
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
     if ($Name) { $why = Get-PcNameProblem $Name; if ($why) { throw $why } }
-    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]$script:PcRegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
-    try {
-        if ($Name) {
-            $key = $base.CreateSubKey($script:PcRegistryKey)
-            try { $key.SetValue('Name', $Name, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() }
-        } else { $base.DeleteSubKeyTree($script:PcRegistryKey, $false) }
-    } finally { $base.Dispose() }
+    Set-PcRecord @{ Name = $Name }
+}
+
+function Get-WtfPendingPc {
+    <#
+    The ID and the name an install registered this PC with before it failed (Id, Name), or nothing. The rollback leaves it, so that the
+    next try finds its own registration in the database instead of taking it for another PC's.
+    #>
+    $id = Get-PcRecord 'PendingId'; $name = Get-PcRecord 'PendingName'
+    if ($id -cmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -and $name -and $name -notmatch '\p{C}') { [pscustomobject]@{ Id = $id; Name = $name } }
+}
+
+function Set-WtfPendingPc {
+    <# Keeps them; without an ID it removes them. Needs an administrator. #>
+    param([string]$Id, [string]$Name)
+    if ($Id -and $Id -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z') { throw 'This is not the ID of a PC.' }
+    Set-PcRecord ([ordered]@{ PendingId = $Id; PendingName = $(if ($Id) { $Name } else { '' }) })
 }
 
 function Get-WtfSystemName {
@@ -2395,7 +2423,7 @@ Export-ModuleMember -Function Get-WtfVersion, Get-WtfPackageRegistration, Get-Wt
     Get-ServerAddress, Test-SameServer, Protect-Url, Test-InsecureTransport, New-RestrictedDirectory, Write-RestrictedFile, Write-Utf8File, Write-AtomicBytes, Get-TelegrafLogError, Test-AdminOnlyAcl, New-AdminOnlySecurity, Initialize-ProtectedDataDirectory, New-ProtectedInstallDirectory, Initialize-ProtectedDataDirectory, Test-WtfElevated,
     Test-SafeRemovalPath, Remove-SafePath, Wait-FileFree, Wait-ServiceRunning, Invoke-BackupPrune, Get-WingetPath, Invoke-Winget, Find-ReparsePointInPath, Get-UnownedEntry, Invoke-Native, Get-WtfDependency, Test-FileSignature, Test-CertificateSubjectName, Test-CollectorSigner, Save-WtfDependency,
     Get-WtfManifestPath, Read-WtfManifest, New-WtfManifest, Write-WtfManifest, Get-ServiceInfo, ConvertTo-WindowsArgument, ConvertFrom-ServiceFailureAction, Test-RestorableServiceAccount, Compare-ServiceInfo, Restore-ServiceConfig, Get-ServiceConfigPath, Test-WintelefluxanaConfig, Get-WtfCollectorService, Restore-InterruptedSetupFolder,
-    Get-PcNameProblem, Get-WtfChosenName, Set-WtfChosenName, Get-WtfSystemName, Get-WtfHostName, Get-WtfOwnName, Resolve-WtfHostName, Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
+    Get-PcNameProblem, Get-WtfChosenName, Set-WtfChosenName, Get-WtfPendingPc, Set-WtfPendingPc, Get-WtfSystemName, Get-WtfHostName, Get-WtfOwnName, Resolve-WtfHostName, Get-TelegrafInputName, Get-TelegrafTestError, Get-DeliveryCheckQuery, Get-AdminEquivalentSid, Get-AclTrustProblem, Get-AncestorTrustProblem, Find-ServiceTrustProblem, Protect-ServiceFile, Protect-ServiceTree, Read-CollectorManifest, Test-CollectorPackage,
     Get-CollectorPathProblem, Get-CollectorManifestProblem, Get-CollectorPackageState, Get-CollectorTrustPolicy, Get-CollectorSignatureProblem, Confirm-CollectorPackage,
     New-CollectorStagingDirectory, Remove-CollectorStagingLeftover, Get-CollectorStagingFailureMessage, Copy-CollectorPackage, Get-CollectorRecovery, Repair-CollectorFolder, Update-CollectorFolder, Undo-CollectorUpdate, Get-CollectorFolderPath, Complete-CollectorUpdate
 # The local stack (LocalStack.psm1) uses these two as well.

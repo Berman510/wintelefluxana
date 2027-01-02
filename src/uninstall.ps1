@@ -382,6 +382,8 @@ try {
         }
         if (-not $found -and -not $Local) { Write-Host 'No wintelefluxana installation found on this PC.' }
     }
+    # Kept from an install that failed after it had registered this PC (install.ps1): whatever was found above, it goes too.
+    if (-not $KeepFiles -and (Get-WtfPendingPc) -and $PSCmdlet.ShouldProcess('the ID kept from an install that failed', 'Delete')) { Set-WtfPendingPc }
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
     $failed = $true

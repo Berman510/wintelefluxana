@@ -53,6 +53,17 @@ Describe 'The name of this PC (Get-WtfHostName)' {
             Get-WtfHostName | Should -BeExactly $system
             Set-WtfChosenName ''; Set-WtfChosenName ''
             [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($test) | Should -BeNullOrEmpty
+            # Next to it: the ID of an install that failed after it registered this PC. Each goes without the other.
+            $id = '1f0e6c1a-5a51-4c7e-9a10-3b1f5b0c2d4e'
+            Get-WtfPendingPc | Should -BeNullOrEmpty
+            Set-WtfPendingPc -Id $id -Name 'PC_'; Set-WtfChosenName 'deck-7f3a'; Set-WtfChosenName ''
+            (Get-WtfPendingPc).Id | Should -BeExactly $id; (Get-WtfPendingPc).Name | Should -BeExactly 'PC_'; Get-WtfHostName | Should -BeExactly $system
+            Set-WtfChosenName 'deck-7f3a'; Set-WtfPendingPc; Get-WtfPendingPc | Should -BeNullOrEmpty; Get-WtfChosenName | Should -BeExactly 'deck-7f3a'
+            Set-WtfChosenName ''; Set-WtfPendingPc
+            [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($test) | Should -BeNullOrEmpty
+            { Set-WtfPendingPc -Id 'x' -Name 'PC' } | Should -Throw '*ID*'
+            $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($test); $k.SetValue('PendingId', "$id`n"); $k.SetValue('PendingName', 'PC'); $k.Dispose()
+            Get-WtfPendingPc | Should -BeNullOrEmpty -Because 'that is no ID'
         } finally {
             [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($test, $false)
             & $m { $script:PcRegistryHive = 'LocalMachine'; $script:PcRegistryKey = 'SOFTWARE\wintelefluxana\Pc' }
