@@ -513,6 +513,59 @@ Describe 'Release build is reproducible' {
     }
 }
 
+Describe 'The Windows package takes nothing of the Linux edition' {
+    BeforeAll {
+        $ErrorActionPreference = 'Continue'
+        $src = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $script:clone = Join-Path $TestDrive 'linux'
+        & git clone -q --shared $src $clone 2>$null
+        # This checkout's uncommitted tracked changes, as above.
+        foreach ($f in @(& git -C $src diff --name-only HEAD)) { if (Test-Path -LiteralPath (Join-Path $src $f)) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $clone $f) -Force } }
+        # Files of the Linux edition in folders the build checks, made up where this checkout has none, and a link to a Linux
+        # guide from each side of the package (README.md and docs\).
+        $script:linuxFiles = 'docs/linux-spike.md', 'examples/sensor-scan-kernel.json', 'examples/sensor-profile-kernel.json'
+        foreach ($f in $linuxFiles) { if (-not (Test-Path -LiteralPath (Join-Path $clone $f))) { [IO.File]::WriteAllText((Join-Path $clone $f), "{}`n") } }
+        [IO.File]::AppendAllText((Join-Path $clone 'README.md'), "`n[From the root](docs/linux-spike.md#result)`n")
+        [IO.File]::AppendAllText((Join-Path $clone 'docs\roadmap.md'), "`n[From docs](linux-spike.md)`n")
+        $script:id = @('-c', 'user.name=wtf-test', '-c', 'user.email=wtf-test@example.invalid', '-c', 'commit.gpgsign=false')
+        & git -C $clone add -- $linuxFiles 2>$null
+        & git -C $clone @id commit -q -a -m 'with the Linux files' 2>$null
+        $script:version = (Get-Content (Join-Path $src 'src\VERSION') -Raw).Trim()
+        $script:out = Join-Path $TestDrive 'linux-out'
+        $script:failed = ''
+        try { & (Join-Path $clone 'tools\Build-Release.ps1') -OutDir $out -TestBuild 3>$null 6>$null | Out-Null } catch { $script:failed = "$_" }
+        $script:packed = @{}
+        $zip = Join-Path $out "wintelefluxana-$version.zip"
+        if (Test-Path -LiteralPath $zip) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $z = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { foreach ($e in $z.Entries) { $reader = New-Object IO.StreamReader $e.Open(); try { $packed[$e.FullName] = $reader.ReadToEnd() } finally { $reader.Dispose() } } } finally { $z.Dispose() }
+        }
+    }
+    It 'builds with them in the repository' {
+        $failed | Should -BeNullOrEmpty
+        $packed.Count | Should -BeGreaterThan 20
+    }
+    It 'packs none of them' {
+        $packed.Keys | Should -Contain 'wintelefluxana/examples/sensor-profile-lhm.json'
+        @($packed.Keys | Where-Object { $_ -match '/linux/|-kernel\.json$|/docs/linux' }) | Should -BeNullOrEmpty
+    }
+    It 'links to the Linux guide on GitHub, at this version, where the package has no copy' {
+        $url = "https://github.com/Berman510/wintelefluxana/blob/v$version/docs/linux-spike.md"
+        $packed['wintelefluxana/README.md'] | Should -Match ([regex]::Escape("[From the root]($url#result)"))
+        $packed['wintelefluxana/docs/roadmap.md'] | Should -Match ([regex]::Escape("[From docs]($url)"))
+        @($packed.Keys | Where-Object { $_ -like '*.md' -and $packed[$_] -match '\]\((docs/)?linux[a-z0-9-]*\.md' }) | Should -BeNullOrEmpty
+    }
+    It 'still stops at an example nobody decided about' {
+        $ErrorActionPreference = 'Continue'
+        [IO.File]::WriteAllText((Join-Path $clone 'examples\sensor-profile-other.json'), "{}`n")
+        & git -C $clone add -- examples/sensor-profile-other.json 2>$null
+        & git -C $clone @id commit -q -m 'one more' 2>$null
+        { & (Join-Path $clone 'tools\Build-Release.ps1') -OutDir (Join-Path $TestDrive 'other-out') -TestBuild 3>$null 6>$null } |
+            Should -Throw '*not covered by the release allowlist*: examples/sensor-profile-other.json'
+    }
+}
+
 Describe 'A release with the compiled 2.0 packages (-AppDir, -CollectorDir)' {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force

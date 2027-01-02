@@ -83,17 +83,18 @@ NVIDIA. `linux/tests/test_ltfa_frames.py` tests the counting.
 - Frequencies are the kernel's (`scaling_cur_freq`), not HWiNFO's effective clocks.
 - The integrated GPU's `PPT` reads 0.03 to 0.08 W when idle: not believable as its power; to check under load.
 
-- A dashboard with a datasource dropdown shows "No data" everywhere when another datasource is selected. The spike's have a
-  fixed one.
+- A dashboard with a datasource dropdown shows "No data" everywhere when another datasource is selected. The spike's had a
+  fixed one; the generator's Linux dashboards keep the dropdown, as the Windows ones do.
 
-## What the generator needs for Linux
+## Linux in the dashboard generator
 
-`linux/adapt-dashboard.py` does these to the finished JSON; they belong in the generator:
+The spike changed the finished JSON with a script of its own. The generator now does this itself, for a profile whose source
+is `kernel`, whatever system it runs on:
 
-- Network, uptime, coverage and disk panels use `win_net`, `win_system` and a drive letter.
-- No Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks.
-- New readings: `pcie_aer_*_errors`, `nic_errors_total`, `nic_discards_total`, `nic_temperature`, `media_errors`,
-  `unsafe_shutdowns`, `gpu_shared_memory_used`.
+- Network, uptime, coverage, disk and CPU load panels read what the collector and Telegraf write on Linux, and PCIe errors
+  take the place of WHEA.
+- Left out, with no Linux source yet: event log and crash panels (the journal), link speed, annotations, benchmarks.
+- The game filter takes every game of the source, because native games have no `.exe` in their names.
 
 ## Trials for the Linux edition
 

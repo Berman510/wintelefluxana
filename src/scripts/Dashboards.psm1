@@ -66,6 +66,7 @@ function New-WtfDashboardSet {
     -CanvasSettingsPath when that file is there. One that cannot be made is a warning: the other dashboards do not depend on it.
     -PhoneHostName: also phone.json, the phone overview of that PC (2.0 only, returned as Phone), in the same way.
     -NoFull: no dashboard.json. Its generator runs all the same, since the list of what there is to choose from comes from it.
+    The profile of a Linux PC (source "kernel") gives the same dashboards, and an All PCs overview that shows Linux PCs too.
     -NoOverview: no overview.json with -HostName, which also names the PC's own dashboard.
     #>
     param([Parameter(Mandatory)][string[]]$ProfilePath, [Parameter(Mandatory)][string]$OutputDir, [string]$Title = 'Gaming PC Health & Performance',
@@ -78,8 +79,9 @@ function New-WtfDashboardSet {
     $collect = ConvertFrom-IntervalText $Interval
     $out = [ordered]@{ Dashboard = (Join-Path $OutputDir 'dashboard.json'); Overview = $null; Case = $null; Canvas = $null; Phone = $null; Catalog = $null }
     $pcArg = if ($HostName) { @{ HostName = $HostName } } else { @{} }
-    $caseArg = @{}
+    $caseArg = @{}; $overviewArg = @{}
     if ((Get-ProfileSchemaVersion -Path $ProfilePath[0]) -ge 2) {
+        if (Test-KernelProfile (Read-SensorProfile -Path $ProfilePath[0])) { $overviewArg.IncludeLinux = $true }
         if ($ChoicesPath) { $pcArg.ChoicesPath = $caseArg.ChoicesPath = $ChoicesPath }
         if ($CatalogPath) { $pcArg.CatalogPath = $out.Catalog = $CatalogPath }
         if ($CaseUid) { $caseArg.Uid = $CaseUid }; if ($CaseHostName) { $caseArg.HostName = $CaseHostName }
@@ -92,7 +94,7 @@ function New-WtfDashboardSet {
     if ($NoFull) { Remove-Item -LiteralPath $out.Dashboard -Force; $out.Dashboard = $null }
     if ($DashboardOnly) { return [pscustomobject]$out }
     $overview = Join-Path $OutputDir 'overview.json'
-    if ($HostName -and -not $NoOverview) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval); $out.Overview = $overview }
+    if ($HostName -and -not $NoOverview) { & (Join-Path $scripts 'New-OverviewDashboard.ps1') -OutFile $overview -Datasource $Datasource -IntervalSeconds $collect, (ConvertFrom-IntervalText $HwinfoInterval) @overviewArg; $out.Overview = $overview }
     elseif (Test-Path -LiteralPath $overview) { Remove-Item -LiteralPath $overview -Force }
     $case = Join-Path $OutputDir 'case-display.json'
     if ($CaseDisplay -and $CaseDisplay -ne 'None') {

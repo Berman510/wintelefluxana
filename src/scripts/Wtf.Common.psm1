@@ -596,7 +596,9 @@ function Write-AtomicBytes {
             if ($Security) { Write-AtomicBytes -Path $BackupPath -Bytes ([IO.File]::ReadAllBytes($full)) -Security $Security }
             else { Copy-Item -LiteralPath $full -Destination $BackupPath -Force }
         }
-        if (-not [Wtf.NativeFile]::MoveFileEx($tmp, $full, 0x1 -bor 0x8)) {
+        # Linux (the dashboard generators run there too): a rename replaces the file in one step, .NET's Move with overwrite is one.
+        if ([IO.Path]::DirectorySeparatorChar -eq '/') { [IO.File]::Move($tmp, $full, $true) }
+        elseif (-not [Wtf.NativeFile]::MoveFileEx($tmp, $full, 0x1 -bor 0x8)) {
             throw (New-Object ComponentModel.Win32Exception ([Runtime.InteropServices.Marshal]::GetLastWin32Error()))
         }
     } finally {

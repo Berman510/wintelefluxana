@@ -14,6 +14,7 @@ $script:Scenarios = [ordered]@{
     'balanced-overload' = 'Even pins that all carry too much'; 'many-warnings' = 'Several warnings at once'; 'many-fans' = 'Twelve fans'
     'silent-drive' = 'One of six drives gives nothing'; 'silent-pin' = 'One pin of the power connector gives nothing'; 'chosen-drive' = 'The owner chose one drive, and another one is critical'
     'range-ahead' = 'A range that ends in the future, like Today'; 'capture-failed' = 'LibreHardwareMonitor, and no frame rates can be captured'
+    'linux' = 'A Linux PC'; 'linux-warning' = 'A Linux PC with a hot GPU and errors on its link'; 'linux-no-game' = 'A Linux PC, no game running'
 }
 function Get-CanvasScenarioName { $script:Scenarios }
 
@@ -84,9 +85,10 @@ function New-CanvasScenario {
         'partly' { $options.PreviewState = 'Part' } 'second-gpu-critical' { $options.PreviewState = 'SecondGpu' } 'hidden-drive-critical' { $options.PreviewState = 'HiddenDrive' } 'long-names' { $options.PreviewState = 'LongNames' }
         'benchmark' { $options.PreviewState = 'Benchmark' } 'balanced-overload' { $options.PreviewState = 'Balanced' } 'many-warnings' { $options.PreviewState = 'Many' }
         'silent-drive' { $options.PreviewState = 'SilentDrive' } 'silent-pin' { $options.PreviewState = 'SilentPin' } 'chosen-drive' { $options.PreviewState = 'HiddenDrive' }
-        'range-ahead' { $options.PreviewState = 'Ahead' } 'capture-failed' { $options.PreviewState = 'CaptureFailed' } }
+        'range-ahead' { $options.PreviewState = 'Ahead' } 'capture-failed' { $options.PreviewState = 'CaptureFailed' } 'linux-warning' { $options.PreviewState = 'Warning' } 'linux-no-game' { $options.PreviewState = 'NoGame' } }
     if ($Name -eq 'chosen-drive') { $options.SettingsPath = Join-Path $Folder 'canvas-chosen-drive-settings.txt'; [IO.File]::WriteAllText($options.SettingsPath, '{"schemaVersion":1,"drives":["drive[E:]","drive[Z:]"]}') }
     if ($Name -in 'lhm', 'capture-failed') { return @{ ProfilePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'examples\sensor-profile-lhm.json'; Options = $options } }
+    if ($Name -cmatch '^linux') { return @{ ProfilePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'examples\sensor-profile-kernel.json'; Options = $options } }
     if ($Name -eq 'air-cooled') { $options.SettingsPath = Join-Path $Folder 'canvas-air-cooled-settings.txt'; [IO.File]::WriteAllText($options.SettingsPath, '{"schemaVersion":1,"cooling":"air"}') }
     $path = Join-Path $Folder "canvas-$Name.json"
     New-SensorFixtureProfile -Path $path -Readings $all -NvidiaSmi $smi -LogicalProcessors $threads | Out-Null
