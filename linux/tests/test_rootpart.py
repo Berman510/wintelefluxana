@@ -4,12 +4,18 @@ The scripts run unchanged, as root of a user namespace (unshare -r) with a mount
 empty folders there, and systemctl, curl and pkexec are stand-ins. Nothing of the PC is touched. Where that is not allowed the tests are
 skipped, except in CI, where they fail instead.
 """
+import contextlib
 import functools
 import hashlib
+import importlib.util
 import io
+import itertools
+import json
 import os
 import re
+import secrets
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -17,16 +23,21 @@ import tarfile
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
-from ltfa import rootpart
+from ltfa import pcidentity, rootpart
 
 LINUX = Path(__file__).resolve().parent.parent
 ROOT = LINUX / "root"
 INSIDE = "LTFA_TEST_INSIDE"
 OPT, UNITS = Path("/opt"), Path("/etc/systemd/system")
 FILES = ("install", "update", "ltfa-sensors.sh", "ltfa-frames.py", "ltfa-sensors.service", "ltfa-frames.service")
+MARKS = ROOT / "hardware-marks.py"       # in the package, not installed
+CASES = json.loads((LINUX / "tests/fixtures/pc-identity.json").read_text("utf-8"))["hardwareMarks"]
+KEY_1, KEY_2 = CASES[0]["key"], CASES[3]["key"]
+DMI = ("product_uuid", "board_vendor", "board_name", "board_serial")
 DIRTY = "TAR_OPTIONS=--checkpoint=1 --checkpoint-action=exec=touch${IFS}/run/owned"
 
 
@@ -95,11 +106,24 @@ class Sandbox(unittest.TestCase):
             add("ltfa/cli.py", b"print()\n")
             for f in FILES:
                 add(f"root/{f}", (ROOT / f).read_bytes(), 0o777)
+            add(f"root/{MARKS.name}", MARKS.read_bytes())
             if version is not None:
                 add("root/VERSION", version.encode() + b"\n")
             if change:
                 change(add)
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def hardware(self, *texts):
+        """This PC's IDs as the kernel gives them, None for a file that is not there."""
+        folder = Path("/sys/class/dmi/id")
+        if not folder.exists():
+            self.mount("-t", "tmpfs", "tmpfs", "/sys/class")
+            folder.mkdir(parents=True)
+        for name, text in zip(DMI, texts, strict=True):
+            (folder / name).unlink(missing_ok=True)
+            if text is not None:
+                (folder / name).write_bytes(text.encode() + b"\n")
+        return folder
 
     def install(self, version="2.2.0", **more):
         rootpart.install_root_part(*self.package(version, **more))
@@ -433,10 +457,181 @@ cp "/run/site/${a##*/}" "$out" 2>/dev/null || { echo 'curl: (22) The requested U
         self.assertEqual(self.tree(), INSTALLED)
 
 
+class HardwareMarks(Sandbox):
+    """What only root can read, and what comes back of it."""
+    UUID, SERIAL = CASES[0]["systemUuid"], "EXAMPLE-0001"
+    BOARD = ("Example Boards Inc.", "X1-E", SERIAL)
+    MARK_1, MARK_2 = CASES[0]["mark"], CASES[3]["mark"]
+    BY_BOARD = next(c["mark"] for c in CASES if c["name"].startswith("no usable UUID (all zeros)"))
+
+    def prepare(self):
+        super().prepare()
+        self.hardware(self.UUID, *self.BOARD)
+
+    def given(self, *keys, **more):
+        """The marks of an installation, which has to succeed."""
+        shutil.rmtree(OPT / "ltfa", ignore_errors=True)
+        got = rootpart.install_root_part(*self.package(**more), keys)
+        self.assertEqual((self.tree(), rootpart.installed_version()), (INSTALLED, "2.2.0"))
+        return got
+
+    @contextlib.contextmanager
+    def messages(self):
+        """What the step as root writes to standard error, which can end up in front of people."""
+        said, real = [], subprocess.run
+
+        def run(*arguments, **more):
+            done = real(*arguments, **more)
+            said.append(done.stderr)
+            return done
+        with mock.patch.object(rootpart.subprocess, "run", run):
+            yield said
+
+    @sandboxed
+    def test_one_for_each_key(self):
+        self.assertEqual(self.given(KEY_1), [self.MARK_1])
+        self.assertEqual(self.given(KEY_2, KEY_1, KEY_2), [self.MARK_2, self.MARK_1, self.MARK_2])
+        self.assertEqual(self.given(), [])
+        many = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(rootpart.KEYS + 1)]
+        text = pcidentity.hardware_text(self.UUID, *self.BOARD)
+        self.assertEqual(self.given(*many), [pcidentity.hardware_mark(k, text) for k in many[:-1]] + [""])
+
+    @sandboxed
+    def test_only_keys_of_the_right_form_reach_root(self):
+        bad = ("", "x" * 64, KEY_2.upper(), KEY_2[1:], KEY_2 + "0", KEY_2 + "\n", f"{KEY_2}\n{KEY_2}", " " + KEY_2, "\uff11" * 64, "$(touch /run/owned)")
+        self.assertEqual(self.given(*bad), [])
+        self.assertEqual(self.given(KEY_1, *bad), [self.MARK_1] + [""] * len(bad))
+        self.assertFalse(os.path.exists("/run/owned"))
+
+    @sandboxed
+    def test_every_case_of_the_contract_from_the_kernels_files(self):
+        for case in CASES:
+            with self.subTest(case["name"]):
+                self.hardware(case["systemUuid"] or "", *(part or "" for part in case["board"]))
+                r = subprocess.run(["/usr/bin/python3", "-I", MARKS], input=f"{case['key']}\n{KEY_2}".encode(), capture_output=True)
+                self.assertEqual((r.returncode, r.stderr), (0, b""))
+                text = pcidentity.hardware_text(case["systemUuid"] or "", *(part or "" for part in case["board"]))
+                self.assertEqual(r.stdout.decode().split(), [case["mark"], pcidentity.hardware_mark(KEY_2, text)] if case["mark"] else [])
+
+    @sandboxed
+    def test_the_program_that_runs_as_root_checks_the_keys_by_itself(self):
+        for bad in (b"", b"\n", KEY_1[1:].encode(), KEY_1.upper().encode(), f"{KEY_1}\n\n{KEY_2}".encode(), f"{KEY_1}\nx".encode(), bytes(range(256)),
+                    (KEY_1 + "\n").encode() * (rootpart.KEYS + 1), b"0" * (1 << 20)):
+            r = subprocess.run(["/usr/bin/python3", "-I", MARKS], input=bad, capture_output=True)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (1, b"", b""), bad[:80])
+
+    @sandboxed
+    def test_a_pc_without_a_usable_id_has_none(self):
+        for ids in ((None,) * 4, ("",) * 4, ("00000000-0000-0000-0000-000000000000", "To be filled by O.E.M.", "", "Default string")):
+            with self.subTest(ids):
+                self.hardware(*ids)
+                self.assertEqual(self.given(KEY_1), [])
+        self.hardware(None, *self.BOARD)
+        self.assertEqual(self.given(KEY_1), [self.BY_BOARD])
+
+    @sandboxed
+    def test_an_id_that_cannot_be_read_is_not_taken_for_a_missing_one(self):
+        """The mainboard's mark would say that this is another PC."""
+        folder = self.hardware(None, *self.BOARD)
+        (folder / "product_uuid").mkdir()
+        self.assertEqual(self.given(KEY_1), [])
+
+    @sandboxed
+    def test_the_updater_gives_them_too(self):
+        path, sha = self.package("2.3.0", name="release")
+        Path("/run/release.sha256").write_text(f"{sha}  x\n")
+        self.stand_in("/usr/bin/curl", f'for a; do [ "$before" = --output ] && out=$a; before=$a; done; case $out in *.sha256) cat /run/release.sha256;; *) cat "{path}";; esac >"$out"')
+        self.install()
+        self.assertEqual(rootpart.update_root_part("2.3.0", [KEY_1, KEY_2]), [self.MARK_1, self.MARK_2])
+        self.assertEqual(rootpart.installed_version(), "2.3.0")
+        self.assertEqual(rootpart.update_root_part("2.3.0"), [])
+
+    @sandboxed
+    def test_neither_keys_nor_ids_are_seen_by_anyone_else(self):
+        # Just before the marks are made, and just after: what every process shows of itself, and every file that root wrote.
+        shutil.copy("/usr/bin/timeout", self.dir / "timeout")
+        look = "cat /proc/[0-9]*/cmdline /proc/[0-9]*/environ >>/run/seen 2>/dev/null; cat $(find /opt /etc/systemd/system /run/ltfa* -type f) >>/run/seen"
+        self.stand_in("/usr/bin/timeout", f'{look}; "{self.dir}/timeout" "$@"; r=$?; {look}; exit $r')
+        # Of this run only: other tests can be running on this PC.
+        ids, keys = [str(uuid.uuid4()), "Example Boards Inc.", "X1-E", secrets.token_hex(8)], [secrets.token_hex(32), secrets.token_hex(32)]
+        self.hardware(*ids)
+        marks = [pcidentity.hardware_mark(k, pcidentity.hardware_text(*ids)) for k in keys]
+        secret = [s.encode() for s in (*keys, *marks, ids[0], ids[0].upper(), ids[3], ids[3].upper())]
+        with self.messages() as said:
+            self.assertEqual(self.given(*keys), marks)
+        seen = Path("/run/seen").read_bytes()
+        self.assertIn(rootpart.INSTALL.encode(), seen)     # it did look
+        self.assertIn(MARKS.name.encode(), seen)
+        for s in secret:
+            self.assertNotIn(s, seen)
+        self.assertEqual(said, [b""])
+
+    @sandboxed
+    def test_a_failure_does_not_fail_the_installation_and_tells_nothing(self):
+        scripts = {"it ends with an error": f"raise SystemExit('{self.SERIAL}')", "it is no program": "(", "too few": f"print('{self.MARK_1}')",
+                   "too many": f"print('{self.MARK_1}\\n' * 3)", "no marks": "print('x\\ny')", "no text": "import os; os.write(1, bytes(range(256)))",
+                   "killed": "import os; os.kill(os.getpid(), 9)", "it stays": "import time; time.sleep(60)"}
+        for name, script in scripts.items():
+            with self.subTest(name):
+                began = time.monotonic()
+                with self.messages() as said:
+                    self.assertEqual(self.given(KEY_1, KEY_2, change=lambda add: add(f"root/{MARKS.name}", script.encode())), [])
+                self.assertLess(time.monotonic() - began, 20)
+                self.assertNotIn(self.SERIAL.encode(), said[0])
+        self.stand_in("/usr/bin/timeout", "exit 127")
+        self.assertEqual(self.given(KEY_1), [])
+
+    @sandboxed
+    def test_what_other_programs_write_does_not_get_between_them(self):
+        self.stand_in("/usr/bin/systemctl", 'echo "Created symlink."')
+        self.assertEqual(self.given(KEY_1, KEY_2), [self.MARK_1, self.MARK_2])
+
+    @sandboxed
+    def test_a_failed_installation_is_told_as_without_keys(self):
+        path, sha = self.package()
+        self.stand_in("/usr/bin/newgrp", f'echo more >> "{path}"; exec "$@"')
+        with mock.patch.object(rootpart, "_privileged", lambda: ["/usr/bin/newgrp"]), mock.patch.object(rootpart, "has_password", lambda: True):
+            self.refused("changed", rootpart.install_root_part, path, sha, [KEY_1])
+        self.assertEqual(self.tree(), {})
+        Path("/run/fail").write_text("daemon-reload")
+        self.refused("failed", rootpart.install_root_part, *self.package(), [KEY_1])
+        self.assertEqual(self.tree(), {})
+
+    @sandboxed
+    def test_a_terminal_a_file_or_nothing_as_standard_output_is_neither_read_nor_written(self):
+        import pty
+        path, sha = self.package()
+        master, terminal = pty.openpty()
+        os.write(master, KEY_1.encode() + b"\n")
+        r, w = os.pipe()
+        with open("/run/file", "w+b") as file:
+            for out in (terminal, w, file, None):
+                with self.subTest(out), open(path, "rb") as f:
+                    began = time.monotonic()
+                    close = (lambda: os.close(1)) if out is None else None
+                    self.assertEqual(subprocess.run([*rootpart.SHELL, rootpart.INSTALL, "ltfa", sha], stdin=f, stdout=out, preexec_fn=close).returncode, 0)
+                    self.assertLess(time.monotonic() - began, 8)
+            self.assertEqual(file.read(), b"")
+        os.close(w)
+        self.assertEqual(os.read(r, 100), b"")
+        for fd in (r, master, terminal):
+            os.close(fd)
+
+    @sandboxed
+    def test_when_the_program_that_asked_is_gone_the_installation_is_complete(self):
+        path, sha = self.package()
+        ours, roots = socket.socketpair()
+        ours.sendall(KEY_1.encode())
+        ours.close()
+        with open(path, "rb") as f, roots:
+            self.assertEqual(subprocess.run([*rootpart.SHELL, rootpart.INSTALL, "ltfa", sha], stdin=f, stdout=roots).returncode, 0)
+        self.assertEqual(self.tree(), INSTALLED)
+
+
 class Interrupted(Sandbox):
     """Signals at every moment of a run: each program that the scripts start stands for two, just before it and just after it."""
 
-    PROGRAMS = ("head", "sha256sum", "tar", "mkdir", "install", "cp", "sync", "mv", "rm", "cat", "systemctl", "curl")
+    PROGRAMS = ("head", "sha256sum", "tar", "mkdir", "install", "cp", "sync", "mv", "rm", "cat", "systemctl", "curl", "timeout")
 
     def prepare(self):
         super().prepare()
@@ -491,6 +686,16 @@ exit $r""")
         if command == "python":
             code = f"from pathlib import Path; from ltfa import rootpart; rootpart.install_root_part(Path({str(package[0])!r}), {package[1]!r})"
             return subprocess.Popen([sys.executable, "-B", "-c", code], cwd=LINUX, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        if command == "python with keys":
+            code = f"from pathlib import Path; from ltfa import rootpart; rootpart.install_root_part(Path({str(package[0])!r}), {package[1]!r}, [{KEY_1!r}])"
+            return subprocess.Popen([sys.executable, "-B", "-c", code], cwd=LINUX, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        if command == "install with keys":
+            ours, roots = socket.socketpair()
+            ours.sendall(KEY_1.encode())
+            ours.shutdown(socket.SHUT_WR)
+            self.addCleanup(ours.close)
+            with roots:
+                return self.start("install", stdout=roots, **more)
         with open(package[0], "rb") as f:
             return subprocess.Popen([*rootpart.SHELL, rootpart.INSTALL, "ltfa", package[1]], stdin=f, stderr=subprocess.PIPE, start_new_session=True, **more)
 
@@ -624,6 +829,25 @@ exit $r""")
     @sandboxed
     def test_ctrl_c_in_the_program_that_asked_for_a_first_install(self):
         self.every_moment("python", None, "INT", sides=("after",))
+
+    @sandboxed
+    def test_a_signal_while_the_hardware_marks_are_made_changes_nothing(self):
+        self.hardware(*CASES[0]["board"], "EXAMPLE-0001")
+        self.assertEqual(self.every_moment("install with keys", "2.1.0", "TERM")[-3:-1], [0, 0])       # timeout, and rm after it
+
+    @sandboxed
+    def test_ctrl_c_in_the_program_that_asked_while_the_hardware_marks_are_made(self):
+        self.hardware(*CASES[0]["board"], "EXAMPLE-0001")
+        runs = []
+
+        def check(before, code, said):
+            runs.append((*(int(Path(p).read_text()) for p in ("/run/plan.hit", "/run/n")), code, self.state()))
+        self.every_moment("python with keys", "2.1.0", "INT", check=check)
+        programs = runs[-1][1]                            # of a run that nothing ended: timeout and rm are its last two
+        for at, _, code, state in runs:
+            self.assertEqual(state, "2.2.0" if at >= programs - 1 else "2.1.0", (at, programs))
+            self.assertEqual(code == 0, at > programs, (at, programs))
+        self.assertEqual(len(runs), 2 * (programs + 1))
 
     @sandboxed
     def test_the_program_that_asked_is_gone_with_its_terminal(self):
@@ -783,7 +1007,7 @@ class Sensors(Sandbox):
         os.mkdir("/run/ltfa")
 
     def start(self):
-        p = subprocess.Popen([ROOT / "ltfa-sensors.sh"] if os.access(ROOT / "ltfa-sensors.sh", os.X_OK) else ["bash", ROOT / "ltfa-sensors.sh"],
+        p = subprocess.Popen([ROOT / "ltfa-sensors.sh"] if os.access(ROOT / "ltfa-sensors.sh", os.X_OK) else ["/usr/bin/bash", ROOT / "ltfa-sensors.sh"],
                              env={"RUNTIME_DIRECTORY": "/run/ltfa", "PATH": "/nowhere"}, stderr=subprocess.PIPE)
         self.addCleanup(p.stderr.close)
         self.addCleanup(p.wait)
@@ -926,6 +1150,39 @@ class Answers(unittest.TestCase):
             self.assertEqual(rootpart.service_states(), {"ltfa-sensors": "active", "ltfa-frames": "failed"})
 
 
+class TheRulesForMarks(unittest.TestCase):
+    """root/hardware-marks.py has its own copy of them: root does not run what the user's programs can change."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("hardware_marks", MARKS)
+        self.root = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(self.root)
+
+    def test_every_case_of_the_contract(self):
+        self.assertGreater(len(CASES), 40)
+        for case in CASES:
+            with self.subTest(case["name"]):
+                ids = (case["systemUuid"] or "", *(part or "" for part in case["board"]))
+                self.assertEqual(self.root.message(*ids), case["message"] or "")
+                self.assertEqual(self.root.message(*ids), pcidentity.hardware_text(*ids))
+
+    def test_it_answers_as_pcidentity_does_also_beyond_the_cases(self):
+        systems = ["", "x", *{c["systemUuid"] or "" for c in CASES}, *pcidentity._PLACEHOLDERS, "aa" * 4 + "-aaaa-aaaa-aaaa-" + "aa" * 6, "\u0130" * 36,
+                 "4C4C4544-0051-3610-8052-B4C04F4D3132\n", "4c4c4544005136108052b4c04f4d3132", "\v4c4c4544-0051-3610-8052-b4c04f4d3132"]
+        serials = ["", *{c["board"][2] or "" for c in CASES}, "System Board Serial Number", "chassis serial number", "Not Set", "2345", "9012", "0123-4567",
+                   "aaaa", "\u00df\u00e9ab1", "ab\u00a0c1", "OEM1", "a\x1cbcd", "\ufb01ab12", "N\u0131ne", "none\n", "\ufffd123"]
+        boards = [("", ""), ("Stra\u00dfe \u00e9", " x1\v\f e\n"), ("\u0131\u017f", "\u2003a")]
+        n = 0
+        for system, serial, board in itertools.product(systems, serials, boards):
+            n += 1
+            self.assertEqual(self.root.message(system, *board, serial), pcidentity.hardware_text(system, *board, serial), ascii((system, board, serial)))
+        self.assertGreater(n, 1000)
+
+    def test_as_many_keys_as_are_sent(self):
+        self.assertEqual(self.root.KEYS, rootpart.KEYS)
+
+
 class Scripts(unittest.TestCase):
     def test_only_ltfas_own_folders_are_named(self):
         """The paths in the commands are those of paths.py, written out because root must not take them from anywhere."""
@@ -934,7 +1191,7 @@ class Scripts(unittest.TestCase):
                 self.assertTrue(path.startswith(("/opt/ltfa", "/opt/.ltfa-new", "/run/ltfa", "/etc/systemd/system")), path)
 
     def test_files_have_unix_line_ends(self):
-        for f in FILES:
+        for f in (*FILES, MARKS.name):
             self.assertNotIn(b"\r", (ROOT / f).read_bytes(), f)
 
     @unittest.skipUnless(shutil.which("shellcheck"), "needs shellcheck")

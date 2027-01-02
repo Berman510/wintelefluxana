@@ -73,3 +73,7 @@ step systemctl enable "${services[@]/%/.service}"
 # Not a start: a service of the older version may be running.
 step systemctl restart "${services[@]/%/.service}"
 trap - EXIT
+
+# The installation is complete, and nothing from here on changes that. When whoever asked for it gave a socket as standard output, the
+# database's keys wait in it, and this PC's hardware marks go back through it (ltfa/rootpart.py). Anything else, as a terminal, is not read.
+if [ -S /dev/fd/1 ]; then timeout -s KILL 10 /usr/bin/python3 -I "$from/hardware-marks.py" <&1 2>/dev/null || :; fi

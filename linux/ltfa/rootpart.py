@@ -3,10 +3,16 @@
 Any program of the same user can change the user's files at any moment, this one included. So root opens none of them: the package comes
 in on standard input, opened with the user's rights, and root checks and unpacks its own copy. The commands below are fixed; only
 the expected checksum is added, as an argument. Everything after that is in the package: linux/root/install.
+
+Both ways to install also give this PC's hardware marks (docs/data-model.md, The hardware mark), which only root can make. Every process can
+read the arguments of another, so the database's keys do not go there: standard output is a socket of which this program holds the other end.
+The keys are in it, one per line, before the step begins. At its end linux/root/hardware-marks.py writes the marks into it, in the same order.
 """
+import contextlib
 import hashlib
 import os
 import re
+import socket
 import subprocess
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +23,8 @@ from . import paths
 
 PKEXEC = "/usr/bin/pkexec"
 SERVICES = ("ltfa-sensors", "ltfa-frames")
+KEY = re.compile(r"[0-9a-f]{64}")       # of the database, and a mark made with it
+KEYS = 256                              # as many as are used, and as root/hardware-marks.py takes: they fit in the socket at once
 # No variable of the caller's reaches the shell or the tools it starts: TAR_OPTIONS alone could make tar run a program.
 SHELL = ("/usr/bin/env", "-i", "PATH=/usr/bin:/usr/sbin", "LC_ALL=C", "/usr/bin/bash", "-pc")
 
@@ -109,7 +117,7 @@ def _privileged() -> list[str]:
     return [] if os.geteuid() == 0 else [PKEXEC]
 
 
-def _as_root(command: Sequence[str], stdin: IO[bytes] | int = subprocess.DEVNULL) -> None:
+def _as_root(command: Sequence[str], stdin: IO[bytes] | int = subprocess.DEVNULL, stdout: socket.socket | int = subprocess.DEVNULL) -> None:
     """Run a command as root and wait for its end, also after Ctrl-C: KeyboardInterrupt comes when nothing is being changed any more."""
     prefix = _privileged()
     if prefix and has_password() is False:
@@ -118,7 +126,7 @@ def _as_root(command: Sequence[str], stdin: IO[bytes] | int = subprocess.DEVNULL
         # In a thread, because Ctrl-C only reaches the main one: there, run() would kill the command in the middle of its work. Leaving
         # the "with" waits for it. The command gets the same Ctrl-C from the terminal, and ends or puts the old version back.
         with ThreadPoolExecutor(1) as step:
-            done = step.submit(subprocess.run, [*prefix, *command], stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            done = step.submit(subprocess.run, [*prefix, *command], stdin=stdin, stdout=stdout, stderr=subprocess.PIPE,
                                cwd="/").result()
     except OSError as e:
         raise RootPartError("failed", f"{e.filename or command[0]} could not be started: {e.strerror}") from e
@@ -129,8 +137,38 @@ def _as_root(command: Sequence[str], stdin: IO[bytes] | int = subprocess.DEVNULL
     raise RootPartError(reason, "\n".join([message, *said]) if reason in ("failed", "refused", "download") else message)
 
 
-def install_root_part(package: Path, sha256: str) -> None:
-    """Install the part of the package that runs as root, or replace an older one. Asks for the password. Raises RootPartError."""
+def _with_marks(command: Sequence[str], stdin: IO[bytes] | int, keys: Sequence[str]) -> list[str]:
+    """Run an installation as root, and return this PC's hardware marks as install_root_part does."""
+    sent = [k for k in dict.fromkeys(keys) if KEY.fullmatch(k)][:KEYS]
+    if not sent:
+        _as_root(command, stdin)
+        return []
+    ours, roots = socket.socketpair()
+    with ours, roots:
+        ours.sendall("\n".join(sent).encode("ascii"))
+        ours.shutdown(socket.SHUT_WR)
+        _as_root(command, stdin, roots)
+        # All that the step wrote is here by now, so nothing is waited for.
+        answer = b""
+        ours.setblocking(False)
+        with contextlib.suppress(BlockingIOError):
+            while part := ours.recv(65536):
+                answer += part
+    marks = [line for line in answer.decode("ascii", "replace").splitlines() if KEY.fullmatch(line)]
+    if len(marks) != len(sent):
+        return []
+    by_key = dict(zip(sent, marks))
+    return [by_key.get(k, "") for k in keys]
+
+
+def install_root_part(package: Path, sha256: str, keys: Sequence[str] = ()) -> list[str]:
+    """
+    Install the part of the package that runs as root, or replace an older one. Asks for the password. Raises RootPartError.
+
+    keys: the database's keys for hardware marks, each 64 hexadecimal digits in lowercase, the one that counts first. Returns this PC's
+    mark under each, in the same order, '' for a key of another form. Returns an empty list when there are none: the PC has no usable ID,
+    or they could not be made, which does not make the installation fail.
+    """
     want = sha256.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", want):
         raise RootPartError("changed", "The checksum of the package is not a SHA-256.")
@@ -140,14 +178,17 @@ def install_root_part(package: Path, sha256: str) -> None:
             if hashlib.file_digest(f, "sha256").hexdigest() != want:
                 raise RootPartError(*REASONS[10])
             f.seek(0)
-            _as_root([*SHELL, INSTALL, "ltfa", want], stdin=f)
+            return _with_marks([*SHELL, INSTALL, "ltfa", want], f, keys)
     except OSError as e:
         raise RootPartError("failed", f"The package could not be read: {e.strerror}") from e
 
 
-def update_root_part(version: str) -> None:
-    """Let /opt/ltfa/update download and install this version of the root part. Asks for the password. Raises RootPartError."""
-    _as_root([str(paths.ROOT_UPDATE), version])
+def update_root_part(version: str, keys: Sequence[str] = ()) -> list[str]:
+    """
+    Let /opt/ltfa/update download and install this version of the root part. Asks for the password. Raises RootPartError.
+    Keys and marks are as for install_root_part.
+    """
+    return _with_marks([str(paths.ROOT_UPDATE), version], subprocess.DEVNULL, keys)
 
 
 def remove_root_part() -> None:

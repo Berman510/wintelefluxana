@@ -14,7 +14,15 @@ def wake(t, waker, waker_id, name, tid):
 
 def thaw(t):
     """The kernel's line when it lets the programs go on after a sleep of the PC. The time has stood still meanwhile."""
-    return f"  systemd-sleep-4711    [002] ..... {t:.6f}: suspend_resume: thaw_processes[0] begin"
+    return power(t, "thaw_processes[0] begin")
+
+
+def power(t, step):
+    return f"  systemd-sleep-4711    [002] ..... {t:.6f}: suspend_resume: {step}"
+
+
+def commit(t):
+    return f"  kworker/u64:1-77   [001] ..... {t:.6f}: amdgpu_dm_atomic_commit_tail_begin: state=0"
 
 
 class FrameCounting(unittest.TestCase):
@@ -251,7 +259,7 @@ class EveryFrame(unittest.TestCase):
                         f.line(thaw(slept))
                         slept = None
                     f.line(wake(t, "a", PRESENTER, "WSI swapchain q", MESA))
-                    f.line(f"  kworker/u64:1-77   [001] ..... {t + 0.002:.6f}: amdgpu_dm_atomic_commit_tail_begin: state=0")
+                    f.line(commit(t + 0.002))
                 busy = min(now, 53) - 50 + max(now - 55, 0)                            # half of the time in which the game ran
                 with open(self.dir + "/fdinfo", "w") as w:
                     w.write(f"drm-client-id:\t5\ndrm-engine-gfx:\t{int(busy * 5e8)} ns\n")
@@ -264,6 +272,46 @@ class EveryFrame(unittest.TestCase):
         self.assertNotIn("gpu_busy_avg", games[2]["ms"])   # begins anew
         for g in games[3:]:
             self.assertAlmostEqual(g["ms"]["gpu_busy_avg"], 5, 1)
+
+    def displayed(self, game, others, now=60):
+        """The statistics of a game on one screen that draws at these times, among the kernel's other lines: time -> line."""
+        with open(self.dir + "/status", "w") as w:
+            w.write("connected\n")
+        f = self.frames(1, 50.0)
+        lines = [(t, wake(t, "a", PRESENTER, "WSI swapchain q", MESA)) for t in game] + [(t + 0.002, commit(t + 0.002)) for t in game] + others
+        for _, text in sorted(lines):
+            f.line(text)
+        with mock.patch.object(lf.glob, "glob", lambda p: [self.dir + "/status"]):
+            f.publish(now)
+        with open(lf.OUT, encoding="utf-8") as r:
+            return json.load(r)["games"][0]["fps"], f
+
+    def test_the_drivers_own_display_commits_around_a_sleep_are_nobodys_frames(self):
+        """amdgpu switches the screens off when the programs stand still already, and on again before they go on."""
+        def sleep(begin, lines, thawed=1.5):
+            return [(begin + d, commit(begin + d) if what == "commit" else power(begin + d, what)) for d, what in lines] + [(begin + thawed, thaw(begin + thawed))]
+        suspend = [(0, "freeze_processes[0] begin"), (0.01, "freeze_processes[0] end"), (0.02, "dpm_prepare[2] begin"), (0.03, "dpm_prepare[2] end"),
+                   (0.04, "dpm_suspend[2] begin"), (0.3, "commit"), (0.9, "dpm_resume[16] begin"), (1.3, "commit"), (1.4, "dpm_complete[16] begin")]
+        # To the disk: the devices stop and start once more to write the memory, and there is no line for the stopping of the programs.
+        hibernate = [(0.02, "dpm_prepare[1] begin"), (0.1, "commit"), (0.4, "commit"), (0.5, "dpm_prepare[4] begin"), (0.6, "commit"), (1.2, "commit")]
+        slow = [(0, "freeze_processes[0] begin"), (0.5, "commit"), (0.9, "freeze_processes[0] end"), (1, "dpm_prepare[2] begin")]       # one program took long
+        refused = [(0, "freeze_processes[0] begin"), (1.4, "freeze_processes[0] end")]                 # a program did not stop
+        for name, sleeps in {"suspend": [(55, suspend)], "hibernate": [(55, hibernate)], "slow": [(55, slow)], "refused": [(55, refused)],
+                             "twice": [(53, suspend), (56, suspend)], "both": [(53, hibernate), (56, suspend)]}.items():
+            with self.subTest(name):
+                game = [t for t in (50 + i / 60 for i in range(600)) if not any(b - 0.005 <= t <= b + 1.55 for b, _ in sleeps)]
+                fps, f = self.displayed(game, [x for b, lines in sleeps for x in sleep(b, lines)])
+                for kind in ("presented", "displayed"):
+                    for reading in ("avg", "1", "0_1", "1_low", "0_1_low"):
+                        self.assertAlmostEqual(fps[f"framerate_{kind}_{reading}"], 60, 0, f"{kind} {reading}")
+                self.assertEqual(len(f.commits), len(game))                            # no other is left out
+
+    def test_display_commits_are_kept_when_the_kernels_line_of_the_end_or_the_beginning_of_a_sleep_was_lost(self):
+        game = [50 + i / 60 for i in range(600)]
+        for lines in ([(55, power(55, "freeze_processes[0] begin"))], [(55, thaw(55))]):
+            fps, f = self.displayed(game, lines)
+            self.assertAlmostEqual(fps["framerate_displayed_avg"], 60, 0)
+            self.assertEqual(len(f.commits), len(game))
 
     def test_the_kernel_events_that_are_on(self):
         """In a made-up folder in the place of the kernel's."""

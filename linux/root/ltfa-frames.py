@@ -4,7 +4,7 @@
 Nothing is loaded into a game and no launch option is needed. Three kernel events are read, in a trace instance of our own:
   sched_waking of a thread that Mesa or vkd3d-proton wakes once per presented frame   -> presented frames, per process
   amdgpu's display commits                                                            -> displayed frames (one screen only)
-  suspend_resume, when the PC goes on after a sleep                                   -> which interval is the sleep's and nobody's frame
+  suspend_resume, when a sleep of the PC begins and ends                              -> which interval is the sleep's and nobody's frame
 and the kernel's per-process GPU time (fdinfo) gives GPU busy. Every 2 seconds the statistics of the last 10 seconds go to
 /run/ltfa-frames/games.json. They are calculated as Wtf.Core/GameStatistics.cs does (docs/data-model.md, Game readings).
 
@@ -48,6 +48,9 @@ LOST = re.compile(r"CPU:\d+ \[LOST (?:(\d+) )?EVENTS\]")
 # The kernel stops all programs before the PC sleeps. This comes just before it lets them go on: it is later than every frame from before
 # the sleep and earlier than every frame after it.
 AWAKE = re.compile(r"([\d.]+): suspend_resume: thaw_processes\[\d+\] begin")
+# The first of these comes when it begins to stop them; the second, after that, before it stops the devices. A sleep to the disk has only
+# the second, more than once.
+STOPS = re.compile(r"([\d.]+): suspend_resume: (?:freeze_processes|dpm_prepare)\[\d+\] begin")
 COMMIT = re.compile(r"([\d.]+): amdgpu_dm_atomic_commit_tail_begin:")
 
 
@@ -116,6 +119,7 @@ class Frames:
         self.owner = {}                                    # thread id -> (process id, program)
         self.gpu = {}                                      # process id -> times and GPU nanoseconds
         self.sleeps = []                                   # when the PC went on after one
+        self.stops = None                                  # when the one that is not over yet began
         self.last = {}                                     # process id -> (key in presents, time) of its last frame in a report
 
     def line(self, text):
@@ -127,8 +131,13 @@ class Frames:
                     times.append(t)
         elif m := COMMIT.search(text):
             self.commits.append(float(m[1]))
+        elif m := STOPS.search(text):
+            self.stops = self.stops or float(m[1])
         elif m := AWAKE.search(text):
             self.sleeps.append(float(m[1]))
+            while self.stops and self.commits and self.commits[-1] > self.stops:
+                self.commits.pop()                         # amdgpu itself switched the screens off and on again: no frames
+            self.stops = None
             self.gpu = {}                                  # GPU busy begins anew: the time it took to stop and start is not the game's
         elif m := LOST.match(text):
             self.lost += int(m[1] or 1)
